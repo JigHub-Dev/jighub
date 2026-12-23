@@ -83,7 +83,7 @@ func (a *API) symbolUses(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	file, good := cleanPath(q.Get("path"))
 	if !good {
-		fail(w, http.StatusBadRequest, "invalid_request", "path no es una ruta válida.")
+		fail(w, http.StatusBadRequest, "invalid_request", msgBadPath)
 		return
 	}
 	line, _ := strconv.Atoi(q.Get("line"))

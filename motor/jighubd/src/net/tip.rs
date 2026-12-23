@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/tip.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/tip.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What the server says about new changes without keeping a connection open (`docs/PROTOCOLO.md`, «Avisos
@@ -14,6 +14,7 @@ use jig_types::{ErrorCode, JigError};
 use serde_json::{Value, json};
 
 use super::auth::Principal;
+use super::config::Topes as _;
 use super::http::{Audit, Body, Shared, body_of, json_reply, refuse};
 use super::policy::Refusal;
 use super::scope::{self, Class, Where};

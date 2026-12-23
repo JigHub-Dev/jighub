@@ -106,6 +106,9 @@ templ profileListPage(vm ProfileListVM) {
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todas las listas", Href: vm.Base, Icon: "arrow-left"})
+					if !vm.Manage && vm.List.Public {
+						@reportLink(vm.Action)
+					}
 				</div>
 			</header>
 			<section class="seccion" aria-labelledby="lp-t">

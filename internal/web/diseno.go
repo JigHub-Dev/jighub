@@ -681,8 +681,14 @@ type designTarget struct {
 }
 
 func (s *Server) designPost(w http.ResponseWriter, r *http.Request, u store.User) {
-	ctx := r.Context()
-	s.designSubmit(w, r, designTarget{
+	t := s.profileDesignTarget(r.Context(), u)
+	t.render = func(typed *savedDesign, alert string) { s.designRender(w, r, u, typed, alert) }
+	s.designSubmit(w, r, t)
+}
+
+// profileDesignTarget es lo que se le puede hacer al diseño del perfil de u (el formulario y la API: diseno_api.go).
+func (s *Server) profileDesignTarget(ctx context.Context, u store.User) designTarget {
+	return designTarget{
 		back: "/ajustes/perfil/diseno", allowed: diseno.Blocks, start: defaultDesign(), presets: diseno.Presets, examples: diseno.Examples(),
 		draft: func() (*savedDesign, error) {
 			d, _, _, _, err := s.profileDesign(ctx, u)
@@ -706,13 +712,12 @@ func (s *Server) designPost(w http.ResponseWriter, r *http.Request, u store.User
 		publish:   func(d savedDesign) error { return s.publishDesign(ctx, u, d) },
 		prune:     func() error { return s.pruneDesignImages(ctx, u) },
 		files:     func() (string, string, error) { return s.designFromProject(ctx, u) },
-		render:    func(typed *savedDesign, alert string) { s.designRender(w, r, u, typed, alert) },
 		imported:  "Traídos perfil.html y perfil.css de tu proyecto «perfil».",
 		normal:    "Tu perfil vuelve al diseño normal. El borrador sigue aquí.",
 		published: "Publicado: ya se ve en tu perfil.",
 		held:      func() (bool, error) { return s.q.ModerationHoldsUser(ctx, u.ID) },
 		withdrawn: "La instalación retiró tu diseño: no se ve, aunque lo publiques. El borrador quedó guardado.",
-	})
+	}
 }
 
 // designSubmit atiende el formulario del editor.

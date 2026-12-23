@@ -81,4 +81,30 @@ func TestPedirRevisionPorAPI(t *testing.T) {
 			t.Errorf("%s: %d %v", quien, code, o)
 		}
 	}
+
+	// Ana pide cambios, entra otra versión y se le vuelve a pedir, una sola vez.
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	if code, o, _ := f.send("POST", base+"/1/verdicts", ana, `{"version":1,"verdict":"request_changes","body":"falta el índice"}`); code != 201 {
+		t.Fatalf("pedir cambios: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/1/versions", beto, `{"version":1,"files":[{"path":"docs/guia.md","content":"# Con índice\n"}]}`); code >= 300 {
+		t.Fatalf("versión nueva: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", ruta, beto, `{"again":true,"user":"ana"}`); code != 422 {
+		t.Errorf("again con user: %d %v", code, o)
+	}
+	deNuevo := func() int {
+		code, o, _ := f.send("POST", ruta, beto, `{"again":true}`)
+		if code != 200 {
+			t.Fatalf("pedir otra vez: %d %v", code, o)
+		}
+		l, _ := o["asked_again"].([]any)
+		return len(l)
+	}
+	if n := deNuevo(); n != 1 {
+		t.Errorf("la primera vez avisa a Ana: %d", n)
+	}
+	if n := deNuevo(); n != 0 {
+		t.Errorf("repetir no avisa: %d", n)
+	}
 }

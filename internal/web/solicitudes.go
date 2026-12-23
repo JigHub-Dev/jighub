@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/antes"
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/codeowners"
 	"jighub/internal/jigd"
@@ -99,7 +100,7 @@ func (v SolicitudesVM) PendingNames() []string {
 // codeownersOf lee el CODEOWNERS de la raíz en @tx; nil solo si no existe. Lo que no se puede leer entero sale con Cut, nunca
 // como si no hubiera archivo.
 func (s *Server) codeownersOf(ctx context.Context, p store.Project, tx uint64) *codeowners.File {
-	f, err := memo(s.cache, "codeowners:"+jigKey(p)+":"+strconv.FormatUint(tx, 10), 2*time.Minute, func() (*codeowners.File, error) {
+	f, err := memo(s.cache, "codeowners:"+scopeKey(ctx, p)+":"+strconv.FormatUint(tx, 10), 2*time.Minute, func() (*codeowners.File, error) {
 		b, info, err := s.jd.ReadHead(ctx, p.JigdProject, tx, "CODEOWNERS", codeownersLimit)
 		switch {
 		case jigd.IsNotFound(err):
@@ -292,8 +293,25 @@ func (s *Server) postReviewRequest(w http.ResponseWriter, r *http.Request, ref P
 		s.notFound(w, r)
 		return
 	}
-	_, created, err := s.reviews.Request(r.Context(), convProject(ref), tx, convActor(u), r.FormValue("quien"), r.FormValue("nota"))
+	who := strings.TrimSpace(r.FormValue("equipo"))
+	var created bool
+	var err error
+	if who != "" { // un equipo: «org/equipo»
+		var asked []string
+		asked, err = s.reviews.RequestTeam(r.Context(), convProject(ref), tx, convActor(u), who, r.FormValue("nota"), r.FormValue("uno") != "", func(t store.User) bool {
+			return s.authz.Can(r.Context(), actorOf(&t), authz.ProjectLand, authz.ProjectRes(ref.Project))
+		})
+		if created = len(asked) > 0; created {
+			s.auditTeamReview(r, ref, u, "change", strconv.FormatUint(tx, 10))
+		}
+	} else {
+		_, created, err = s.reviews.Request(r.Context(), convProject(ref), tx, convActor(u), r.FormValue("quien"), r.FormValue("nota"))
+	}
 	switch {
+	case errors.Is(err, review.ErrNoTeam):
+		s.done(w, r, ref, "rev-sin-equipo", "solicitudes")
+	case errors.Is(err, review.ErrNoneInTeam):
+		s.done(w, r, ref, "rev-equipo-nadie", "solicitudes")
 	case errors.Is(err, review.ErrNoLand):
 		s.notFound(w, r)
 	case err != nil:
@@ -303,6 +321,12 @@ func (s *Server) postReviewRequest(w http.ResponseWriter, r *http.Request, ref P
 	default:
 		s.done(w, r, ref, "pedida", "solicitudes")
 	}
+}
+
+// auditTeamReview anota que se pidió revisión a un equipo sobre una propuesta o un cambio.
+func (s *Server) auditTeamReview(r *http.Request, ref ProjectRef, u store.User, kind, id string) {
+	p := ref.Project
+	s.audit.Log(r.Context(), audit.Event{OrgID: &p.OrgID, Action: audit.ReviewTeamRequested, ResourceKind: kind, ResourceID: p.Slug + ":" + id}.By(reopenActor(r.Context(), &u)))
 }
 
 func (s *Server) withdrawReviewRequest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
@@ -321,3 +345,5 @@ func (s *Server) withdrawReviewRequest(w http.ResponseWriter, r *http.Request, r
 	}
 	s.done(w, r, ref, "retirada", "solicitudes")
 }
+
+func init() { auditLabels[audit.ReviewTeamRequested] = "Pidió revisión a un equipo" }

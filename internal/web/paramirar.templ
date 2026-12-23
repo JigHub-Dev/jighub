@@ -229,7 +229,13 @@ templ inboxPreview(vm InboxVM) {
 		</a>
 		<header class="vista-cab">
 			<p class="vista-tipo">@ui.Icon(vm.Selected.Icon) <span>{ vm.Selected.Label }</span></p>
-			<h2 tabindex="-1">{ vm.Selected.Title }</h2>
+			<h2 tabindex="-1">
+				if vm.TitleRich != nil {
+					@vm.TitleRich
+				} else {
+					{ vm.Selected.Title }
+				}
+			</h2>
 			<p class="mut">
 				if vm.Selected.Project != "" {
 					<a href={ templ.SafeURL(vm.Selected.ProjHref) }>{ vm.Selected.Project }</a>
@@ -237,8 +243,19 @@ templ inboxPreview(vm InboxVM) {
 				}
 				@ui.TimeEl(vm.Selected.At)
 			</p>
+			if vm.Selected.More > 0 {
+				<p><a href={ templ.SafeURL(vm.Selected.MoreHref) }>Ver los { strconv.Itoa(vm.Selected.More + 1) } juntos</a></p>
+			}
 		</header>
-		if vm.Selected.Body != "" {
+		if vm.Question != nil {
+			<div class="vista-cambio">
+				if vm.Question.Proceeded() {
+					@questionProceeded(vm.Question.Base, vm.Question.Back, vm.Question.QuestionRow)
+				} else {
+					@questionWaiting(vm.Question.Base, vm.Question.Back, vm.Question.QuestionRow)
+				}
+			</div>
+		} else if vm.Selected.Body != "" {
 			<p class="vista-cuerpo">{ vm.Selected.Body }</p>
 		}
 		if vm.Preview != nil {
@@ -252,7 +269,13 @@ templ inboxPreview(vm InboxVM) {
 					}
 				</p>
 				if vm.Preview.Motive != "" {
-					<p class="vista-motivo">{ vm.Preview.Motive }</p>
+					<p class="vista-motivo">
+						if vm.Preview.MotiveRich != nil {
+							@vm.Preview.MotiveRich
+						} else {
+							{ vm.Preview.Motive }
+						}
+					</p>
 				}
 				if vm.Preview.SinPruebas != "" {
 					<p class="mut">
@@ -335,6 +358,15 @@ templ inboxPreview(vm InboxVM) {
 						</form>
 					</details>
 				}
+			}
+			if vm.Selected.Thread && !vm.Selected.Done {
+				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/silenciar") }>
+					@inboxHidden(vm)
+					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="m" title="No avisarme más de esta conversación (m)" aria-keyshortcuts="m">
+						@ui.Icon("eye-off")
+						<span>Silenciar</span>
+					</button>
+				</form>
 			}
 			if !vm.Selected.Done || vm.Selected.Saved {
 				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/guardar") }>

@@ -145,7 +145,8 @@ func RangeSpec(from, to uint64) string {
 	return fmt.Sprintf("@%d..@%d", from, to)
 }
 
-// DiffRange devuelve la diferencia neta entre los árboles de @from y @to (from 0 es el árbol vacío).
+// DiffRange devuelve la diferencia neta entre los árboles de @from y @to (from 0 es el árbol vacío). Con stat la lista llega
+// entera: si jig la parte en páginas, se recorren.
 func (c *Client) DiffRange(ctx context.Context, project string, from, to uint64, path string, stat bool) (Diff, error) {
 	args := map[string]any{"project": project, "tx": RangeSpec(from, to), "stat": stat}
 	if path != "" {
@@ -153,6 +154,16 @@ func (c *Client) DiffRange(ctx context.Context, project string, from, to uint64,
 	}
 	var out Diff
 	err := c.Call(ctx, "diff", args, &out)
+	for from := 0; err == nil && stat && out.Next != nil; {
+		if *out.Next <= from {
+			return out, fmt.Errorf("jig: el diff de %s no avanza de página (%d)", args["tx"], *out.Next)
+		}
+		from = *out.Next
+		args["all"], args["from"] = true, from
+		var page Diff
+		err = c.Call(ctx, "diff", args, &page)
+		out.Files, out.Next = append(out.Files, page.Files...), page.Next
+	}
 	return out, err
 }
 

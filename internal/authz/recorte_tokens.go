@@ -16,7 +16,12 @@ import (
 // deshace: hace falta emitir otro, que pasa por lo que exige la organización.
 
 // TokenCutReason es la razón de un rechazo por token recortado.
-const TokenCutReason = "quien es dueño de la organización le quitó a este token el acceso a ella: emite uno nuevo"
+const TokenCutReason = "este acceso ya no entra en la organización (quien es dueño lo quitó o aún no lo aprobó, o es anterior a que exigiera SSO o dos pasos): pide la aprobación, emite un token nuevo o vuelve a aprobar la sesión; un agente, pídeselo a quien responde por él"
+
+// TokenCut es tokenCut para quien tiene que decir el motivo (la API).
+func (a *Authorizer) TokenCut(ctx context.Context, actor Actor, org uuid.UUID) (bool, error) {
+	return a.tokenCut(ctx, actor, org)
+}
 
 // tokenCut dice si al token de quien actúa se le quitó el acceso a la organización.
 func (a *Authorizer) tokenCut(ctx context.Context, actor Actor, org uuid.UUID) (bool, error) {

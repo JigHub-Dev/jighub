@@ -15,8 +15,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/estadisticas"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/trunks"
 )
 
 // RangoLink es una opción del selector de rango (7, 30 o 90 días).
@@ -96,6 +98,11 @@ type StatsVM struct {
 	Page
 	StatsData
 	Rangos []RangoLink
+	Costs  *issues.CostTop // los issues más caros; solo para miembros (coste.go)
+	// Revision es cuánto se mira lo que entra; solo para miembros (estadisticas_revision.go).
+	Revision *estadisticas.Revision
+	// Esperando son las propuestas que más llevan paradas; solo para miembros.
+	Esperando *estadisticas.Esperando
 }
 
 var mesesCortos = [...]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}
@@ -115,6 +122,10 @@ func pctTexto(p float64) string {
 }
 
 func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if t := strings.TrimSpace(r.URL.Query().Get("tronco")); t != "" && t != trunks.Principal {
+		s.statsTronco(w, r, ref, u, t)
+		return
+	}
 	ctx := r.Context()
 	pg, err := s.projectPage(ctx, ref, u, "estadisticas", "Estadísticas", Crumb{Label: "Estadísticas"})
 	if err != nil {
@@ -127,6 +138,20 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 	s.refreshInline(ctx, ref.Project, pg.Status.Tip)
 	p := ref.Project
 	miembro := s.isMember(ctx, p, u) // lo que no ha entrado y quién hizo cuánto es de los miembros
+	if r.URL.Query().Get("formato") == "csv" {
+		if r.URL.Query().Get("tabla") == "revision" {
+			s.revisionCSV(w, r, p, dias, miembro)
+			return
+		}
+		now := time.Now()
+		c, err := s.cifras.Cargar(ctx, s.q, p.ID, dias, miembro, now, nil)
+		if err != nil {
+			s.jigdFail(w, r, err)
+			return
+		}
+		estadisticas.ServirCSV(w, p.Slug+"-"+strconv.Itoa(dias)+"d", c, now)
+		return
+	}
 	d, err := memo(s.cache, fmt.Sprintf("estad:%s:%d:%t", p.ID, dias, miembro), 5*time.Second, func() (StatsData, error) {
 		return s.loadStats(ctx, p, dias, miembro, time.Now())
 	})
@@ -138,25 +163,66 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 	for _, n := range estadisticas.Rangos {
 		vm.Rangos = append(vm.Rangos, RangoLink{Dias: n, Href: ref.Base() + "/estadisticas?dias=" + strconv.Itoa(n), Actual: n == dias})
 	}
+	if miembro {
+		if rv, err := s.revisionDe(r, p, dias); err != nil {
+			s.logErr(r, err)
+		} else {
+			vm.Revision = &rv
+		}
+		if e, err := s.esperandoDe(r, p); err != nil {
+			s.logErr(r, err)
+		} else {
+			vm.Esperando = &e
+		}
+	}
+	if miembro && !p.IssuesOff && s.issues != nil {
+		if top, err := s.issues.TopCosts(ctx, convProject(ref), dias); err != nil {
+			s.logErr(r, err)
+		} else {
+			vm.Costs = &top
+		}
+	}
 	s.render(w, r, http.StatusOK, statsPage(vm))
 }
 
-// intervalosDeVerify junta los incidentes cerrados de jig y el abierto en tramos con el tronco roto.
-func intervalosDeVerify(v jigd.VerifyFull) []estadisticas.Intervalo {
-	var out []estadisticas.Intervalo
-	for _, h := range v.History {
-		iv := estadisticas.Intervalo{Inicio: time.UnixMilli(h.OpenedMs)}
-		if h.ClosedMs > 0 {
-			iv.Fin, iv.Cerrado = time.UnixMilli(h.ClosedMs), true
-		} else {
-			continue // sin cierre y fuera del abierto: jig no dice hasta cuándo duró
-		}
-		out = append(out, iv)
+// statsTronco son las estadísticas de un tronco que no es principal: solo las de sus cambios.
+func (s *Server) statsTronco(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, nombre string) {
+	ctx, ref, ok := s.scopeTrunk(w, r, ref, nombre)
+	if !ok {
+		return
 	}
-	if in := v.Incident; in != nil {
-		out = append(out, estadisticas.Intervalo{Inicio: time.UnixMilli(in.OpenedMs)})
+	p := ref.Project
+	t, _, err := s.trunkInfo(ctx, p, nombre)
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
 	}
-	return out
+	dias, _ := strconv.Atoi(r.URL.Query().Get("dias"))
+	dias = estadisticas.Rango(dias)
+	now := time.Now()
+	c, err := s.cifras.Cargar(ctx, s.q, p.ID, dias, s.isMember(ctx, p, u), now, estadisticas.OtroTronco(s.jd, p.JigdProject, t))
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	if r.URL.Query().Get("formato") == "csv" {
+		estadisticas.ServirCSV(w, p.Slug+c.Sufijo()+"-"+strconv.Itoa(dias)+"d", c, now)
+		return
+	}
+	pg, err := s.projectPage(ctx, ref, u, "estadisticas", "Estadísticas de "+nombre,
+		Crumb{Label: "Estadísticas", Href: ref.Base() + "/estadisticas"}, Crumb{Label: nombre})
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	dd := estadisticas.LandsPorDia(c.Desde, now, c.PorDia)
+	vm := StatsVM{Page: pg, StatsData: StatsData{Dias: dias, Now: now, Inicio: c.Desde, Cifras: c, LandsDia: graficoLands(dd)}}
+	vm.Lands = vm.LandsDia.Total
+	for _, n := range estadisticas.Rangos {
+		href := ref.Base() + "/estadisticas?tronco=" + url.QueryEscape(nombre) + "&dias=" + strconv.Itoa(n)
+		vm.Rangos = append(vm.Rangos, RangoLink{Dias: n, Href: href, Actual: n == dias})
+	}
+	s.render(w, r, http.StatusOK, statsTroncoPage(vm))
 }
 
 func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miembro bool, now time.Time) (StatsData, error) {
@@ -175,7 +241,7 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miemb
 	if f, err := s.q.StatsFirstTrunk(ctx, p.ID); err == nil && f.Valid {
 		primero = f.Time
 	}
-	if d.Cifras, err = s.cifras.Cargar(ctx, s.q, p.ID, dias, miembro, now); err != nil {
+	if d.Cifras, err = s.cifras.Cargar(ctx, s.q, p.ID, dias, miembro, now, nil); err != nil {
 		return StatsData{}, err
 	}
 	dd := estadisticas.LandsPorDia(desde, now, d.Cifras.PorDia)
@@ -187,7 +253,7 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miemb
 		return d, nil
 	}
 
-	ivs := intervalosDeVerify(v)
+	ivs := estadisticas.IntervalosDeVerify(v)
 	d.Verde = estadisticas.TiempoEnVerde(desde, now, primero, ivs)
 	if d.Verde.Hay && v.Green == nil && v.GreenFull == nil { // sin incidentes no es lo mismo que en verde
 		d.Verde.Hay, d.SinVerde = false, true

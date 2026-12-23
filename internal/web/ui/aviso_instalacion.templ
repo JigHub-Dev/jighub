@@ -1,23 +1,37 @@
 package ui
 
-// AnnouncementBar es el aviso de la instalación, si toca. Lo usan el shell y las páginas que no lo llevan (portada y entrada).
-// Cerrarlo funciona sin JavaScript (vuelve a la misma página); con htmx solo se quita la franja y no se pierde lo escrito.
+// AnnouncementBar son los avisos que tocan: el de la instalación y el de la organización de la página. Lo usan el shell y las
+// páginas que no lo llevan (portada y entrada). Cerrarlos funciona sin JavaScript (vuelve a la misma página); con htmx solo
+// se quita la franja y no se pierde lo escrito.
 templ AnnouncementBar() {
 	if a, ok := announcementFrom(ctx); ok {
-		<div class="flash info aviso-instalacion" role="region" aria-label="Aviso de la instalación">
-			@Icon("info")
-			<p>
-				{ a.Text }
-				if a.Href != "" {
-					<a href={ templ.SafeURL(a.Href) }>Ver el estado del servicio</a>
-				}
-			</p>
-			<form method="post" action={ templ.SafeURL(a.Action) } hx-post={ a.Action } hx-target="closest .aviso-instalacion" hx-swap="delete">
-				<input type="hidden" name="id" value={ a.ID }/>
-				<button type="submit" class="boton-icono" aria-label="Cerrar el aviso">
-					@Icon("x")
-				</button>
-			</form>
-		</div>
+		@announcementStrip(a, "Aviso de la instalación")
 	}
+	if a, ok := orgAnnouncementFrom(ctx); ok {
+		@announcementStrip(a, "Aviso de la organización")
+	}
+	if a, ok := projectAnnouncementFrom(ctx); ok {
+		@announcementStrip(a, "Anuncio del proyecto")
+	}
+}
+
+templ announcementStrip(a Announcement, label string) {
+	<div class="flash info aviso-instalacion" role="region" aria-label={ label }>
+		@Icon("info")
+		<p>
+			{ a.Text }
+			if a.Href != "" {
+				<a href={ templ.SafeURL(a.Href) }>Ver el estado del servicio</a>
+			}
+			if a.Report != "" {
+				<a href={ templ.SafeURL(a.Report) }>Reportar</a>
+			}
+		</p>
+		<form method="post" action={ templ.SafeURL(a.Action) } hx-post={ a.Action } hx-target="closest .aviso-instalacion" hx-swap="delete">
+			<input type="hidden" name="id" value={ a.ID }/>
+			<button type="submit" class="boton-icono" aria-label="Cerrar el aviso">
+				@Icon("x")
+			</button>
+		</form>
+	</div>
 }

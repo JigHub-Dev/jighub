@@ -40,6 +40,7 @@ type notice struct {
 	percent      int
 	warn, urgent int
 	href         string
+	noMail       bool // queda en «Para mirar», sin correo
 	message      func(context.Context, *store.Queries) ([]store.ListStorageRecipientsRow, string, string, error)
 }
 
@@ -89,10 +90,25 @@ func (s *Service) alertDisk(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("medir el disco: %w", err)
 	}
-	return s.escalate(ctx, notice{key: store.GetStorageAlertParams{OwnerKind: "persona", OwnerID: uuid.Nil}, subject: diskSubject,
-		percent: pct, warn: installWarnAt, urgent: installUrgentAt, href: "/admin",
-		message: s.adminNotice(fmt.Sprintf("El disco del servidor está al %d %%", pct),
-			fmt.Sprintf("El disco donde jighub guarda sus datos está al %d %%. Amplíalo o libera espacio antes de que se llene. Nada se borra solo.", pct))})
+	title := fmt.Sprintf("El disco del servidor está al %d %%", pct)
+	body := fmt.Sprintf("El disco donde jighub guarda sus datos está al %d %%. Amplíalo o libera espacio antes de que se llene. Nada se borra solo.", pct)
+	n := notice{key: store.GetStorageAlertParams{OwnerKind: "persona", OwnerID: uuid.Nil}, subject: diskSubject,
+		percent: pct, warn: installWarnAt, urgent: installUrgentAt, href: "/admin", message: s.adminNotice(title, body)}
+	if s.DiskPolicy != nil {
+		only, mail, muted, err := s.DiskPolicy(ctx)
+		// Silenciado no se anota nada: al acabar el silencio avisa como si fuera la primera vez.
+		if err != nil || muted {
+			return err
+		}
+		n.noMail = !mail
+		if len(only) > 0 {
+			n.message = func(ctx context.Context, q *store.Queries) ([]store.ListStorageRecipientsRow, string, string, error) {
+				who, err := q.ListStorageRecipients(ctx, only)
+				return who, title, body, err
+			}
+		}
+	}
+	return s.escalate(ctx, n)
 }
 
 // alertProjects avisa antes de gastar los proyectos que jigd admite a la identidad de jighub, que son para todas las cuentas.
@@ -185,7 +201,7 @@ func (s *Service) escalate(ctx context.Context, n notice) error {
 	if int(prev.Level) >= n.urgent {
 		class = notify.ClassSecurity
 	}
-	if s.Mail == nil {
+	if s.Mail == nil || n.noMail {
 		return save(prev.Level, true)
 	}
 	sent, pending := 0, 0

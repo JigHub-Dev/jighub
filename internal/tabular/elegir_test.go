@@ -30,6 +30,18 @@ func TestSelect(t *testing.T) {
 	}
 }
 
+func TestSelectIn(t *testing.T) {
+	tb, err := Parse([]byte("a,b\nsol,luna\nluna,sol\nmar\n"), ',')
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[int][]int{0: {0, 1}, 1: {1}, 2: {0}, 9: {0, 1}} {
+		if got := tb.SelectIn("luna", in, 0, false); !slices.Equal(got, want) {
+			t.Errorf("columna %d: %v, quería %v", in, got, want)
+		}
+	}
+}
+
 func TestSelectNumeric(t *testing.T) {
 	tb, err := Parse([]byte("n\n10\n9\n-1\n2%\n\"\"\n100\n30\n40\n50\n60\nx\n"), ',')
 	if err != nil {

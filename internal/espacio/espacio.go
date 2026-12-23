@@ -89,6 +89,9 @@ type Service struct {
 	SmallRoom int64
 	// DiskUsed da el porcentaje ocupado del disco, para avisar a quien administra. nil: no se mira.
 	DiskUsed func() (int, error)
+	// DiskPolicy es lo que la administración eligió para ese aviso (internal/salud): a quién (vacío: a quien administra), si
+	// sale por correo y si está silenciado. nil: como siempre.
+	DiskPolicy func(ctx context.Context) (only []uuid.UUID, mail, muted bool, err error)
 	// MaxProjects es cuántos proyectos admite jigd a la identidad de jighub. 0: no se avisa.
 	MaxProjects int
 	floors      map[uuid.UUID]int64 // con mu: hasta dónde llega cada proyecto sin sitio
@@ -159,7 +162,7 @@ func (p Project) occupied() int64 { return p.Bytes + p.Uploads() }
 
 // Files es lo que jighub guarda fuera de jig y de las versiones.
 type Files struct {
-	Proposals, Covers, Logos, Mirrors, Photos, Checks int64
+	Proposals, Covers, Logos, Photos, Checks int64
 	// Texts es la conversación, los issues, las notas de incidente y las de versión.
 	Texts int64
 	// TaskFiles son los archivos, registros y salidas que dejaron las tareas en runners.
@@ -191,7 +194,7 @@ type State struct {
 
 // fixed es lo que cuenta sin ser de un proyecto medido: no entra en ningún tope de jig.
 func (st State) fixed() int64 {
-	return st.Attachments + st.Other.Proposals + st.Other.Covers + st.Other.Logos + st.Other.Mirrors + st.Other.Photos + st.Other.Checks + st.Other.Texts + st.Other.Snippets + st.Other.TaskFiles + st.Other.Images + st.Held + st.Backups
+	return st.Attachments + st.Other.Proposals + st.Other.Covers + st.Other.Logos + st.Other.Photos + st.Other.Checks + st.Other.Texts + st.Other.Snippets + st.Other.TaskFiles + st.Other.Images + st.Held + st.Backups
 }
 
 // Used es lo que cuenta contra el tope.
@@ -310,7 +313,7 @@ func (s *Service) read(ctx context.Context, q *store.Queries, o Owner) (State, e
 	// Lo que entró ya está en el tronco: no cuenta hasta el máximo del dueño. Se deriva del estado, sin saldo que restar.
 	st.ExemptMax = s.quota.MergedFreeMB << 20
 	exempt := min(sum.Merged, st.ExemptMax)
-	st.Other = Files{Proposals: sum.Proposals - exempt, Covers: sum.Covers, Logos: sum.Logos, Mirrors: sum.Mirrors, Photos: sum.Photos, Checks: sum.Checks, Texts: sum.Texts, TaskFiles: sum.TaskFiles, Images: sum.IssueImages,
+	st.Other = Files{Proposals: sum.Proposals - exempt, Covers: sum.Covers, Logos: sum.Logos, Photos: sum.Photos, Checks: sum.Checks, Texts: sum.Texts, TaskFiles: sum.TaskFiles, Images: sum.IssueImages,
 		Merged: sum.Merged, Exempt: exempt}
 	if o.Person { // los fragmentos son de la persona, no de una organización
 		if st.Other.Snippets, err = q.SnippetStoredBytes(ctx, o.ID); err != nil {
@@ -908,11 +911,11 @@ func (s *Service) CheckRoom(ctx context.Context, org uuid.UUID, add int64) error
 	return err
 }
 
-// holdTTL es cuánto vale un apartado si quien lo tomó desaparece: más que la importación más larga que admite jig.
+// holdTTL es cuánto vale un apartado si quien lo tomó desaparece: más que la escritura más larga que admite jig.
 const holdTTL = 2 * time.Hour
 
-// Hold aparta el sitio que va a ocupar una importación antes de que jig la escriba. Devuelve *quota.Exceeded si no cabe. Repetirlo
-// con el mismo id (un reintento) cambia lo apartado.
+// Hold aparta el sitio que algo va a ocupar antes de escribirlo. Devuelve *quota.Exceeded si no cabe. Repetirlo con el mismo id
+// (un reintento) cambia lo apartado.
 func (s *Service) Hold(ctx context.Context, org, id uuid.UUID, bytes int64) error {
 	return s.HoldFor(ctx, org, id, bytes, holdTTL)
 }
@@ -935,7 +938,7 @@ func (s *Service) HoldFor(ctx context.Context, org, id uuid.UUID, bytes int64, t
 	return err
 }
 
-// Unhold suelta lo apartado: el proyecto ya está registrado (y se mide) o la importación no siguió.
+// Unhold suelta lo apartado: lo escrito ya se mide o no llegó a escribirse.
 func (s *Service) Unhold(ctx context.Context, id uuid.UUID) error {
 	return store.New(s.pool).DropStorageHold(cross(ctx), id)
 }
@@ -992,6 +995,21 @@ func (s *Service) HoldLand(ctx context.Context, org, project uuid.UUID, bytes in
 	}, nil
 }
 
+// Rebalance vuelve a repartir los topes en jig del dueño de la organización, tras soltar lo apartado. Si falla, lo hace la
+// vuelta siguiente de Sweep.
+func (s *Service) Rebalance(ctx context.Context, org uuid.UUID) {
+	if !s.Enforced() {
+		return
+	}
+	o, err := s.OwnerOf(ctx, org)
+	if err == nil {
+		_, err = s.Balance(ctx, o, 0, nil)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "espacio: los topes se repartirán en la vuelta siguiente", "error", err)
+	}
+}
+
 // HoldCopy es Hold para derivar: la copia ocupará lo que ocupa el original.
 func (s *Service) HoldCopy(ctx context.Context, org, id uuid.UUID, from string) error {
 	if !s.Enforced() {
@@ -1024,8 +1042,8 @@ func (s *Service) ProjectAdded(ctx context.Context, p store.Project) {
 	}
 }
 
-// TransferFits dice si al dueño de la organización `to` le cabe p, que hoy paga otra (código, historia y adjuntos de sus
-// versiones). Devuelve *quota.Exceeded si no. Si las dos organizaciones las paga el mismo, no suma nada. Sin transacción abierta.
+// TransferFits dice si al dueño de la organización `to` le cabe p, que hoy paga otra (código, historia, adjuntos de sus
+// versiones, paquetes y ejecuciones de tareas). Devuelve *quota.Exceeded si no. Si las dos organizaciones las paga el mismo, no suma nada. Sin transacción abierta.
 func (s *Service) TransferFits(ctx context.Context, p store.Project, to uuid.UUID) error {
 	if !s.Enforced() {
 		return nil
@@ -1053,6 +1071,16 @@ func (s *Service) TransferFits(ctx context.Context, p store.Project, to uuid.UUI
 			size += r.Bytes
 		}
 	}
+	for _, k := range o.Packages {
+		if k.ProjectID == p.ID {
+			size += k.Bytes
+		}
+	}
+	for _, r := range o.Runs {
+		if r.ProjectID == p.ID {
+			size += r.Bytes
+		}
+	}
 	return s.Fits(ctx, to, size)
 }
 
@@ -1072,11 +1100,20 @@ type PackageSize struct {
 	Bytes        int64
 }
 
-// Overview es el espacio de un dueño con sus versiones y paquetes, para Ajustes → Espacio.
+// RunSize es lo que ocupan las ejecuciones de tareas de un proyecto: archivos, registros y salidas. Ya va en
+// State.Other.TaskFiles: es su reparto, no se suma otra vez.
+type RunSize struct {
+	ProjectID uuid.UUID
+	Runs      int
+	Bytes     int64
+}
+
+// Overview es el espacio de un dueño con sus versiones, paquetes y ejecuciones, para Ajustes → Espacio.
 type Overview struct {
 	State
 	Releases []ReleaseSize
 	Packages []PackageSize
+	Runs     []RunSize
 }
 
 // Overview mide y reparte al momento; si jig no contesta enseña lo último anotado.
@@ -1107,6 +1144,13 @@ func (s *Service) Overview(ctx context.Context, o Owner) (Overview, error) {
 	}
 	for _, r := range packages {
 		out.Packages = append(out.Packages, PackageSize{ProjectID: r.ProjectID, Format: r.Format, Name: r.Name, Versions: int(r.Files), Bytes: r.Bytes})
+	}
+	runs, err := q.ListRunStorage(ctx, st.Orgs)
+	if err != nil {
+		return Overview{}, err
+	}
+	for _, r := range runs {
+		out.Runs = append(out.Runs, RunSize{ProjectID: r.ProjectID, Runs: int(r.Runs), Bytes: r.Bytes})
 	}
 	return out, nil
 }

@@ -60,32 +60,12 @@ var tropiezoFlash = map[string]string{
 // cutBeyond dice si jig no deja marcar el tropiezo desde este proyecto: por red jighub pide `project:<nombre>:land` para
 // `cuts_resolve`, y con ese alcance jig solo marca el que se da entero en él. Por el socket no hay alcances.
 func cutBeyond(c jigd.Cut, project string, byNetwork bool) bool {
-	return byNetwork && !(len(c.Projects) == 1 && c.Projects[project] == c.Count)
-}
-
-// cutsRefused dice si jig se negó a entregar o cambiar los tropiezos con el permiso de la persona (desde `@194` los pide con
-// alcance global, que no se le da a nadie).
-func cutsRefused(err error) bool {
-	var je *jigd.Error
-	return errors.As(err, &je) && (je.Code == "Forbidden" || je.Code == "Unauthorized" || je.Code == jigd.CodeOutdated)
+	return byNetwork && !c.OnlyIn(project)
 }
 
 // canResolveCut dice si la persona mantiene todos los proyectos en los que se da el tropiezo: resolverlo vale para todos.
 func (s *Server) canResolveCut(ctx context.Context, ref ProjectRef, u *store.User, c jigd.Cut) bool {
-	if u == nil || !s.can(ctx, u, authz.ProjectSettings, ref) {
-		return false
-	}
-	all, err := s.q.ListAllProjects(ctx)
-	if err != nil {
-		return false
-	}
-	mine := map[string]bool{}
-	for _, p := range all {
-		if _, hit := c.Projects[p.JigdProject]; hit && p.JigdDoubtMs == nil && s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)) {
-			mine[p.JigdProject] = true
-		}
-	}
-	return len(mine) == len(c.Projects)
+	return u != nil && s.can(ctx, u, authz.ProjectSettings, ref) && s.authz.MaintainsAll(ctx, actorOf(u), c.Projects)
 }
 
 func (s *Server) tropiezoView(ctx context.Context, ref ProjectRef, u *store.User, c jigd.Cut) Tropiezo {
@@ -134,7 +114,7 @@ func (s *Server) cutsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if !vm.Outsider {
 		cuts, total, err := s.jd.Cuts(ctx, ref.Project.JigdProject, "all", "")
 		switch {
-		case cutsRefused(err):
+		case jigd.CutsRefused(err):
 			slog.Warn("tropiezos: jig no los entrega", "proyecto", ref.Project.Slug, "error", err)
 			vm.Hidden = true
 		case err != nil:
@@ -168,7 +148,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref ProjectR
 	// El tropiezo tiene que ser de este proyecto: el registro de jig es común a todos.
 	id := r.PathValue("id")
 	cuts, _, err := s.jd.Cuts(ctx, p.JigdProject, "all", id)
-	if cutsRefused(err) {
+	if jigd.CutsRefused(err) {
 		http.Redirect(w, r, back+"?r=nodisp", http.StatusSeeOther)
 		return
 	}
@@ -208,7 +188,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref ProjectR
 	s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "tropiezo.resolve", ResourceKind: "tropiezo", ResourceID: p.Slug + "/" + cuts[0].ID, Result: result, IP: clientIP(r),
 		Detail: map[string]any{"proyecto": p.Slug, "cambio": tx, "operacion": cuts[0].Op}}.By(authz.ActorOf(*u)))
 	if err != nil {
-		if cutsRefused(err) {
+		if jigd.CutsRefused(err) {
 			http.Redirect(w, r, back+"?r=nodisp", http.StatusSeeOther)
 			return
 		}

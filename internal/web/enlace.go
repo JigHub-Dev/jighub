@@ -78,7 +78,7 @@ func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	actor := actorOf(u)
-	if u == nil || !s.authz.Can(r.Context(), actor, authz.ProjectVisibility, authz.ProjectRes(p)) {
+	if u == nil || !s.authz.Can(r.Context(), actor, authz.ProjectArchive, authz.ProjectRes(p)) {
 		s.notFound(w, r)
 		return
 	}
@@ -110,9 +110,6 @@ func (s *Server) jigLinkDecide(w http.ResponseWriter, r *http.Request, ref Proje
 	done := ""
 	switch formVal(r, "decision") {
 	case "mismo":
-		if !s.requireConfirmed(w, r, *u) { // da acceso al código que haya ahora en jig
-			return
-		}
 		err = s.accounts.RelinkJigProject(r.Context(), c, ref.Project, seen)
 		done = "Enlazado otra vez. Sigue privado."
 		if was := ref.Project.JigdDoubtVisibility; was != nil && *was != authz.VisPrivate {

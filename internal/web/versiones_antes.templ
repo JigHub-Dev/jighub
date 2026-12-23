@@ -1,0 +1,43 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// relReady es la lista de antes de publicar; en una publicada, solo dice que su hito sigue abierto.
+templ relReady(vm RelVM) {
+	for _, c := range vm.Ready.Checks {
+		if c.State == "warn" {
+			<p class="prop-aviso">
+				@ui.Icon("triangle-alert")
+				<span>{ c.Text }</span>
+			</p>
+		} else {
+			<p class="mut panel-nota">
+				if c.State == "ok" {
+					@ui.Icon("circle-check")
+				} else {
+					@ui.Icon("info")
+				}
+				<span>{ c.Text }</span>
+			</p>
+		}
+	}
+	if m := vm.Ready.Milestone; m != nil && m.State == "open" {
+		<p class="rel-suma">
+			<a href={ templ.SafeURL(vm.Proj.Base() + "/hitos/" + m.ID.String()) }>Ver el hito { m.Title }</a>
+		</p>
+	}
+}
+
+// relCloseMilestone es la casilla del formulario de publicar. Viene marcada si al hito no le queda nada abierto.
+templ relCloseMilestone(vm RelVM) {
+	if m := vm.Ready.Milestone; m != nil && m.State == "open" {
+		<label class="prop-borrar"><input type="checkbox" name="cerrar_hito" value="1" checked?={ m.Open == 0 && m.OpenProposals == 0 }/> <span>Cerrar el hito «{ m.Title }» al publicar</span></label>
+	}
+}
+
+// relScheduleCloseMilestone es la misma casilla en el formulario de programar: ya programada, dice lo que se pidió.
+templ relScheduleCloseMilestone(vm RelVM) {
+	if m := vm.Ready.Milestone; m != nil && m.State == "open" {
+		<label class="prop-borrar"><input type="checkbox" name="cerrar_hito" value="1" checked?={ vm.R.CloseMilestone || vm.R.PublishAt.IsZero() && m.Open == 0 && m.OpenProposals == 0 }/> <span>Cerrar el hito «{ m.Title }» al publicar</span></label>
+	}
+}

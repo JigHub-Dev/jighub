@@ -172,8 +172,8 @@ func TestLimitesDelPlanGratis(t *testing.T) {
 	if err := e.check(quota.Agents, 1); err != nil {
 		t.Errorf("un agente cabe aunque las personas estén llenas: %v", err)
 	}
-	e.projects(t, 3)
-	wantExceeded(t, e.check(quota.Projects, 1), quota.Projects, 3, 3)
+	e.projects(t, 10)
+	wantExceeded(t, e.check(quota.Projects, 1), quota.Projects, 10, 10)
 }
 
 func TestIlimitadoYAlmacenamientoSinMedir(t *testing.T) {
@@ -234,15 +234,15 @@ func TestOverridesDelAdministrador(t *testing.T) {
 func TestSobreLaCuota(t *testing.T) {
 	e := newEnv(t, true, "equipo")
 	ctx := context.Background()
-	e.projects(t, 6)
+	e.projects(t, 12)
 	if err := e.check(quota.Projects, 1); err != nil {
 		t.Fatalf("en Equipo caben más proyectos: %v", err)
 	}
-	e.setPlan(t, "gratis") // 3 proyectos
-	if n, _ := e.q.CountOrgProjects(ctx, e.org.ID); n != 6 {
+	e.setPlan(t, "gratis") // 10 proyectos
+	if n, _ := e.q.CountOrgProjects(ctx, e.org.ID); n != 12 {
 		t.Fatalf("no se borra nada al bajar de plan: %d", n)
 	}
-	wantExceeded(t, e.check(quota.Projects, 1), quota.Projects, 3, 6)
+	wantExceeded(t, e.check(quota.Projects, 1), quota.Projects, 10, 12)
 	sum, err := e.svc.Summarize(ctx, e.q, e.org.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestSobreLaCuota(t *testing.T) {
 	for _, ln := range sum.Lines {
 		if ln.Resource == quota.Projects {
 			found = true
-			if !ln.Over || ln.Used != 6 {
+			if !ln.Over || ln.Used != 12 {
 				t.Errorf("proyectos debe figurar sobre la cuota: %+v", ln)
 			}
 		} else if ln.Over {
@@ -268,7 +268,7 @@ func TestInvitacionesPendientesReservanPlaza(t *testing.T) {
 	ctx := context.Background()
 	e.members(t, 4)
 	mk := func(h byte) store.OrgInvitation {
-		inv, err := e.q.CreateInvitation(ctx, store.CreateInvitationParams{OrgID: e.org.ID, Role: "reader", TokenHash: []byte{h},
+		inv, err := e.q.CreateInvitation(ctx, store.CreateInvitationParams{OrgID: e.org.ID, Role: "reader", TokenHash: []byte{h}, MaxUses: 1,
 			ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}})
 		if err != nil {
 			t.Fatal(err)
@@ -340,7 +340,7 @@ func TestTokensPorCuenta(t *testing.T) {
 func TestComprobacionConcurrenteNoSobrepasa(t *testing.T) {
 	e := newEnv(t, true, "")
 	ctx := context.Background()
-	e.projects(t, 2) // Gratis: 3
+	e.projects(t, 9) // Gratis: 10
 	results := make(chan error, 6)
 	for i := 0; i < 6; i++ {
 		go func() {
@@ -375,7 +375,7 @@ func TestComprobacionConcurrenteNoSobrepasa(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, _ := e.q.CountOrgProjects(ctx, e.org.ID); ok != 1 || rejected != 5 || n != 3 {
+	if n, _ := e.q.CountOrgProjects(ctx, e.org.ID); ok != 1 || rejected != 5 || n != 10 {
 		t.Errorf("entraron %d, rechazados %d, proyectos %d: debía entrar exactamente uno", ok, rejected, n)
 	}
 }

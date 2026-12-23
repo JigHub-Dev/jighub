@@ -59,6 +59,20 @@ func (s *Service) References(ctx context.Context, p store.Project, tx uint64, na
 	if len(files) > lim.Files {
 		out.MoreFiles, files = true, files[:lim.Files]
 	}
+	defs, err := s.Defs(ctx, p, tx, name, 300)
+	if err != nil {
+		return out, err
+	}
+	res := s.refsIn(ctx, p, files, defs, name, from, lim, occurrences)
+	res.MoreFiles = res.MoreFiles || out.MoreFiles
+	return res, nil
+}
+
+// refsIn lee las líneas de name en files (primero from); defs marca cuáles son definiciones. Lo comparten el índice de principal
+// y el de otro tronco.
+func (s *Service) refsIn(ctx context.Context, p store.Project, files []RefFile, defs []Def, name, from string, lim RefLimits,
+	occurrences func(RefFile) (Uses, error)) Refs {
+	var out Refs
 	if from != "" {
 		slices.SortStableFunc(files, func(a, b RefFile) int {
 			switch {
@@ -69,10 +83,6 @@ func (s *Service) References(ctx context.Context, p store.Project, tx uint64, na
 			}
 			return 0
 		})
-	}
-	defs, err := s.Defs(ctx, p, tx, name, 300)
-	if err != nil {
-		return out, err
 	}
 	isDef := map[string]bool{}
 	for _, d := range defs {
@@ -129,5 +139,5 @@ func (s *Service) References(ctx context.Context, p store.Project, tx uint64, na
 			out.Files = append(out.Files, hit)
 		}
 	}
-	return out, nil
+	return out
 }

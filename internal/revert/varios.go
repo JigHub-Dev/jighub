@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"jighub/internal/jigd"
+	"jighub/internal/motivo"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
@@ -74,7 +75,9 @@ type Step struct {
 
 // Batch es un lote: su vista previa o su resultado.
 type Batch struct {
-	Tip   uint64
+	Tip uint64
+	// Trunk es el tronco del lote; "" es principal.
+	Trunk string
 	Steps []Step // del más nuevo al más viejo, que es el orden en que se revierten
 }
 
@@ -124,6 +127,9 @@ func (b Batch) Blocker() string {
 // Seen resume lo que enseñó una vista previa: si al confirmar sale otra cosa, se vuelve a enseñar.
 func (b Batch) Seen() string {
 	h := sha256.New()
+	if b.Trunk != "" { // los mismos números en otro tronco son otros cambios
+		fmt.Fprintf(h, "%q\n", b.Trunk)
+	}
 	for _, s := range b.Steps {
 		fmt.Fprintf(h, "%d %s %d %v", s.Tx, s.State, s.Waits, s.Zones)
 		for _, l := range s.Later {
@@ -275,10 +281,10 @@ func (s Service) waiting(ctx context.Context, project string) (map[uint64]string
 
 // PreviewMany dice qué haría revertir txs (como los da ParseSelection), sin escribir nada.
 func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64, u store.User) (Batch, error) {
-	ctx = signed(ctx, u)
+	ctx = signed(s.on(ctx), u)
 	project := p.JigdProject
 	rs := &records{jd: s.JD, project: project, seen: map[uint64]jigd.Record{}}
-	b := Batch{Steps: make([]Step, len(txs))}
+	b := Batch{Trunk: s.Trunk, Steps: make([]Step, len(txs))}
 	at := make(map[uint64]int, len(txs))
 	for i, tx := range txs {
 		rec, err := rs.get(ctx, tx)
@@ -332,7 +338,7 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 		if st.State != StepRevert && st.State != StepPending {
 			continue
 		}
-		if st.State == StepRevert {
+		if st.State == StepRevert && s.Trunk == "" { // la revisión exigida es de principal
 			var review *jigd.ReviewError
 			switch err := s.JD.CheckRevert(ctx, project, st.Tx); {
 			case errors.As(err, &review):
@@ -346,7 +352,7 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 		if err != nil {
 			var je *jigd.Error
 			if errors.As(err, &je) && (je.Code == "InvalidArgument" || je.Code == "BlockedPath" || je.Code == "CaseCollision") {
-				st.State, st.Note = StepRefused, "jig rechazó la reversión: "+je.Message
+				st.State, st.Note = StepRefused, "jig rechazó la reversión: "+motivo.Limpio(je.Message)
 				continue
 			}
 			return Batch{}, err

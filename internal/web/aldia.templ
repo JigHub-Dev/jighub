@@ -3,6 +3,7 @@ package web
 import (
 	"strings"
 
+	"jighub/internal/proposals"
 	"jighub/internal/web/ui"
 )
 
@@ -24,7 +25,7 @@ templ pullView(vm PullVM) {
 			}
 			switch {
 				case vm.OriginName == "":
-					@ui.EmptyState("No hay un original del que traer", "Este proyecto no tiene a la vista un original desde el que se puedan traer cambios.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al proyecto", Href: vm.Ref.Base()}))
+					@ui.EmptyState("No hay un original del que traer", proposals.ErrNoOrigin.Msg, ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al proyecto", Href: vm.Ref.Base()}))
 				case vm.Problem != "":
 					@ui.ErrorState("No se puede traer así", vm.Problem, ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a mirar", Href: vm.Ref.Base() + "/traer"}))
 					@pullUntil(vm)
@@ -43,7 +44,7 @@ templ pullPlanView(vm PullVM) {
 	if len(vm.Pull.Clashes) > 0 {
 		<section class="seccion" aria-labelledby="tr-ch">
 			<h2 id="tr-ch">Choca en { plural(len(vm.Pull.Clashes), "archivo", "archivos") }</h2>
-			@ui.Flash("aviso", "No entra nada. Estos archivos cambiaron en el original y en tu derivado. Déjalos en tu derivado como estaban en "+atTx(int64(vm.Pull.From))+" o como quedan en "+atTx(int64(vm.Pull.To))+" del original, y vuelve a mirar.")
+			@ui.Flash("aviso", "No entra nada. Estos archivos cambiaron en el original y en tu derivado. "+proposals.PullResolve(vm.Pull.To))
 			<ul class="traer-lista">
 				for _, p := range vm.Pull.Clashes {
 					<li class="mono">{ p }</li>
@@ -57,7 +58,9 @@ templ pullPlanView(vm PullVM) {
 			for _, c := range vm.Pull.Changes {
 				<li>
 					<a class="mono" href={ templ.SafeURL(vm.OriginHref + "/cambio/" + itoaC(int(c.Tx))) }>{ atTx(int64(c.Tx)) }</a>
-					<span>{ c.Motive }</span>
+					<span>
+						@autolinked(c.Motive, vm.MotiveRefs)
+					</span>
 				</li>
 			}
 		</ul>

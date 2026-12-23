@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,7 +34,7 @@ const (
 )
 
 var (
-	ErrMilestoneOrderMax = errors.New("este hito tiene demasiadas issues abiertas para ordenarlas a mano")
+	ErrMilestoneOrderMax = errors.New("este hito tiene demasiadas issues abiertas para ordenarlas a mano (como mucho " + strconv.Itoa(MaxMilestoneOrder) + ")")
 	ErrMilestoneMove     = errors.New("movimiento desconocido: arriba, abajo, primero o ultimo")
 )
 
@@ -54,6 +55,8 @@ type MilestoneDetail struct {
 	First     int  // puesto (desde 0) de la primera de la página en la lista entera
 	Orderable bool // las abiertas caben en el tope de orden a mano
 	Points    []MilestonePoint
+	// Forecast es cuándo quedaría sin abiertas al ritmo de los últimos PaceDays (ritmo.go); nil si no se puede decir.
+	Forecast *time.Time
 }
 
 // MilestoneDetail lee un hito con una página de sus issues. state es open (por defecto) o closed; una página pasada del final
@@ -73,15 +76,22 @@ func (s *Service) MilestoneDetail(ctx context.Context, p conv.Project, id uuid.U
 	if err != nil {
 		return out, err
 	}
-	var open, closed int64
+	var open, closed, pending, done, unestimated int64
 	for _, c := range counts {
 		if c.State == "open" {
-			open = c.N
+			open, pending, unestimated = c.N, c.Points, c.Unestimated
 		} else {
-			closed = c.N
+			closed, done = c.N, c.Points
 		}
 	}
 	out.Milestone = milestoneOf(m, open, closed)
+	scale, err := s.EstimateScale(ctx, p.ID)
+	if err != nil {
+		return out, err
+	}
+	if scale != "" {
+		out.Milestone.Estimates, out.Milestone.PointsTotal, out.Milestone.PointsDone, out.Milestone.Unestimated = true, int(pending+done), int(done), int(unestimated)
+	}
 	out.Orderable = open <= MaxMilestoneOrder
 
 	total := out.Milestone.Open
@@ -131,6 +141,15 @@ func (s *Service) MilestoneDetail(ctx context.Context, p conv.Project, id uuid.U
 		end = m.ClosedAt.Time.UTC()
 	}
 	out.Points = chartPoints(od, cd, end)
+	if m.State == "open" {
+		since, recent := paceSince(end), 0
+		for _, d := range cd {
+			if d.Day >= since {
+				recent += d.N
+			}
+		}
+		out.Forecast = Forecast(out.Milestone.Open, recent, end)
+	}
 	return out, nil
 }
 

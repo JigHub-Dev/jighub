@@ -26,7 +26,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/horario"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // Topes.
@@ -36,6 +38,8 @@ const (
 	PageSize        = 50
 	MaxText         = 500 // nota, dirección y enlace al registro
 	MaxDeployers    = 20
+	MaxApprovals    = 6       // vistos buenos que puede pedir un entorno
+	MaxExpireHours  = 90 * 24 // lo más que un pedido puede tardar en caducar
 )
 
 // Estados de un despliegue.
@@ -55,6 +59,9 @@ const (
 	ActionAuthorized = "authorized" // listo para aplicar
 	ActionStatus     = "status"
 	ActionRejected   = "rejected"
+	ActionReady      = "ready"    // acabó la espera: ya puede empezar
+	ActionApproval   = "approval" // un visto bueno de los varios que hacen falta
+	ActionReminder   = "reminder" // sigue sin decidir
 )
 
 // advance son los estados desde los que se llega a cada uno con SetState.
@@ -88,7 +95,12 @@ type Error struct {
 	Kind Kind
 	Code string
 	Msg  string
+	// Retry, en KindRate: cuánto falta para que vuelva a caber.
+	Retry time.Duration
 }
+
+// RetryIn es cuánto falta para que vuelva a caber (tope.RetryIn); 0 si no es un tope por tiempo.
+func (e *Error) RetryIn() time.Duration { return e.Retry }
 
 func (e *Error) Error() string { return e.Msg }
 
@@ -125,11 +137,56 @@ type Environment struct {
 	NeedsApproval bool
 	VerifiedOnly  bool // solo admite @N que la verificación ya pasó
 	Deployers     []Person
+	DeployerTeams []string // equipos elegidos para desplegar, «organización/equipo»
 	Removed       bool
+
+	WaitMinutes    int               // espera programada desde que se pide; 0: ninguna
+	Window         *horario.Schedule // cuándo puede empezar un despliegue; nil: siempre
+	RespectsFreeze bool              // no empieza mientras el proyecto está congelado
+
+	ApprovalsRequired int  // vistos buenos que hacen falta cuando pide visto bueno
+	ExpireHours       int  // horas que un pedido puede esperar antes de cancelarse; 0: nunca
+	OneAtATime        bool // uno en curso a la vez, y un pedido nuevo sustituye al que esperaba
+
+	RequiresPrevious bool // solo admite lo que ya está en el entorno anterior
+	PreviousMinutes  int  // y solo empieza cuando lleva allí este tiempo; 0: ninguno
+	ReleasedOnly     bool // solo admite un @N con versión publicada
+	AutoRollback     bool // pide solo volver atrás si el despliegue o sus checks fallan (atras.go)
+
+	AutoRequest string            // de dónde pide solo (AutoVerified…); vacío: no pide solo
+	Variables   map[string]string // sin secretos: las lee quien ve el proyecto
+	// RunTimeoutMinutes: lo que puede estar en curso antes de darse por fallido; 0, sin límite.
+	RunTimeoutMinutes int
+	// AuthorsExcluded: quien escribió lo que entra no da el visto bueno, tampoco en lo pedido por una persona (propios.go).
+	AuthorsExcluded bool
+	PublicBadge     bool     // hay una insignia con el @N puesto, para quien vea el proyecto sin cuenta
+	Approvers       []string // personas y equipos elegidos para el visto bueno; vacío: cualquiera con permiso de aprobar
+	approverIDs     []uuid.UUID
+	approverTeamIDs []uuid.UUID
+	deployerTeamIDs []uuid.UUID
+
+	LockedAt   time.Time // cero si no está bloqueado
+	LockedBy   string    // lo rellenan Environment y Environments
+	LockReason string
+	lockedByID uuid.UUID
+}
+
+// Locked dice si el entorno está bloqueado.
+func (e Environment) Locked() bool { return !e.LockedAt.IsZero() }
+
+// Required son los vistos buenos que necesita un pedido en este entorno. Uno que no pide visto bueno pide uno solo cuando el
+// pedido retira cambios.
+func (e Environment) Required() int {
+	if e.NeedsApproval && e.ApprovalsRequired > 1 {
+		return e.ApprovalsRequired
+	}
+	return 1
 }
 
 // Protected dice si el entorno pone alguna condición además del permiso de desplegar.
-func (e Environment) Protected() bool { return e.PeopleOnly || e.NeedsApproval || e.VerifiedOnly }
+func (e Environment) Protected() bool {
+	return e.PeopleOnly || e.NeedsApproval || e.VerifiedOnly || e.WaitMinutes > 0 || e.Window != nil || e.RespectsFreeze || e.RequiresPrevious || e.PreviousMinutes > 0 || e.ReleasedOnly
+}
 
 // Deployment es un despliegue apuntado.
 type Deployment struct {
@@ -151,13 +208,24 @@ type Deployment struct {
 	DecidedAt     time.Time // cero si no pasó por visto bueno
 	StartedAt     time.Time
 	FinishedAt    time.Time
+	NotBefore     time.Time // cero si no hay espera programada
+	SkippedBy     string    // quién saltó la espera
+	Waiting       bool      // autorizado y apuntado como esperando
+	Released      bool      // solo en el aviso de que acabó la espera
+	Approvals     int       // vistos buenos dados
+	Required      int       // vistos buenos que hacen falta
 
+	approvedBy  []uuid.UUID
 	envID       uuid.UUID
 	responsible []uuid.UUID
+	replaces    *int64 // lo que había puesto cuando una persona lo autorizó, si era posterior
 }
 
 // Responsible son las cuentas que no pueden dar el visto bueno a este despliegue: quien lo pidió y quienes responden de él.
 func (d Deployment) Responsible() []uuid.UUID { return slices.Clone(d.responsible) }
+
+// ApprovedBy son las cuentas que ya dieron su visto bueno.
+func (d Deployment) ApprovedBy() []uuid.UUID { return slices.Clone(d.approvedBy) }
 
 // Event es un cambio de estado.
 type Event struct {
@@ -174,11 +242,16 @@ type Service struct {
 	now   func() time.Time
 	// OnEvent se llama con cada alta y cambio de estado, ya guardados. Nil no hace nada; los webhooks y los avisos se enganchan aquí.
 	OnEvent func(ctx context.Context, p store.Project, d Deployment, action string, who Who)
+	// OnLock se llama al bloquear (locked) o desbloquear un entorno, ya guardado. Nil no hace nada.
+	OnLock func(ctx context.Context, p store.Project, environment string, locked bool, reason string, who Who)
 	// Verified da el último @N del tronco principal que la verificación pasó (0: ninguno). Sin él, un entorno que solo
 	// admite verificados no admite nada.
 	Verified func(ctx context.Context, p store.Project) (uint64, error)
 	// ByVerifier dice si la reversión revertTx la hizo el verificador (y no una persona).
 	ByVerifier func(ctx context.Context, p store.Project, revertTx uint64) bool
+	// Frozen da el motivo y el final de la congelación de todo el proyecto o del tronco principal que rige ahora; motivo vacío
+	// si no hay. Nil no mira.
+	Frozen func(ctx context.Context, p store.Project) (reason string, until time.Time, err error)
 }
 
 // New crea el servicio.
@@ -205,11 +278,17 @@ func (s *Service) canDeploy(ctx context.Context, p store.Project, env Environmen
 	if !s.CanView(ctx, who.Actor, p) || !s.authz.Can(ctx, who.Actor, authz.ProjectDeploy, authz.ProjectRes(p)) {
 		return forbidden("No tienes permiso para desplegar en este proyecto.")
 	}
+	if !who.Actor.Token.ReachesEnvironment(env.Name) {
+		return forbidden("Este token solo despliega en " + strings.Join(who.Actor.Token.DeployEnvironments, ", ") + ": en " + env.Name + " no.")
+	}
 	if !env.PeopleOnly {
 		return nil
 	}
 	if who.Actor.IsHuman() {
 		ok, err := s.q.IsDeployer(ctx, store.IsDeployerParams{ProjectID: p.ID, EnvironmentID: env.ID, UserID: who.Actor.ID})
+		if err == nil && !ok {
+			ok, err = s.inTeams(ctx, env.deployerTeamIDs, who.Actor.ID)
+		}
 		if err != nil {
 			return err
 		}
@@ -232,7 +311,15 @@ func (s *Service) Deploys(ctx context.Context, p store.Project, envs []Environme
 // ---------- entornos ----------
 
 func envOf(r store.Environment) Environment {
-	return Environment{ID: r.ID, Name: r.Name, URL: r.Url, Position: int(r.Position), PeopleOnly: r.PeopleOnly, NeedsApproval: r.NeedsApproval, VerifiedOnly: r.VerifiedOnly, Removed: r.RemovedAt.Valid}
+	env := Environment{ID: r.ID, Name: r.Name, URL: r.Url, Position: int(r.Position), PeopleOnly: r.PeopleOnly, NeedsApproval: r.NeedsApproval, VerifiedOnly: r.VerifiedOnly, Removed: r.RemovedAt.Valid,
+		WaitMinutes: int(r.WaitMinutes), Window: windowOf(r.WindowZone, r.WindowDays, r.WindowFrom, r.WindowTo), RespectsFreeze: r.RespectsFreeze,
+		ApprovalsRequired: int(r.ApprovalsRequired), ExpireHours: int(r.ExpireHours), OneAtATime: r.OneAtATime,
+		RequiresPrevious: r.RequiresPrevious, PreviousMinutes: int(r.PreviousMinutes), ReleasedOnly: r.ReleasedOnly, AutoRollback: r.AutoRollback, approverIDs: r.ApproverIds, approverTeamIDs: r.ApproverTeamIds,
+		deployerTeamIDs: r.DeployerTeamIds,
+		AutoRequest:     r.AutoRequest, Variables: decodeVariables(r.Variables), PublicBadge: r.PublicBadge,
+		RunTimeoutMinutes: int(r.RunTimeoutMinutes), AuthorsExcluded: r.AuthorsExcluded}
+	lockOf(r.LockedAt, r.LockedByID, r.LockReason, &env)
+	return env
 }
 
 func (s *Service) withDeployers(ctx context.Context, p store.Project, envs []Environment) ([]Environment, error) {
@@ -245,6 +332,21 @@ func (s *Service) withDeployers(ctx context.Context, p store.Project, envs []Env
 			if r.EnvironmentID == envs[i].ID {
 				envs[i].Deployers = append(envs[i].Deployers, Person{ID: r.UserID, Handle: r.Handle})
 			}
+		}
+	}
+	for i := range envs {
+		if envs[i].Approvers, err = s.approverNames(ctx, p, envs[i]); err != nil {
+			return nil, err
+		}
+		if envs[i].DeployerTeams, err = s.teamNames(ctx, p, envs[i].deployerTeamIDs); err != nil {
+			return nil, err
+		}
+		if envs[i].lockedByID != uuid.Nil {
+			u, err := s.q.GetUser(ctx, envs[i].lockedByID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+			envs[i].LockedBy = u.Handle
 		}
 	}
 	return envs, nil
@@ -284,8 +386,29 @@ type EnvironmentInput struct {
 	Position      int
 	PeopleOnly    bool
 	NeedsApproval bool
-	Deployers     []string // nombres de usuario; solo cuentan con PeopleOnly
+	Deployers     []string // nombres de usuario y «organización/equipo»; solo cuentan con PeopleOnly
 	VerifiedOnly  bool
+
+	WaitMinutes int
+	// La ventana: sin días no hay. Desde y hasta como «09:00»; iguales, el día entero.
+	WindowZone           string
+	WindowDays           []time.Weekday
+	WindowFrom, WindowTo string
+	RespectsFreeze       bool
+
+	ApprovalsRequired int // 0 cuenta como 1
+	ExpireHours       int
+	OneAtATime        bool
+
+	RequiresPrevious, ReleasedOnly bool
+	PreviousMinutes                int // con más de 0, RequiresPrevious queda puesto
+	AutoRollback                   bool
+	Approvers                      []string // nombres de usuario y «organización/equipo»
+	AutoRequest                    string
+	Variables                      map[string]string
+	PublicBadge                    bool
+	RunTimeoutMinutes              int
+	AuthorsExcluded                bool
 }
 
 // checkURL admite vacío o una dirección http(s) sin credenciales: jighub no guarda secretos de despliegue.
@@ -300,30 +423,70 @@ func checkURL(raw, what string) error {
 	return nil
 }
 
-func (s *Service) deployers(ctx context.Context, p store.Project, handles []string) ([]uuid.UUID, error) {
-	var out []uuid.UUID
-	for _, h := range handles {
+// deployers lee lo escrito en «quién despliega»: nombres de usuario y equipos como «organización/equipo».
+func (s *Service) deployers(ctx context.Context, p store.Project, written []string) (users, teams []uuid.UUID, err error) {
+	users, teams = []uuid.UUID{}, []uuid.UUID{}
+	for _, h := range written {
 		h = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
 		if h == "" {
 			continue
 		}
+		if strings.Contains(h, "/") {
+			id, err := s.teamNamed(ctx, p, h)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !slices.Contains(teams, id) {
+				teams = append(teams, id)
+			}
+			continue
+		}
 		u, err := s.q.GetUserByHandleLower(ctx, h)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
+			return nil, nil, err
 		}
 		// El mismo texto si no existe y si no puede: no se averigua quién tiene cuenta.
 		if err != nil || u.Kind == "agent" || !s.CanView(ctx, authz.ActorOf(u), p) || !s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectDeploy, authz.ProjectRes(p)) {
-			return nil, invalid("%s no es una persona que pueda desplegar en este proyecto.", h)
+			return nil, nil, invalid("%s no es una persona que pueda desplegar en este proyecto.", h)
 		}
-		if !slices.Contains(out, u.ID) {
-			out = append(out, u.ID)
+		if !slices.Contains(users, u.ID) {
+			users = append(users, u.ID)
 		}
 	}
-	if len(out) == 0 {
-		return nil, invalid("Elige al menos una persona, o deja que despliegue quien puede entrar cambios.")
+	if len(users)+len(teams) == 0 {
+		return nil, nil, invalid("Elige al menos una persona o un equipo, o deja que despliegue quien puede entrar cambios.")
 	}
-	if len(out) > MaxDeployers {
-		return nil, invalid("Como mucho %d personas por entorno.", MaxDeployers)
+	if len(users) > MaxDeployers || len(teams) > MaxDeployers {
+		return nil, nil, invalid("Como mucho %d personas y %d equipos por entorno.", MaxDeployers, MaxDeployers)
+	}
+	return users, teams, nil
+}
+
+// DeployerNames son los elegidos para desplegar como se escriben: personas y después equipos.
+func (e Environment) DeployerNames() []string {
+	var out []string
+	for _, d := range e.Deployers {
+		out = append(out, d.Handle)
+	}
+	return append(out, e.DeployerTeams...)
+}
+
+// DeployerIDs son las cuentas elegidas para desplegar, con las personas de sus equipos.
+func (s *Service) DeployerIDs(ctx context.Context, e Environment) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	for _, d := range e.Deployers {
+		out = append(out, d.ID)
+	}
+	for _, team := range e.deployerTeamIDs {
+		members, err := s.q.ListTeamMembers(ctx, team)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range members {
+			if m.Kind != "agent" && !slices.Contains(out, m.ID) {
+				out = append(out, m.ID)
+			}
+		}
 	}
 	return out, nil
 }
@@ -358,16 +521,53 @@ func (s *Service) SaveEnvironment(ctx context.Context, p store.Project, who Who,
 	if in.Position < 0 || in.Position > 999 {
 		return Environment{}, false, invalid("El orden va de 0 a 999.")
 	}
-	var ids []uuid.UUID
+	if in.WaitMinutes < 0 || in.WaitMinutes > MaxWaitMinutes {
+		return Environment{}, false, invalid("La espera va de 0 a %d minutos (30 días).", MaxWaitMinutes)
+	}
+	if in.PreviousMinutes < 0 || in.PreviousMinutes > MaxWaitMinutes {
+		return Environment{}, false, invalid("El tiempo mínimo en el entorno anterior va de 0 a %d minutos (30 días).", MaxWaitMinutes)
+	}
+	if in.PreviousMinutes > 0 { // para llevar allí un tiempo, tiene que estar allí
+		in.RequiresPrevious = true
+	}
+	in.ApprovalsRequired = max(in.ApprovalsRequired, 1)
+	if in.ApprovalsRequired > MaxApprovals {
+		return Environment{}, false, invalid("Un entorno pide como mucho %d vistos buenos.", MaxApprovals)
+	}
+	if in.ExpireHours < 0 || in.ExpireHours > MaxExpireHours {
+		return Environment{}, false, invalid("La caducidad va de 0 (nunca) a %d horas (90 días).", MaxExpireHours)
+	}
+	var window horario.Schedule // sin días, vacía
+	if len(in.WindowDays) > 0 {
+		var err error
+		if window, err = horario.Parse(in.WindowZone, in.WindowDays, in.WindowFrom, in.WindowTo); err != nil {
+			return Environment{}, false, invalid("Ventana de despliegue: %s.", err)
+		}
+	}
+	if in.AutoRequest != AutoNone && autoNotes[in.AutoRequest] == "" {
+		return Environment{}, false, atField(invalid("Lo que un entorno pide solo sale de «verde», «version» o «anterior»."), badAuto)
+	}
+	if in.RunTimeoutMinutes < 0 || in.RunTimeoutMinutes > MaxRunMinutes {
+		return Environment{}, false, invalid("El límite en curso va de 0 (sin límite) a %d minutos (7 días).", MaxRunMinutes)
+	}
+	variables, err := encodeVariables(in.Variables)
+	if err != nil {
+		return Environment{}, false, err
+	}
+	approverIDs, approverTeams, err := s.approvers(ctx, p, in.Approvers)
+	if err != nil {
+		return Environment{}, false, err
+	}
+	ids, deployTeams := []uuid.UUID{}, []uuid.UUID{}
 	if in.PeopleOnly {
 		var err error
-		if ids, err = s.deployers(ctx, p, in.Deployers); err != nil {
+		if ids, deployTeams, err = s.deployers(ctx, p, in.Deployers); err != nil {
 			return Environment{}, false, err
 		}
 	}
 	var row store.Environment
 	created := false
-	err := s.inTx(ctx, func(q *store.Queries) error {
+	err = s.inTx(ctx, func(q *store.Queries) error {
 		if err := q.LockEnvironments(ctx, p.ID); err != nil {
 			return err
 		}
@@ -382,14 +582,18 @@ func (s *Service) SaveEnvironment(ctx context.Context, p store.Project, who Who,
 				return &Error{Kind: KindConflict, Code: "limit", Msg: fmt.Sprintf("Un proyecto tiene como mucho %d entornos.", MaxEnvironments)}
 			}
 			created = true
-			row, err = q.InsertEnvironment(ctx, store.InsertEnvironmentParams{ProjectID: p.ID, Name: in.Name, Url: in.URL, Position: int32(in.Position), PeopleOnly: in.PeopleOnly, NeedsApproval: in.NeedsApproval, VerifiedOnly: in.VerifiedOnly})
+			row, err = q.InsertEnvironment(ctx, store.InsertEnvironmentParams{AuthorsExcluded: in.AuthorsExcluded, AutoRollback: in.AutoRollback, PreviousMinutes: int32(in.PreviousMinutes), DeployerTeamIds: deployTeams, RunTimeoutMinutes: int32(in.RunTimeoutMinutes), Variables: variables, PublicBadge: in.PublicBadge, AutoRequest: in.AutoRequest, ApproverIds: approverIDs, ApproverTeamIds: approverTeams, RequiresPrevious: in.RequiresPrevious, ReleasedOnly: in.ReleasedOnly, ApprovalsRequired: int32(in.ApprovalsRequired), ExpireHours: int32(in.ExpireHours), OneAtATime: in.OneAtATime,
+				ProjectID: p.ID, Name: in.Name, Url: in.URL, Position: int32(in.Position), PeopleOnly: in.PeopleOnly, NeedsApproval: in.NeedsApproval, VerifiedOnly: in.VerifiedOnly,
+				WaitMinutes: int32(in.WaitMinutes), WindowDays: int32(window.Days), WindowFrom: int32(window.From), WindowTo: int32(window.To), WindowZone: window.Zone, RespectsFreeze: in.RespectsFreeze})
 			if err != nil {
 				return err
 			}
 		case err != nil:
 			return err
 		default:
-			row, err = q.UpdateEnvironment(ctx, store.UpdateEnvironmentParams{ProjectID: p.ID, ID: cur.ID, Url: in.URL, Position: int32(in.Position), PeopleOnly: in.PeopleOnly, NeedsApproval: in.NeedsApproval, VerifiedOnly: in.VerifiedOnly})
+			row, err = q.UpdateEnvironment(ctx, store.UpdateEnvironmentParams{AuthorsExcluded: in.AuthorsExcluded, AutoRollback: in.AutoRollback, PreviousMinutes: int32(in.PreviousMinutes), DeployerTeamIds: deployTeams, RunTimeoutMinutes: int32(in.RunTimeoutMinutes), Variables: variables, PublicBadge: in.PublicBadge, AutoRequest: in.AutoRequest, ApproverIds: approverIDs, ApproverTeamIds: approverTeams, RequiresPrevious: in.RequiresPrevious, ReleasedOnly: in.ReleasedOnly, ApprovalsRequired: int32(in.ApprovalsRequired), ExpireHours: int32(in.ExpireHours), OneAtATime: in.OneAtATime,
+				ProjectID: p.ID, ID: cur.ID, Url: in.URL, Position: int32(in.Position), PeopleOnly: in.PeopleOnly, NeedsApproval: in.NeedsApproval, VerifiedOnly: in.VerifiedOnly,
+				WaitMinutes: int32(in.WaitMinutes), WindowDays: int32(window.Days), WindowFrom: int32(window.From), WindowTo: int32(window.To), WindowZone: window.Zone, RespectsFreeze: in.RespectsFreeze})
 			if err != nil {
 				return err
 			}
@@ -411,11 +615,12 @@ func (s *Service) SaveEnvironment(ctx context.Context, p store.Project, who Who,
 	if err != nil {
 		return Environment{}, false, err
 	}
-	who2 := make([]string, 0, len(envs[0].Deployers))
-	for _, d := range envs[0].Deployers {
-		who2 = append(who2, d.Handle)
-	}
-	s.record(ctx, p, who, audit.EnvironmentSaved, row.ID, map[string]any{"name": row.Name, "created": created, "people_only": row.PeopleOnly, "needs_approval": row.NeedsApproval, "verified_only": row.VerifiedOnly, "deployers": who2})
+	who2 := append([]string{}, envs[0].DeployerNames()...)
+	s.record(ctx, p, who, audit.EnvironmentSaved, row.ID, map[string]any{"name": row.Name, "created": created, "people_only": row.PeopleOnly, "needs_approval": row.NeedsApproval, "verified_only": row.VerifiedOnly, "deployers": who2,
+		"wait_minutes": row.WaitMinutes, "window": windowText(envs[0].Window), "respects_freeze": row.RespectsFreeze,
+		"approvals_required": row.ApprovalsRequired, "expire_hours": row.ExpireHours, "one_at_a_time": row.OneAtATime,
+		"requires_previous": row.RequiresPrevious, "previous_minutes": row.PreviousMinutes, "auto_rollback": row.AutoRollback, "released_only": row.ReleasedOnly, "approvers": envs[0].Approvers, "auto_request": row.AutoRequest,
+		"variables": VariableNames(in.Variables), "insignia": row.PublicBadge, "authors_cannot_approve": row.AuthorsExcluded, "run_timeout_minutes": row.RunTimeoutMinutes})
 	return envs[0], created, nil
 }
 
@@ -447,7 +652,7 @@ func (s *Service) RemoveEnvironment(ctx context.Context, p store.Project, who Wh
 			return err
 		}
 		for _, d := range cancelled {
-			if err := insertEvent(ctx, q, d, who, "El entorno se quitó."); err != nil {
+			if err := insertEvent(ctx, q, d, who, "", "El entorno se quitó."); err != nil {
 				return err
 			}
 		}
@@ -481,7 +686,8 @@ func deploymentOf(r store.Deployment, env Environment) Deployment {
 	return Deployment{ID: r.ID, Environment: env.Name, EnvRemoved: env.Removed, Tx: uint64(r.Tx), State: r.State, Rollback: r.Rollback,
 		LogURL: r.LogUrl, Note: r.Note, OutcomeNote: r.OutcomeNote, RequestedBy: r.RequestedBy, RequestedByID: r.RequestedByID,
 		Agent: r.RequestedAgent, Token: r.TokenName, DecidedBy: r.DecidedBy, CreatedAt: at(r.CreatedAt), DecidedAt: at(r.DecidedAt),
-		StartedAt: at(r.StartedAt), FinishedAt: at(r.FinishedAt), envID: r.EnvironmentID, responsible: r.ResponsibleIds}
+		StartedAt: at(r.StartedAt), FinishedAt: at(r.FinishedAt), NotBefore: at(r.NotBefore), SkippedBy: r.SkippedBy, Waiting: r.Held && r.State == StateAuthorized,
+		Approvals: len(r.ApprovedByIds), Required: env.Required(), approvedBy: r.ApprovedByIds, replaces: r.ReplacesTx, envID: r.EnvironmentID, responsible: r.ResponsibleIds}
 }
 
 // envsByID son todos los entornos, también los quitados, para nombrar el historial.
@@ -566,18 +772,37 @@ type Request struct {
 	LogURL      string
 	Note        string
 	Rollback    bool
+	// byEnvironment: la vuelta atrás que el entorno pide solo (atras.go). Lo que el entorno tiene puesto es el permiso de la
+	// persona para retirar cambios, y no cancela lo que otros tenían esperando.
+	byEnvironment bool
 }
 
-func insertEvent(ctx context.Context, q *store.Queries, d store.Deployment, who Who, note string) error {
-	id := who.Actor.ID
+// Las decisiones que quedan en el historial de aprobaciones (kind de un evento).
+const (
+	DecisionApprove   = "approve"
+	DecisionReject    = "reject"
+	DecisionSkip      = "skip"      // saltó la espera
+	DecisionExpire    = "expire"    // nadie decidió a tiempo
+	DecisionSupersede = "supersede" // lo sustituyó un pedido nuevo
+)
+
+func insertEvent(ctx context.Context, q *store.Queries, d store.Deployment, who Who, kind, note string) error {
+	var id *uuid.UUID // lo que hace jighub solo no tiene cuenta
+	if who.Actor.ID != uuid.Nil {
+		actor := who.Actor.ID
+		id = &actor
+	}
 	return q.InsertDeploymentEvent(ctx, store.InsertDeploymentEventParams{DeploymentID: d.ID, ProjectID: d.ProjectID, State: d.State,
-		ActorID: &id, Actor: who.Actor.Handle, TokenName: who.TokenName, Note: note})
+		ActorID: id, Actor: who.Actor.Handle, TokenName: who.TokenName, Note: note, Kind: kind})
 }
 
 // responsible son las cuentas que no pueden dar el visto bueno a lo que pide who: ella misma y, si es un agente, quien
 // responde por él y quien le tenía dada una credencial al pedirlo (la misma atribución que internal/approvals). Quien emitió
 // el token tampoco.
 func (s *Service) responsible(ctx context.Context, who Who) ([]uuid.UUID, error) {
+	if who.Actor.ID == uuid.Nil {
+		return []uuid.UUID{}, nil
+	}
 	out := []uuid.UUID{who.Actor.ID}
 	add := func(id uuid.UUID) {
 		if id != uuid.Nil && !slices.Contains(out, id) {
@@ -617,24 +842,35 @@ func (s *Service) Request(ctx context.Context, p store.Project, who Who, in Requ
 	if err := s.canDeploy(ctx, p, env, who); err != nil {
 		return Deployment{}, err
 	}
+	return s.request(ctx, p, env, who, in)
+}
+
+// request apunta el pedido con las condiciones del entorno. Quién puede pedirlo lo comprobó quien llama (o es jighub, que pide
+// solo lo que el entorno tiene configurado).
+func (s *Service) request(ctx context.Context, p store.Project, env Environment, who Who, in Request) (Deployment, error) {
 	in.LogURL, in.Note = strings.TrimSpace(in.LogURL), strings.TrimSpace(in.Note)
 	if err := checkURL(in.LogURL, "El enlace al registro"); err != nil {
-		return Deployment{}, err
+		return Deployment{}, atField(err, badLogURL)
 	}
 	if utf8.RuneCountInString(in.Note) > MaxText {
-		return Deployment{}, invalid("La nota admite %d caracteres como mucho.", MaxText)
+		return Deployment{}, atField(invalid("La nota admite %d caracteres como mucho.", MaxText), badNote)
 	}
 	if in.Tx == 0 || in.Tx > 1<<62 {
-		return Deployment{}, invalid("Indica el @N del tronco que se despliega.")
+		return Deployment{}, atField(invalid("Indica el @N del tronco que se despliega."), badTx)
 	}
 	if _, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(in.Tx)}); errors.Is(err, pgx.ErrNoRows) {
-		return Deployment{}, invalid("@%d no está en el tronco principal.", in.Tx)
+		return Deployment{}, atField(invalid("@%d no está en el tronco principal.", in.Tx), badTx)
 	} else if err != nil {
 		return Deployment{}, err
 	}
 	// Una vuelta atrás va a lo que ya estuvo puesto: no se le vuelve a pedir.
 	if env.VerifiedOnly && !in.Rollback {
 		if err := s.checkVerified(ctx, p, env.Name, in.Tx); err != nil {
+			return Deployment{}, err
+		}
+	}
+	if !in.Rollback {
+		if err := s.checkPromotion(ctx, p, env, who, in.Tx); err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -647,6 +883,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, who Who, in Requ
 		state = StateRequested
 	}
 	var row store.Deployment
+	var superseded []store.Deployment
 	err = s.inTx(ctx, func(q *store.Queries) error {
 		if err := q.LockEnvironments(ctx, p.ID); err != nil {
 			return err
@@ -658,7 +895,8 @@ func (s *Service) Request(ctx context.Context, p store.Project, who Who, in Requ
 		} else if err != nil {
 			return err
 		}
-		if cur.ID != env.ID || cur.NeedsApproval != env.NeedsApproval || cur.PeopleOnly != env.PeopleOnly || cur.VerifiedOnly != env.VerifiedOnly {
+		if cur.ID != env.ID || cur.NeedsApproval != env.NeedsApproval || cur.PeopleOnly != env.PeopleOnly || cur.VerifiedOnly != env.VerifiedOnly || int(cur.WaitMinutes) != env.WaitMinutes ||
+			cur.RequiresPrevious != env.RequiresPrevious || cur.ReleasedOnly != env.ReleasedOnly {
 			return conflict("El entorno cambió mientras se apuntaba; vuelve a intentarlo.")
 		}
 		n, err := q.CountDeploymentsSince(ctx, store.CountDeploymentsSinceParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: s.now().Add(-24 * time.Hour), Valid: true}})
@@ -666,7 +904,12 @@ func (s *Service) Request(ctx context.Context, p store.Project, who Who, in Requ
 			return err
 		}
 		if n >= MaxPerDay {
-			return &Error{Kind: KindRate, Code: "rate_limited", Msg: fmt.Sprintf("Se llegó al tope de %d despliegues por día en este proyecto.", MaxPerDay)}
+			oldest, err := q.OldestDeploymentSince(ctx, store.OldestDeploymentSinceParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: s.now().Add(-24 * time.Hour), Valid: true}})
+			if err != nil {
+				return err
+			}
+			wait := max(oldest.Time.Add(24*time.Hour).Sub(s.now()), time.Second)
+			return &Error{Kind: KindRate, Code: "rate_limited", Retry: wait, Msg: fmt.Sprintf("Se llegó al tope de %d despliegues en 24 horas en este proyecto. Vuelve a intentarlo dentro de %s.", MaxPerDay, tope.Wait(wait))}
 		}
 		if in.Rollback {
 			open, err := q.ListOpenDeployments(ctx, p.ID)
@@ -679,19 +922,55 @@ func (s *Service) Request(ctx context.Context, p store.Project, who Who, in Requ
 				}
 			}
 		}
-		id := who.Actor.ID
-		row, err = q.InsertDeployment(ctx, store.InsertDeploymentParams{ProjectID: p.ID, EnvironmentID: env.ID, Tx: int64(in.Tx), State: state,
-			Rollback: in.Rollback, LogUrl: in.LogURL, Note: in.Note, RequestedByID: &id, RequestedBy: who.Actor.Handle,
-			RequestedAgent: !who.Actor.IsHuman(), TokenName: who.TokenName, ResponsibleIds: responsible})
+		floor, err := floorOf(ctx, q, p, env.Name)
 		if err != nil {
 			return err
 		}
-		return insertEvent(ctx, q, row, who, "")
+		var replaces *int64
+		if in.Tx < floor { // retira cambios: lo decide una persona, pida o no visto bueno el entorno
+			if withSession(who) || in.byEnvironment {
+				f := int64(floor)
+				replaces = &f
+			} else {
+				state = StateRequested
+			}
+		}
+		if cur.OneAtATime && !in.byEnvironment {
+			note := fmt.Sprintf("Lo sustituyó un pedido de @%d.", in.Tx)
+			if superseded, err = q.SupersedeDeployments(ctx, store.SupersedeDeploymentsParams{Note: note, ProjectID: p.ID, EnvironmentID: env.ID, Tx: int64(in.Tx)}); err != nil {
+				return err
+			}
+			for _, old := range superseded {
+				if err := insertEvent(ctx, q, old, who, DecisionSupersede, note); err != nil {
+					return err
+				}
+			}
+		}
+		var id *uuid.UUID // lo que jighub pide solo no es de ninguna cuenta
+		if who.Actor.ID != uuid.Nil {
+			actor := who.Actor.ID
+			id = &actor
+		}
+		var notBefore pgtype.Timestamptz
+		// Volver atrás no espera.
+		if env.WaitMinutes > 0 && !in.Rollback && in.Tx >= floor {
+			notBefore = pgtype.Timestamptz{Time: s.now().Add(time.Duration(env.WaitMinutes) * time.Minute), Valid: true}
+		}
+		row, err = q.InsertDeployment(ctx, store.InsertDeploymentParams{ReplacesTx: replaces, NotBefore: notBefore, ProjectID: p.ID, EnvironmentID: env.ID, Tx: int64(in.Tx), State: state,
+			Rollback: in.Rollback, LogUrl: in.LogURL, Note: in.Note, RequestedByID: id, RequestedBy: who.Actor.Handle,
+			RequestedAgent: id != nil && !who.Actor.IsHuman(), TokenName: who.TokenName, ResponsibleIds: responsible})
+		if err != nil {
+			return err
+		}
+		return insertEvent(ctx, q, row, who, "", "")
 	})
 	if err != nil {
 		return Deployment{}, err
 	}
-	d := deploymentOf(row, env)
+	for _, old := range superseded {
+		s.emit(ctx, p, deploymentOf(old, env), ActionStatus, who)
+	}
+	d := s.hold(ctx, p, env, deploymentOf(row, env))
 	action := ActionAuthorized
 	if d.State == StateRequested {
 		action = ActionRequested
@@ -730,14 +1009,14 @@ func (s *Service) Rollback(ctx context.Context, p store.Project, who Who, name s
 func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uuid.UUID, to, note, logURL string) (Deployment, error) {
 	from, ok := advance[to]
 	if !ok {
-		return Deployment{}, invalid("El estado puede ser en_curso, correcto, fallido o cancelado.")
+		return Deployment{}, atField(invalid("El estado puede ser en_curso, correcto, fallido o cancelado."), badState)
 	}
 	note, logURL = strings.TrimSpace(note), strings.TrimSpace(logURL)
 	if utf8.RuneCountInString(note) > MaxText {
-		return Deployment{}, invalid("La nota admite %d caracteres como mucho.", MaxText)
+		return Deployment{}, atField(invalid("La nota admite %d caracteres como mucho.", MaxText), badNote)
 	}
 	if err := checkURL(logURL, "El enlace al registro"); err != nil {
-		return Deployment{}, err
+		return Deployment{}, atField(err, badLogURL)
 	}
 	d, err := s.Get(ctx, p, id)
 	if err != nil {
@@ -749,7 +1028,7 @@ func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uui
 	}
 	env := envs[d.envID]
 	// Cancelar lo puede además quien ajusta el proyecto: sirve para quitar un pedido atascado de un entorno de otras personas.
-	if denied := s.canDeploy(ctx, p, env, who); denied != nil && !(to == StateCancelled && s.CanConfigure(ctx, who.Actor, p)) {
+	if denied := s.canDeploy(ctx, p, env, who); denied != nil && !(to == StateCancelled && who.Actor.Token.ReachesEnvironment(env.Name) && s.CanConfigure(ctx, who.Actor, p)) {
 		return Deployment{}, denied
 	}
 	if to != StateCancelled {
@@ -764,26 +1043,77 @@ func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uui
 			return Deployment{}, conflict("%s pide ahora visto bueno y este pedido no lo tiene: cancélalo y vuelve a pedirlo.", env.Name)
 		}
 	}
-	d, err = s.move(ctx, p, who, env, store.AdvanceDeploymentParams{State: to, LogUrl: logURL, OutcomeNote: note, ProjectID: p.ID, ID: id, FromStates: from}, note)
+	// Lo autorizado no empieza mientras le toque esperar.
+	if d.State == StateAuthorized && (to == StateRunning || to == StateOK) {
+		h, err := s.Holding(ctx, p, env, d)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if h != nil {
+			return Deployment{}, &Error{Kind: KindConflict, Code: "waiting", Msg: h.Reason}
+		}
+	}
+	// Entre pedirlo y ejecutarlo se pudo poner algo más nuevo: se vuelve a mirar al empezar.
+	var check func(q *store.Queries, arg *store.AdvanceDeploymentParams) error
+	starting := d.State == StateAuthorized && (to == StateRunning || to == StateOK)
+	if before := d; starting && (!withSession(who) || env.OneAtATime) {
+		check = func(q *store.Queries, _ *store.AdvanceDeploymentParams) error {
+			d := before
+			if env.OneAtATime && waits(d) && d.SkippedBy == "" {
+				// Con el cerrojo: dos que empiezan a la vez no se cuelan.
+				open, err := q.ListOpenDeployments(ctx, p.ID)
+				if err != nil {
+					return err
+				}
+				if tx := running(open, env.ID, d.ID); tx != 0 {
+					return &Error{Kind: KindConflict, Code: "waiting", Msg: busyText(env.Name, tx) + " Espera a que termine."}
+				}
+			}
+			if withSession(who) {
+				return nil
+			}
+			floor, err := floorOf(ctx, q, p, env.Name)
+			if err != nil {
+				return err
+			}
+			if d.Tx < floor && !covered(d.replaces, floor) {
+				return staleRetreat(env.Name, d.Tx, floor)
+			}
+			return nil
+		}
+	}
+	d, err = s.move(ctx, p, who, env, store.AdvanceDeploymentParams{State: to, LogUrl: logURL, OutcomeNote: note, ProjectID: p.ID, ID: id, FromStates: from}, "", note, check)
 	if err != nil {
 		return Deployment{}, err
 	}
 	s.emit(ctx, p, d, ActionStatus, who)
+	if to == StateFailed {
+		s.rollbackFailed(ctx, p, env, d)
+	}
 	return d, nil
 }
 
 // move cambia el estado y apunta el evento, todo o nada.
-func (s *Service) move(ctx context.Context, p store.Project, who Who, env Environment, arg store.AdvanceDeploymentParams, note string) (Deployment, error) {
+func (s *Service) move(ctx context.Context, p store.Project, who Who, env Environment, arg store.AdvanceDeploymentParams, kind, note string,
+	check func(q *store.Queries, arg *store.AdvanceDeploymentParams) error) (Deployment, error) {
 	var row store.Deployment
 	err := s.inTx(ctx, func(q *store.Queries) error {
 		var err error
+		if check != nil {
+			if err = q.LockEnvironments(ctx, p.ID); err != nil {
+				return err
+			}
+			if err = check(q, &arg); err != nil {
+				return err
+			}
+		}
 		row, err = q.AdvanceDeployment(ctx, arg)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return conflict("El despliegue ya no está en un estado desde el que se pueda pasar a %s.", arg.State)
 		} else if err != nil {
 			return err
 		}
-		return insertEvent(ctx, q, row, who, note)
+		return insertEvent(ctx, q, row, who, kind, note)
 	})
 	if err != nil {
 		return Deployment{}, err
@@ -791,9 +1121,17 @@ func (s *Service) move(ctx context.Context, p store.Project, who Who, env Enviro
 	return deploymentOf(row, env), nil
 }
 
-// MayApprove dice si who puede dar o negar el visto bueno a ese despliegue: una persona con permiso de aprobar que no lo
-// pidió ni responde del agente que lo pidió. Nil es que puede.
+// ErrApproveOnWeb: dar o negar el visto bueno es un acto de una persona en la web. Ningún token, tampoco el personal: un
+// agente que lo use aprobaría en nombre de quien no pidió nada.
+var ErrApproveOnWeb = &Error{Kind: KindForbidden, Code: "approve_on_web", Msg: "El visto bueno se da y se niega en la web de jighub, con la sesión de una persona: con un token no, tampoco con el personal. Con un token se pide el despliegue y se mira cómo va."}
+
+// MayApprove dice si who puede dar o negar el visto bueno a ese despliegue: una persona con su sesión web y permiso de
+// aprobar que no lo pidió ni responde del agente que lo pidió. En lo que jighub pide solo, y donde el entorno lo ponga, tampoco
+// quien escribió lo que entra. Nil es que puede.
 func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d Deployment) error {
+	if who.Actor.Token != nil {
+		return ErrApproveOnWeb
+	}
 	if p.ArchivedAt.Valid {
 		return errArchived
 	}
@@ -807,6 +1145,10 @@ func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d De
 	if slices.Contains(d.responsible, who.Actor.ID) || (d.RequestedByID != nil && *d.RequestedByID == who.Actor.ID) {
 		return own
 	}
+	// Solo mientras espera vistos buenos: ya decidido, el no es que no está pendiente.
+	if d.State == StateRequested && slices.Contains(d.approvedBy, who.Actor.ID) {
+		return &Error{Kind: KindForbidden, Code: "already_approved", Msg: "Ya diste tu visto bueno: falta el de otra persona."}
+	}
 	// Quién responde del agente puede haber cambiado desde que se pidió.
 	if d.Agent && d.RequestedByID != nil {
 		u, err := s.q.GetUser(ctx, *d.RequestedByID)
@@ -817,14 +1159,39 @@ func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d De
 			return own
 		}
 	}
+	envs, err := s.envsByID(ctx, p)
+	if err != nil {
+		return err
+	}
+	env := envs[d.envID]
+	if env.ChosenApprovers() {
+		ok, err := s.chosen(ctx, env, who.Actor.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &Error{Kind: KindForbidden, Code: "not_an_approver", Msg: "En " + env.Name + " dan el visto bueno solo las personas y equipos elegidos."}
+		}
+	}
+	// Si nadie lo pidió, la parte la tienen quienes escribieron lo que entra; si lo pidió una persona, solo donde el entorno lo pone.
+	if d.Automatic() || env.AuthorsExcluded {
+		wrote, err := WroteIncoming(ctx, s.q, p, d.envID, d.Tx, who.Actor)
+		if err != nil {
+			return err // ante la duda, no se decide
+		}
+		if wrote {
+			return &Error{Kind: KindForbidden, Code: "own_change", Msg: "No puedes dar el visto bueno: en lo que entra hay cambios tuyos o de un agente del que respondes."}
+		}
+	}
 	return nil
 }
 
-// Decide da (approve) o niega el visto bueno a un despliegue pedido.
-func (s *Service) Decide(ctx context.Context, p store.Project, who Who, id uuid.UUID, approve bool, note string) (Deployment, error) {
+// Decide da (approve) o niega el visto bueno a un despliegue pedido. Si es anterior a lo puesto, seen es el @N puesto que
+// quien aprueba vio que se retiraba; si ya es otro, no vale.
+func (s *Service) Decide(ctx context.Context, p store.Project, who Who, id uuid.UUID, approve bool, note string, seen uint64) (Deployment, error) {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > MaxText {
-		return Deployment{}, invalid("La nota admite %d caracteres como mucho.", MaxText)
+		return Deployment{}, atField(invalid("La nota admite %d caracteres como mucho.", MaxText), badNote)
 	}
 	d, err := s.Get(ctx, p, id)
 	if err != nil {
@@ -838,21 +1205,68 @@ func (s *Service) Decide(ctx context.Context, p store.Project, who Who, id uuid.
 		return Deployment{}, err
 	}
 	env := envs[d.envID]
-	to, action, record := StateAuthorized, ActionAuthorized, audit.DeploymentApproved
 	if !approve {
-		to, action, record = StateRejected, ActionRejected, audit.DeploymentRejected
+		decider := who.Actor.ID
+		arg := store.AdvanceDeploymentParams{State: StateRejected, OutcomeNote: note, DecidedByID: &decider, DecidedBy: who.Actor.Handle, ProjectID: p.ID, ID: id, FromStates: []string{StateRequested}}
+		if d, err = s.move(ctx, p, who, env, arg, DecisionReject, note, nil); err != nil {
+			return Deployment{}, err
+		}
+		s.record(ctx, p, who, audit.DeploymentRejected, id, map[string]any{"deployment": id.String(), "environment": env.Name, "tx": d.Tx})
+		s.emit(ctx, p, d, ActionRejected, who)
+		return d, nil
 	}
-	decider := who.Actor.ID
-	arg := store.AdvanceDeploymentParams{State: to, OutcomeNote: "", DecidedByID: &decider, DecidedBy: who.Actor.Handle, ProjectID: p.ID, ID: id, FromStates: []string{StateRequested}}
-	if !approve {
-		arg.OutcomeNote = note
-	}
-	d, err = s.move(ctx, p, who, env, arg, note)
+	required, tx := env.Required(), d.Tx
+	var row store.Deployment
+	// Cada visto bueno va con el cerrojo del proyecto: dos a la vez no dejan el pedido con todos y sin autorizar.
+	err = s.inTx(ctx, func(q *store.Queries) error {
+		if err := q.LockEnvironments(ctx, p.ID); err != nil {
+			return err
+		}
+		floor, err := floorOf(ctx, q, p, env.Name)
+		if err != nil {
+			return err
+		}
+		var replaces *int64
+		if tx < floor { // cada persona que aprueba tiene que haber visto lo que se retira
+			if seen != floor {
+				return seenRetreat(env.Name, floor, tx)
+			}
+			f := int64(floor)
+			replaces = &f
+		}
+		row, err = q.AddDeploymentApproval(ctx, store.AddDeploymentApprovalParams{UserID: who.Actor.ID, ProjectID: p.ID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return conflict("El pedido ya no espera tu visto bueno.")
+		} else if err != nil {
+			return err
+		}
+		said := note
+		if required > 1 {
+			said = strings.TrimSpace(fmt.Sprintf("Visto bueno %d de %d. %s", len(row.ApprovedByIds), required, note))
+		}
+		if len(row.ApprovedByIds) >= required {
+			decider := who.Actor.ID
+			row, err = q.AdvanceDeployment(ctx, store.AdvanceDeploymentParams{State: StateAuthorized, DecidedByID: &decider, DecidedBy: who.Actor.Handle,
+				ReplacesTx: replaces, ProjectID: p.ID, ID: id, FromStates: []string{StateRequested}})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return conflict("El pedido ya no espera visto bueno.")
+			} else if err != nil {
+				return err
+			}
+		}
+		return insertEvent(ctx, q, row, who, DecisionApprove, said)
+	})
 	if err != nil {
 		return Deployment{}, err
 	}
-	s.record(ctx, p, who, record, id, map[string]any{"deployment": id.String(), "environment": env.Name, "tx": d.Tx})
-	s.emit(ctx, p, d, action, who)
+	d = deploymentOf(row, env)
+	s.record(ctx, p, who, audit.DeploymentApproved, id, map[string]any{"deployment": id.String(), "environment": env.Name, "tx": d.Tx, "vistos_buenos": d.Approvals, "de": required})
+	if d.State == StateRequested {
+		s.emit(ctx, p, d, ActionApproval, who)
+		return d, nil
+	}
+	d = s.hold(ctx, p, env, d)
+	s.emit(ctx, p, d, ActionAuthorized, who)
 	return d, nil
 }
 

@@ -155,67 +155,29 @@
 .hito-acciones form { display: contents }
 .hito-nuevo { max-width: 720px }
 
-/* ---------- tablero (isla) ---------- */
+/* ---------- tablero ---------- */
+/* Lo que solo crea la isla (mandos, diálogo «Mover», pestañas) está en isla-tablero.css. */
 .tablero { margin-top: var(--e5) }
 .tablero-estatico, .tab-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(16rem, 1fr); gap: var(--e3); overflow-x: auto; padding-bottom: var(--e3) }
 .tab-col { display: flex; flex-direction: column; min-width: 0; max-height: 75vh; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel-2) }
 .tab-col h2 { display: flex; align-items: center; gap: var(--e2); padding: var(--e3) var(--e3) var(--e2); font: 600 var(--t-cuerpo)/1.3 var(--f-ui) }
 .tab-col h2 .tab-n { margin-left: auto }
-.tab-ayuda { padding: 0 var(--e3) var(--e2); color: var(--texto-3); font-size: var(--t-micro) }
 .tab-col ul { list-style: none; display: grid; gap: var(--e2); align-content: start; padding: var(--e2) var(--e2) var(--e3); overflow-y: auto; min-height: 5rem; flex: 1 }
-.tab-col-sobre { outline: 2px solid var(--foco); outline-offset: -2px }
 .tab-tarjeta { display: grid; gap: var(--e2); padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno) }
-.tab-movible { cursor: grab }
 .tab-tarjeta[data-arrastrando] { opacity: .4 }
-.tab-cab { display: flex; align-items: flex-start; gap: var(--e2) }
-.tab-cab > a, .tab-cab > .tab-titulo { flex: 1; min-width: 0 }
 .tab-tarjeta a { color: var(--texto); text-decoration: none; font-weight: 600; font-size: var(--t-cuerpo); line-height: 1.35; overflow-wrap: anywhere }
 .tab-tarjeta a:hover { color: var(--accion-texto); text-decoration: underline; text-underline-offset: 3px }
-.tab-mandos { display: flex; flex: none; margin: -6px -6px -6px 0 }
-.tab-asa { display: none; place-items: center; width: 44px; height: 44px; color: var(--texto-3); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab }
-@media (any-pointer: coarse) { .tab-asa { display: grid } }
-.tab-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e3); color: var(--texto-3) }
-.tab-pie:empty { display: none }
-.tab-cerrada a { font-weight: 500; color: var(--texto-2) }
 .tab-tarjeta:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px }
 .tab-tarjeta[data-marca] { position: relative }
 .tab-tarjeta[data-marca]::after { content: ''; position: absolute; left: 0; right: 0; height: 3px; border-radius: var(--r-pildora); background: var(--accion); pointer-events: none }
 .tab-tarjeta[data-marca='antes']::after { top: -6px }
 .tab-tarjeta[data-marca='despues']::after { bottom: -6px }
-.tab-fantasma { position: fixed; z-index: 50; list-style: none; margin: 0; pointer-events: none; box-shadow: var(--sombra-flotante); border-color: var(--accion) }
-html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user-select: none; -webkit-user-select: none }
-.tab-estado { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }
-.tab-error { padding: var(--e2) var(--e3); margin-bottom: var(--e3); border-radius: var(--r-control); background: var(--peligro-fondo); color: var(--peligro-texto); font-size: var(--t-pequeno) }
-
-/* Diálogo «Mover»: centrado en pantallas anchas, hoja inferior en las estrechas. */
-.tab-dialogo { width: min(22rem, calc(100vw - 2rem)); max-height: min(36rem, 85dvh); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-elevada); color: var(--texto); box-shadow: var(--sombra-flotante) }
-.tab-dialogo::backdrop { background: rgb(0 0 0 / .45) }
-.tab-dialogo-cuerpo { display: grid; gap: var(--e3); padding: var(--e4) }
-.tab-dialogo h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo) }
-.tab-dialogo h3 { font: 600 var(--t-micro)/1.4 var(--f-ui); color: var(--texto-3) }
-.tab-dialogo-titulo { color: var(--texto-2); font-size: var(--t-pequeno); overflow-wrap: anywhere; margin-top: calc(-1 * var(--e2)) }
-.tab-dialogo-orden { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) }
-.tab-dialogo-pos { margin-left: auto; color: var(--texto-3); font-size: var(--t-pequeno) }
-.tab-dialogo ul { list-style: none; display: grid; gap: var(--e1); margin-top: calc(-1 * var(--e2)) }
-.tab-destino { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); width: 100%; min-height: 40px; padding: var(--e2) var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); text-align: left; cursor: pointer }
-.tab-destino:hover:not(:disabled) { background: var(--sup-hover) }
-.tab-destino:disabled { cursor: default; color: var(--texto-3); background: transparent }
-.tab-actual { font-size: var(--t-micro) }
-.tab-dialogo-teclas { color: var(--texto-3); font-size: var(--t-micro) }
-@media (pointer: coarse) { .tab-destino { min-height: 44px } .tab-dialogo-teclas { display: none } }
 
 /* Pantallas estrechas: una columna cada vez (deslizando o con las pestañas), sin desplazamientos anidados. */
-.tab-pestanas { display: none }
 @media (max-width: 48rem) {
-  .tab-pestanas { position: sticky; top: 0; z-index: 5; display: flex; gap: var(--e1); margin-bottom: var(--e2); padding: var(--e2) 0; overflow-x: auto; background: var(--sup-panel) }
-  .tab-pestanas button { display: inline-flex; align-items: center; gap: var(--e2); flex: 1 0 auto; justify-content: center; min-height: 44px; padding: 0 var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto-2); font-weight: 500; white-space: nowrap }
-  .tab-pestanas button[aria-current] { border-color: var(--accion); background: var(--accion-suave); color: var(--accion-texto) }
-  .tab-pestanas button[data-sobre] { outline: 2px solid var(--foco); outline-offset: -2px }
   .tablero-estatico, .tab-cols { grid-auto-columns: 100%; scroll-snap-type: x mandatory; align-items: start }
   .tab-col { max-height: none; scroll-snap-align: start }
   .tab-col ul { overflow: visible }
-  .tab-estado:not(:empty) { position: fixed; z-index: 40; left: var(--e3); right: var(--e3); bottom: var(--e3); width: auto; height: auto; clip: auto; padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-elevada); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno) }
-  .tab-dialogo { width: 100%; max-width: 100%; margin-bottom: 0; border-width: 1px 0 0; border-radius: var(--r-panel) var(--r-panel) 0 0 }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -237,6 +199,9 @@ html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user
 .iss-rel-titulo { color: var(--texto); text-decoration: none }
 .iss-rel-titulo:hover { color: var(--accion-texto); text-decoration: underline; text-underline-offset: 3px }
 .iss-rel form { display: block }
+.iss-rel:has(> .iss-rel-botones) { grid-template-columns: auto minmax(0, 1fr) auto auto }
+.iss-rel-botones { white-space: nowrap }
+.iss-rama { grid-column: 2 / -1; margin-top: 0 }
 .iss-rel-tit { margin: var(--e3) 0 0; font: 600 var(--t-pequeno)/1.3 var(--f-ui); color: var(--texto-2) }
 .iss-rel-tit:first-child { margin-top: 0 }
 #sub-issues .hito-barra { margin-top: 0 }
@@ -348,3 +313,15 @@ html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user
 .hito-issue-cuerpo { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere }
 .hito-orden { display: flex; flex-wrap: wrap; gap: var(--e1) }
 @media (pointer: coarse) { .hito-orden .btn { min-width: 44px; min-height: 44px } }
+
+/* Mapa de dependencias de un hito */
+.mapa-dep { display: grid; gap: var(--e3); margin: var(--e4) 0 }
+.mapa-dep-dibujo { overflow-x: auto }
+.mapa-dep-dibujo svg { display: block }
+.mapa-dep-linea { fill: none; stroke: var(--texto-3); stroke-width: 1.5 }
+.mapa-dep-punta { fill: var(--texto-3) }
+.mapa-dep-caja { fill: var(--sup-panel); stroke: var(--borde) }
+.mapa-dep-caja.del-hito { stroke: var(--accion-texto); stroke-width: 2 }
+.mapa-dep-num { fill: var(--texto); font: var(--t-pequeno) var(--f-ui); text-anchor: middle; dominant-baseline: central }
+.mapa-dep-pasos { display: grid; gap: var(--e2); margin: 0; padding-left: var(--e5, 1.5rem); overflow-wrap: anywhere }
+.mapa-dep-pasos ul { list-style: none; margin: var(--e1) 0 0; padding: 0; display: grid; gap: var(--e1) }

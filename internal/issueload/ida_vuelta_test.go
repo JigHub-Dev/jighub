@@ -442,3 +442,54 @@ func TestExportarSinImagenes(t *testing.T) {
 		t.Errorf("queda la referencia de allí: %d %v", left, err)
 	}
 }
+
+// Un adjunto copiado del origen viaja con su nombre y entra con identificador nuevo, aunque la instalación no admita imágenes.
+func TestLosAdjuntosViajan(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	ex, iss := e.exporter()
+	cp := conv.Project{ID: e.proj.ID, OrgID: e.proj.OrgID, OrgSlug: "equipo", Slug: e.proj.Slug}
+	if _, err := iss.Create(ctx, cp, conv.User(e.ana.ID, "ana"), issues.CreateInput{Title: "Con adjunto", Body: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	var comment, old uuid.UUID
+	old = uuid.New()
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM conv_comments WHERE project_id = $1 AND subject_kind = 'issue'`, e.proj.ID).Scan(&comment); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.InsertImportedFile(ctx, store.InsertImportedFileParams{ID: old, ProjectID: e.proj.ID, CommentID: comment, UploaderID: e.ana.ID,
+		Data: []byte("zip"), FileName: "datos.zip"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE conv_comments SET body = $2 WHERE id = $1`, comment, "[datos.zip]("+conv.IssueFilePath(old)+")"); err != nil {
+		t.Fatal(err)
+	}
+	file := export(t, ex, e.proj, e.ana)
+
+	dst := e.another(t, "destino")
+	row, err := e.svc.Receive(ctx, dst, e.ana, bytes.NewReader(file), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.svc.Run(ctx, row.ID); err != nil {
+			t.Fatal(err)
+		}
+		if e.row(t, row.ID).State == "done" {
+			break
+		}
+		if err := e.svc.Confirm(ctx, dst, e.ana, row.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id uuid.UUID
+	var name, text string
+	err = e.pool.QueryRow(ctx, `SELECT i.id, i.file_name, c.body FROM issue_images i JOIN conv_comments c ON c.id = i.comment_id WHERE i.project_id = $1`,
+		dst.ID).Scan(&id, &name, &text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == old || name != "datos.zip" || !strings.Contains(text, conv.IssueFilePath(id)) || strings.Contains(text, old.String()) {
+		t.Errorf("adjunto %s %q en %q", id, name, text)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/notify"
+	"jighub/internal/politica"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -65,6 +66,12 @@ func (s *Server) jigNote(ctx context.Context, p store.Project) string {
 	case p.Visibility != authz.VisPublic && s.accounts.ClosePending(ctx, p.JigdProject):
 		return closingInJig
 	}
+	// En modo privado jig no tiene nada público: no es que lo cerrara otra organización.
+	if p.Visibility == authz.VisPublic {
+		if private, err := politica.PrivateMode(ctx, s.q); err == nil && private {
+			return ""
+		}
+	}
 	public, err := s.accounts.JigPublic(ctx, p.JigdProject)
 	switch {
 	case err != nil:
@@ -99,6 +106,9 @@ func (s *Server) projSettings(w http.ResponseWriter, r *http.Request, ref Projec
 		if !v.Checked && !accounts.VisibilityAllowed(rules, v.Value) {
 			v.Disabled, v.Hint, v.Link = true, "No la admiten las reglas de "+ref.Org.Name+".", ""
 		}
+		if !v.Checked && accounts.CheckInstanceVisibility(r.Context(), s.q, v.Value) != nil {
+			v.Disabled, v.Hint, v.Link = true, "No la admite el tope de esta instalación.", ""
+		}
 		vm.Visibility = append(vm.Visibility, v)
 	}
 	vm.Badge = s.badgeVM(r.Context(), ref, visLabel(r.Context(), ref.Project.Visibility, ref.Project.JigdProject))
@@ -124,9 +134,6 @@ func (s *Server) projVisibility(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	vis := formVal(r, "visibilidad")
-	if vis != ref.Project.Visibility && !s.confirmedPublic(w, r, *u) {
-		return
-	}
 	out, err := s.accounts.SetVisibility(r.Context(), c, ref.Project, vis)
 	if err == nil {
 		if note := s.jigNote(r.Context(), out); note != "" {
@@ -152,7 +159,7 @@ func (s *Server) projLinkCreate(w http.ResponseWriter, r *http.Request, ref Proj
 		s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "")
 		return
 	}
-	token, _, err := s.accounts.CreateProjectInvitationUntil(r.Context(), c, ref.Project, authz.Role(formVal(r, "rol")), formVal(r, "nota"), until)
+	token, _, err := s.accounts.CreateLink(r.Context(), c, ref.Org, &ref.Project, linkSpec(r, until))
 	if err != nil {
 		s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "")
 		return
@@ -218,6 +225,10 @@ func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref Pr
 			vm.Teams = append(vm.Teams, store.Team{ID: t.ID, OrgID: t.OrgID, Slug: t.Slug, Name: t.Name, Description: t.Description})
 		}
 	}
+	if err := s.projCustomRoles(r, ref, &vm); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los accesos", err.Error())
+		return
+	}
 	vm.ByInvite = s.invitesAccepted()
 	vm.NewLink = newLink
 	if newLink != "" {
@@ -225,7 +236,7 @@ func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref Pr
 	}
 	if vm.CanAccess {
 		vm.Links = s.linkRows(ctx, ref.Org.ID, &ref.Project.ID)
-		vm.LinkSignup = s.linkSignupNote(*u)
+		vm.LinkSignup = s.linkSignupNote(r.Context(), *u)
 		pending, _ := s.q.ListProjectMemberInvites(ctx, ref.Project.ID)
 		for _, i := range pending {
 			row := sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time)

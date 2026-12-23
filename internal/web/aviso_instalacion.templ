@@ -23,7 +23,7 @@ templ adminAnnouncementPage(vm AnnouncementAdminVM) {
 						}
 					</dl>
 					<form class="form-acciones" method="post" action={ templ.SafeURL(announceAdminPath + "/quitar") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el aviso", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el aviso", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El aviso desaparece para todos. ¿Quitarlo?"}})
 					</form>
 				</section>
 			}

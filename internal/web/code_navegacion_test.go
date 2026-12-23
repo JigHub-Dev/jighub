@@ -1,18 +1,20 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"jighub/internal/blame"
+	"jighub/internal/jigd"
 )
 
 // arbolDePrueba arma un lector de carpetas sobre un mapa ruta de carpeta -> entradas.
-func tArbol(m map[string][]Entry) func(rel string) ([]Entry, error) {
-	return func(rel string) ([]Entry, error) {
-		es, ok := m[rel]
+func tArbol(m map[string][]Entry) func(dir Entry) ([]Entry, error) {
+	return func(dir Entry) ([]Entry, error) {
+		es, ok := m[dir.Path]
 		if !ok {
 			return nil, os.ErrNotExist
 		}
@@ -86,9 +88,25 @@ func TestCompactChainTieneTope(t *testing.T) {
 }
 
 func TestCompactChainConErrorDeLista(t *testing.T) {
-	list := func(rel string) ([]Entry, error) { return nil, errors.New("jigd no responde") }
+	list := func(Entry) ([]Entry, error) { return nil, errors.New("jigd no responde") }
 	if ch := compactChain(tCarpeta("a"), list, maxCadena); len(ch) != 1 {
 		t.Errorf("con error la fila queda como estaba: %s", tRutas(ch))
+	}
+}
+
+// Una carpeta que no ha cambiado se lee en el @N de su último cambio: tras otro land ya está en memoria.
+func TestUnchangedSince(t *testing.T) {
+	ctx := context.Background()
+	dir := tCarpeta("a")
+	for _, c := range []struct{ ultimo, tx, quiere uint64 }{{3, 9, 3}, {9, 9, 9}, {0, 9, 9}, {12, 9, 9}} {
+		dir.LastTx = c.ultimo
+		if got := unchangedSince(ctx, c.tx, dir); got != c.quiere {
+			t.Errorf("último @%d en @%d: @%d, quería @%d", c.ultimo, c.tx, got, c.quiere)
+		}
+	}
+	dir.LastTx = 3
+	if got := unchangedSince(jigd.WithTrunk(ctx, "v1"), 9, dir); got != 9 {
+		t.Errorf("en un tronco de versión: @%d", got)
 	}
 }
 

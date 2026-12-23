@@ -23,6 +23,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/averia"
 	"jighub/internal/community"
 	"jighub/internal/escritura"
 	"jighub/internal/obs"
@@ -49,6 +50,8 @@ func (a *API) registerCommits() {
 		a.commitLim = newLimiter(commitWindow)
 	}
 	a.handle("POST "+projectGroup+"/commits", a.need(a.commitCreate))
+	a.handle("POST "+projectGroup+"/restore", a.need(a.restoreFile)) // restaurar.go
+	a.handle("POST "+projectGroup+"/move", a.need(a.movePaths))      // mover.go
 }
 
 // ---- formas ----
@@ -59,12 +62,14 @@ type commitFileIn struct {
 	ContentBase64 *string `json:"content_base64,omitempty"`
 	Delete        bool    `json:"delete,omitempty"`
 	Executable    bool    `json:"executable,omitempty"`
+	// Edits cambia trozos del archivo en vez de mandarlo entero (editar.go).
+	Edits []commitEdit `json:"edits,omitempty"`
 }
 
 // commitFiles corta mientras decodifica: 12 MiB de `[{},{},…]` son millones de elementos.
 type commitFiles []commitFileIn
 
-var errTooManyCommitFiles = errors.New("Un envío admite hasta " + strconv.Itoa(escritura.MaxFiles) + " archivos.")
+var errTooManyCommitFiles = errors.New("Un envío admite hasta " + strconv.Itoa(escritura.MaxFiles) + " archivos: repártelo en varios.")
 
 func (l *commitFiles) UnmarshalJSON(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -74,7 +79,7 @@ func (l *commitFiles) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if tok != json.Delim('[') {
-		return errors.New("files es una lista")
+		return shapeError{"files", "una lista"}
 	}
 	*l = (*l)[:0]
 	for dec.More() {
@@ -96,6 +101,8 @@ type commitIn struct {
 	Notes        string      `json:"notes,omitempty"`
 	Files        commitFiles `json:"files"`
 	AllowSecrets []string    `json:"allow_secrets,omitempty"`
+	// AllowMassDelete confirma un borrado que jig frena por grande (409 `mass_delete`).
+	AllowMassDelete bool `json:"allow_mass_delete,omitempty"`
 }
 
 type commitOut struct {
@@ -110,6 +117,15 @@ type commitOut struct {
 	Proposal     int      `json:"proposal,omitempty"`
 	CheckSkipped string   `json:"check_skipped,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
+	// Zones y Next van con pending_approval: qué zonas lo retienen (solo a miembros), quién decide y qué hacer.
+	Zones []string `json:"zones,omitempty"`
+	Next  string   `json:"next,omitempty"`
+	// Notes y Intents: lo que dejaron y avisaron sobre las rutas escritas (solo miembros). Texto de otros.
+	Notes     []swarmNoteJSON  `json:"notes,omitempty"`
+	MoreNotes int              `json:"more_notes,omitempty"`
+	Intents   []pathIntentJSON `json:"intents,omitempty"`
+	// TrunkRed: el tronco está en rojo, quién lo arregla y si lo escrito toca lo mismo (solo miembros).
+	TrunkRed *trunkRedJSON `json:"trunk_red,omitempty"`
 }
 
 // commitProblems es `error.details` de lo que no se escribió.
@@ -119,6 +135,8 @@ type commitProblems struct {
 	Problems  []escritura.Problem `json:"problems,omitempty"`
 	Conflicts []propClash         `json:"conflicts,omitempty"`
 	Paths     []string            `json:"paths,omitempty"`
+	// Set es el campo que confirma lo frenado (409 `mass_delete`).
+	Set map[string]any `json:"set,omitempty"`
 }
 
 // ---- envíos repetidos ----
@@ -204,7 +222,7 @@ func (k *commitKeys) abort(id string) {
 // writesDirect dice si quien llama entra al tronco sin propuesta: su token y su cuenta pueden y el proyecto no exige revisión.
 // Ante la duda, se propone (como en la web).
 func (a *API) writesDirect(ctx context.Context, c caller, p store.Project) bool {
-	if !a.can(ctx, c, authz.ProjectLand, p) {
+	if ctx.Value(proposeOnly{}) != nil || !a.can(ctx, c, authz.ProjectLand, p) {
 		return false
 	}
 	need, err := accounts.ReviewRequired(ctx, a.d.Q, p.JigdProject)
@@ -219,12 +237,13 @@ func readCommit(w http.ResponseWriter, r *http.Request) (commitIn, [sha256.Size]
 	var in commitIn
 	var sum [sha256.Size]byte
 	h := sha256.New()
-	dec := json.NewDecoder(io.TeeReader(r.Body, h))
+	pos := &posReader{r: io.TeeReader(r.Body, h)}
+	dec := json.NewDecoder(pos)
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&in)
 	if err == nil {
 		if _, more := dec.Token(); more != io.EOF {
-			err = errors.New("sobra algo después del cuerpo")
+			err = errExtraBody
 		}
 	}
 	switch {
@@ -232,7 +251,7 @@ func readCommit(w http.ResponseWriter, r *http.Request) (commitIn, [sha256.Size]
 		fail(w, http.StatusUnprocessableEntity, "too_many_files", err.Error())
 		return in, sum, false
 	case err != nil:
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido (hasta 12 MiB) con los campos base_tx, motive, notes, files y allow_secrets; no admite otros.")
+		badBody(w, r, &in, err, bodyRules{}, pos)
 		return in, sum, false
 	}
 	h.Sum(sum[:0])
@@ -241,7 +260,7 @@ func readCommit(w http.ResponseWriter, r *http.Request) (commitIn, [sha256.Size]
 
 // request pasa el cuerpo a lo que entiende la escritura. Cada archivo dice exactamente una cosa: su texto, su base64 o su borrado.
 func (in commitIn) request(w http.ResponseWriter) (escritura.Request, bool) {
-	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, Changes: make([]escritura.Change, 0, len(in.Files))}
+	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, AllowMassDelete: in.AllowMassDelete, Changes: make([]escritura.Change, 0, len(in.Files))}
 	for _, f := range in.Files {
 		c := escritura.Change{Path: f.Path, Delete: f.Delete, Executable: f.Executable}
 		switch {
@@ -250,7 +269,7 @@ func (in commitIn) request(w http.ResponseWriter) (escritura.Request, bool) {
 			return req, false
 		case f.Delete:
 		case (f.Content == nil) == (f.ContentBase64 == nil):
-			fail(w, http.StatusUnprocessableEntity, "invalid", "Cada archivo lleva content o content_base64 (uno solo), o delete: "+f.Path)
+			fail(w, http.StatusUnprocessableEntity, "invalid", "Cada archivo lleva content o content_base64 (uno solo), delete o edits: "+f.Path)
 			return req, false
 		case f.Content != nil:
 			c.Content = []byte(*f.Content)
@@ -268,12 +287,17 @@ func (in commitIn) request(w http.ResponseWriter) (escritura.Request, bool) {
 }
 
 func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
-	org, p, _, good := a.projectFor(w, r, c)
+	a.commit(w, r, c, false)
+}
+
+// commit escribe el envío del cuerpo. Con exact, cada archivo queda con el modo que dice (restaurar).
+func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact bool) {
+	org, p, cp, good := a.projectFor(w, r, c)
 	if !good {
 		return
 	}
 	if t := r.URL.Query().Get("trunk"); t != "" && t != trunks.Principal {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "Por la API solo se escribe en principal.")
+		fail(w, http.StatusUnprocessableEntity, "invalid", "Por la API solo se escribe en principal: quita `trunk`. En otro tronco se trabaja con una carpeta de jig (jig start \"tarea\" --trunk <tronco>).")
 		return
 	}
 	direct := a.writesDirect(r.Context(), c, p)
@@ -312,8 +336,8 @@ func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	defer done()
 	if _, reset, allowed := a.commitLim.take(c.payer.String(), commitMax); !allowed {
 		obs.CountRateLimited(obs.LimiterAPI)
-		tope.SetRetryAfter(w.Header(), time.Until(reset))
-		fail(w, http.StatusTooManyRequests, "rate_limited", "Pasaste los "+strconv.Itoa(commitMax)+" envíos de archivos cada 10 minutos. Espera "+tope.Wait(time.Until(reset))+".")
+		failCap(w, http.StatusTooManyRequests, "rate_limited", "Pasaste los "+strconv.Itoa(commitMax)+" envíos de archivos cada 10 minutos. Espera "+tope.Wait(time.Until(reset))+".",
+			capDetails{Resource: "file_commits", Limit: commitMax, Used: commitMax, Window: waitSeconds(commitWindow), RetryAfter: waitSeconds(time.Until(reset))})
 		return
 	}
 	u, err := a.d.Q.GetUser(r.Context(), c.actor.ID)
@@ -354,6 +378,8 @@ func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		prior, state := a.commitKeys.begin(id, sum)
 		switch state {
 		case keyReplay:
+			w.Header().Set("Idempotency-Replayed", "true")
+			a.writeNotices(ctx, c, cp, p, in.Files, &prior.out) // no se recuerdan: se miran de nuevo
 			writeCommit(w, prior.status, prior.out)
 			return
 		case keyBusy:
@@ -365,10 +391,19 @@ func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		defer a.commitKeys.abort(id) // no toca lo que terminó
+		if direct {
+			averia.KeyProtects(w) // jig reconoce el envío repetido por su `id`, también tras un 5xx
+		}
+	}
+	if !a.expandEdits(w, ctx, p, &in, direct) {
+		return
 	}
 	req, good := in.request(w)
 	if !good {
 		return
+	}
+	for i := range req.Changes {
+		req.Changes[i].ExactMode = exact
 	}
 	// Con el disco casi lleno entra solo lo que borra: liberar nunca se frena.
 	if authz.DiskFull() && slices.ContainsFunc(req.Changes, func(c escritura.Change) bool { return !c.Delete }) {
@@ -415,6 +450,7 @@ func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		out.URL = a.base(org, p) + "/propuestas/" + strconv.Itoa(res.Proposal)
 	case res.Pending:
 		detail["pending"], detail["approval"] = true, res.Approval
+		out.Zones, out.Next = a.heldNext(ctx, c, p, "", res.Approval)
 		out.URL = a.base(org, p) + "/aprobaciones"
 		status = http.StatusAccepted
 	default:
@@ -428,6 +464,7 @@ func (a *API) commitCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	if res.Tx != 0 && a.t.OnCommit != nil {
 		a.t.OnCommit(p, res.Tx)
 	}
+	a.writeNotices(ctx, c, cp, p, in.Files, &out)
 	writeCommit(w, status, out)
 }
 
@@ -443,14 +480,18 @@ func (a *API) failCommit(w http.ResponseWriter, r *http.Request, c caller, p sto
 	var mem *tope.MemoryError
 	switch {
 	case errors.As(err, &no):
-		failDetails(w, no.Status, no.Code, no.Msg, commitProblems{BaseTx: base, Tip: no.Tip, Problems: no.Problems, Conflicts: clashesJSON(no.Conflicts), Paths: no.Paths})
+		d := commitProblems{BaseTx: base, Tip: no.Tip, Problems: no.Problems, Conflicts: clashesJSON(no.Conflicts), Paths: no.Paths}
+		if no.Code == "mass_delete" {
+			d.Set = map[string]any{"allow_mass_delete": true}
+		}
+		failDetails(w, no.Status, no.Code, no.Msg, d)
 	case errors.As(err, &full):
 		if full.Installation {
 			fail(w, http.StatusServiceUnavailable, "installation_full", "No se escribió nada: "+full.Error()+".")
 			return
 		}
 		accounts.QuotaRejected(r.Context(), a.d.Q, accounts.AsQuotaError(full), audit.Event{ResourceKind: "project", ResourceID: p.ID.String(), IP: c.ip}.By(c.actor))
-		fail(w, http.StatusPaymentRequired, "quota_exceeded", "No se escribió nada: "+full.Error()+".")
+		failQuota(w, full, "No se escribió nada: "+full.Error()+".")
 	case errors.As(err, &mem):
 		a.failProp(w, err)
 	case direct:

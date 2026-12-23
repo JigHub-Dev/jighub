@@ -2,7 +2,8 @@
 // migraciones largas, un incidente): se sigue viendo todo y entrar funciona, pero nada de lo que escribe se atiende.
 //
 // El interruptor está en la base (instance_settings), así que vale para todas las instancias. No para los trabajos de fondo ni
-// lo que los ejecutores hablan con jigd sin pasar por jighub.
+// lo que los ejecutores hablan con jigd sin pasar por jighub: a jig lo frena el emisor de tokens, que mientras dura no da
+// alcance de escritura (internal/tokens/solo_lectura.go).
 package mantenimiento
 
 import (
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +61,20 @@ type State struct {
 	On      bool
 	Message string
 }
+
+// Switch es el interruptor para quien lo maneja desde fuera de la terminal del servidor (la API).
+type Switch struct{ Pool *pgxpool.Pool }
+
+// Read es Read sobre su base.
+func (s Switch) Read(ctx context.Context) (string, bool, error) { return Read(ctx, s.Pool) }
+
+// Enable es Enable sobre su base.
+func (s Switch) Enable(ctx context.Context, message string) (string, error) {
+	return Enable(ctx, s.Pool, message)
+}
+
+// Disable es Disable sobre su base.
+func (s Switch) Disable(ctx context.Context) (bool, error) { return Disable(ctx, s.Pool) }
 
 // Banner es lo que el mantenimiento enseña arriba de las páginas. Vacío: nada.
 func (s State) Banner() string {
@@ -118,6 +134,9 @@ func (g *Gate) State(ctx context.Context) State {
 	return g.last
 }
 
+// SwitchPath es la ruta de la API que pone y quita el mantenimiento: se atiende durante él, o no habría cómo quitarlo.
+const SwitchPath = "/api/v1/instance/maintenance"
+
 // Exempt son las peticiones que se atienden también en mantenimiento: las que solo leen y las de entrar y salir.
 func Exempt(method, path string) bool {
 	switch method {
@@ -130,7 +149,11 @@ func Exempt(method, path string) bool {
 		return true
 	}
 	switch path {
-	case "/aviso-instalacion/cerrar": // solo deja una cookie en el navegador
+	case "/aviso-instalacion/cerrar", "/aviso-organizacion/cerrar": // solo dejan una cookie en el navegador
+		return true
+	case "/mcp": // todo en MCP es POST, también leer: lo que escribe lo corta Wrap sobre la llamada de dentro a la API
+		return true
+	case SwitchPath: // quitar el mantenimiento
 		return true
 	case "/oauth/token", "/oauth/revoke", "/oauth/introspect", "/oauth/device_authorization":
 		return true
@@ -152,16 +175,64 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Retry-After", "120")
+		h.Set("Retry-After", strconv.Itoa(retryAfter))
 		h.Set("Cache-Control", "no-store")
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/scim/") {
-			h.Set("Content-Type", "application/json; charset=utf-8")
+		kind, body := refusal(r.URL.Path, message)
+		if body != nil {
+			h.Set("Content-Type", kind)
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "mantenimiento", "message": message})
+			_ = json.NewEncoder(w).Encode(body)
 			return
 		}
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, message+"\n")
 	})
+}
+
+// ErrorCode es el `error.code` de la API mientras dura el mantenimiento.
+const ErrorCode = "maintenance"
+
+// retryAfter son los segundos tras los que tiene sentido volver a probar una escritura.
+const retryAfter = 120
+
+// apiNextStep sigue al aviso en la API (jh, SDK, MCP): qué pasó con lo pedido y quién lo quita.
+const apiNextStep = "No se escribió nada y leer sigue funcionando; lo quita quien administra la instalación: vuelve a intentarlo después."
+
+type apiRefusal struct {
+	Code    string     `json:"code"`
+	Message string     `json:"message"`
+	Details apiDetails `json:"details"`
+}
+
+type apiDetails struct {
+	Reason        string `json:"reason"`
+	WritesBlocked bool   `json:"writes_blocked"`
+	RetryAfter    int    `json:"retry_after_seconds"`
+	Who           string `json:"who"`
+}
+
+// sentence cierra con punto el aviso que escribió quien administra, para poder seguirlo.
+func sentence(s string) string {
+	if strings.HasSuffix(s, ".") || strings.HasSuffix(s, "!") || strings.HasSuffix(s, "?") {
+		return s
+	}
+	return s + "."
+}
+
+// refusal es la negativa con la forma que entiende cada cliente, para que el aviso llegue a quien escribe: la de la API (jh,
+// SDK, MCP), la de SCIM y la de los registros de paquetes. nil: texto plano.
+func refusal(path, message string) (contentType string, body any) {
+	const plain = "application/json; charset=utf-8"
+	switch {
+	case strings.HasPrefix(path, "/api/"):
+		return plain, map[string]any{"error": apiRefusal{Code: ErrorCode, Message: sentence(message) + " " + apiNextStep,
+			Details: apiDetails{Reason: ErrorCode, WritesBlocked: true, RetryAfter: retryAfter, Who: "instance_admin"}}}
+	case strings.HasPrefix(path, "/scim/"):
+		return "application/scim+json; charset=utf-8", map[string]any{
+			"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:Error"}, "status": "503", "detail": message}
+	case strings.HasPrefix(path, "/registry/"):
+		return plain, map[string]string{"error": message}
+	}
+	return "", nil
 }

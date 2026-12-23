@@ -30,7 +30,8 @@ type outsideAccessJSON struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-// Como en la web, solo para una persona dueña; el token no puede estar limitado a unos proyectos.
+// Como en la web, para una persona dueña; también quien puede quitarlos con org.outside.remove. El token no puede estar
+// limitado a unos proyectos.
 func (a *API) outsideCollaborators(w http.ResponseWriter, r *http.Request, c caller) {
 	org, good := a.readableOrg(w, r, c)
 	if !good {
@@ -41,7 +42,8 @@ func (a *API) outsideCollaborators(w http.ResponseWriter, r *http.Request, c cal
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo comprobar tu rol.")
 		return
 	}
-	if !c.actor.IsHuman() || role != authz.RoleOwner || c.actor.Token.ProjectBounded(org.ID) {
+	owner := c.actor.IsHuman() && role == authz.RoleOwner
+	if !owner && !a.d.Authz.Can(r.Context(), c.actor, authz.OrgOutsideRemove, authz.OrgRes(org.ID)) || c.actor.Token.ProjectBounded(org.ID) {
 		a.deny(w, r, c, authz.OrgRead, "org", org.Slug)
 		return
 	}

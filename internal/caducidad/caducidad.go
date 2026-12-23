@@ -50,6 +50,16 @@ const live = `WITH vivas AS (
 	FROM trust_policies p JOIN organizations o ON o.id = p.org_id
 	WHERE p.enabled
 	UNION ALL
+	-- De una conexión SSO activa: el secreto OIDC, los certificados del proveedor SAML y el del SP. Se avisa aunque la
+	-- conexión sea de hoy, así que no se mira cuándo nació (created_at va un año antes del vencimiento).
+	SELECT f.tipo, c.id, c.name, f.expires_at - interval '1 year', f.expires_at, floor(extract(epoch FROM f.expires_at))::bigint,
+	       '', o.slug::text, NULL::uuid, c.org_id, NULL::uuid, '', ''
+	FROM sso_connections c JOIN organizations o ON o.id = c.org_id
+	CROSS JOIN LATERAL (VALUES ('sso-secreto', CASE WHEN c.protocol = 'oidc' THEN c.client_secret_expires END),
+	                           ('sso-proveedor', CASE WHEN c.protocol = 'saml' THEN c.saml_idp_cert_expires END),
+	                           ('sso-sp', CASE WHEN c.protocol = 'saml' THEN c.saml_sp_cert_expires END)) AS f(tipo, expires_at)
+	WHERE c.state = 'active' AND f.expires_at IS NOT NULL
+	UNION ALL
 	SELECT 'acceso', r.id, (o.slug || '/' || pr.slug)::text, r.created_at, r.expires_at, floor(extract(epoch FROM r.expires_at))::bigint,
 	       (CASE WHEN u.kind = 'agent' THEN u.handle ELSE '' END)::text, o.slug::text,
 	       (CASE WHEN u.kind = 'person' THEN u.id ELSE u.responsible_user_id END), u.responsible_org_id,
@@ -65,7 +75,7 @@ const live = `WITH vivas AS (
 )
 `
 
-// Por caducar: dentro de los 7 días, si nació con más vida que eso. Caducada: en los últimos 3 días (lo de antes ya no es
+// Por caducar: dentro de los 7 días (30 lo del SSO, que se cambia en un proveedor ajeno), si nació con más vida que eso. Caducada: en los últimos 3 días (lo de antes ya no es
 // noticia), si vivió más de un día. De un acceso a proyecto no se avisa al caducar: project_roles_live lo esconde según el
 // reloj de la base, que no tiene que ser el de la vuelta ($1).
 const pending = live + `SELECT v.tipo, v.id, v.nombre, v.expires_at, v.vence, v.agente, v.org, e.etapa, d.ids, v.dio, v.titular, v.vuelve_a
@@ -78,7 +88,7 @@ CROSS JOIN LATERAL (
 ) d
 WHERE (d.ids IS NOT NULL OR v.dio IS NOT NULL)
   AND (v.tipo <> 'acceso' OR v.expires_at > $1::timestamptz)
-  AND (v.expires_at > $1::timestamptz AND v.expires_at <= $1::timestamptz + interval '7 days' AND v.expires_at - v.created_at > interval '7 days'
+  AND (v.expires_at > $1::timestamptz AND v.expires_at <= $1::timestamptz + CASE WHEN v.tipo LIKE 'sso-%' THEN interval '30 days' ELSE interval '7 days' END AND v.expires_at - v.created_at > interval '7 days'
        OR v.expires_at <= $1::timestamptz AND v.expires_at > $1::timestamptz - interval '3 days' AND v.expires_at - v.created_at > interval '1 day')
   AND NOT EXISTS (SELECT 1 FROM events ev
                   WHERE ev.dedupe_key = 'caducidad:' || v.tipo || ':' || v.id::text || ':' || v.vence::text || ':' || e.etapa)
@@ -196,6 +206,20 @@ func text(c credential) (title, body, href string) {
 		href = "/orgs/" + c.org + "/seguridad/scim"
 		soon = "Crea otro y cámbialo en tu proveedor de identidad antes de esa fecha: después dejará de sincronizar."
 		expired = "El proveedor de identidad ya no puede sincronizar con él. Crea otro y cámbialo allí."
+	case "sso-secreto", "sso-proveedor", "sso-sp":
+		href = "/orgs/" + c.org + "/seguridad/sso"
+		expired = "Puede que ya nadie entre con inicio de sesión único. Cámbialo en Seguridad y haz una entrada de prueba."
+		switch c.kind {
+		case "sso-secreto":
+			what = "El secreto del cliente SSO de " + c.org
+			soon = "Crea otro en tu proveedor y pégalo en Seguridad antes de esa fecha: después nadie podrá entrar con SSO."
+		case "sso-proveedor":
+			what = "El certificado del proveedor SAML de " + c.org
+			soon = "Pega el nuevo en Seguridad antes de esa fecha: después nadie podrá entrar con SSO."
+		default:
+			what = "El certificado del SP de " + c.org
+			soon = "Prepara y activa uno nuevo en Seguridad y cárgalo en tu proveedor."
+		}
 	case "ci":
 		what = "La identidad de CI «" + c.name + "» de " + c.org
 		href = "/orgs/" + c.org + "/identidad-ci"

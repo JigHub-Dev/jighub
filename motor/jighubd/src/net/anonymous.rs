@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/anonymous.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/anonymous.rs (Apache-2.0).
 // Cambios: sin el freno de las pruebas de jig (`hold`).
 
 //! Reading without a token (P11, option A of the petition): what a stranger may ask of a project that
@@ -16,11 +16,12 @@ use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::{Response, StatusCode};
+use jig_net::serve::Conn;
 use serde_json::{Value, json};
 
 use super::http::{
-    Audit, Body, Conn, RETRY_REQUEST_S, Shared, body_of, json_reply, read_request, refuse,
-    too_busy, unauthenticated,
+    Audit, Body, RETRY_REQUEST_S, Shared, body_of, json_reply, read_request, refuse, too_busy,
+    unauthenticated,
 };
 use super::limit::ip_key;
 use super::policy::{self, Refusal};
@@ -114,16 +115,17 @@ pub(super) async fn serve(
     }
     let server = Arc::clone(&sh.server);
     let request = prepared.request.clone();
-    let mut response = tokio::task::spawn_blocking(move || {
-        server.handle_value(request)
-    })
-    .await
-    .unwrap_or_else(|_| {
-        Refusal::new(500, "Internal", "error interno al atender la petición").to_response(id)
-    });
+    let mut response = tokio::task::spawn_blocking(move || server.handle_value(request))
+        .await
+        .unwrap_or_else(|_| {
+            Refusal::new(500, "Internal", "error interno al atender la petición").to_response(id)
+        });
     policy::finish_anonymous(&prepared, &is_public, &mut response);
     if let Some(error) = response.get_mut("error") {
         sh.server.scrub(error);
+    }
+    if let Some(result) = response.get_mut("result") {
+        sh.server.scrub_result(&prepared.op, result);
     }
     let ok = response.get("ok").and_then(Value::as_bool) == Some(true);
     // Public access is turned on project by project: with none public there is nothing to list, and

@@ -39,7 +39,6 @@ usas CI alojado por un tercero, necesitas los rangos que publique.
 
 - Los correos y avisos push siguen llegando, con sus títulos.
 - SCIM: lo llama tu proveedor de identidad.
-- Los espejos entrantes siguen recibiendo avisos del otro servidor.
 - La exportación de tus propios datos.
 
 ## Si te quedas fuera

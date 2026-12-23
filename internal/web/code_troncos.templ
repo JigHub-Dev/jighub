@@ -29,8 +29,12 @@ templ troncoAviso(t *TroncoVM) {
 					<p class="tronco-aviso-nota">{ t.Purpose }</p>
 				}
 				<p class="tronco-aviso-nota">
-					La búsqueda, los símbolos, el panel «Acerca de», las descargas y la edición solo cubren principal.
+					La búsqueda por significado y la edición solo cubren principal.
+					<a href={ templ.SafeURL(t.Principal + "/simbolos?tronco=" + escQuery(t.Name)) }>Símbolos de este tronco</a>
+					·
 					<a href={ templ.SafeURL(t.SummaryRef) }>Resumen, marcadores e injertos</a>
+					·
+					<a href={ templ.SafeURL(t.Principal + "/buscar?modo=texto&tronco=" + escQuery(t.Name)) }>Buscar texto en este tronco</a>
 				</p>
 			</div>
 		</aside>
@@ -76,7 +80,23 @@ templ trunkLogPageView(vm TrunkLogVM) {
 					<span>{ vm.Note }</span>
 				</p>
 			}
-			if len(vm.Rows) == 0 {
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/tronco") } role="search" aria-label="Filtrar los cambios del tronco">
+				<input type="hidden" name="tronco" value={ vm.Proj.Trunk }/>
+				<div class="filtros-fila">
+					@ui.TextInput(ui.FieldProps{ID: "t-agente", Name: "agente", Label: "Agente", Value: vm.Agent, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: "t-tarea", Name: "tarea", Label: "Tarea", Value: vm.Task, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: "t-ruta", Name: "ruta", Label: "Archivo", Value: vm.Path, Autocomplete: "off"})
+				</div>
+				<div class="filtros-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+					if vm.Filtered() {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vm.Proj.TroncoHref(0)})
+					}
+				</div>
+			</form>
+			if len(vm.Rows) == 0 && vm.Filtered() {
+				@ui.EmptyState("Ningún cambio con esos filtros", "El agente se escribe entero; el archivo, con su ruta tal cual.", nil)
+			} else if len(vm.Rows) == 0 {
 				@ui.EmptyState("Este tronco todavía no tiene cambios", "Nació de su origen y nadie ha entrado nada.", nil)
 			} else {
 				<ol class="via" aria-label={ "Cambios de " + vm.Proj.Trunk }>
@@ -84,11 +104,11 @@ templ trunkLogPageView(vm TrunkLogVM) {
 						@ui.TrunkRow(r)
 					}
 				</ol>
-				if vm.NextTo > 0 {
-					<div class="mas-viejos">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: vm.Proj.TroncoHref(vm.NextTo), Icon: "arrow-down"})
-					</div>
-				}
+			}
+			if vm.NextTo > 0 {
+				<div class="mas-viejos">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cambios más antiguos", Href: vm.moreHref(), Icon: "arrow-down"})
+				</div>
 			}
 		</div>
 	}

@@ -2,8 +2,6 @@
 // ligado a la clave DPoP del cliente con las mismas claves que publica en su JWKS. Es jighub quien emite, así que no hace falta
 // pasar por /oauth/token.
 //
-// El de importar es del servicio y es el único que lleva `all:admin` por una importación: tiene su propio camino (importar.go).
-//
 // Hay dos identidades y ninguna otra:
 //
 //   - El de una persona (o agente): para escribir en un proyecto (`land`, `trunk`, `approve`, `note` o `admin`), con el alcance
@@ -46,10 +44,6 @@ type Accounts interface {
 	GetUserByHandle(ctx context.Context, handle string) (store.User, error)
 	ListProjectsByJigdName(ctx context.Context, jigdProject string) ([]store.Project, error)
 	ProposalTrunkRetired(ctx context.Context, arg store.ProposalTrunkRetiredParams) (bool, error)
-	GetImport(ctx context.Context, id uuid.UUID) (store.ProjectImport, error)
-	GetImportWrite(ctx context.Context, importID uuid.UUID) (store.ProjectImportWrite, error)
-	GetMirror(ctx context.Context, id uuid.UUID) (store.ProjectMirror, error)
-	GetProjectByID(ctx context.Context, id uuid.UUID) (store.Project, error)
 }
 
 // proposalTrunk son los nombres que jighub da a los troncos de sus propuestas (proposals.TrunkName).
@@ -62,8 +56,6 @@ type Issuer struct {
 	// Accounts y Authz deciden los tokens de persona; sin ellos no se emite ninguno.
 	Accounts Accounts
 	Authz    *authz.Authorizer
-	// ImportDir es JIGHUB_IMPORT_DIR como ruta absoluta, la misma que usa onboarding; vacío, no se firma ningún `git_import`.
-	ImportDir string
 
 	keys atomic.Pointer[tokens.Keyring]
 	now  func() time.Time
@@ -97,18 +89,6 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 	var backer uuid.UUID
 	service := tokens.Claims{Sub: ServiceHandle, Handle: ServiceHandle, Kind: "agent"}
 	switch {
-	case r.GitImport != nil:
-		if err := i.gitImport(ctx, r); err != nil {
-			return "", time.Time{}, err
-		}
-		c = service
-		c.Exp = now.Add(FolderTTL).Unix()
-	case r.GitPush != nil:
-		if err := i.gitPush(ctx, r); err != nil {
-			return "", time.Time{}, err
-		}
-		c = service
-		c.Exp = now.Add(FolderTTL).Unix()
 	case r.Retired != "":
 		if err := i.retiredTrunk(ctx, r); err != nil {
 			return "", time.Time{}, err
@@ -187,10 +167,10 @@ func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.
 	name, class, ok := projectScope(asked)
 	action, known := personActions[class]
 	if class == scope.Reject && r.Withdraw {
-		// Retirar: solo desde la sesión, nunca con un token, y sin haber perdido de vista el proyecto. Quién puede retirar ese
-		// cambio ya lo comprobó internal/approvals; aquí el alcance no deja aprobar nada.
-		if !actor.IsHuman() || actor.Token != nil {
-			return none, refuse(r, "solo una persona con su sesión retira un cambio")
+		// Retirar: una persona solo desde la sesión, nunca con un token; un agente, con el suyo. Y sin haber perdido de vista el
+		// proyecto. Quién puede retirar ese cambio ya lo comprobó internal/approvals; aquí el alcance no deja aprobar nada.
+		if actor.IsHuman() != (actor.Token == nil) {
+			return none, refuse(r, "un cambio lo retira una persona con su sesión o un agente con su token")
 		}
 		action, known = authz.ProjectPropose, true
 	}

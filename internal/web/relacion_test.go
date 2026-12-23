@@ -85,3 +85,28 @@ func TestAuthorRelationOnlySaysWhatTheViewerMayKnow(t *testing.T) {
 	e.cookie = deLola
 	ver("colaboradora externa", page(), map[string]int{mantiene: 1})
 }
+
+// Lo escrito en una sección apagada no le quita a nadie su «Primera vez»: nadie lo ve.
+func TestAuthorRelationIgnoresDisabledSections(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ctx := context.Background()
+	p := proyectoJig(t, e)
+	e.sql(t, `UPDATE projects SET visibility = 'public' WHERE id = $1`, p)
+	nora, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "nora", DisplayName: "nora"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sessionFor(t, nora.ID)
+	expect(t, e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Hola"}, "texto": {"Llego."}}), 303)
+	expect(t, e.cpost(t, "/equipo/jig/issues", url.Values{"titulo": {"No arranca"}, "body": {"Falla al abrir."}}), 303)
+
+	const primera = `title="es lo primero que escribe o propone en este proyecto"`
+	if strings.Contains(expect(t, e.anon(t, "/equipo/jig/issues/1"), 200), primera) {
+		t.Error("con las discusiones encendidas, el issue no es lo primero suyo")
+	}
+	e.sql(t, `UPDATE projects SET discussions_on = false WHERE id = $1`, p)
+	if !strings.Contains(expect(t, e.anon(t, "/equipo/jig/issues/1"), 200), primera) {
+		t.Error("la discusión de una sección apagada sigue contando")
+	}
+}

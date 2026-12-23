@@ -8,16 +8,23 @@ import (
 	"strings"
 
 	"jighub/internal/audit"
+	"jighub/internal/averia"
 	"jighub/internal/revert"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
 )
 
 type revertIn struct {
 	Motive string `json:"motive,omitempty"`
 	DryRun bool   `json:"dry_run,omitempty"`
+	// Trunk es el tronco de versión de `tx`; sin él, principal.
+	Trunk string `json:"trunk,omitempty"`
 }
 
 type revertOut struct {
 	Reverts uint64 `json:"reverts"`
+	// Trunk es el tronco de versión donde se revierte; no va en principal.
+	Trunk string `json:"trunk,omitempty"`
 	// Tx es el cambio nuevo; no va en un ensayo ni si una zona protegida lo retuvo.
 	Tx              uint64 `json:"tx,omitempty"`
 	URL             string `json:"url,omitempty"`
@@ -27,8 +34,10 @@ type revertOut struct {
 	// Clean dice que la reversión entra sin chocar; si no, Conflicts dice dónde.
 	Clean     bool        `json:"clean"`
 	Conflicts []propClash `json:"conflicts,omitempty"`
-	// Zones son las zonas protegidas que retendrían el cambio (solo en un ensayo).
+	// Zones son las zonas protegidas que retendrían el cambio (en un ensayo) o que lo retienen.
 	Zones []string `json:"zones,omitempty"`
+	// Next va con pending_approval: quién decide y qué hacer.
+	Next string `json:"next,omitempty"`
 }
 
 // changeRevert deshace un @N con el `revert` de jig (internal/revert), igual que la página «Revertir» de la web. La cabecera
@@ -62,7 +71,12 @@ func (a *API) changeRevert(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
 		return
 	}
-	svc := revert.Service{JD: a.t.JD, Q: a.d.Q}
+	trunk, err := revert.VersionTrunk(ctx, a.t.JD, p.JigdProject, in.Trunk)
+	if err != nil {
+		a.failRevert(w, err)
+		return
+	}
+	svc := revert.Service{JD: a.t.JD, Q: a.d.Q, Trunk: trunk}
 	plan, err := svc.Prepare(ctx, p.JigdProject, tx)
 	if err != nil {
 		a.failRevert(w, err)
@@ -76,34 +90,60 @@ func (a *API) changeRevert(w http.ResponseWriter, r *http.Request, c caller) {
 		case pre.Nothing:
 			a.failRevert(w, revert.Nothing(tx))
 		default:
-			ok(w, revertOut{Reverts: tx, DryRun: true, Clean: len(pre.Clashes) == 0, Conflicts: clashesJSON(pre.Clashes), Zones: pre.Zones})
+			ok(w, revertOut{Reverts: tx, Trunk: trunk, DryRun: true, Clean: len(pre.Clashes) == 0, Conflicts: clashesJSON(pre.Clashes), Zones: pre.Zones})
 		}
 		return
 	}
+	averia.KeyProtects(w) // la clave va a jig
 	done, err := svc.Apply(ctx, p, plan, u, reason, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		a.failRevert(w, err)
 		return
 	}
 	detail := map[string]any{"reverts": tx, "origen": "api", "proyecto": p.Slug}
-	out := revertOut{Reverts: tx, Clean: true, Tx: done.Tx, PendingApproval: done.Pending, Approval: done.Approval}
+	if trunk != "" {
+		detail["tronco"] = trunk
+	}
+	out := revertOut{Reverts: tx, Trunk: trunk, Clean: true, Tx: done.Tx, PendingApproval: done.Pending, Approval: done.Approval}
 	if done.Pending {
 		detail["pending"], detail["approval"] = true, done.Approval
+		out.Zones, out.Next = a.heldNext(ctx, c, p, trunk, done.Approval)
+		out.URL = a.base(org, p) + "/aprobaciones"
 	} else {
 		detail["tx"] = done.Tx
-		out.URL = a.base(org, p) + "/cambio/" + strconv.FormatUint(done.Tx, 10)
+		out.URL = a.revertURL(a.base(org, p), trunk, done.Tx)
 	}
 	a.au.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &org.ID, Action: "code.revert", ResourceKind: "project", ResourceID: p.ID.String(), Detail: detail, IP: c.ip}.By(c.actor))
-	if a.t.OnRevert != nil {
+	a.reverted(p, trunk, tx)
+	ok(w, out)
+}
+
+// revertURL es la página del cambio que quedó; la numeración de un tronco de versión es suya y se abre como comparación.
+func (a *API) revertURL(base, trunk string, tx uint64) string {
+	if trunk != "" {
+		return ui.TrunkChangeHref(base, trunk, tx)
+	}
+	return base + "/cambio/" + strconv.FormatUint(tx, 10)
+}
+
+// reverted avisa a la web de que olvide lo guardado. En un tronco de versión cambia además qué troncos traen cada cambio.
+func (a *API) reverted(p store.Project, trunk string, tx uint64) {
+	switch {
+	case trunk != "" && a.t.OnGraft != nil:
+		a.t.OnGraft(p, tx)
+	case trunk == "" && a.t.OnRevert != nil:
 		a.t.OnRevert(p, tx)
 	}
-	ok(w, out)
 }
 
 func (a *API) failRevert(w http.ResponseWriter, err error) {
 	var clash *revert.ClashError
 	if errors.As(err, &clash) {
 		failDetails(w, http.StatusConflict, "conflict", clash.Error(), needsUpdate{Tip: clash.Tip, Conflicts: clashesJSON(clash.Clashes), Next: revert.NextStep})
+		return
+	}
+	if errors.Is(err, revert.ErrChanged) {
+		failConflict(w, revert.ErrChanged.Code, err)
 		return
 	}
 	if e := revert.Explain(err); e != nil {

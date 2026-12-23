@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
@@ -24,7 +26,7 @@ import (
 
 // Valores por defecto de un proyecto sin ajustes propios.
 const (
-	DefaultStaleDays      = 30
+	DefaultStaleDays      = issues.ProposalStaleDays // la cola de agentes usa el mismo plazo
 	DefaultStaleCloseDays = 14
 )
 
@@ -50,10 +52,10 @@ func (s *Service) StaleSettings(ctx context.Context, p store.Project) (StaleSett
 // SaveStaleSettings guarda el plazo del proyecto.
 func (s *Service) SaveStaleSettings(ctx context.Context, p store.Project, st StaleSettings) error {
 	if st.Days < 7 || st.Days > 365 {
-		return fail("El aviso por falta de movimiento va de 7 a 365 días.")
+		return badField(campoerr.Dato{Field: "stale_days", Min: 7, Max: 365}, "El aviso por falta de movimiento va de 7 a 365 días.")
 	}
 	if st.CloseDays < 1 || st.CloseDays > 365 {
-		return fail("El cierre tras el aviso va de 1 a 365 días.")
+		return badField(campoerr.Dato{Field: "stale_close_days", Min: 1, Max: 365}, "El cierre tras el aviso va de 1 a 365 días.")
 	}
 	return s.q.UpsertProposalSettings(ctx, store.UpsertProposalSettingsParams{ProjectID: p.ID, StaleEnabled: st.Enabled, StaleDays: int32(st.Days), StaleCloseDays: int32(st.CloseDays)})
 }

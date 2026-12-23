@@ -1,0 +1,151 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+func helpOfferStatus(state string) string {
+	switch state {
+	case community.HelpAccepted:
+		return "Aceptado"
+	case community.HelpRejected:
+		return "Rechazado"
+	case community.HelpWithdrawn:
+		return "Retirado"
+	}
+	return "Esperando respuesta"
+}
+
+templ helpOfferBody(base string, o community.HelpOffer) {
+	<small>{ helpOfferStatus(o.Status) } · { o.CreatedAt.UTC().Format("2006-01-02") }</small>
+	if o.Area != "" {
+		<small>Área: { o.Area }</small>
+	}
+	if o.Issue > 0 {
+		<small><a href={ templ.SafeURL(base + "/issues/" + strconv.Itoa(o.Issue)) }>Tarea #{ strconv.Itoa(o.Issue) }</a></small>
+	}
+	<p>{ o.Text }</p>
+	if o.Reply != "" {
+		<p class="mut">Respuesta de { "@" + o.RepliedBy }: { o.Reply }</p>
+	}
+}
+
+templ helpOffersPage(vm HelpOffersVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-angosta">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ofrecerse a ayudar en { vm.Ref.Project.Name }</h1>
+					<p>Decirle a quien mantiene en qué quieres ayudar. No da acceso ni permisos. <a href="/ayuda/contribuir">Cómo funciona</a>.</p>
+				</div>
+			</header>
+			if vm.CanList {
+				<section class="seccion" aria-labelledby="of-marca-t">
+					<h2 id="of-marca-t">Buscar ayuda</h2>
+					if vm.Wanted {
+						<p>Este proyecto busca ayuda: quien puede verlo puede ofrecerse.</p>
+					} else {
+						<p>Apagado. Nadie puede ofrecerse mientras no lo enciendas.</p>
+					}
+					if !vm.Archived {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ofrecimientos/buscar") }>
+							if vm.Wanted {
+								<input type="hidden" name="activo" value="no"/>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de buscar ayuda", Small: true, Type: "submit"})
+							} else {
+								<input type="hidden" name="activo" value="si"/>
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Marcar que busca ayuda", Small: true, Type: "submit"})
+							}
+						</form>
+					}
+				</section>
+				<section class="seccion" aria-labelledby="of-lista-t">
+					<h2 id="of-lista-t">Ofrecimientos</h2>
+					if vm.CanDecide {
+						<p class="mut">Aceptar solo lo deja dicho. Si la persona necesita acceso, invítala desde <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>los ajustes de acceso</a>.</p>
+					}
+					<ul class="filas" role="list">
+						for _, o := range vm.Offers {
+							<li class="fila" id={ "of-" + o.ID.String() }>
+								<div class="fila-id">
+									@ui.AvatarCuenta(o.Handle, false)
+									<div>
+										<b>{ o.DisplayName }</b>
+										<small class="mono">{ "@" + o.Handle }</small>
+										if o.Responsible != "" {
+											<small>Agente de { "@" + o.Responsible }</small>
+										}
+										@helpOfferBody(vm.Ref.Base(), o)
+										if o.Hidden {
+											<small>Oculto por moderación: solo lo ven quien puede moderar y quien lo escribió.</small>
+										} else {
+											<small><a href={ templ.SafeURL(reportHref(vm.Ref.Base() + "/ofrecimientos/" + o.ID.String())) }>Reportar</a></small>
+										}
+									</div>
+								</div>
+								if o.Hidden {
+									if !vm.Archived {
+										<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ofrecimientos/" + o.ID.String() + "/mostrar") }>
+											<button class="btn btn-pequeno" type="submit">Restaurar</button>
+										</form>
+									}
+								} else if o.Open() && !vm.Archived {
+									<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ofrecimientos/" + o.ID.String() + "/responder") }>
+										@ui.TextInput(ui.FieldProps{ID: "of-resp-" + o.ID.String(), Name: "texto", Label: "Respuesta", Optional: true})
+										<button class="btn btn-pequeno" type="submit" name="decision" value="">Contestar</button>
+										if vm.CanDecide {
+											<button class="btn btn-pequeno" type="submit" name="decision" value={ community.HelpAccept }>Aceptar</button>
+											<button class="btn btn-pequeno" type="submit" name="decision" value={ community.HelpReject }>Rechazar</button>
+										}
+									</form>
+								}
+							</li>
+						}
+						if len(vm.Offers) == 0 {
+							<li class="fila-vacia">Nadie se ha ofrecido.</li>
+						}
+					</ul>
+				</section>
+			}
+			if vm.Mine != nil {
+				<section class="seccion" aria-labelledby="of-mio-t" id={ "of-" + vm.Mine.ID.String() }>
+					<h2 id="of-mio-t">Tu ofrecimiento</h2>
+					if vm.Mine.Responsible != "" {
+						<p class="mut">De tu agente { "@" + vm.Mine.Handle }.</p>
+					}
+					@helpOfferBody(vm.Ref.Base(), *vm.Mine)
+					if vm.Mine.Hidden {
+						<p class="mut">Quien modera lo ocultó y quien mantiene ya no lo ve entre los ofrecimientos. <a href="/moderacion/retiradas">Mira el motivo y apela</a>.</p>
+					}
+					if vm.Mine.Open() {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ofrecimientos/retirar") }>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar", Small: true, Type: "submit"})
+						</form>
+					}
+				</section>
+			}
+			if vm.CanOffer {
+				<section class="seccion" aria-labelledby="of-nuevo-t">
+					<h2 id="of-nuevo-t">Ofrecerte</h2>
+					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ofrecimientos") }>
+						@ui.Field(ui.FieldProps{ID: "of-texto", Label: "En qué quieres ayudar"}) {
+							<textarea class="entrada" id="of-texto" name="texto" rows="4" maxlength="500" required></textarea>
+						}
+						@ui.TextInput(ui.FieldProps{ID: "of-area", Name: "area", Label: "Área", Optional: true})
+						@ui.TextInput(ui.FieldProps{ID: "of-issue", Name: "issue", Label: "Número de tarea", Optional: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Enviar", Type: "submit"})
+					</form>
+				</section>
+			} else if !vm.CanList && vm.Mine == nil {
+				if vm.Wanted && !vm.Archived {
+					<p class="mut">Tu cuenta no puede ofrecerse en este proyecto.</p>
+				} else {
+					<p class="mut">Este proyecto no ha marcado que busca ayuda.</p>
+				}
+			}
+		</div>
+	}
+}

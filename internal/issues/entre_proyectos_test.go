@@ -39,7 +39,64 @@ func (e env) landIn(t *testing.T, projectID uuid.UUID, tx int64, kind, motive st
 func readsAll(context.Context, uuid.UUID) bool  { return true }
 func readsNone(context.Context, uuid.UUID) bool { return false }
 
-// `fixes otro#1` en un land de jighub cierra el #1 de otro cuando el land entra en @verde de jighub, y lo reabre si se revierte.
+// confirmado apunta, como al unir, que la cuenta de robot entra el @tx con esos cierres ya comprobados, y devuelve la marca que
+// va en su motivo. Es la única forma de cerrar en otro proyecto.
+func (e env) confirmado(t *testing.T, tx uint64, closes ...issues.Confirmado) string {
+	t.Helper()
+	m, ok := e.svc.Jig.(*motorFijo)
+	if !ok {
+		m = &motorFijo{shows: map[uint64]jigd.Show{}}
+		e.svc.Jig = m
+	}
+	m.shows[tx] = jigd.Show{Record: jigd.Record{Agent: "robot"}}
+	mark, err := issues.Marcar(context.Background(), e.q, e.proj.ID, e.bot.ID, 1, closes, issues.Entra{Agent: "robot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mark
+}
+
+// Un token limitado a un proyecto no cierra en otro. De un motivo suelto no se sabe con qué acceso entró, aunque la cuenta (aquí
+// un agente) pueda en los dos: `Cierra otro#1` deja la cita. En otro proyecto solo cierra lo confirmado al unir.
+func TestForeignIssueNeedsConfirmedAccess(t *testing.T) {
+	e := setup(t)
+	ctx := conv.WithReadable(context.Background(), readsAll)
+	other, ocp := e.second(t)
+	e.svc.MayCloseFrom = func(context.Context, store.User, uuid.UUID) (bool, error) { return true, nil }
+	loose := e.create(t, ocp, "Nombrado en un motivo suelto")
+	asked := e.create(t, ocp, "Confirmado al unir")
+	own := e.create(t, e.cp, "Propio")
+	open := func(p conv.Project, n int) bool {
+		t.Helper()
+		i, err := e.svc.Get(ctx, p, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i.Open()
+	}
+	sync := func(tip uint64) {
+		t.Helper()
+		if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: tip}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(0)
+	e.land(t, 1, "land", "Cierra otro#1 y cierra jighub#1", "", nil)
+	sync(1)
+	if !open(ocp, loose) || open(e.cp, own) {
+		t.Fatalf("motivo suelto: otro abierto=%v, propio abierto=%v", open(ocp, loose), open(e.cp, own))
+	}
+	if lands, err := e.svc.Lands(ctx, ocp, loose); err != nil || len(lands) != 1 || lands[0].Rel != "refs" || lands[0].NotClosed != issues.SinPermiso {
+		t.Fatalf("queda la cita: %+v %v", lands, err)
+	}
+	e.land(t, 2, "land", "Unir "+e.confirmado(t, 2, issues.Confirmado{Project: other.ID, Number: asked}), "", nil)
+	sync(2)
+	if open(ocp, asked) || !open(ocp, loose) {
+		t.Fatalf("confirmado: pedido abierto=%v, suelto abierto=%v", open(ocp, asked), open(ocp, loose))
+	}
+}
+
+// `fixes otro#1` confirmado al unir cierra el #1 de otro cuando el land entra en @verde de jighub, y lo reabre si se revierte.
 func TestCrossProjectFixesCloseAndReopen(t *testing.T) {
 	e := setup(t)
 	ctx := conv.WithReadable(context.Background(), readsAll)
@@ -52,7 +109,7 @@ func TestCrossProjectFixesCloseAndReopen(t *testing.T) {
 	if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasSolas, Tip: 0}); err != nil {
 		t.Fatal(err)
 	}
-	e.land(t, 1, "land", "arregla la causa; fixes otro#1", "", nil)
+	e.land(t, 1, "land", "arregla la causa; fixes otro#1 "+e.confirmado(t, 1, issues.Confirmado{Project: other.ID, Number: 1}), "", nil)
 	e.land(t, 2, "land", "menciona equipo/otro#1 sin cerrar y ajena/otro#1 que no cuenta", "", nil)
 	green := func(n uint64, tip uint64) {
 		t.Helper()
@@ -157,7 +214,7 @@ func TestSameTxInAnotherProjectDoesNotReopen(t *testing.T) {
 	ana := conv.User(e.ana.ID, "ana")
 	_, _ = e.svc.Create(ctx, ocp, ana, issues.CreateInput{Title: "Uno de otro"})
 	_ = e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 0})
-	e.land(t, 1, "land", "fixes otro#1", "", nil)
+	e.land(t, 1, "land", "fixes otro#1 "+e.confirmado(t, 1, issues.Confirmado{Project: other.ID, Number: 1}), "", nil)
 	if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -284,14 +341,14 @@ func TestTransferMovesTheIssue(t *testing.T) {
 		t.Fatalf("segunda transferencia: %v", err)
 	}
 
-	// Un `fixes #2` que esperaba @verde sigue al issue transferido.
+	// Un `fixes #2` sigue al issue transferido, pero sin acceso confirmado al proyecto nuevo queda en cita.
 	_ = e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 0})
 	e.land(t, 1, "land", "arregla el guardado, fixes #2", "", nil)
 	if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if i, _ := e.svc.Get(ctx, ocp, 1); i.Open() {
-		t.Fatal("el land no siguió al issue transferido")
+	if i, _ := e.svc.Get(ctx, ocp, 1); !i.Open() {
+		t.Fatal("un land sin acceso confirmado no debe cerrar en el proyecto adonde se transfirió")
 	}
 }
 

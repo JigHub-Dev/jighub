@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,11 +18,8 @@ import (
 
 // Tarjetas sociales (PNG 1200x630) e insignia de verde (SVG) de lo público. Solo existen para proyectos públicos y para perfiles que
 // ve cualquiera; para el resto la respuesta es un 404 igual a la de una dirección que no existe, tenga o no sesión quien pregunta.
-// Las dos se cachean poco (cinco minutos) y llevan ETag: la tarjeta lo saca de lo que dibuja, así que un cambio de estado la renueva.
-
-const (
-	cardMaxAge = 300
-)
+// Quien guarda una copia pregunta siempre por su ETag, que la tarjeta saca de lo que dibuja: el permiso y las cifras se miran en
+// cada petición, y solo el PNG ya dibujado se guarda, con esa misma clave.
 
 // publicProject resuelve {org}/{proj} y exige que sea público; cualquier otra cosa es un 404 sin pistas.
 func (s *Server) publicProject(w http.ResponseWriter, r *http.Request) (ProjectRef, bool) {
@@ -34,7 +32,7 @@ func (s *Server) publicProject(w http.ResponseWriter, r *http.Request) (ProjectR
 	if err != nil && s.movedProject(w, r, org, actorOf(nil)) { // la dirección de antes de uno público sigue dando su tarjeta
 		return ProjectRef{}, false
 	}
-	if err != nil || p.Visibility != authz.VisPublic {
+	if err != nil || p.Visibility != authz.VisPublic || !s.canView(r.Context(), p, nil) {
 		s.notFound(w, r)
 		return ProjectRef{}, false
 	}
@@ -120,7 +118,7 @@ func (s *Server) sendCard(w http.ResponseWriter, r *http.Request, d card.Data) {
 	etag := `"` + key + `"`
 	h := w.Header()
 	h.Set("ETag", etag)
-	h.Set("Cache-Control", "public, max-age="+strconv.Itoa(cardMaxAge))
+	h.Set("Cache-Control", "public, no-cache")
 	if etagMatch(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -153,7 +151,7 @@ func (s *Server) projectCard(w http.ResponseWriter, r *http.Request) {
 	if !ok || s.ownCard(w, r, ref) {
 		return
 	}
-	d, err := memo(s.cache, "tarjeta-datos:"+ref.Project.ID.String(), 30*time.Second, func() (card.Data, error) { return s.projectCardData(r.Context(), ref) })
+	d, err := s.projectCardData(r.Context(), ref)
 	if err != nil {
 		http.Error(w, "no pudimos leer el proyecto", http.StatusInternalServerError)
 		return
@@ -204,7 +202,7 @@ func (s *Server) profileCard(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	d, err := memo(s.cache, "tarjeta-cuenta:"+who.ID.String(), 30*time.Second, func() (card.Data, error) { return s.profileCardData(r.Context(), who) })
+	d, err := s.profileCardData(r.Context(), who)
 	if err != nil {
 		http.Error(w, "no pudimos leer ese perfil", http.StatusInternalServerError)
 		return
@@ -281,7 +279,8 @@ func (s *Server) orgCard(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	d, err := memo(s.cache, "tarjeta-org:"+org.ID.String(), 30*time.Second, func() (card.Data, error) { return s.orgCardData(ctx, org, pub) })
+	pub = slices.DeleteFunc(pub, func(p store.Project) bool { return !s.canView(ctx, p, nil) })
+	d, err := s.orgCardData(ctx, org, pub)
 	if err != nil {
 		http.Error(w, "no pudimos leer la organización", http.StatusInternalServerError)
 		return

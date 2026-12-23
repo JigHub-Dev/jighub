@@ -81,6 +81,13 @@ templ solicitudesPanel(vm ChangeVM) {
 				</form>
 			}
 			if vm.X.Solic.CanAsk {
+				<form class="solic-nueva" method="post" action={ templ.SafeURL(landURL(vm, "solicitudes")) }>
+					<input type="hidden" name="volver" value={ returnTo(vm) }/>
+					<label class="sr" for="solic-equipo">Equipo a quien pedírsela</label>
+					<input class="entrada" id="solic-equipo" name="equipo" type="text" required maxlength="100" autocomplete="off" placeholder="organización/equipo"/>
+					<label class="solic-uno"><input type="checkbox" name="uno" value="1" checked/> Solo a una persona del equipo</label>
+					<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir al equipo</span></button>
+				</form>
 				@suggestedOwners(vm)
 			}
 		</div>

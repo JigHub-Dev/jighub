@@ -54,7 +54,7 @@ func TestCSVCierreComentariosYAsignados(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := e.mgr.ImportIssues(ctx, src, e.cp, true, "ana", nil, nil)
+		r, err := e.mgr.ImportIssues(ctx, src, e.cp, true, "ana", uuid.Nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

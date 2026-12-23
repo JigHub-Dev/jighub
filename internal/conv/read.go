@@ -28,7 +28,7 @@ func redactApproval(ev *Event, v Viewer) {
 		}
 	}
 	// La unión que aún espera no está en el tronco: quién la pidió no es público.
-	if ev.Kind == "proposal_merge_pending" || strings.HasPrefix(ev.Kind, "proposal_automerge") && ev.Actor.Kind != "system" {
+	if ev.Kind == "proposal_merge_pending" || (strings.HasPrefix(ev.Kind, "proposal_automerge") || strings.HasPrefix(ev.Kind, "proposal_backport")) && ev.Actor.Kind != "system" {
 		ev.Actor.Name = authz.MembersOnly(v.Member, ev.Actor.Name)
 	}
 }
@@ -38,6 +38,8 @@ func redactApproval(ev *Event, v Viewer) {
 type Viewer struct {
 	UserID *uuid.UUID
 	Admin  bool
+	// SinIssues es que el proyecto tiene la sección Issues apagada: lo subido a un issue no se entrega (imagenes.go).
+	SinIssues bool
 	// EditsDescription es quien puede reescribir la descripción del sujeto aunque no la haya escrito él (lo decide la
 	// capa web: en un cambio, quien puede entrar cambios). Marca CanEdit en la descripción, y con eso sus casillas.
 	EditsDescription bool
@@ -83,7 +85,7 @@ type Reaction struct {
 	Who   []string
 }
 
-// CommentAnchor es la ubicación de un comentario por línea.
+// CommentAnchor es la ubicación de un comentario por línea o, con Line 0, sobre un archivo entero.
 type CommentAnchor struct {
 	Tx    uint64
 	Path  string
@@ -92,6 +94,9 @@ type CommentAnchor struct {
 	Line  int // la línea comentada, o la última del rango
 	Ctx   []CtxLine
 }
+
+// WholeFile dice si el comentario es sobre el archivo entero, sin línea.
+func (a *CommentAnchor) WholeFile() bool { return a.Line == 0 }
 
 // First es la primera línea comentada.
 func (a *CommentAnchor) First() int {
@@ -121,6 +126,7 @@ type Comment struct {
 	// Pending: comentario de una revisión por lotes que su autor aún no envió; solo él lo recibe (lote.go).
 	Pending bool
 	Mine    bool // lo escribió quien mira
+	Unseen  bool // llegó desde la última visita de quien mira (la web, internal/visitas)
 	// De un borrado: quién lo borró, cuándo y si quien mira puede leer su texto en el historial (ReadsText).
 	DeletedBy  string
 	DeletedAt  time.Time
@@ -204,7 +210,11 @@ func (s *Service) Load(ctx context.Context, sub Subject, v Viewer) (Conversation
 	if err != nil {
 		return Conversation{}, err
 	}
-	backs, err := s.q.ListRefsTo(ctx, store.ListRefsToParams{TargetProjectID: sub.Project.ID, TargetKind: sub.Kind, TargetKey: sub.Key})
+	wide, _, err := s.readableSources(ctx, sub)
+	if err != nil {
+		return Conversation{}, err
+	}
+	backs, err := s.q.ListRefsTo(wide, store.ListRefsToParams{TargetProjectID: sub.Project.ID, TargetKind: sub.Kind, TargetKey: sub.Key})
 	if err != nil {
 		return Conversation{}, err
 	}
@@ -335,10 +345,10 @@ func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convDat
 	for _, e := range events {
 		ev := Event{ID: e.ID, Kind: e.Kind, Actor: Author{Kind: e.ActorKind, Name: e.ActorName}, At: e.CreatedAt.Time, Data: map[string]any{}}
 		_ = json.Unmarshal(e.Data, &ev.Data)
-		if strings.HasPrefix(ev.Kind, "proposal_merge") || strings.HasPrefix(ev.Kind, "proposal_automerge") {
+		if strings.HasPrefix(ev.Kind, "proposal_merge") || strings.HasPrefix(ev.Kind, "proposal_automerge") || strings.HasPrefix(ev.Kind, "proposal_backport") {
 			redactApproval(&ev, v)
 		}
-		if ev.Kind == "linked" {
+		if ev.Kind == "linked" || ev.Kind == "unlinked" {
 			s.redactLink(ctx, sub.Project, ev.Data)
 		}
 		// Los títulos anteriores son versiones de un texto: misma regla que las de una descripción.
@@ -350,10 +360,11 @@ func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convDat
 		conv.Entries = append(conv.Entries, Entry{At: ev.At, Event: &ev})
 	}
 	for _, b := range backs {
-		if !CanRead(ctx, sub.Project.ID, b.ProjectID) {
+		there := seeing(ctx, b.SourceOrgID)
+		if !CanRead(there, sub.Project.ID, b.ProjectID) {
 			continue // la referencia viene de un proyecto que quien mira no puede leer
 		}
-		conv.Entries = append(conv.Entries, Entry{At: b.CreatedAt.Time, Back: s.backlink(ctx, sub, b)})
+		conv.Entries = append(conv.Entries, Entry{At: b.CreatedAt.Time, Back: s.backlink(there, sub, b)})
 	}
 	sort.SliceStable(conv.Entries, func(i, j int) bool { return conv.Entries[i].At.Before(conv.Entries[j].At) })
 	return conv
@@ -404,6 +415,10 @@ func (s *Service) backlink(ctx context.Context, sub Subject, b store.ListRefsToR
 	if b.ProjectID != sub.Project.ID {
 		bl.Label = b.SourceSlug + bl.Label
 		bl.OtherProj = b.SourceName
+		if sub.Project.OrgID != uuidNil && b.SourceOrgID != sub.Project.OrgID {
+			bl.Label = b.SourceOrg + "/" + bl.Label
+			bl.Href = "/" + b.SourceOrg + "/" + b.SourceSlug + k.Path(b.SourceKey)
+		}
 	}
 	if k.Title != nil {
 		bl.Title = k.Title(ctx, s.q, b.ProjectID, b.SourceKey)
@@ -694,20 +709,33 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 				handles = append(handles, tok.Name)
 				continue
 			}
+			foreign := false // `otra-org/proyecto#7`
 			if tok.Org != "" && tok.Org != proj.OrgSlug {
 				if mine == nil {
 					mine, _ = antes.OrgSlugs(ctx, s.q, proj.OrgID, proj.OrgSlug)
 				}
-				if !slices.Contains(mine, tok.Org) {
-					continue // `otra-org/proyecto#7`: no hay referencias entre organizaciones
+				foreign = !slices.Contains(mine, tok.Org)
+				if foreign && tok.Project == "" {
+					continue
 				}
 			}
 			if looked == maxResolved {
 				continue
 			}
 			looked++
-			target := proj
-			if tok.Project != "" && tok.Project != proj.Slug {
+			target, there := proj, ctx
+			if foreign {
+				o, ok, err := orgNamed(ctx, s.q, tok.Org)
+				if err != nil || !ok {
+					continue
+				}
+				there = seeing(ctx, o.ID)
+				row, err := antes.Project(there, s.q, o.ID, tok.Project)
+				if err != nil || !CanRead(there, proj.ID, row.ID) { // sin poder leerlo, texto plano
+					continue
+				}
+				target = Project{ID: row.ID, OrgID: row.OrgID, OrgSlug: o.Slug, Slug: row.Slug}
+			} else if tok.Project != "" && tok.Project != proj.Slug {
 				p, ok := projects[tok.Project]
 				if !ok {
 					row, err := antes.Project(ctx, s.q, proj.OrgID, tok.Project)
@@ -728,13 +756,13 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 				kind, dest = "issue", r.items
 			}
 			key := strconv.FormatUint(tok.Num, 10)
-			k, ok, err := s.target(ctx, s.q, kind, target.ID, key)
+			k, ok, err := s.target(there, s.q, kind, target.ID, key)
 			if err != nil || !ok {
 				continue
 			}
 			title := ""
 			if k.Title != nil {
-				title = k.Title(ctx, s.q, target.ID, key)
+				title = k.Title(there, s.q, target.ID, key)
 			}
 			dest[tokKey(tok.Qualifier(), tok.Num)] = [2]string{target.Base() + k.Path(key), title}
 		}

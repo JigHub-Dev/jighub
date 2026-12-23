@@ -16,6 +16,8 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
+	"jighub/internal/hechos"
 	"jighub/internal/nombres"
 	"jighub/internal/rls"
 	"jighub/internal/sites"
@@ -413,10 +415,8 @@ func (s *Service) RenameAccount(ctx context.Context, c Caller, raw, typed string
 // ---- proyectos ----
 
 func (s *Service) mayRenameProject(ctx context.Context, c Caller, p store.Project) error {
-	if err := ownSession(c); err != nil {
-		return err
-	}
-	return s.must(ctx, c, authz.ProjectDelete, authz.ProjectRes(p), &p.OrgID, "project", p.Slug)
+	// Con sesión, o con un token de `jh` al que la persona le marcó project.rename.
+	return s.must(ctx, c, authz.ProjectRename, authz.ProjectRes(p), &p.OrgID, "project", p.Slug)
 }
 
 // renameable son las negativas que se leen en la fila del proyecto.
@@ -474,10 +474,10 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 	}
 	name := strings.TrimSpace(raw)
 	if name == p.Slug {
-		return p, invalid("«%s» es el nombre que ya tiene.", name)
+		return p, campoerr.Con(invalid("«%s» es el nombre que ya tiene.", name), campoerr.Dato{Field: "slug", Expected: "un nombre distinto del actual"})
 	}
 	if !nombres.ValidProject(name) {
-		return p, invalid("El nombre corto del proyecto usa letras, números, punto, guion y guion bajo, y empieza por letra o número.")
+		return p, campoerr.Con(invalid("El nombre corto del proyecto usa letras, números, punto, guion y guion bajo, y empieza por letra o número."), campoerr.Dato{Field: "slug", Expected: "letras, números, punto, guion y guion bajo, y empieza por letra o número"})
 	}
 	if nombres.ReservedProject(name) {
 		return p, reservedLookalike(name)
@@ -499,7 +499,7 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 		}
 		if ok, err := Active(in, q, c.Actor.ID); err != nil {
 			return err
-		} else if !ok || !authz.New(q).Can(in, c.Actor, authz.ProjectDelete, authz.ProjectRes(p)) {
+		} else if !ok || !authz.New(q).Can(in, c.Actor, authz.ProjectRename, authz.ProjectRes(p)) {
 			return errStale
 		}
 		cur, err := q.LockProjectForTransfer(in, p.ID)
@@ -548,11 +548,14 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 	})
 	switch {
 	case errors.Is(err, errStale):
-		return p, s.denied(ctx, c, &p.OrgID, authz.ProjectDelete, "project", p.Slug)
+		return p, s.denied(ctx, c, &p.OrgID, authz.ProjectRename, "project", p.Slug)
 	case isUnique(err):
 		return p, conflict("%s", projectRenameBlockers["nombre"])
 	case err != nil:
 		return p, err
+	}
+	if out.Slug != "" && out.Slug != p.Slug {
+		hechos.Anotar(ctx, s.q, out, hechos.Renamed, c.Actor, map[string]any{"from": p.Slug, "to": out.Slug})
 	}
 	return out, nil
 }

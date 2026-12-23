@@ -37,7 +37,12 @@ type Query struct {
 	Involves     string   // participa:<nombre>: lo abrió, lo tiene asignado, comentó o la mencionaron
 	NoLabel      bool
 	Text         string
-	Sort         string // recientes (por defecto) | antiguos | actualizados | comentados
+	Sort         string    // recientes (por defecto) | antiguos | actualizados | comentados | estimacion (de mayor a menor) | vence (lo antes primero)
+	Estimate     []string  // `estimacion:3`, `estimacion:M`, `estimacion:>3`, `estimacion:2..8`: se cumplen a la vez
+	Estimated    string    // `*` (con estimación) | ninguna (`sin:estimacion`)
+	Due          DateRange // `vence:2026-01-31`, `vence:<2026-02-01`, `vence:a..b`: la fecha límite
+	Dated        string    // `*` (`vence:*`, con fecha límite) | ninguno (`sin:vencimiento`)
+	Overdue      bool      // `is:vencido`: abierto y pasada su fecha límite
 	Page         int
 	Numbers      []int // solo estos números (lo usa el tablero y los lands)
 
@@ -59,10 +64,20 @@ type Query struct {
 	Mentions string   // menciona:<handle>: issues donde esa persona tiene un aviso de mención
 	Parent   int      // hijos del #N (`padre:#12`)
 	NoParent bool     // sin padre (`sin:padre`)
-	Children string   // `*` (tiene hijos) | ninguno (`hijos:*`, `sin:hijos`)
+	Children string   // `*` (tiene hijos) | ninguno | hechos (los tiene y todos cerrados) (`hijos:*`, `sin:hijos`, `hijos:hechos`)
 	Blocked  string   // si | no: abierto con algún bloqueador abierto (`bloqueado:si`)
+	Queued   string   // si | no: abierto y en la cola de agentes (`cola:si`); solo en los proyectos de los que se es miembro
 	Pinned   bool     // solo los fijados (`is:fijado`)
+	Blocks   string   // si | no: abierto y bloquea a algún abierto (`bloquea:si`)
+	Response string   // ninguna (`sin:respuesta`: nadie más que quien lo abrió ha comentado) | del-autor (`respuesta:del-autor`)
+	Accepted bool     // solo los que quien mantiene aceptó para contribuir (`is:aceptado`)
 }
+
+// Valores de `respuesta:`, para la cola de triaje.
+const (
+	NoResponse     = "ninguna"
+	AuthorFollowUp = "del-autor" // otro contestó y quien lo abrió volvió a escribir: te toca
+)
 
 // Varios valores separados por coma (`etiqueta:a,b`), negaciones con `-` y fechas (`creado:>2026-01-01`) en calificadores.go.
 
@@ -168,6 +183,8 @@ func ParseQuery(q string) Query {
 				out.Children = "*"
 			case "ninguno", "none", "no":
 				out.Children = "ninguno"
+			case "hechos", "cerrados", "done":
+				out.Children = "hechos"
 			default:
 				rest = append(rest, tok)
 			}
@@ -177,6 +194,33 @@ func ParseQuery(q string) Query {
 				out.Blocked = "si"
 			case "no", "false":
 				out.Blocked = "no"
+			default:
+				rest = append(rest, tok)
+			}
+		case "cola", "queued":
+			switch strings.ToLower(v) {
+			case "si", "sí", "yes", "true":
+				out.Queued = "si"
+			case "no", "false":
+				out.Queued = "no"
+			default:
+				rest = append(rest, tok)
+			}
+		case "bloquea", "blocking":
+			switch strings.ToLower(v) {
+			case "si", "sí", "yes", "true":
+				out.Blocks = "si"
+			case "no", "false":
+				out.Blocks = "no"
+			default:
+				rest = append(rest, tok)
+			}
+		case "respuesta", "response":
+			switch strings.ToLower(v) {
+			case NoResponse, "ninguno", "none", "no":
+				out.Response = NoResponse
+			case AuthorFollowUp, "autor", "author":
+				out.Response = AuthorFollowUp
 			default:
 				rest = append(rest, tok)
 			}
@@ -190,6 +234,30 @@ func ParseQuery(q string) Query {
 				out.TypeName = NoType
 			default:
 				out.TypeName = v
+			}
+		case "estimacion", "estimación", "estimate":
+			switch lv := strings.ToLower(v); lv {
+			case "*", "si", "sí", "yes":
+				out.Estimated = "*"
+			case NoEstimate, "ninguno", "none", "no":
+				out.Estimated = NoEstimate
+			default:
+				if _, _, ok := estimateExpr(v); ok {
+					out.Estimate = append(out.Estimate, v)
+				} else {
+					rest = append(rest, tok)
+				}
+			}
+		case "vence", "due":
+			switch lv := strings.ToLower(v); lv {
+			case "*", "si", "sí", "yes":
+				out.Dated = "*"
+			case NoDue, "none", "no":
+				out.Dated = NoDue
+			default:
+				if !out.Due.narrow(v) {
+					rest = append(rest, tok)
+				}
 			}
 		case "columna", "status":
 			if has(Statuses, strings.ToLower(v)) {
@@ -205,10 +273,18 @@ func ParseQuery(q string) Query {
 				out.Milestone = "ninguno"
 			case "type", "tipo":
 				out.TypeName = NoType
+			case "estimate", "estimacion", "estimación":
+				out.Estimated = NoEstimate
+			case "due", "vence", "vencimiento":
+				out.Dated = NoDue
 			case "parent", "padre":
 				out.NoParent = true
+			case "cola", "queue":
+				out.Queued = "no"
 			case "children", "hijos":
 				out.Children = "ninguno"
+			case "response", "respuesta":
+				out.Response = NoResponse
 			default:
 				rest = append(rest, tok)
 			}
@@ -220,6 +296,10 @@ func ParseQuery(q string) Query {
 				out.Sort = "actualizados"
 			case "comentados", "comentarios", "comments", "comments-desc":
 				out.Sort = "comentados"
+			case "estimacion", "estimación", "estimate":
+				out.Sort = "estimacion"
+			case "vence", "vencimiento", "due":
+				out.Sort = "vence"
 			case "recientes", "newest", "creado", "created", "created-desc":
 				out.Sort = ""
 			default:
@@ -276,6 +356,14 @@ func (q *Query) applyIs(v string) bool {
 		q.AuthorKind = "agent"
 	case "pinned", "fijado", "fijados":
 		q.Pinned = true
+	case "accepted", "aceptado", "aceptada", "aceptados", "aceptadas":
+		q.Accepted = true
+	case "vencido", "vencidos", "overdue":
+		q.Overdue = true
+	case "bloqueado", "bloqueados", "blocked": // lo mismo que bloqueado:si
+		q.Blocked = "si"
+	case "bloquea", "blocking":
+		q.Blocks = "si"
 	case "person", "persona", "humano":
 		q.AuthorKind = "user"
 	default:
@@ -301,6 +389,27 @@ func (q Query) String() string {
 	add("tipo", q.Kind)
 	add("tipo", q.TypeName)
 	add("columna", q.Status)
+	switch q.Estimated {
+	case "*":
+		p = append(p, "estimacion:*")
+	case NoEstimate:
+		p = append(p, "sin:estimacion")
+	}
+	for _, e := range q.Estimate {
+		add("estimacion", e)
+	}
+	switch q.Dated {
+	case "*":
+		p = append(p, "vence:*")
+	case NoDue:
+		p = append(p, "sin:vencimiento")
+	}
+	if v := q.Due.value(); v != "" {
+		p = append(p, "vence:"+v)
+	}
+	if q.Overdue {
+		p = append(p, "is:vencido")
+	}
 	for _, l := range q.Labels {
 		add("etiqueta", l)
 	}
@@ -334,8 +443,18 @@ func (q Query) String() string {
 		p = append(p, "hijos:*")
 	case "ninguno":
 		p = append(p, "sin:hijos")
+	case "hechos":
+		p = append(p, "hijos:hechos")
 	}
 	add("bloqueado", q.Blocked)
+	add("bloquea", q.Blocks)
+	add("cola", q.Queued)
+	switch q.Response {
+	case NoResponse:
+		p = append(p, "sin:respuesta")
+	case AuthorFollowUp:
+		p = append(p, "respuesta:"+AuthorFollowUp)
+	}
 	add("autor", q.Author)
 	if len(q.Authors) > 0 {
 		p = append(p, "autor:"+writeList(q.Authors))
@@ -366,11 +485,17 @@ func (q Query) String() string {
 	for _, pr := range q.Projects {
 		add("proyecto", pr)
 	}
-	if q.AuthorKind == "agent" {
+	switch q.AuthorKind {
+	case "agent":
 		p = append(p, "is:agente")
+	case "user":
+		p = append(p, "is:persona")
 	}
 	if q.Pinned {
 		p = append(p, "is:fijado")
+	}
+	if q.Accepted {
+		p = append(p, "is:aceptado")
 	}
 	if q.Reason != "" {
 		add("motivo", ReasonLabel(q.Reason))
@@ -442,6 +567,13 @@ func (s *Service) List(ctx context.Context, p conv.Project, q Query) (Result, er
 // `proyecto:` y `org:` de la búsqueda los estrechan. Cada Issue trae su ProjectID.
 func (s *Service) Search(ctx context.Context, ps []conv.Project, q Query) (Result, error) {
 	return s.list(ctx, Scope(ps, q), q)
+}
+
+// SearchRows es una tanda de Search sin contar: hasta max issues a partir del puesto skip. Para quien cuenta aparte, con Counts:
+// contar recorre todo lo que cumple la búsqueda y leer una tanda, no.
+func (s *Service) SearchRows(ctx context.Context, ps []conv.Project, q Query, skip, max int) ([]Issue, error) {
+	items, _, err := s.rows(ctx, Scope(ps, q), q, skip, max)
+	return items, err
 }
 
 // Scope deja los proyectos que nombran `proyecto:` y `org:` de la búsqueda (todos si no nombra ninguno).
@@ -550,10 +682,13 @@ func (s *Service) counts(ctx context.Context, p store.ListIssuesParams) (open, c
 		Milestone: p.Milestone, Assignee: p.Assignee, AssigneeKind: p.AssigneeKind, NoLabel: p.NoLabel, LabelNames: p.LabelNames,
 		NotLabels: p.NotLabels, Commenter: p.Commenter, Involves: p.Involves, InvolvesUser: p.InvolvesUser,
 		MentionedUser: p.MentionedUser, Text: p.Text, Parent: p.Parent, Children: p.Children, NoParent: p.NoParent,
-		Blocked: p.Blocked, OnlyNumbers: p.OnlyNumbers, PinnedOnly: p.PinnedOnly,
+		Blocked: p.Blocked, Blocks: p.Blocks, OnlyNumbers: p.OnlyNumbers, PinnedOnly: p.PinnedOnly, Response: p.Response, AcceptedOnly: p.AcceptedOnly,
+		Estimated: p.Estimated, EstimateMin: p.EstimateMin, EstimateMax: p.EstimateMax,
+		Dated: p.Dated, Overdue: p.Overdue, DueFrom: p.DueFrom, DueTo: p.DueTo,
 		AnyLabels: p.AnyLabels, AnyAuthors: p.AnyAuthors, NotAuthors: p.NotAuthors, AnyAssignees: p.AnyAssignees,
 		NotAssignees: p.NotAssignees, NotMilestones: p.NotMilestones, CreatedFrom: p.CreatedFrom, CreatedTo: p.CreatedTo,
 		UpdatedFrom: p.UpdatedFrom, UpdatedTo: p.UpdatedTo, ClosedFrom: p.ClosedFrom, ClosedTo: p.ClosedTo,
+		CrossReadable: p.CrossReadable, Queued: p.Queued, QueueProjects: p.QueueProjects,
 	})
 	if err != nil {
 		return 0, 0, err
@@ -629,6 +764,9 @@ func (s *Service) decorate(ctx context.Context, ps []conv.Project, rows []store.
 		items[i].Labels = ls[items[i].ProjectID][strconv.Itoa(items[i].Number)]
 		refs[i] = &items[i]
 	}
+	if err := s.fillEstimates(ctx, refs); err != nil {
+		return nil, err
+	}
 	return items, s.fillTypes(ctx, ps, refs)
 }
 
@@ -644,13 +782,24 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Text: q.Text, Sort: q.Sort,
 		NotLabels: []string{}, Commenter: q.Commenter, Involves: q.Involves,
 		LabelNames: append([]string{}, q.Labels...), ProjectIds: make([]uuid.UUID, 0, len(ps)), MaxRows: PerPage,
-		Parent: int32(q.Parent), NoParent: q.NoParent, Children: q.Children, Blocked: q.Blocked, PinnedOnly: q.Pinned,
+		Parent: int32(q.Parent), NoParent: q.NoParent, Children: q.Children, Blocked: q.Blocked, Blocks: q.Blocks, PinnedOnly: q.Pinned, AcceptedOnly: q.Accepted,
+		Estimated: q.Estimated, Response: q.Response, Dated: q.Dated, Overdue: q.Overdue,
+		DueFrom: dayStamp(q.Due.From), DueTo: dayStamp(q.Due.To),
 		// Los fijados van arriba solo en la lista sin filtros: con una búsqueda, el orden es el de la búsqueda.
 		PinnedFirst: len(ps) == 1 && plain,
 		AnyLabels:   append([]string{}, q.AnyLabels...), AnyAuthors: lowered(q.Authors), NotAuthors: lowered(q.NotAuthors),
 		AnyAssignees: lowered(q.Assignees), NotAssignees: lowered(q.NotAssignees), NotMilestones: lowered(q.NotMilestones),
 		CreatedFrom: stamp(q.Created.From), CreatedTo: stamp(q.Created.To), UpdatedFrom: stamp(q.Updated.From),
 		UpdatedTo: stamp(q.Updated.To), ClosedFrom: stamp(q.Closed.From), ClosedTo: stamp(q.Closed.To),
+	}
+	lo, hi := q.EstimateBounds()
+	if lo != nil {
+		v := int32(*lo)
+		pr.EstimateMin = &v
+	}
+	if hi != nil {
+		v := int32(*hi)
+		pr.EstimateMax = &v
 	}
 	for _, p := range ps {
 		pr.ProjectIds = append(pr.ProjectIds, p.ID)
@@ -661,6 +810,19 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 	}
 	if len(pr.ProjectIds) == 0 {
 		return pr, true, nil
+	}
+	var err error
+	if pr.CrossReadable, err = s.crossReadable(ctx, pr.ProjectIds); err != nil {
+		return pr, false, err
+	}
+	// La cola es de los miembros: en los demás proyectos no se filtra por ella, se quedan fuera.
+	if q.Queued != "" {
+		pr.Queued, pr.QueueProjects = q.Queued, []uuid.UUID{}
+		for _, id := range pr.ProjectIds {
+			if conv.IsMember(ctx, id) {
+				pr.QueueProjects = append(pr.QueueProjects, id)
+			}
+		}
 	}
 	for _, n := range q.Numbers {
 		pr.OnlyNumbers = append(pr.OnlyNumbers, int32(n))

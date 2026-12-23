@@ -12,11 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
-	"jighub/internal/accounts"
-	"jighub/internal/authz"
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
@@ -34,18 +29,11 @@ type fakeGitea struct {
 	srv   *httptest.Server
 	auths []string
 	uris  []string
-	// account son los repositorios de la organización «acme»; anonDenied, los que no se leen sin token.
-	account    []map[string]any
-	anonDenied map[string]bool
-}
-
-func gtRepoObj(name, owner string, private bool) map[string]any {
-	return map[string]any{"full_name": "acme/" + name, "private": private, "size": 4, "owner": map[string]any{"visibility": owner}}
 }
 
 func newFakeGitea(t *testing.T) *fakeGitea {
 	t.Helper()
-	f := &fakeGitea{anonDenied: map[string]bool{}}
+	f := &fakeGitea{}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -79,20 +67,6 @@ func (f *fakeGitea) handle(w http.ResponseWriter, r *http.Request) {
 	issue := func(n int, comments int) map[string]any {
 		return map[string]any{"number": n, "state": "open", "title": "Issue " + strconv.Itoa(n), "body": "texto de @ana", "user": user("ana"),
 			"comments": comments, "created_at": ts(n, 10), "updated_at": ts(n, 11), "labels": []any{map[string]any{"name": "error", "color": "00aabb"}}}
-	}
-	if r.URL.Path == "/orgs/acme/repos" {
-		f.page(w, r, f.account)
-		return
-	}
-	for _, repo := range f.account {
-		if path := "/repos/" + repo["full_name"].(string); r.URL.Path == path {
-			if r.Header.Get("Authorization") == "" && f.anonDenied[repo["full_name"].(string)] {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(repo)
-			return
-		}
 	}
 	switch r.URL.Path {
 	case "/attachments/aaa-1":
@@ -131,6 +105,8 @@ func (f *fakeGitea) handle(w http.ResponseWriter, r *http.Request) {
 			}}})
 	case "/issues": // del más nuevo al más antiguo, como Gitea
 		f.page(w, r, []map[string]any{issue(5, 0), issue(4, 0), issue(2, 1)})
+	case "/issues/2/dependencies", "/issues/4/dependencies", "/issues/5/dependencies":
+		_, _ = w.Write([]byte(`[]`))
 	case "/issues/2/comments":
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "body": "un comentario", "user": user("beto"), "created_at": ts(3, 1)}})
 	case "/pulls":
@@ -253,43 +229,12 @@ func TestGiteaBringsReleaseFiles(t *testing.T) {
 	}
 }
 
-func TestGiteaAccountVisibilityNeverRises(t *testing.T) {
-	e, f := giteaEnv(t)
-	e.svc.EnqueueAccount = func(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-	f.account = []map[string]any{gtRepoObj("abierto", "public", false), gtRepoObj("entrar", "public", false), gtRepoObj("secreto", "public", true),
-		gtRepoObj("oculto", "private", false)}
-	f.anonDenied["acme/entrar"] = true // la instalación exige entrar para verlo
-	b, err := e.svc.ListAccount(e.ctx, e.caller(e.admin), migrate.AccountRequest{Provider: "gitea", Account: gtServer + "/acme", Token: gtToken, Org: e.org})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.Server != gtServer || b.Account != "acme" {
-		t.Fatalf("tanda: %q %q", b.Server, b.Account)
-	}
-	paths := []string{"acme/abierto", "acme/entrar", "acme/secreto", "acme/oculto"}
-	e.startAccount(e.admin, b, e.choice(b, authz.VisPublic, paths...))
-	for _, p := range paths {
-		e.advance(b)
-		e.finishChild(b, p)
-	}
-	e.advance(b)
-	var got []string
-	for _, in := range e.code.started {
-		got = append(got, in.Name+"="+in.Visibility)
-	}
-	if strings.Join(got, " ") != "abierto=public entrar=private secreto=private oculto=private" {
-		t.Errorf("visibilidades: %v", got)
-	}
-}
-
 func TestGiteaServerInTheInternalNetworkIsRefused(t *testing.T) {
 	e := newEnv(t)
 	e.svc.Policy = publicDNS("10.0.0.5")
-	_, err := e.svc.ListAccount(e.ctx, e.caller(e.admin), migrate.AccountRequest{Provider: "gitea", Account: gtServer + "/acme", Token: gtToken, Org: e.org})
-	wantKind(t, err, accounts.KindInvalid)
 	req := e.existing()
 	req.Provider, req.Repo = "gitea", gtServer+"/acme/app"
-	_, err = e.svc.Start(e.ctx, e.caller(e.admin), req)
+	_, err := e.svc.Start(e.ctx, e.caller(e.admin), req)
 	if err == nil {
 		t.Fatal("un servidor de la red interna no se admite")
 	}

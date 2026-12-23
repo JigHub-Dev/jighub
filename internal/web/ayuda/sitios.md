@@ -12,7 +12,7 @@ Un proyecto puede publicar una carpeta de su tronco como sitio web: documentaci�
 
 Los sitios vienen apagados de fábrica. Quien instala jighub los enciende dándoles un dominio aparte con `JIGHUB_SITES_DOMAIN`; si ves esta página, ya están encendidos.
 
-En el proyecto, Ajustes, pestaña **Sitio**. Lo hace una persona con permiso de ajustes (quien mantiene el proyecto), no un agente.
+En el proyecto, Ajustes, pestaña **Sitio**. Hace falta el permiso de ajustes (quien mantiene el proyecto). Un agente también puede, por la API, MCP o `jh`, si su token lleva el permiso de publicar (`project.visibility`), mantiene el proyecto y quien responde por él también.
 
 - **Carpeta del tronco**: por ejemplo `docs/sitio`. Vacía, se publica la raíz.
 - **Cuándo se publica**: solo en verde (el último cambio que pasó las pruebas) o al entrar cada cambio. Con la verificación apagada no hay verde, así que usa la segunda.
@@ -36,10 +36,10 @@ Quien puede ver el proyecto. Si el proyecto es público, cualquiera. Si no, hay 
 
 ## Apagarlo
 
-**Apagar el sitio**, en la misma pantalla. La administración de la instalación también puede apagar un sitio, por ejemplo si engaña a quien lo visita; mientras no lo permita, no se puede volver a encender. Un proyecto oculto por moderación o suspendido tampoco se sirve.
+**Apagar el sitio**, en la misma pantalla. La administración de la instalación también puede apagar un sitio, por ejemplo si engaña a quien lo visita; mientras no lo permita, no se puede volver a encender. Quien administra lo hace en `/admin/sitios`, con `jh instalacion sitios apagar organización/proyecto --motivo "…"` (y `permitir`) o por `/api/v1/instance/sites`; un agente puede listar y apagar (`instance_sites`, `disable_instance_site`), pero permitirlo de nuevo no está en MCP. Un proyecto oculto por moderación o suspendido tampoco se sirve.
 
 ## Por la API
 
-`GET`, `PUT` y `DELETE` en `/api/v1/projects/{org}/{proyecto}/site`, con un token que tenga el permiso de ajustes. Encenderlo solo se hace en la web.
+`GET`, `PUT` (encender o cambiar) y `DELETE` (apagar) en `/api/v1/projects/{org}/{proyecto}/site`, con un token que tenga el permiso de publicar (`project.visibility`) para encender, cambiar o apagar; para leer vale también el de ajustes. Con `jh`: `jh sitio ver`, `jh sitio encender` (`--carpeta`, `--publicar verde|tronco`) y `jh sitio apagar`. Por MCP: `get_site`, `set_site` y `disable_site`. En `jh entrar` con código, el permiso de ajustes hay que marcarlo al aprobar.
 
 Relacionado: [Tronco, @N, verde y reversión](/ayuda/tronco), [Cuentas, roles y permisos](/ayuda/permisos).

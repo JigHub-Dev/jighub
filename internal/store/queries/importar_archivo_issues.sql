@@ -69,10 +69,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id;
 -- El autor no es una cuenta: author_kind 'system' y sin author_id. imported_at deja fuera los `fixes` de cambios anteriores.
 -- name: InsertLoadedIssue :one
 INSERT INTO issues (project_id, number, title, kind, state, close_reason, duplicate_of, status, accepted, author_kind, author_name,
-                    milestone_id, locked, lock_reason, pinned_at, created_at, updated_at, closed_at, closed_by, closed_by_tx, imported_at, type_id)
+                    milestone_id, locked, lock_reason, pinned_at, created_at, updated_at, closed_at, closed_by, closed_by_tx, imported_at, type_id, estimate, due_on, due_quiet)
 VALUES (sqlc.arg(project_id), sqlc.arg(number), sqlc.arg(title), sqlc.arg(kind), sqlc.arg(state), sqlc.narg(close_reason), sqlc.narg(duplicate_of),
         sqlc.arg(status), sqlc.arg(accepted), 'system', sqlc.arg(author_name), sqlc.narg(milestone_id), sqlc.arg(locked), sqlc.arg(lock_reason),
-        sqlc.narg(pinned_at), sqlc.arg(created_at), sqlc.arg(updated_at), sqlc.narg(closed_at), sqlc.narg(closed_by), sqlc.narg(closed_by_tx), now(), sqlc.narg(type_id))
+        sqlc.narg(pinned_at), sqlc.arg(created_at), sqlc.arg(updated_at), sqlc.narg(closed_at), sqlc.narg(closed_by), sqlc.narg(closed_by_tx), now(), sqlc.narg(type_id), sqlc.narg(estimate),
+        sqlc.narg(due_on), sqlc.narg(due_quiet))
 RETURNING id;
 
 -- name: InsertLoadedComment :exec

@@ -181,8 +181,9 @@ templ apiDocsPage(vm APIDocsVM) {
 								<tr><td>invalid_request</td><td>400</td><td>Parámetro o cuerpo mal formado.</td></tr>
 								<tr><td>invalid_cursor</td><td>400</td><td>El cursor no vale; pide la lista desde el principio.</td></tr>
 								<tr><td>unauthorized, invalid_token</td><td>401</td><td>Falta el token, o venció o se revocó.</td></tr>
-								<tr><td>forbidden, locked</td><td>403</td><td>El token no permite esto.</td></tr>
+								<tr><td>forbidden, locked</td><td>403</td><td>Falta el permiso del token, el rol, o es cosa de una persona: el mensaje dice cuál y cómo conseguirlo (<code>error.details.permission</code> y <code>reason</code>).</td></tr>
 								<tr><td>project_archived</td><td>403</td><td>El proyecto está archivado: solo lectura.</td></tr>
+								<tr><td>section_read_only</td><td>403</td><td>La wiki o las discusiones del proyecto están en solo lectura: se leen, no se escriben.</td></tr>
 								<tr><td>own_change, already_decided</td><td>403, 409</td><td>No se decide el cambio propio; la aprobación ya se decidió.</td></tr>
 								<tr><td>blocked_in_project, blocked_in_org, interaction_limited, participation_closed</td><td>403</td><td>Quien mantiene el proyecto limitó la participación de fuera: la cuenta está bloqueada ahí, hay un límite de interacción temporal (el mensaje dice hasta cuándo) o cerró esa vía. Se puede leer, no escribir.</td></tr>
 								<tr><td>not_found</td><td>404</td><td>No existe, o no tienes acceso.</td></tr>
@@ -260,7 +261,7 @@ templ apiDocsPage(vm APIDocsVM) {
 						<p>
 							Responde <code>2xx</code> en menos de 10 segundos. Si no, jighub reintenta hasta { fmt.Sprint(webhooks.MaxAttempts) } veces con esperas de
 							30 s, 2 min, 8 min, 32 min y 2 h. Tras { fmt.Sprint(webhooks.MaxFailures) } entregas seguidas que agotan sus reintentos (o un <code>410</code>) el webhook se pausa solo y deja de enviar
-							hasta que lo reanudes. El historial de cada webhook guarda 30 días de entregas y permite reenviar.
+							hasta que lo reanudes. El historial de cada webhook guarda 30 días de entregas (o el plazo que fije la instalación) y permite reenviar.
 						</p>
 						<h3>Slack, Discord, Teams y Telegram</h3>
 						<p>

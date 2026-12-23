@@ -27,9 +27,9 @@ type FileChange struct {
 	At     time.Time
 }
 
-// byAgent deja los archivos cuyo último cambio es de agent, sin distinguir mayúsculas. behind dice que hubo alguno que no se
-// pudo comprobar porque su cambio aún no está en el índice del tronco: ese no se da por «de otro» en silencio.
-func byAgent(ctx context.Context, db DB, project uuid.UUID, agent string, files []File) (kept []File, behind bool, err error) {
+// byAuthor deja los archivos cuyo último cambio cumple agente: y -agente:. behind dice que hubo alguno que no se pudo comprobar
+// porque su cambio aún no está en el índice del tronco: ese no se da por «de otro» en silencio.
+func byAuthor(ctx context.Context, db DB, project uuid.UUID, filt Filters, files []File) (kept []File, behind bool, err error) {
 	seen := map[int64]bool{}
 	txs := []int64{}
 	for _, f := range files {
@@ -40,19 +40,18 @@ func byAgent(ctx context.Context, db DB, project uuid.UUID, agent string, files 
 	}
 	mine := map[uint64]bool{}
 	for part := range slices.Chunk(txs, authorChunk) {
-		rows, err := db.Query(ctx, `SELECT tx, lower(agent) = lower($3) FROM trunk_index WHERE project_id = $1 AND tx = ANY($2::bigint[])`,
-			project, part, agent)
+		rows, err := db.Query(ctx, `SELECT tx, agent FROM trunk_index WHERE project_id = $1 AND tx = ANY($2::bigint[])`, project, part)
 		if err != nil {
 			return nil, false, err
 		}
 		for rows.Next() {
 			var tx int64
-			var is bool
-			if err := rows.Scan(&tx, &is); err != nil {
+			var agent string
+			if err := rows.Scan(&tx, &agent); err != nil {
 				rows.Close()
 				return nil, false, err
 			}
-			mine[uint64(tx)] = is
+			mine[uint64(tx)] = filt.AuthorOK(agent)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {

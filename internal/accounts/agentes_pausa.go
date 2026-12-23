@@ -1,0 +1,113 @@
+package accounts
+
+// La pausa de un agente corta al instante todo lo que pueda hacer sin tocar sus credenciales: siguen guardadas y vuelven a
+// valer al quitarla. No es desactivar (SetAgentDisabled), que las revoca. La niega authz en cada decisión (authz/agentes.go).
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"jighub/internal/audit"
+	"jighub/internal/authz"
+	"jighub/internal/store"
+)
+
+// MaxPauseReason es lo más largo que puede ser el motivo de una pausa.
+const MaxPauseReason = 300
+
+// NoSuchAgent es la respuesta única para un agente que no existe y para uno ajeno.
+const NoSuchAgent = "No hay ningún agente con ese nombre a tu cargo."
+
+// MayStopAgent dice si quien llama puede frenar a ese agente: quien lo gestiona con su sesión, o la persona cuyo token lleva
+// account.sessions y responde HOY por él. Un agente no frena a otro. Frenar no da poder; quitar el freno va aparte.
+func (s *Service) MayStopAgent(ctx context.Context, c Caller, agent store.User) (bool, error) {
+	if agent.Kind != "agent" || agent.DeletedAt.Valid || !c.Actor.IsHuman() {
+		return false, nil
+	}
+	t := c.Actor.Token
+	if t == nil {
+		return s.az.Can(ctx, c.Actor, authz.AgentManage, authz.AgentRes(agent)), nil
+	}
+	if !s.az.Can(ctx, c.Actor, authz.AccountSessions, authz.UserRes(c.Actor.ID)) {
+		return false, nil
+	}
+	if org := agent.ResponsibleOrgID; org != nil {
+		if t.DenyOrgs[*org] {
+			return false, nil
+		}
+		shut, err := s.az.SSOShutsToken(ctx, c.Actor, *org)
+		if err != nil || shut {
+			return false, err
+		}
+	}
+	return s.az.RespondsFor(ctx, c.Actor.ID, agent)
+}
+
+// PauseAgent pone en pausa a un agente. El propio agente puede pedirlo para sí.
+func (s *Service) PauseAgent(ctx context.Context, c Caller, agent store.User, reason string) error {
+	if agent.Kind != "agent" || agent.DeletedAt.Valid {
+		return notFound(NoSuchAgent)
+	}
+	if c.Actor.ID != agent.ID {
+		may, err := s.MayStopAgent(ctx, c, agent)
+		if err != nil {
+			return err
+		}
+		if !may {
+			return notFound(NoSuchAgent)
+		}
+	}
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) > MaxPauseReason {
+		return invalid("El motivo admite hasta %d caracteres.", MaxPauseReason)
+	}
+	if agent.DisabledAt.Valid {
+		return conflict("@%s está desactivado: ya no puede nada.", agent.Handle)
+	}
+	ctx = cutEverywhere(ctx)
+	err := s.tx(ctx, nil, func(q *store.Queries) error {
+		n, err := q.SetAgentPause(ctx, store.SetAgentPauseParams{ID: agent.ID, At: ts(s.now()), ByUser: c.Actor.ID, Reason: reason})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return conflict("@%s ya está en pausa.", agent.Handle)
+		}
+		return audit.Write(ctx, q, audit.Event{OrgID: agent.ResponsibleOrgID, Action: audit.AgentPaused, ResourceKind: "agent",
+			ResourceID: agent.Handle, IP: c.IP, Detail: map[string]any{"motivo": reason}}.By(c.Actor))
+	})
+	if err == nil {
+		s.agentState(ctx, AgentStateNotice{By: c.Actor, Agents: []store.User{agent}, Paused: true})
+	}
+	return err
+}
+
+// UnpauseAgent quita la pausa. Devuelve poder: solo lo hace una persona que gestiona al agente, con su sesión.
+func (s *Service) UnpauseAgent(ctx context.Context, c Caller, agent store.User) error {
+	if agent.Kind != "agent" || agent.DeletedAt.Valid {
+		return notFound(NoSuchAgent)
+	}
+	if !c.Actor.IsHuman() || c.Actor.Token != nil {
+		return forbidden("La pausa la quita una persona que responde por el agente, con su sesión en la web.")
+	}
+	if err := s.must(ctx, c, authz.AgentManage, authz.AgentRes(agent), agent.ResponsibleOrgID, "agent", agent.Handle); err != nil {
+		return err
+	}
+	ctx = cutEverywhere(ctx)
+	err := s.tx(ctx, nil, func(q *store.Queries) error {
+		n, err := q.ClearAgentPause(ctx, agent.ID)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return conflict("@%s no está en pausa.", agent.Handle)
+		}
+		return audit.Write(ctx, q, audit.Event{OrgID: agent.ResponsibleOrgID, Action: audit.AgentUnpaused, ResourceKind: "agent",
+			ResourceID: agent.Handle, IP: c.IP}.By(c.Actor))
+	})
+	if err == nil {
+		s.agentState(ctx, AgentStateNotice{By: c.Actor, Agents: []store.User{agent}, Paused: true, Resumed: true})
+	}
+	return err
+}

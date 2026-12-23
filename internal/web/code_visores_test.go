@@ -69,6 +69,12 @@ func visoresJigd(t *testing.T, files map[string][]byte) *jigd.Client {
 			return map[string]any{"tx": 1, "parent": 0, "agent": "ana", "kind": rec["kind"], "motive": rec["motive"], "task": rec["task"], "folder": "f",
 				"time_unix_ms": rec["time_unix_ms"], "files": len(files), "links": map[string]any{"in": []any{}, "out": []any{}},
 				"agent_says": map[string]any{"motive": rec["motive"]}, "server_saw": map[string]any{"batch_size": 1}, "changes": changes}, nil
+		case "diff": // solo el de un archivo, para anclar comentarios (comentar_celda_test.go)
+			p, _ := args["path"].(string)
+			if _, ok := files[p]; !ok {
+				return map[string]any{"files": []any{}}, nil
+			}
+			return map[string]any{"files": []any{map[string]any{"path": p, "op": "add", "added": 1}}}, nil
 		case "cat":
 			p, _ := args["path"].(string)
 			if p == "" || p == "." {
@@ -146,7 +152,7 @@ func newVisoresEnv(t *testing.T, files map[string][]byte) *env {
 	srv.Bootstrap(context.Background())
 	q := store.New(pool)
 	svc, _ := auth.New(pool, q, cfg.BaseURL, false)
-	e := &env{h: srv.Handler(), service: svc, q: q}
+	e := &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: pool}
 	e.login(t)
 	return e
 }

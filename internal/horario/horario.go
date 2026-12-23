@@ -88,6 +88,24 @@ func (s Schedule) allows(t time.Time, loc *time.Location) bool {
 	return s.Has(d) && m >= s.From || s.Has((d+6)%7) && m < s.To
 }
 
+// Within dice qué parte de [from, to) cae en horario: cuándo empieza a poder (cero: en ningún momento) y, desde ahí, cuándo
+// deja de poder (cero: puede hasta el final). Las dos horas van en la zona del horario.
+func (s Schedule) Within(from, to time.Time) (starts, stops time.Time, err error) {
+	loc, err := location(s.Zone)
+	if err != nil {
+		return starts, stops, fmt.Errorf("horario: zona %q: %w", s.Zone, err)
+	}
+	for m := from.Truncate(time.Minute); m.Before(to); m = m.Add(time.Minute) {
+		switch ok := s.allows(m, loc); {
+		case ok && starts.IsZero():
+			starts = m.In(loc)
+		case !ok && !starts.IsZero():
+			return starts, m.In(loc), nil
+		}
+	}
+	return starts, stops, nil
+}
+
 // next es el primer minuto posterior a t en que se puede. Recorre el reloj minuto a minuto: así un cambio de hora (la que se
 // salta o la que se repite) sale bien sin casos aparte. Quince días cubren una franja que ese domingo cae en la hora saltada.
 func (s Schedule) next(t time.Time, loc *time.Location) (time.Time, bool) {

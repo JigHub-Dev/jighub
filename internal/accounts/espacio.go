@@ -19,7 +19,7 @@ const MaxStorageLimitMB = 10 << 20
 
 // AdminStorageLimit devuelve la persona, el tope de la instalación y el que se le puso (0: ninguno), en MB.
 func (s *Service) AdminStorageLimit(ctx context.Context, c Caller, handle string) (u store.User, baseMB, grantMB int64, err error) {
-	if err = s.mustAdmin(ctx, c, "cuentas"); err != nil {
+	if err = s.mustAdminWithToken(ctx, c, "cuentas"); err != nil {
 		return u, 0, 0, err
 	}
 	if u, err = s.userByHandle(ctx, handle); err != nil {

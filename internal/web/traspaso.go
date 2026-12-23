@@ -46,7 +46,7 @@ func (vm TransferVM) Losses() []string {
 	count(n.Runners, "La asignación de un runner.", "La asignación de N runners.")
 	count(n.CiPolicies, "Una política de identidad de CI.", "N políticas de identidad de CI.")
 	count(n.Webhooks, "Un webhook del proyecto.", "N webhooks del proyecto.")
-	count(n.Mirrors, "El espejo con su repositorio de origen y su credencial.", "N espejos y sus credenciales.")
+	count(n.Mirrors, "El envío a git y su credencial.", "N envíos a git y sus credenciales.")
 	count(n.DeployKeys, "La llave SSH del proyecto.", "N llaves SSH del proyecto.")
 	count(n.Automations, "Una automatización.", "N automatizaciones.")
 	count(n.Sites, "El sitio web publicado: se apaga y se vuelve a encender desde Ajustes, con la dirección nueva.", "N sitios web publicados.")

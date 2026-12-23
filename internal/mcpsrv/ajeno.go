@@ -15,7 +15,7 @@ import (
 
 // textInput son los ajustes comunes a las herramientas que devuelven texto ajeno.
 type textInput struct {
-	Raw bool `json:"raw,omitempty" jsonschema:"true: el texto de otras personas llega tal cual, con lo que la web no enseña (comentarios HTML, caracteres invisibles)"`
+	Raw bool `json:"raw,omitempty" jsonschema:"true: el texto ajeno tal cual, con lo que la web oculta"`
 }
 
 func newText(ctx context.Context, in textInput) *text { return &text{ctx: ctx, raw: in.Raw} }

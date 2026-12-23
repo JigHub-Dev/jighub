@@ -15,7 +15,6 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
-	"jighub/internal/tope"
 )
 
 // GET /api/v1/search/issues: buscar issues y propuestas de todos los proyectos que el token puede leer, en una sola lista
@@ -34,8 +33,8 @@ type ticketJSON struct {
 func init() {
 	docs["GET /api/v1/search/issues"] = opDoc{Tag: tIssues, Summary: "Buscar issues y propuestas en todos los proyectos", Perm: authz.ProjectRead,
 		List: true, Resp: ticketJSON{},
-		Query: paged(Param{Name: "q", In: "query", Type: "string", Desc: "Obligatorio, hasta 300 caracteres y 20 términos. Texto (en el título, el número o, en issues, también los comentarios; en propuestas, la descripción), `is:issue`, `is:propuesta`, `is:open`, `is:closed`, `is:unida`, `is:borrador`, `is:lista`, `autor:`, `is:agente`, `is:persona`, `asignado:`, `agente:`, `etiqueta:`, `no:etiqueta`, `tipo:`, `motivo:`, `org:`, `proyecto:`, `desde:`, `hasta:`, `actualizado-desde:`, `actualizado-hasta:` (AAAA-MM-DD, UTC), `creado:`/`actualizado:` con `>`, `<` o `A..B` y `orden:antiguos|actualizados|comentados`. `yo` es quien llama."}),
-		Desc:  "Solo proyectos que el token puede leer; los demás no se miran ni se cuentan. Cada resultado trae `type` (`issue` o `proposal`), `org`, `project` y el objeto del mismo nombre. Las propuestas unidas no cuentan como `is:closed`. `asignado:`, `agente:`, `tipo:` y `motivo:` dejan solo issues. `X-Total-Count` trae cuántos cumplen; se pagina hasta el resultado 10.000. Gasta un hueco y la cuota de una búsqueda."}
+		Query: paged(Param{Name: "q", In: "query", Type: "string", Desc: "Obligatorio, hasta 300 caracteres y 20 términos. Texto (en el título, el número o los comentarios; en propuestas, también la descripción y la conversación de la revisión), `is:issue`, `is:propuesta`, `is:open`, `is:closed`, `is:unida`, `is:borrador`, `is:lista`, `is:cambios-pedidos`, `is:aprobada`, `is:sin-revisar`, `is:desactualizada`, `is:esperando` (solo propuestas), `is:aceptado` (solo issues: los aceptados para contribuir), `autor:`, `is:agente`, `is:persona`, `asignado:`, `agente:`, `etiqueta:`, `no:etiqueta`, `tipo:`, `motivo:`, `org:`, `proyecto:`, `desde:`, `hasta:`, `actualizado-desde:`, `actualizado-hasta:` (AAAA-MM-DD, UTC), `creado:`/`actualizado:` con `>`, `<` o `A..B` y `orden:antiguos|actualizados|comentados`. `yo` es quien llama."}),
+		Desc:  "Solo proyectos que el token puede leer; los demás no se miran ni se cuentan. Cada resultado trae `type` (`issue` o `proposal`), `org`, `project` y el objeto del mismo nombre. Las propuestas unidas no cuentan como `is:closed`. `asignado:`, `agente:`, `tipo:` y `motivo:` dejan solo issues; los de revisión, solo propuestas (con `autor:yo is:cambios-pedidos`, las tuyas que hay que rehacer). `X-Total-Count` trae cuántos cumplen; se pagina hasta el resultado 10.000. Gasta un hueco y la cuota de una búsqueda."}
 }
 
 func (a *API) registerTicketSearch() {
@@ -147,6 +146,7 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 
 	out := make([]ticketJSON, 0, len(hits))
+	marked, views := map[uuid.UUID][]proposals.Proposal{}, map[uuid.UUID]*propJSON{}
 	for _, h := range hits {
 		x := byID[h.Project]
 		item := ticketJSON{Type: "issue", Org: x.org.Slug, Project: x.p.Slug}
@@ -163,6 +163,7 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 			view := a.propView(a.projectBase(x.org.Slug, x.p.Slug), pr)
 			view.Labels = labelled[key{h.Project, h.Number}]
 			item.Type, item.Proposal = "proposal", &view
+			marked[h.Project], views[pr.ID] = append(marked[h.Project], pr), &view
 		} else {
 			i, still := found[key{h.Project, h.Number}]
 			if !still {
@@ -173,6 +174,9 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out = append(out, item)
 	}
+	for id, list := range marked {
+		a.propMarks(ctx, byID[id].p, list, views)
+	}
 	if total >= 0 {
 		w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	}
@@ -181,6 +185,15 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		next := encodeCursor("o:" + strconv.Itoa(skip+limit))
 		pg.NextCursor = &next
 		setNextLink(w, r, next)
+	}
+	if len(out) == 0 && skip == 0 { // puede ser un filtro de otra plataforma, buscado como texto
+		if hint := codesearch.ForeignFilterHint(codesearch.HintTickets, r.URL.Query().Get("q")); hint != "" {
+			ok(w, struct {
+				Page[ticketJSON]
+				Hint string `json:"hint"`
+			}{pg, hint})
+			return
+		}
 	}
 	ok(w, pg)
 }
@@ -196,8 +209,7 @@ func (a *API) failTickets(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", "5")
 		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos.")
 	case errors.Is(err, codesearch.ErrQuota):
-		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
-		fail(w, http.StatusTooManyRequests, "rate_limited", "Gastaste tu tiempo de búsqueda de este minuto. "+codesearch.QuotaHint(err))
+		failSearchTime(w, err)
 	case errors.Is(err, codesearch.ErrTicketsSlow):
 		w.Header().Set("Retry-After", "5")
 		fail(w, http.StatusServiceUnavailable, "server_busy", "La búsqueda tardó demasiado: acótala con org:, proyecto: o desde:.")

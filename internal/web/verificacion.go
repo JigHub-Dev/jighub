@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -9,7 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/incidentes"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
@@ -34,6 +39,8 @@ type IncidentVM struct {
 	OwnerName string
 	CanClaim  bool
 	Claimed   bool
+	// Stale: quien lo tiene lleva el plazo sin señales y se puede relevar.
+	Stale bool
 }
 
 // RetenidoVM es un cambio retenido (jigd.Held): sospechoso sin confirmar, que el servidor no revierte.
@@ -265,6 +272,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 		if o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: in.ID}); err == nil {
 			iv.OwnerName, iv.Claimed = o.DisplayName, true
+			iv.Stale = incidentes.Caducada(o.RenewedAt.Time, time.Now())
 		}
 		if len(in.Suspects) > 0 {
 			if cov, err := memo(s.cache, fmt.Sprintf("tests:%s:%d", jigKey(p), in.Suspects[0]), 10*time.Second, func() (jigd.Coverage, error) { return s.jd.Tests(ctx, p.JigdProject, in.Suspects[0]) }); err == nil {
@@ -272,7 +280,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			}
 		}
 		iv.Fails = failures(in.Tests, iv.Fails)
-		iv.CanClaim = u != nil && !iv.Claimed && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
+		iv.CanClaim = u != nil && (!iv.Claimed || iv.Stale) && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
 		vm.Incident = iv
 	}
 	canAct := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
@@ -328,34 +336,8 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	return vm, true
 }
 
-// reasonLabel dice en una frase por qué jig abrió el incidente (los mismos textos que da `jig verify`).
-func reasonLabel(r string) string {
-	switch r {
-	case "multiple_culprits":
-		return "más de un cambio rompe las pruebas"
-	case "interaction":
-		return "dos cambios que pasan por separado fallan juntos"
-	case "no_baseline":
-		return "todavía no hay un verde con el que comparar"
-	case "search_exhausted":
-		return "se agotaron las corridas de la búsqueda"
-	case "revert_not_clean":
-		return "el culpable no se puede deshacer sin chocar con cambios posteriores"
-	case "culprit_not_revertible":
-		return "el culpable no se puede revertir"
-	case "unstable_failure":
-		return "el fallo no se repitió con el culpable"
-	case "tip_moving":
-		return "el tronco avanzaba demasiado rápido para revertir"
-	case "auto_revert_off":
-		return "la reversión automática está apagada"
-	case "frozen":
-		return "el tronco está congelado y deshacer el cambio espera a una persona"
-	case "tests_failed", "failed":
-		return "las pruebas fallaron"
-	}
-	return "sin señal fiable de quién lo rompió"
-}
+// reasonLabel dice en una frase por qué jig abrió el incidente.
+func reasonLabel(r string) string { return incidentes.Razon(r) }
 
 const (
 	failsShown    = 5
@@ -424,6 +406,18 @@ func failures(tests []string, seen []jigd.TestFailure) []jigd.TestFailure {
 	return out
 }
 
+// incidentClaimed cierra el aviso «sin dueño»: alguien, por la web o por la API, lo tomó.
+func (s *Server) incidentClaimed(ctx context.Context, p store.Project, id int64) {
+	if s.vivo.hub != nil {
+		subject := "incidente " + strconv.FormatInt(id, 10)
+		// El de otro tronco lleva su asunto (internal/live, trunkSubject).
+		if trunk := jigd.TrunkOf(ctx); trunk != "" {
+			subject += " en " + trunk
+		}
+		s.vivo.hub.Resolve(ctx, p, "incidente", subject)
+	}
+}
+
 // claimIncident deja al usuario como dueño del incidente abierto. Es de jighub (no de jig): quien lo toma deja de verlo como «sin dueño».
 func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx := r.Context()
@@ -441,20 +435,66 @@ func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref Proje
 		s.jigdFail(w, r, err)
 		return
 	}
-	if !slices.ContainsFunc(incidentRows(v, time.Now().UnixMilli()), func(row IncidentRow) bool { return row.ID == id }) {
+	rows := incidentRows(v, time.Now().UnixMilli())
+	i := slices.IndexFunc(rows, func(row IncidentRow) bool { return row.ID == id })
+	if i < 0 {
 		s.notFound(w, r)
 		return
 	}
-	if err := s.q.ClaimIncident(ctx, store.ClaimIncidentParams{ProjectID: ref.Project.ID, IncidentID: id, UserID: u.ID}); err != nil {
+	if !rows[i].Open {
+		s.fail(w, r, http.StatusConflict, "Ese incidente ya está cerrado", "No hay nada que tomar.")
+		return
+	}
+	_, _, err = incidentes.Tomar(ctx, s.q, ref.Project.ID, id, u.ID, "", time.Now())
+	var taken *incidentes.Tomado
+	switch {
+	case errors.As(err, &taken):
+		s.fail(w, r, http.StatusConflict, "Ya lo tiene otro", taken.Error())
+		return
+	case err != nil:
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar que tomas el incidente", err.Error())
 		return
 	}
-	if s.vivo.hub != nil {
-		s.vivo.hub.Resolve(ctx, ref.Project, "incidente", "incidente "+strconv.FormatInt(id, 10))
-	}
+	s.audit.Log(ctx, audit.Event{OrgID: &ref.Project.OrgID, Action: "incident.claim", ResourceKind: "incident", ResourceID: ref.Project.Slug + "/" + strconv.FormatInt(id, 10), IP: clientIP(r),
+		Detail: map[string]any{"proyecto": ref.Project.Slug, "incidente": id}}.By(authz.ActorOf(*u)))
+	s.incidentClaimed(ctx, ref.Project, id)
 	if r.PostFormValue("volver") == "incidente" {
 		http.Redirect(w, r, incidentHref(ref, id), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, ref.Base()+"/verificacion", http.StatusSeeOther)
+}
+
+// releaseIncident suelta la toma: la propia o, quien gestiona el proyecto, la de otro.
+func (s *Server) releaseIncident(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	p := ref.Project
+	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p)) {
+		s.fail(w, r, http.StatusForbidden, "No puedes soltar este incidente", "Hace falta ser miembro del proyecto con permiso de escritura.")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Redirect(w, r, incidentHref(ref, id), http.StatusSeeOther)
+		return
+	}
+	if err == nil && o.UserID != u.ID && !s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)) {
+		s.fail(w, r, http.StatusForbidden, "No puedes soltar este incidente", "Solo su dueño o quien gestiona el proyecto.")
+		return
+	}
+	if err == nil {
+		_, err = s.q.ReleaseIncidentClaim(ctx, store.ReleaseIncidentClaimParams{ProjectID: p.ID, IncidentID: id, UserID: o.UserID})
+	}
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos soltar el incidente", err.Error())
+		return
+	}
+	s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "incident.release", ResourceKind: "incident", ResourceID: p.Slug + "/" + strconv.FormatInt(id, 10), IP: clientIP(r),
+		Detail: map[string]any{"proyecto": p.Slug, "incidente": id, "de": o.Handle}}.By(authz.ActorOf(*u)))
+	http.Redirect(w, r, incidentHref(ref, id), http.StatusSeeOther)
 }

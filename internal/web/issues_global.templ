@@ -17,7 +17,12 @@ templ issueGlobalView(vm IssueGlobalVM) {
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Issues para empezar", Href: startersPath})
 				</div>
 			</header>
-			@ui.Tabs(vm.tabItems(), vm.Active)
+			<div id="iss-g-pestanas">
+				@ui.Tabs(vm.tabItems(), vm.Active)
+			</div>
+			if vm.CountsURL != "" {
+				<div hidden hx-get={ vm.CountsURL } hx-trigger="load" hx-target="this" hx-swap="outerHTML" hx-push-url="false" hx-sync="this:replace"></div>
+			}
 			<form class="filtro iss-filtro" method="get" action="/issues" role="search">
 				<label class="sr" for="iss-q">Buscar issues en todos los proyectos</label>
 				<div class="filtro-campo">
@@ -26,16 +31,10 @@ templ issueGlobalView(vm IssueGlobalVM) {
 				</div>
 				<button class="btn btn-secundario" type="submit">Buscar</button>
 			</form>
+			@globalSavedViews(vm)
 			<div class="iss-lista">
 				<div class="iss-cab">
-					<span class="iss-estados">
-						<a href={ templ.SafeURL(hrefWith(vm.IssueListVM, "state", "open")) } aria-current={ boolStr(vm.Q.State == "open") }>
-							@ui.Icon("circle-dot")<span>{ nstr(vm.Res.Open) } abiertos</span>
-						</a>
-						<a href={ templ.SafeURL(hrefWith(vm.IssueListVM, "state", "closed")) } aria-current={ boolStr(vm.Q.State == "closed") }>
-							@ui.Icon("circle-check")<span>{ nstr(vm.Res.Closed) } cerrados</span>
-						</a>
-					</span>
+					@globalStates(vm, false)
 					<span class="iss-orden">
 						@issueSortMenu(vm.IssueListVM)
 					</span>
@@ -59,10 +58,66 @@ templ issueGlobalView(vm IssueGlobalVM) {
 								@issueRowOf(vm.rowCtx(i), i)
 							}
 						</ul>
-						@issuePager(vm.IssueListVM)
+						@globalPager(vm)
 				}
 			</div>
 		</div>
+	}
+}
+
+// globalStates son «abiertos» y «cerrados». Mientras los recuentos no han llegado salen sin número; con oob, el elemento
+// reemplaza por su id al que ya está en la página.
+templ globalStates(vm IssueGlobalVM, oob bool) {
+	<span
+		class="iss-estados"
+		id="iss-g-estados"
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		<a href={ templ.SafeURL(hrefWith(vm.IssueListVM, "state", "open")) } aria-current={ boolStr(vm.Q.State == "open") }>
+			@ui.Icon("circle-dot")
+			<span>
+				if vm.CountsURL == "" {
+					{ nstr(vm.Res.Open) } abiertos
+				} else {
+					Abiertos
+				}
+			</span>
+		</a>
+		<a href={ templ.SafeURL(hrefWith(vm.IssueListVM, "state", "closed")) } aria-current={ boolStr(vm.Q.State == "closed") }>
+			@ui.Icon("circle-check")
+			<span>
+				if vm.CountsURL == "" {
+					{ nstr(vm.Res.Closed) } cerrados
+				} else {
+					Cerrados
+				}
+			</span>
+		</a>
+	</span>
+}
+
+// issueGlobalCounts es la respuesta de `solo=cuentas`: las pestañas y los estados con sus números.
+templ issueGlobalCounts(vm IssueGlobalVM) {
+	<div id="iss-g-pestanas" hx-swap-oob="true">
+		@ui.Tabs(vm.tabItems(), vm.Active)
+	</div>
+	@globalStates(vm, true)
+}
+
+// globalPager pasa de tanda sin saber cuántas hay.
+templ globalPager(vm IssueGlobalVM) {
+	if vm.Res.Page > 1 || vm.More {
+		<nav class="iss-paginas" aria-label="Páginas de issues">
+			if vm.Res.Page > 1 {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más nuevos", Href: pageHref(vm.IssueListVM, vm.Res.Page-1), Icon: "arrow-left", Small: true})
+			}
+			<span class="mut">Página { nstr(vm.Res.Page) }</span>
+			if vm.More {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más antiguos", Href: pageHref(vm.IssueListVM, vm.Res.Page+1), Icon: "arrow-right", Small: true})
+			}
+		</nav>
 	}
 }
 

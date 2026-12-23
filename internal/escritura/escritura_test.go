@@ -2,6 +2,7 @@ package escritura
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"jighub/internal/jigd"
@@ -49,8 +50,9 @@ func TestCheck(t *testing.T) {
 		{"demasiados", ok(w("a", ""), w("b", ""), w("c", ""), w("d", "")), "too_many_files"},
 		{"archivo grande", ok(w("a", "123456789")), "too_large"},
 		{"total grande", ok(w("a", "123456"), w("b", "123456")), "too_large"},
-		{"nombre de secreto", ok(w("id_rsa", "x")), "possible_secret"},
-		{"borrar un secreto", ok(del("id_rsa")), ""},
+		{"nombre de secreto", ok(w("secrets.yaml", "x")), "possible_secret"},
+		{"archivo de claves", ok(w("a/.env", "x")), "invalid_paths"},
+		{"borrar un archivo de claves", ok(del("id_rsa")), ""},
 		{"motivo de dos líneas", &Request{Base: 1, Motive: "a\nb", Changes: []Change{w("a", "x")}}, "invalid"},
 		{"sin base", &Request{Motive: "a", Changes: []Change{w("a", "x")}}, "base_required"},
 	} {
@@ -58,9 +60,45 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s: %q, quería %q", c.name, got, c.want)
 		}
 	}
-	allowed := ok(w("id_rsa", "x"))
-	allowed.AllowSecrets = []string{"id_rsa"}
+	allowed := ok(w("secrets.yaml", "x"))
+	allowed.AllowSecrets = []string{"secrets.yaml"}
 	if err := allowed.Check(lim); err != nil {
 		t.Errorf("secreto confirmado: %v", err)
+	}
+	// Lo que jig no deja entrar falla a la primera y no se ofrece confirmarlo, ni confirmándolo.
+	blocked := ok(w("id_rsa", "x"), w(".env", "A=1"))
+	blocked.AllowSecrets = []string{"id_rsa", ".env"}
+	var no *Refusal
+	if err := blocked.Check(lim); !errors.As(err, &no) || no.Code != "invalid_paths" || len(no.Problems) != 2 || len(no.Paths) != 0 ||
+		!strings.Contains(no.Msg, "tampoco confirmándolo") || !strings.Contains(no.Problems[1].Why, ".env.example") {
+		t.Errorf("archivo de claves: %v", err)
+	}
+}
+
+func TestSecretoPorLinea(t *testing.T) {
+	head := []byte("a\r\nb\n-----BEGIN RSA " + "PRIVATE KEY-----\n")
+	if line, kind := SecretLine(head); line != 3 || kind != "una clave privada" {
+		t.Errorf("%d %q", line, kind)
+	}
+	if line, _ := SecretLine([]byte("package a\n")); line != 0 {
+		t.Errorf("línea %d sin secreto", line)
+	}
+}
+
+// El «no» por un secreto dice archivo y línea y qué hacer con uno ya filtrado, y nunca el valor.
+func TestSecretoDiceDondeSinValor(t *testing.T) {
+	value := "AKIA" + strings.Repeat("Q", 16)
+	req := &Request{Base: 1, Motive: "x", Changes: []Change{{Path: "a.go", Content: []byte("package a\n\nconst k = \"" + value + "\"\n")}}}
+	var no *Refusal
+	if err := req.Check(Limits{Files: 3, Bytes: 1 << 20, FileBytes: 1 << 20}); !errors.As(err, &no) || no.Code != "possible_secret" {
+		t.Fatalf("%v", err)
+	}
+	for _, want := range []string{"a.go, línea 3", "revócalo", "allow_secrets", "--permitir-secretos"} {
+		if !strings.Contains(no.Msg, want) {
+			t.Errorf("falta %q en %q", want, no.Msg)
+		}
+	}
+	if strings.Contains(no.Msg, value) {
+		t.Errorf("el mensaje lleva el valor")
 	}
 }

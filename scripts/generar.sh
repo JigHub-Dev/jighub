@@ -4,6 +4,7 @@
 #   bash scripts/generar.sh
 # Rehace solo lo que cambió (o lo que alguien tocó a mano) y borra lo generado cuya fuente ya no existe.
 # Para las imágenes, por partes: herramientas (instala templ y sqlc), dependencias (npm ci), go (templ y sqlc), web.
+# Sin partes (y fuera del runner) rehace además los SDK de sdk/; «sdk» los pide también en el runner.
 # Versiones: templ la de go.mod, sqlc la de abajo, esbuild y el resto del front las de package-lock.json.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -128,6 +129,15 @@ gen_web() {
   anotar web "$(huella_web)"
 }
 
+# ---- SDK ----
+# Los SDK sí están en el tronco: se rehacen al generar para que entren con el cambio que los mueve. En el runner no,
+# porque TestGeneratedIsUpToDate tiene que ver lo que hay en el tronco; allí se piden con «generar.sh sdk».
+gen_sdk() {
+  [[ -d cmd/sdkgen ]] || return 0
+  necesita go "Instálalo (https://go.dev/dl, o brew install go)."
+  go run -p 3 ./cmd/sdkgen >/dev/null
+}
+
 # Un solo generador a la vez por carpeta.
 tomar_candado() {
   local candado=$ESTADO/candado pid
@@ -164,6 +174,13 @@ case "${1:-todo}" in
     gen_templ
     gen_sqlc
     gen_web
+    [[ ${JIGHUB_EN_RUNNER:-} == 1 ]] || gen_sdk || echo "generar: no pude rehacer los SDK (sdkgen); lo demás está generado" >&2
     ;;
-  *) fallo "uso: scripts/generar.sh [go|web|herramientas|dependencias]" ;;
+  sdk)
+    tomar_candado
+    gen_templ
+    gen_sqlc
+    gen_sdk
+    ;;
+  *) fallo "uso: scripts/generar.sh [go|web|sdk|herramientas|dependencias]" ;;
 esac

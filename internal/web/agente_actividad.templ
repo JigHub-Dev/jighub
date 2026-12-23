@@ -1,0 +1,101 @@
+package web
+
+import (
+	"net/url"
+
+	"jighub/internal/bitacora"
+	"jighub/internal/web/ui"
+)
+
+templ agentActivityPage(vm AgentActivityVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Qué ha hecho { "@" + vm.Handle }</h1>
+					<p>
+						Sus acciones en lo que puedes leer.
+						if vm.Report.Only != "" {
+							Solo lo de la organización { vm.Report.Only }.
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Informe", Href: "/agentes/" + url.PathEscape(vm.Handle) + "/informe"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left"})
+				</div>
+			</header>
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label="Filtrar la actividad">
+				<div class="filtros-fila">
+					@ui.TextInput(ui.FieldProps{ID: "act-desde", Name: "desde", Type: "date", Label: "Desde", Value: vm.From})
+					@ui.TextInput(ui.FieldProps{ID: "act-hasta", Name: "hasta", Type: "date", Label: "Hasta", Value: vm.To})
+					@ui.TextInput(ui.FieldProps{ID: "act-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.Project, Placeholder: "organización/proyecto"})
+					@ui.Field(ui.FieldProps{ID: "act-tipo", Label: "Tipo"}) {
+						<select class="entrada" id="act-tipo" name="tipo">
+							<option value="">Todos</option>
+							for _, k := range bitacora.Kinds {
+								<option value={ k } selected?={ k == vm.Kind }>{ activityKindLabels[k] }</option>
+							}
+						</select>
+					}
+				</div>
+				<div class="filtros-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Filtrar", Type: "submit"})
+				</div>
+			</form>
+			<p class="mut">Ver <a href="?dias=1">hoy</a> · <a href="?dias=7">7 días</a> · <a href="?dias=30">30 días</a></p>
+			if vm.Problem != "" {
+				<p role="alert">{ vm.Problem }</p>
+			} else {
+				<section class="seccion" aria-labelledby="act-resumen-t">
+					<h2 id="act-resumen-t">Resumen del { fecha(vm.Report.From) } al { fecha(vm.Report.Until) }</h2>
+					<p>
+						<b>{ tokenCount(int64(vm.Report.Summary.Total)) }</b> acciones
+						if vm.Report.Summary.Tokens > 0 {
+							· <b>{ tokenCount(vm.Report.Summary.Tokens) }</b> tokens enviados
+						}
+					</p>
+					if len(vm.Report.Summary.Kinds) > 0 {
+						<p class="mut">{ activitySummaryLine(vm.Report.Summary.Kinds, activityKindLabels) }</p>
+					}
+					if len(vm.Report.Summary.Projects) > 0 {
+						<p class="mut">{ activitySummaryLine(vm.Report.Summary.Projects, nil) }</p>
+					}
+				</section>
+				<section class="seccion" aria-labelledby="act-crono-t">
+					<h2 id="act-crono-t">Cronología</h2>
+					if len(vm.Report.Entries) == 0 {
+						@ui.EmptyState("Nada en ese periodo", "No hay acciones suyas que puedas leer con esos filtros.", nil)
+					} else {
+						<ul class="filas" role="list">
+							for _, e := range vm.Report.Entries {
+								<li class="fila">
+									<div class="fila-id">
+										<div>
+											<b>
+												if e.Path != "" {
+													<a href={ templ.SafeURL(e.Path) }>{ activityTitle(e) }</a>
+												} else {
+													{ activityTitle(e) }
+												}
+											</b>
+											<small>{ activityDetail(e) }</small>
+										</div>
+									</div>
+									if e.State != "" {
+										<div class="fila-acciones">
+											@ui.Pill("neutro", e.State)
+										</div>
+									}
+								</li>
+							}
+						</ul>
+					}
+					if vm.Report.Truncated {
+						<p class="mut">Se enseñan las acciones más nuevas. Para ver las anteriores, acorta las fechas; el resumen las cuenta todas.</p>
+					}
+				</section>
+			}
+		</div>
+	}
+}

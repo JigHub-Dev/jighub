@@ -191,6 +191,11 @@ func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, o
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	// Cancelado (quien pedía se fue, o jighub se apaga), una lectura se suelta sin esperar al plazo. Una escritura no: cortada
+	// no se sabe si entró.
+	if readOnlyOps[op] {
+		defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })()
+	}
 	line, err := json.Marshal(request{ID: id, Op: op, Args: args})
 	if err != nil {
 		return err

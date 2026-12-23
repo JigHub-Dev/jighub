@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/difftext"
 )
 
 type pagina[T any] struct {
@@ -85,6 +87,11 @@ func (p *peticion) cuerpo(s string) {
 	}
 }
 
+// diff enseña el diff de un archivo con el número de cada línea, el que pide --linea.
+func (p *peticion) diff(d string) {
+	p.cuerpo(strings.Join(difftext.Number(d), "\n"))
+}
+
 // marcaDeTexto enseña la marca que pide «editar».
 func (p *peticion) marcaDeTexto(m string) {
 	if m != "" {
@@ -117,4 +124,25 @@ func partes(s ...string) string {
 		}
 	}
 	return strings.Join(out, "  ")
+}
+
+// bajarCortable escribe una descarga (CSV o JSON Lines) y, si la respuesta avisa de que no está entera (X-Truncated o
+// X-Jighub-Truncado), lo dice al final por el canal de errores, para no ensuciar el archivo. seguir es cómo ver lo demás.
+func (p *peticion) bajarCortable(ruta string, q url.Values, seguir string) error {
+	r, err := p.enviarEntero(http.MethodGet, ruta, q, nil, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(p.out, limpiar(string(r.datos))); err != nil {
+		return err
+	}
+	if r.cab.Get("X-Truncated") != "true" && r.cab.Get("X-Jighub-Truncado") != "true" {
+		return nil
+	}
+	sale := "el archivo está cortado"
+	if n := r.cab.Get("X-Total-Rows"); n != "" {
+		sale = "solo salen " + linea(n) + " filas"
+	}
+	_, err = io.WriteString(p.err, "Hay más: "+sale+". "+seguir+"\n")
+	return err
 }

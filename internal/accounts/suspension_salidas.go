@@ -58,7 +58,7 @@ func ids(ctx context.Context, tx pgx.Tx, sql string, args ...any) ([]uuid.UUID, 
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
-// pauseOutgoing pausa los webhooks y espejos que creó la persona o sus agentes, y los de las organizaciones que solo ella dirige.
+// pauseOutgoing pausa los webhooks y envíos a git que creó la persona o sus agentes, y los de las organizaciones que solo ella dirige.
 func (s *Service) pauseOutgoing(ctx context.Context, user uuid.UUID, agents []string, orgs []uuid.UUID) error {
 	return s.inSuspension(ctx, user, func(ctx context.Context, tx pgx.Tx, h *suspensionHidden) error {
 		who, err := ids(ctx, tx, `SELECT id FROM users WHERE id = $1 OR handle = ANY($2)`, user, agents)
@@ -70,17 +70,12 @@ func (s *Service) pauseOutgoing(ctx context.Context, user uuid.UUID, agents []st
 		if err != nil {
 			return err
 		}
-		mirrors, err := ids(ctx, tx, `UPDATE project_mirrors SET status = 'pausado', pause_reason = 'suspension', updated_at = now()
-			WHERE status = 'activo' AND (created_by = ANY($1) OR org_id = ANY($2)) RETURNING id`, who, orgs)
-		if err != nil {
-			return err
-		}
 		pushes, err := ids(ctx, tx, `UPDATE project_push_mirrors SET status = 'pausado', pause_reason = 'suspension', updated_at = now()
 			WHERE status = 'activo' AND (created_by = ANY($1) OR org_id = ANY($2)) RETURNING id`, who, orgs)
 		if err != nil {
 			return err
 		}
-		h.Webhooks, h.Mirrors = append(h.Webhooks, hooks...), append(h.Mirrors, mirrors...)
+		h.Webhooks = append(h.Webhooks, hooks...)
 		h.PushMirrors = append(h.PushMirrors, pushes...)
 		return nil
 	})
@@ -150,7 +145,6 @@ func (s *Service) restoreOutgoing(ctx context.Context, h suspensionHidden) error
 		args []any
 	}{
 		{`UPDATE webhooks SET paused_at = NULL, paused_reason = '', failures = 0, updated_at = now() WHERE id = ANY($1) AND paused_reason = 'Cuenta suspendida.'`, []any{h.Webhooks}},
-		{`UPDATE project_mirrors SET status = 'activo', pause_reason = '', next_run_at = now(), updated_at = now() WHERE id = ANY($1) AND pause_reason = 'suspension'`, []any{h.Mirrors}},
 		{`UPDATE project_push_mirrors SET status = 'activo', pause_reason = '', next_run_at = now(), updated_at = now() WHERE id = ANY($1) AND pause_reason = 'suspension'`, []any{h.PushMirrors}},
 		{`DELETE FROM conv_moderation WHERE id = ANY($1) AND kind = 'hidden'`, []any{h.Comments}},
 		{`UPDATE discussions d SET hidden = false, hidden_by = NULL FROM unnest($1::uuid[], $2::int[], $3::uuid[]) AS x(p, n, b) WHERE d.project_id = x.p AND d.number = x.n AND d.hidden_by = x.b`, []any{projects, numbers, by}},

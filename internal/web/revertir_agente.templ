@@ -1,0 +1,77 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/parte"
+	"jighub/internal/web/ui"
+)
+
+// Revertir lo de un agente. Los motivos los escribió el agente: solo texto.
+
+templ agentRevertPage(vm AgentRevertVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Revertir lo de { "@" + vm.Agent }</h1>
+					<p>Lo suyo que entró y nadie ha deshecho, donde hoy puedes revertir. Se revierte por tandas, del cambio más nuevo al más viejo: empieza por la primera. Cada tanda enseña antes qué pasaría, también qué cambios posteriores hay encima y pueden chocar, y pide confirmar. { vm.Period.Sentence() }</p>
+				</div>
+				<div class="pagina-acciones">
+					<a href={ templ.SafeURL(vm.Report) }>Volver al informe</a>
+				</div>
+			</header>
+			@swarmReportPeriodForm(vm.Form)
+			for _, p := range vm.Projects {
+				@agentRevertProject(p)
+			}
+			if len(vm.Projects) == 0 {
+				@ui.EmptyState("Nada que revertir desde aquí", "No queda en pie nada suyo de este periodo en los proyectos donde puedes revertir.", nil)
+			}
+			if vm.Closed > 0 {
+				<p class="mut">En { plural(vm.Closed, "proyecto", "proyectos") } queda algo suyo en pie que hoy no puedes revertir.</p>
+			}
+			if vm.Omitted > 0 {
+				<p class="mut" role="alert">{ plural(vm.Omitted, "proyecto quedó", "proyectos quedaron") } sin mirar.</p>
+			}
+			<p class="caja-nota">Solo el tronco principal. No salen las reversiones que hiciera él ni lo que entró con el token de una persona sin dar su nombre: eso se mira en el tronco de cada proyecto.</p>
+		</div>
+	}
+}
+
+templ agentRevertProject(p AgentRevertProject) {
+	@ui.Panel(ui.PanelProps{Title: p.Name}) {
+		<ol class="lista-agentes" role="list">
+			for i, b := range p.Parts {
+				<li>
+					<p class="sub-hecho">
+						<a href={ templ.SafeURL(b.Href) }>Tanda { strconv.Itoa(i + 1) }: ver qué pasaría al revertir { plural(b.Count, "cambio", "cambios") }</a>
+						<span class="mut">del { txs(b.Newest) } al { txs(b.Oldest) }</span>
+					</p>
+				</li>
+			}
+		</ol>
+		if p.Older > 0 {
+			<p class="caja-nota">{ plural(p.Older, "cambio más viejo no cabe", "cambios más viejos no caben") } en la lista: revierte estas tandas y vuelve a abrir esta página.</p>
+		}
+		if p.Unscanned {
+			<p class="caja-nota" role="alert">Entró más de lo que se mira de una vez: puede quedar más en pie. Vuelve a abrir esta página cuando reviertas lo de arriba o acorta el periodo.</p>
+		}
+		if len(p.Changes) > 0 {
+			<details>
+				<summary>Ver { plural(len(p.Changes), "cambio", "cambios") }</summary>
+				<ul class="lista-agentes" role="list">
+					for _, x := range p.Changes {
+						<li>
+							<p class="sub-hecho">
+								<a class="mono" href={ templ.SafeURL(txHref(p.Path, x.Tx)) }>{ txs(x.Tx) }</a>
+								<span class="mut">{ parte.Stamp(x.At) }</span>
+								{ x.Motive }
+							</p>
+						</li>
+					}
+				</ul>
+			</details>
+		}
+	}
+}

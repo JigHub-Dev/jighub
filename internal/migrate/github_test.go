@@ -3,6 +3,8 @@ package migrate_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -270,5 +272,23 @@ func TestGitHubImportIssuesSinGestorFalla(t *testing.T) {
 	var pe *migrate.PermanentError
 	if !errors.As(err, &pe) || pe.Code != migrate.CodeInvalid {
 		t.Fatalf("sin gestor de issues debe fallar con un PermanentError invalid: %v", err)
+	}
+}
+
+// Un token sin un permiso no es un fallo raro que se reintenta: se dice cuáles pedir.
+func TestGitHubTokenSinPermisoDiceCuales(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Resource not accessible by personal access token"}`))
+	}))
+	defer srv.Close()
+	p, err := migrate.Open("github", "acme/app", "tok-123", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Describe(context.Background())
+	var pe *migrate.PermanentError
+	if !errors.As(err, &pe) || pe.Code != migrate.CodeAuth || !strings.Contains(pe.Msg, "Pull requests") || strings.Contains(pe.Msg, "tok-123") {
+		t.Fatalf("un 403 por permiso debe ser auth y nombrar los permisos: %v", err)
 	}
 }

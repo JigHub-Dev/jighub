@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/scope.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/scope.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What a token may do: every operation belongs to a class, and a scope grants a class (or one
@@ -84,6 +84,8 @@ pub(crate) fn class_of(op: &str) -> Option<Class> {
         "runner_revoke" => Class::Runners,
         "runner_allow" | "project_group" => Class::Admin,
         "project_create" | "import" | "git_import" => Class::Create,
+        // To a project that exists; with `new` they make it (`class_of_request`).
+        "git_bundle_put" | "git_bundle_apply" => Class::Land,
         "mark_create" | "mark_move" | "mark_delete" | "trunk_create" | "trunk_close" | "graft" => {
             Class::Trunk
         }
@@ -123,17 +125,17 @@ pub(crate) fn class_of_request(op: &str, args: &serde_json::Value) -> Option<Cla
     let action = args.get("action").and_then(serde_json::Value::as_str);
     match (op, action) {
         ("child", Some("list" | "find")) => Some(Class::Read),
+        ("git_bundle_put" | "git_bundle_apply", _)
+            if args.get("new").and_then(serde_json::Value::as_bool) == Some(true) =>
+        {
+            Some(Class::Create)
+        }
         // Rebuilding an index is work of the server, not a look at it.
         ("search", _) if args.get("reindex").and_then(serde_json::Value::as_bool) == Some(true) => {
             Some(Class::Admin)
         }
         _ => class_of(op),
     }
-}
-
-/// Whether a request only looks.
-pub(crate) fn only_reads(op: &str, args: &serde_json::Value) -> bool {
-    matches!(class_of_request(op, args), Some(Class::Read))
 }
 
 /// Operations that also need a scope on the whole server besides the one of the project they name:
@@ -321,6 +323,16 @@ mod tests {
             "ping",
             Where::Any
         ));
+    }
+
+    #[test]
+    fn a_bundle_needs_land_on_its_project_and_create_to_make_one() {
+        for op in ["git_bundle_put", "git_bundle_apply"] {
+            let there = serde_json::json!({"project": "demo"});
+            assert_eq!(class_of_request(op, &there), Some(Class::Land));
+            let new = serde_json::json!({"project": "demo", "new": true});
+            assert_eq!(class_of_request(op, &new), Some(Class::Create));
+        }
     }
 
     #[test]

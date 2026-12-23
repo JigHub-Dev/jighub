@@ -25,11 +25,10 @@ func (SecurityNoticesArgs) InsertOpts() river.InsertOpts { return periodicOpts(Q
 
 type securityNoticesWorker struct {
 	periodicDefaults[SecurityNoticesArgs]
-	hub *notify.Hub
-	q   store.Querier
-	// alerts son los avisos de la instalación a quien la administra (alertas.go); nil: ninguno.
-	alerts *AdminAlerts
-	queue  QueueSweeper
+	hub   *notify.Hub
+	q     store.Querier
+	queue QueueSweeper
+	pool  store.DBTX
 }
 
 // QueueSweeper devuelve a la cola de agentes lo que pasó su plazo.
@@ -42,8 +41,6 @@ type QueueSweeper interface {
 func WithQueueSweep(q QueueSweeper) Option { return func(o *options) { o.queueSweep = q } }
 
 func (w *securityNoticesWorker) Work(ctx context.Context, _ *river.Job[SecurityNoticesArgs]) error {
-	// Delante: lo que sigue puede fallar, y eso es justo lo que hay que contar.
-	checkAdmins(ctx, w.alerts)
 	if _, err := w.hub.PublishSecurity(ctx); err != nil {
 		return err
 	}
@@ -63,8 +60,11 @@ func (w *securityNoticesWorker) Work(ctx context.Context, _ *river.Job[SecurityN
 		}
 	}
 	// Los filtros van detrás y su fallo solo se anota: repetir el trabajo entero por ellos no arregla nada.
-	if _, err := FilterAlerts(ctx, w.q, w.hub, time.Now()); err != nil {
+	if _, err := FilterAlerts(ctx, w.pool, w.q, w.hub, time.Now()); err != nil {
 		slog.WarnContext(ctx, "filtros: no se pudieron revisar los avisos", "error", err)
+	}
+	if _, err := DueAlerts(ctx, w.q, w.hub, time.Now()); err != nil {
+		slog.WarnContext(ctx, "fecha límite: no se pudo avisar de lo que vence", "error", err)
 	}
 	return nil
 }
@@ -73,8 +73,8 @@ func (w *securityNoticesWorker) Work(ctx context.Context, _ *river.Job[SecurityN
 // publica h: su trabajo se guarda con el evento.
 func WithSecurityNotices(h *notify.Hub) Option { return func(o *options) { o.hub = h } }
 
-func registerSecurityNotices(workers *river.Workers, h *notify.Hub, q store.Querier, alerts *AdminAlerts, sweep QueueSweeper) *river.PeriodicJob {
-	river.AddWorker(workers, &securityNoticesWorker{hub: h, q: q, alerts: alerts, queue: sweep})
+func registerSecurityNotices(workers *river.Workers, h *notify.Hub, pool store.DBTX, q store.Querier, sweep QueueSweeper) *river.PeriodicJob {
+	river.AddWorker(workers, &securityNoticesWorker{hub: h, q: q, queue: sweep, pool: pool})
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(30*time.Second),
 		func() (river.JobArgs, *river.InsertOpts) { return SecurityNoticesArgs{}, nil },

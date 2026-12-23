@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"jighub/internal/issueimport"
 )
 
@@ -101,7 +102,7 @@ func TestCSVTraeElTipo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := e.mgr.ImportIssues(context.Background(), src, e.cp, true, "ana", nil, nil)
+	r, err := e.mgr.ImportIssues(context.Background(), src, e.cp, true, "ana", uuid.Nil, nil, nil)
 	if err != nil || r.Created != 4 {
 		t.Fatalf("resumen = %+v %v", r, err)
 	}

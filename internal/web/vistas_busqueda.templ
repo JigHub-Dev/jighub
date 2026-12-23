@@ -1,0 +1,53 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// Las búsquedas guardadas de discusiones y de proyectos, junto a su caja (vistas_globales.go), con las clases de las de issues.
+templ savedSearchBar(vm SavedSearchesVM) {
+	if vm.Kind != "" && (len(vm.Views) > 0 || vm.Current != "") {
+		<div class="iss-guardados">
+			if len(vm.Views) > 0 {
+				<nav class="iss-guardados-nav" aria-label="Tus búsquedas guardadas">
+					<ul role="list">
+						for _, v := range vm.Views {
+							<li>
+								<a class="chip-filtro" href={ templ.SafeURL(savedSearchHref(vm.Kind, v.Search)) } title={ v.Search } aria-current={ boolStr(v.Search == vm.Current) }>
+									<span>{ v.Name }</span>
+								</a>
+							</li>
+						}
+					</ul>
+				</nav>
+			}
+			if v, saved := savedViewActive(vm.Views, vm.Current); saved {
+				<form method="post" action={ templ.SafeURL("/issues/vistas/" + v.ID.String() + "/borrar") }>
+					<input type="hidden" name="de" value={ vm.Kind }/>
+					<input type="hidden" name="q" value={ vm.Current }/>
+					<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar la búsqueda guardada «" + v.Name + "»?" }>
+						@ui.Icon("trash-2")
+						<span>Borrar «{ v.Name }»</span>
+					</button>
+				</form>
+			} else if vm.Current != "" {
+				<details class="iss-menu iss-menu-der iss-guardar">
+					<summary class="btn btn-fantasma btn-pequeno">
+						@ui.Icon("plus")
+						<span>Guardar búsqueda</span>
+					</summary>
+					<div class="iss-menu-panel">
+						<form class="iss-guardar-form" method="post" action="/issues/vistas">
+							<input type="hidden" name="de" value={ vm.Kind }/>
+							<input type="hidden" name="q" value={ vm.Current }/>
+							<p class="campo-ayuda">Se guarda <code>{ vm.Current }</code>. Solo la ves tú.</p>
+							<div class="campo">
+								<label for="vista-nombre">Nombre</label>
+								<input class="entrada" id="vista-nombre" name="nombre" required maxlength="60" autocomplete="off"/>
+							</div>
+							<button class="btn btn-primario btn-pequeno" type="submit">Guardar búsqueda</button>
+						</form>
+					</div>
+				</details>
+			}
+		</div>
+	}
+}

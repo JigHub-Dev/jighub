@@ -36,6 +36,12 @@ type MySubsVM struct {
 	Back                   string // esta misma vista, para volver tras un envío
 	Hidden                 int    // filas de proyectos que ahora no puede leer
 	CanClean               bool
+	Topics                 []MySubTopic // categorías y etiquetas de discusión que sigue
+}
+
+// MySubTopic es una categoría o una etiqueta de discusiones que la persona sigue.
+type MySubTopic struct {
+	Value, What, Href, Project, Missing string
 }
 
 // MySubRow es una fila.
@@ -89,11 +95,19 @@ func mySubState(state string) string {
 	return "Silenciado del todo"
 }
 
-// mySubProjects dice cuántas filas tiene la persona en cada proyecto y cuáles de esos proyectos puede leer.
-func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID]int, map[uuid.UUID]ProjectRef, error) {
+// mySubProjects dice cuántas suscripciones tiene la persona en cada proyecto (issues, propuestas, discusiones y lo que sigue
+// de sus categorías y etiquetas, que también devuelve) y cuáles de esos proyectos puede leer.
+func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID]int, map[uuid.UUID]ProjectRef, []conv.MyTopicFollow, error) {
 	counts, err := s.conv.MySubscriptionProjects(ctx, u.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	topics, err := s.conv.MyTopicFollows(ctx, u.ID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, t := range topics {
+		counts[t.Project]++
 	}
 	ids := make([]uuid.UUID, 0, len(counts))
 	for id := range counts {
@@ -101,11 +115,11 @@ func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID
 	}
 	visible, err := s.authz.VisibleAmong(ctx, actorOf(&u), ids)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	orgs, err := s.orgsOf(ctx, visible)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	refs := map[uuid.UUID]ProjectRef{}
 	for _, p := range visible {
@@ -113,7 +127,7 @@ func (s *Server) mySubProjects(ctx context.Context, u store.User) (map[uuid.UUID
 			refs[p.ID] = ProjectRef{Org: org, Project: p}
 		}
 	}
-	return counts, refs, nil
+	return counts, refs, topics, nil
 }
 
 func mySubsHref(project, state, reason string, page int) string {
@@ -134,7 +148,7 @@ func mySubsHref(project, state, reason string, page int) string {
 
 func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
-	counts, refs, err := s.mySubProjects(ctx, u)
+	counts, refs, topics, err := s.mySubProjects(ctx, u)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
 		return
@@ -201,6 +215,30 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
+	// Lo que se sigue de categorías y etiquetas siempre es «siguiendo» y «a mano».
+	if (vm.State == "" || vm.State == conv.SubSubscribed) && (vm.Reason == "" || vm.Reason == conv.ReasonManual) {
+		for _, t := range topics {
+			ref, ok := refs[t.Project]
+			if !ok {
+				continue
+			}
+			name := ui.FullName(ref.Org.Slug, ref.Project.Slug)
+			if vm.Project != "" && vm.Project != name {
+				continue
+			}
+			row := MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: "Categoría «" + t.Name + "»", Project: name}
+			query := "?categoria="
+			if t.Kind == "label" {
+				row.What, query = "Etiqueta «"+t.Name+"»", "?etiqueta="
+			}
+			if ref.Project.DiscussionsOn {
+				row.Href = ref.Base() + "/discusiones" + query + url.QueryEscape(t.Key)
+			} else {
+				row.Missing = "Las discusiones de este proyecto están apagadas."
+			}
+			vm.Topics = append(vm.Topics, row)
+		}
+	}
 	vm.Back = mySubsHref(vm.Project, vm.State, vm.Reason, vm.PageNum)
 	if vm.PageNum > 1 {
 		vm.Prev = mySubsHref(vm.Project, vm.State, vm.Reason, vm.PageNum-1)
@@ -259,13 +297,21 @@ func (s *Server) mySubsDo(w http.ResponseWriter, r *http.Request, u store.User) 
 	case "silenciar":
 		n, err = s.conv.MuteMySubscriptions(ctx, u.ID, refs)
 		done = "Silenciadas: %d."
+	case "dejar-temas":
+		topics, good := mySubRefs(r.PostForm["t"])
+		if !good {
+			s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Marca como mucho "+strconv.Itoa(conv.MySubsMaxBulk)+" de la lista.")
+			return
+		}
+		n, err = s.conv.RemoveMyTopicFollows(ctx, u.ID, topics)
+		done = "Dejadas: %d."
 	case "limpiar":
 		if authz.Narrowed(ctx, u.ID) {
 			s.avisoSet(w, "error", "Esta sesión solo ve una organización: entra con tu cuenta completa para quitarlas.")
 			http.Redirect(w, r, back, http.StatusSeeOther)
 			return
 		}
-		counts, readable, perr := s.mySubProjects(ctx, u)
+		counts, readable, _, perr := s.mySubProjects(ctx, u)
 		if perr != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", perr.Error())
 			return
@@ -277,6 +323,11 @@ func (s *Server) mySubsDo(w http.ResponseWriter, r *http.Request, u store.User) 
 			}
 		}
 		n, err = s.conv.RemoveMySubscriptionsIn(ctx, u.ID, gone)
+		if err == nil {
+			var left int
+			left, err = s.conv.RemoveMyTopicFollowsIn(ctx, u.ID, gone)
+			n += left
+		}
 		done = "Quitadas: %d."
 	default:
 		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Esa acción no existe.")

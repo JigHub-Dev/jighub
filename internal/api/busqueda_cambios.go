@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"jighub/internal/codesearch"
-	"jighub/internal/tope"
 )
 
 // GET /api/v1/search/changes: buscar en los motivos de los cambios de todos los proyectos que el token puede leer
@@ -24,6 +23,8 @@ type changeSearchJSON struct {
 	Stopped string `json:"stopped,omitempty"`
 	// Next, si no está vacío, va en `after` para seguir con los proyectos que faltan.
 	Next string `json:"next,omitempty"`
+	// Hint avisa, cuando no sale nada, de un filtro que aquí no hay y qué filtros valen.
+	Hint string `json:"hint,omitempty"`
 }
 
 type changeSearchProjectJSON struct {
@@ -76,8 +77,7 @@ func (a *API) changeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos.")
 		return
 	case errors.Is(err, codesearch.ErrQuota):
-		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
-		fail(w, http.StatusTooManyRequests, "rate_limited", "Gastaste tu tiempo de búsqueda de este minuto. "+codesearch.QuotaHint(err))
+		failSearchTime(w, err)
 		return
 	default:
 		slog.Error("API: no se pudo buscar en los cambios", "error", err)
@@ -109,6 +109,9 @@ func (a *API) changeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, x := range res.Unsearched {
 		out.Unsearched = append(out.Unsearched, codeSearchSkipJSON{Org: x.Org, Project: x.Project.Slug, Reason: x.Why})
+	}
+	if out.Matches == 0 {
+		out.Hint = codesearch.ForeignFilterHint(codesearch.HintChanges, q.Get("q"))
 	}
 	okDiff(w, out)
 }

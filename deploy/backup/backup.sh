@@ -7,19 +7,28 @@
 # encima de un archivo de un respaldo.
 #   backup.sh loop       espera a BACKUP_HORA (UTC, por omisión 03:17) y respalda cada día; el comando por omisión del contenedor
 #   backup.sh once       un respaldo ahora
+#   backup.sh diario     un respaldo y, si toca, la restauración de prueba (Helm)
+#   backup.sh ensayo     solo la restauración de prueba, si toca
 #   backup.sh list       los respaldos que hay
 #   backup.sh prune      aplica BACKUP_KEEP
+#   BACKUP_VERIFICAR=1 (apagado por omisión): tras cada respaldo corre verificar.sh, que restaura aparte y mira filas y
+#     archivos. Su resultado no cambia el del respaldo.
+#   backup.sh estimar    cuántos KB puede ocupar de más la copia que viene; solo mira
 # Variables: PGHOST/PGUSER/PGDATABASE/PGPASSWORD (las de libpq), JIG_HOME (/jigd/home), JIGHUB_DATA (/jighub-data), BACKUP_DIR (/backups),
 #   BACKUP_KEEP (14: cuántas copias como mucho), BACKUP_MIN_FREE_PCT (15: disco que tiene que quedar libre tras copiar) y BACKUP_MAX_PCT (35: parte del disco
 #     que orienta cuántas copias guardar; nunca impide copiar). Antes de copiar solo se borra algo si sin ello la nueva no cabe, sin
 #     bajar de 2 buenas; si ni así cabe no se borra nada ni se copia, y `once` sale con 3. El resto de copias sobrantes se borra
 #     con la nueva ya completa. Si queda poco sitio lo dice el archivo aviso_sitio de BACKUP_STATUS_DIR.
+#     Ni el número, ni el tope, ni la falta de sitio borran la copia más nueva que tenga usuarios, ni las de BACKUP_CONSERVAR
+#     (nombres de carpeta separados por «:»; el servidor pone ahí el respaldo previo a la última actualización).
 #   BACKUP_REQUEST_FILE (JIGHUB_DATA/pedir-respaldo): lo escribe jighub al pedir un respaldo desde la web. `loop` mira cada
 #     BACKUP_POLL (60) segundos y, si es más nuevo que el último atendido, respalda. Solo cuenta su fecha: no se lee.
 #   S3_BUCKET y las RCLONE_CONFIG_S3_* (remoto «s3» de rclone; sin RCLONE_CONFIG_S3_TYPE no se copia S3),
 #   OFFSITE_ENDPOINT/OFFSITE_BUCKET/OFFSITE_ACCESS_KEY/OFFSITE_SECRET_KEY (opcionales: copia cada respaldo a un S3 externo, p. ej. R2;
 #     si está configurada y falla, el respaldo local queda pero NO se anota last_success y `once` sale con 2),
 #   BACKUP_HEARTBEAT_URL (opcional: se le hace GET al terminar bien, para un monitor tipo healthchecks.io),
+#   BACKUP_ENSAYO_DIAS (7; 0 la apaga: cada cuántos días se prueba a restaurar la copia más nueva, con «restore.sh --probar»; en
+#     el servidor con systemd lo hace «jighub-servidor.sh semanal», no este guion),
 #   BACKUP_STATUS_DIR (/status; opcional: ahí se escriben last_attempt, last_success y last_failure, en segundos desde 1970, y
 #   last_success_info: «<last_success> <bytes> comprobado». jighub los monta de solo lectura: los enseña en /admin/respaldos y
 #   expone los dos primeros como jighub_backup_last_*_timestamp_seconds; además last_success se copia a BACKUP_DIR).
@@ -75,13 +84,28 @@ buenas() { # las copias completas, de la más vieja a la más nueva (el glob sal
     if [[ -d "$d" && "$d" != *.partial ]]; then echo "$d"; fi
   done
 }
-sobrantes() { buenas | sed '$d' | sed '$d'; } # todas menos las 2 más nuevas: lo único que se puede borrar
-# Lo que libera borrarlas: con enlaces duros es el total menos lo que ocupan las 2 que se quedan, no la suma de las que se van.
+sobrantes() { buenas | sed '$d' | sed '$d'; } # todas menos las 2 más nuevas
+# Lo único que se puede borrar: de las sobrantes, las que no son ni la última con usuarios (una instalación vaciada que sigue
+# respaldando no empuja fuera lo bueno) ni las de BACKUP_CONSERVAR.
+borrables() {
+  local d con_usuarios=""
+  while IFS= read -r d; do
+    grep -qsx 'usuarios: 0' "$d/INFO.txt" || con_usuarios="$d"
+  done < <(buenas)
+  while IFS= read -r d; do
+    case ":${BACKUP_CONSERVAR:-}:" in *":${d##*/}:"*) continue ;; esac
+    [ "$d" = "$con_usuarios" ] || echo "$d"
+  done < <(sobrantes)
+}
+# Lo que libera borrarlas: con enlaces duros es el total menos lo que ocupan las que se quedan, no la suma de las que se van.
 liberable_kb() {
-  local d todas=() quedan=()
-  while IFS= read -r d; do todas+=("$d"); done < <(buenas)
-  [ ${#todas[@]} -gt 2 ] || { echo 0; return 0; }
-  while IFS= read -r d; do quedan+=("$d"); done < <(buenas | tail -n 2)
+  local d fuera todas=() quedan=()
+  fuera=$(borrables)
+  [ -n "$fuera" ] || { echo 0; return 0; }
+  while IFS= read -r d; do
+    todas+=("$d")
+    grep -qxF "$d" <<<"$fuera" || quedan+=("$d")
+  done < <(buenas)
   echo $(($(kb_de "${todas[@]}") - $(kb_de "${quedan[@]}")))
 }
 
@@ -222,7 +246,7 @@ abrir_sitio() {
   leer_disco
   reserva=$((TOTAL * LIBRE_PCT / 100))
   [ $((LIBRE - peor)) -lt "$reserva" ] || return 0 # cabe: no se toca nada hasta que la nueva esté completa
-  while IFS= read -r d; do sobra+=("$d"); done < <(sobrantes)
+  while IFS= read -r d; do sobra+=("$d"); done < <(borrables)
   liberable=$(liberable_kb)
   if [ $((LIBRE + liberable - peor)) -lt "$reserva" ]; then
     log "no cabe: harían falta $((peor / 1024)) MB dejando libre el ${LIBRE_PCT} %; libres $((LIBRE / 1024)) de $((TOTAL / 1024)) MB y borrando lo que se puede, $((liberable / 1024)) MB más. No se borró nada"
@@ -266,6 +290,15 @@ avisar_sitio() {
   fi
 }
 
+# La verificación es aparte: falle o no, el respaldo ya salió como salió.
+verificar_si_toca() {
+  [ "${BACKUP_VERIFICAR:-0}" = 1 ] || return 0
+  local guion
+  guion="$(dirname "$0")/verificar.sh"
+  [ -f "$guion" ] || { log "AVISO: BACKUP_VERIFICAR=1 pero no está $guion"; return 0; }
+  bash "$guion" || true
+}
+
 do_backup() {
   local rc=0
   mkdir -p "$BACKUP_DIR" || return 1
@@ -283,6 +316,7 @@ do_backup() {
   limpiar_parcial
   [ "$rc" = 0 ] || mark last_failure "$(date -u +%s)"
   exec 8>&-
+  case "$rc" in 0 | 2) verificar_si_toca ;; esac # 2: falló la copia externa, pero la local está
   return "$rc"
 }
 
@@ -381,7 +415,7 @@ copiar() {
 }
 
 # Cuántas se guardan, ya con la nueva completa: hasta BACKUP_KEEP, y menos si pasan de BACKUP_MAX_PCT o no dejan el mínimo
-# libre. Nunca menos de 2.
+# libre. Nunca menos de 2, ni las que «borrables» deja fuera.
 prune() {
   local vieja
   rm -rf "$BACKUP_DIR"/jighub-*.partial
@@ -391,10 +425,49 @@ prune() {
       [ "$LIBRE" -ge $((TOTAL * LIBRE_PCT / 100)) ]; then
       return 0
     fi
-    vieja=$(buenas | sed -n 1p)
+    vieja=$(borrables | sed -n 1p)
+    [ -n "$vieja" ] || return 0
     log "borrando el viejo $(basename "$vieja")"
     rm -rf "$vieja"
   done
+}
+
+# La copia más nueva se restaura aparte y se tira, cada BACKUP_ENSAYO_DIAS y cada vez que toca mientras falle. Deja
+# restauracion_ok o restauracion_fallo en BACKUP_STATUS_DIR: jighub lo enseña en /admin/respaldos y avisa del fallo. Sin sitio o
+# sin permiso para crear la base temporal no prueba nada y lo dice en el registro.
+ensayo() {
+  local dias="${BACKUP_ENSAYO_DIAS:-7}" ahora hecho ultima puede base jigd tmp
+  case "$dias" in '' | *[!0-9]*) dias=7 ;; esac
+  [ "$dias" != 0 ] && [ -d "$BACKUP_STATUS_DIR" ] || return 0
+  # Un fallo de verificar.sh (mira también los archivos) solo lo quita él: esta prueba no lo ve.
+  ! grep -qs '^la verificación del respaldo' "$BACKUP_STATUS_DIR/restauracion_fallo" || return 0
+  ahora=$(date -u +%s)
+  hecho=$(cat "$BACKUP_STATUS_DIR/restauracion_ok" 2>/dev/null) || hecho=0
+  case "$hecho" in '' | *[!0-9]*) hecho=0 ;; esac
+  # Una hora de margen: la pasada diaria no cae al segundo.
+  if [ ! -f "$BACKUP_STATUS_DIR/restauracion_fallo" ] && [ $((ahora - hecho)) -lt $((dias * 86400 - 3600)) ]; then return 0; fi
+  ultima=$(buenas | tail -n 1)
+  [ -n "$ultima" ] || return 0
+  puede=$(psql -d postgres -Atc 'select rolcreatedb or rolsuper from pg_roles where rolname = current_user' 2>/dev/null) || puede=""
+  [ "$puede" = t ] || { log "sin restauración de prueba: el usuario de PostgreSQL no puede crear la base temporal"; return 0; }
+  # Sitio: la base otra vez y su WAL (con contenedores, en el mismo disco que las copias) y el hogar de jigd en la temporal.
+  base=$(psql -Atc 'select pg_database_size(current_database()) / 1024' 2>/dev/null) || base=0
+  jigd=$(kb_de "$ultima/jigd")
+  tmp=$(df -Pk "${TMPDIR:-/tmp}" | awk 'NR == 2 { print $4 }')
+  leer_disco
+  if [ $((LIBRE - ${base:-0} * 2)) -lt $((TOTAL * LIBRE_PCT / 100)) ] || [ "${tmp:-0}" -lt $((jigd + jigd / 5)) ]; then
+    log "sin restauración de prueba: no hay sitio para otra copia de la base y de jigd"
+    return 0
+  fi
+  log "restauración de prueba de $(basename "$ultima")"
+  if bash "$(dirname "$0")/restore.sh" --probar "$ultima"; then
+    rm -f "$BACKUP_STATUS_DIR/restauracion_fallo"
+    mark restauracion_ok "$(date -u +%s)"
+  else
+    log "FALLÓ la restauración de prueba"
+    mark restauracion_fallo "la restauración de prueba de $(basename "$ultima") falló"
+    return 1
+  fi
 }
 
 seconds_until() { # HH:MM UTC
@@ -418,8 +491,13 @@ atender_pedido() {
 
 case "${1:-loop}" in
   once) do_backup || exit $? ;; # con `set -e` y la trampa EXIT, el bash 3.2 de macOS perdería el código
+  # Una pasada solo si la web pidió un respaldo (Helm: un CronJob cada pocos minutos).
+  pedido) pedido_pendiente || exit 0; atender_pedido; do_backup || exit $? ;;
+  diario) do_backup || exit $?; ensayo || true ;; # el ensayo fallido queda en su marca, no repite el respaldo
+  ensayo) ensayo || exit $? ;;
   list) ls -1d "$BACKUP_DIR"/jighub-* 2>/dev/null | sort || true ;;
   prune) prune ;;
+  estimar) estimar_kb || true ;; # «|| true»: como en do_backup, un archivo que se va a media medida no la corta
   loop)
     seed_status
     log "programado cada día a las ${BACKUP_HORA:-03:17} UTC; se conservan $KEEP"
@@ -435,6 +513,7 @@ case "${1:-loop}" in
       ! pedido_pendiente || log "respaldo pedido desde jighub"
       atender_pedido
       do_backup || log "FALLÓ el respaldo (se reintenta mañana)"
+      ensayo || true
     done ;;
-  *) echo "uso: backup.sh loop|once|list|prune" >&2; exit 2 ;;
+  *) echo "uso: backup.sh loop|once|diario|ensayo|pedido|list|prune|estimar" >&2; exit 2 ;;
 esac

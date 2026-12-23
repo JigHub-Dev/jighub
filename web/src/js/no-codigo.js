@@ -10,6 +10,7 @@ const ALMOHADILLA = { linea: ['#'], comillas: `"'`, multi: '' }
 const REGLAS = {
   go: GO, templ: GO, javascript: JS, typescript: JS, c: C, cpp: C,
   java: { ...C, triple: true, paquete: true },
+  csharp: { ...C, triple: true },
   kotlin: { ...C, triple: true, anida: true, paquete: true },
   swift: { ...C, triple: true, anida: true },
   rust: { ...C, comillas: '"', multi: '"', anida: true, rust: true },

@@ -1,0 +1,82 @@
+package parte
+
+// Lo que se quiere saber por la mañana de cada rojo: quién lo llevó, cuánto duró y qué dejó escrito. Sale de lo que jighub
+// guarda del incidente; el parte es de miembros, así que las notas se pueden enseñar.
+
+import (
+	"strings"
+	"time"
+
+	"jighub/internal/store"
+)
+
+// redPeople pone en cada incidente del parte quién lo tomó y su última nota, que es la de cierre si la escribieron.
+func (g *one) redPeople() {
+	if len(g.out.Red) == 0 {
+		return
+	}
+	owners, err := g.Q.ListIncidentOwners(g.ctx, g.p.ID)
+	if err != nil {
+		g.missing("quién llevó los incidentes", err)
+		return
+	}
+	for i := range g.out.Red {
+		x := &g.out.Red[i]
+		for _, o := range owners {
+			if o.IncidentID == x.ID {
+				x.Owner = o.Handle
+			}
+		}
+		n, err := g.Q.CountNotesOfIncident(g.ctx, store.CountNotesOfIncidentParams{ProjectID: g.p.ID, IncidentID: x.ID})
+		if err != nil {
+			g.missing("las notas de los incidentes", err)
+			return
+		}
+		if n == 0 {
+			continue
+		}
+		last, err := g.Q.ListIncidentNotes(g.ctx, store.ListIncidentNotesParams{ProjectID: g.p.ID, IncidentID: x.ID, MaxRows: 1, Skip: n - 1})
+		if err != nil {
+			g.missing("las notas de los incidentes", err)
+			return
+		}
+		for _, note := range last {
+			x.Note = Line(note.Body)
+			if note.AuthorHandle != nil {
+				x.NoteBy = *note.AuthorHandle
+			}
+		}
+	}
+}
+
+// Lasted es cuánto estuvo en rojo, o vacío si sigue abierto o jig no guardó el cierre.
+func (r Red) Lasted() string {
+	if r.Open || r.Closed.IsZero() || r.Closed.Before(r.Opened) {
+		return ""
+	}
+	return strings.TrimSuffix(r.Closed.Sub(r.Opened).Round(time.Minute).String(), "0s")
+}
+
+// Who es la frase de quién lo llevó; con el rojo abierto y sin dueño, que nadie lo ha tomado.
+func (r Red) Who() string {
+	switch {
+	case r.Owner != "" && r.Open:
+		return "lo tiene @" + r.Owner
+	case r.Owner != "":
+		return "lo llevó @" + r.Owner
+	case r.Open:
+		return "nadie lo ha tomado"
+	}
+	return ""
+}
+
+// LastNote es la última nota con quien la escribió.
+func (r Red) LastNote() string {
+	switch {
+	case r.Note == "":
+		return ""
+	case r.NoteBy == "":
+		return "última nota: " + r.Note
+	}
+	return "última nota, de @" + r.NoteBy + ": " + r.Note
+}

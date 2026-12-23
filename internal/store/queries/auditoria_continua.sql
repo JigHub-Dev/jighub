@@ -23,7 +23,8 @@ UPDATE audit_streams SET format = sqlc.arg(format), name = sqlc.arg(name), url =
 WHERE id = sqlc.arg(id);
 
 -- name: SetAuditStreamSecret :exec
-UPDATE audit_streams SET secret_sealed = sqlc.arg(secret_sealed), version = version + 1, updated_at = now() WHERE id = sqlc.arg(id);
+UPDATE audit_streams SET previous_secret_sealed = secret_sealed, previous_secret_until = now() + interval '24 hours',
+    secret_sealed = sqlc.arg(secret_sealed), version = version + 1, updated_at = now() WHERE id = sqlc.arg(id);
 
 -- name: SetAuditStreamActive :exec
 UPDATE audit_streams SET active = sqlc.arg(active), version = version + 1, updated_at = now() WHERE id = sqlc.arg(id);

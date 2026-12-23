@@ -31,8 +31,9 @@ type ClosingBlocker struct{ Msg, Href, Label string }
 // ClosingProject es un proyecto que desaparece con la cuenta.
 type ClosingProject struct {
 	Project store.Project
-	Name    string // org/proyecto
-	Others  int    // otras personas con acceso directo, que lo pierden
+	Name    string   // org/proyecto
+	Others  int      // otras personas con acceso directo, que lo pierden
+	Also    []string // otras organizaciones suyas donde está registrado el mismo proyecto de jig: también desaparece de ellas
 }
 
 // ClosingPlan es lo que pasará si la persona borra su cuenta.
@@ -186,7 +187,19 @@ func (s *Service) PlanClosing(ctx context.Context, c Caller, instanceOrg uuid.UU
 			if err != nil {
 				return p, err
 			}
-			p.Projects = append(p.Projects, ClosingProject{Project: pr, Name: o.Slug + "/" + pr.Slug, Others: int(others)})
+			item := ClosingProject{Project: pr, Name: o.Slug + "/" + pr.Slug, Others: int(others)}
+			same, err := s.q.ListProjectsByJigdName(ctx, pr.JigdProject)
+			if err != nil {
+				return p, err
+			}
+			for _, row := range same {
+				for _, m := range cl.members { // solo las suyas: de las ajenas no se dice nada
+					if m.ID == row.OrgID && !closed[row.OrgID] {
+						item.Also = append(item.Also, m.Slug+"/"+row.Slug)
+					}
+				}
+			}
+			p.Projects = append(p.Projects, item)
 		}
 	}
 	for _, m := range cl.members {
@@ -337,6 +350,9 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		if err := q.BajaHuellasDeDirectorio(all, c.Actor.ID); err != nil {
 			return err
 		}
+		if err := q.BajaMarcas(all, c.Actor.ID); err != nil {
+			return err
+		}
 		// El corte común a salir, ser desactivada y borrar la cuenta (cortar.go); después, lo que solo pasa al borrarla.
 		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada"})
 		if err != nil {
@@ -355,6 +371,10 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			return err
 		}
 		if err := q.BajaPreferencias(all, store.BajaPreferenciasParams{Ids: cl.ids, Orgs: cl.orgIDs}); err != nil {
+			return err
+		}
+		// Reacciones, votos y lo que dejó esperando (baja_resto.sql).
+		if err := q.BajaResto(all, store.BajaRestoParams{Ids: cl.ids, Orgs: cl.orgIDs}); err != nil {
 			return err
 		}
 		// Antes de salir: las dueñas de las organizaciones que siguen revisan los webhooks que creó.
@@ -376,6 +396,9 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			if err := q.BajaFirmas(all, store.BajaFirmasParams{UserID: u.ID, Nuevo: name}); err != nil {
 				return err
 			}
+			if err := q.BajaRestoFirmas(all, store.BajaRestoFirmasParams{UserID: u.ID, Nuevo: name}); err != nil {
+				return err
+			}
 			if err := q.BajaAnonimizarCuenta(all, store.BajaAnonimizarCuentaParams{UserID: u.ID, Nuevo: name}); err != nil {
 				return err
 			}
@@ -395,6 +418,9 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			}
 		}
 		if err := q.BajaNombreDelEspacio(all, c.Actor.ID); err != nil {
+			return err
+		}
+		if err := q.BajaPasarEspacios(all, c.Actor.ID); err != nil {
 			return err
 		}
 		// Lo que ven las dueñas de donde estaba: que salió. Sin el nombre que tenía.

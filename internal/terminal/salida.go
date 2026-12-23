@@ -97,6 +97,14 @@ func escribeJSON(w io.Writer, ocultos *secretos, datos []byte) error {
 	if err := dec.Decode(&v); err != nil {
 		return fmt.Errorf("el servidor contestó algo que no es JSON")
 	}
+	if r, ok := w.(*recortada); ok { // --campos (campos.go)
+		recortado, err := r.campos.recorta(v)
+		if err != nil {
+			r.mal = uso(err.Error() + " La orden ya se hizo: --campos solo recorta lo que se enseña.")
+			return r.mal
+		}
+		v, w = recortado, r.Writer
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

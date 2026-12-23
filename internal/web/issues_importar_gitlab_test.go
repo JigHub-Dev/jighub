@@ -32,6 +32,8 @@ func gitlabFalso(t *testing.T, tokens *[]string) *httptest.Server {
 {"iid":1,"title":"Falla el inicio de sesión","description":"Pasa con #7 y @ana","state":"opened","web_url":"https://gitlab.example/acme/sub/app/-/issues/1","author":{"username":"octo"},"labels":[{"name":"bug","color":"#d73a4a","description":""}],"assignees":[],"user_notes_count":1,"confidential":false,"created_at":"2024-03-01T10:00:00.000Z","updated_at":"2024-03-02T10:00:00.000Z"},
 {"iid":2,"title":"Confidencial","description":"no","state":"opened","author":{"username":"octo"},"labels":[],"assignees":[],"user_notes_count":0,"confidential":true,"created_at":"2024-03-01T11:00:00.000Z","updated_at":"2024-03-01T11:00:00.000Z"},
 {"iid":3,"title":"Cerrado","description":"hecho","state":"closed","web_url":"https://gitlab.example/acme/sub/app/-/issues/3","author":{"username":"octo"},"closed_by":{"username":"maint"},"labels":[],"assignees":[],"user_notes_count":0,"confidential":false,"created_at":"2024-03-01T12:00:00.000Z","updated_at":"2024-03-04T10:00:00.000Z","closed_at":"2024-03-04T10:00:00.000Z"}]`)
+		case root + "/issues/1/links", root + "/issues/3/links":
+			fmt.Fprint(w, `[]`)
 		case root + "/issues/1/notes":
 			fmt.Fprint(w, `[{"id":8,"body":"cambió la etiqueta","author":{"username":"octo"},"created_at":"2024-03-02T08:00:00.000Z","system":true},
 {"id":9,"body":"Yo también","author":{"username":"otra"},"created_at":"2024-03-02T09:00:00.000Z","system":false}]`)

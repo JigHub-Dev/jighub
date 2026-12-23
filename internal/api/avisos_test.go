@@ -134,6 +134,21 @@ func TestAPIAvisarme(t *testing.T) {
 	if code, _, _ := f.send("GET", strings.Replace(path, "abierto", "cerrado", 1), reader, ""); code != http.StatusNotFound {
 		t.Errorf("proyecto que no se ve: %d", code)
 	}
+
+	// La lista de todos sus proyectos: con user.read, y no para un agente.
+	const mine = "/api/v1/user/release-watches"
+	me := f.token(t, f.beto, f.beto, authz.UserRead, authz.ProjectRead)
+	code, obj, _ = f.send("GET", mine, me, "")
+	rows, _ := obj["data"].([]any)
+	if code != http.StatusOK || len(rows) != 1 || rows[0].(map[string]any)["project"] != "acme/abierto" || rows[0].(map[string]any)["releases"] != true {
+		t.Fatalf("lista: %d %v", code, obj)
+	}
+	if code, _, _ := f.send("GET", mine, reader, ""); code != http.StatusForbidden {
+		t.Errorf("sin user.read: %d", code)
+	}
+	if code, _, _ := f.send("GET", mine, f.token(t, f.bot, f.ana, authz.UserRead), ""); code != http.StatusForbidden {
+		t.Errorf("un agente vio avisos: %d", code)
+	}
 }
 
 func TestAPIRutasSeguidas(t *testing.T) {

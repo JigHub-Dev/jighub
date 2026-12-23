@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync/atomic"
 	"testing"
 )
 
@@ -56,6 +55,22 @@ func fakeJigd(t *testing.T, handler func(op string, args map[string]any) (any, *
 		}
 	}()
 	return New(sock)
+}
+
+// La lista de un rango que jig parte en páginas llega entera.
+func TestDiffRangeStatRecorreLasPaginas(t *testing.T) {
+	c := fakeJigd(t, func(_ string, args map[string]any) (any, *Error) {
+		from, _ := args["from"].(float64)
+		page := map[string]any{"files": []map[string]any{{"path": []string{"a", "b"}[int(from)], "op": "add"}}}
+		if from == 0 {
+			page["next"] = 1
+		}
+		return page, nil
+	})
+	d, err := c.DiffRange(context.Background(), "p", 1, 2, "", true)
+	if err != nil || len(d.Files) != 2 || d.Files[1].Path != "b" || d.Next != nil {
+		t.Fatalf("%+v %v", d, err)
+	}
 }
 
 func TestLogDecodesRecords(t *testing.T) {
@@ -144,18 +159,5 @@ func TestOldJigdSaysItsVersion(t *testing.T) {
 	var je *Error
 	if !errors.As(err, &je) || je.Code != CodeOutdated || je.Op != "trunks" || err.Error() != "jigd es demasiado viejo para esta versión de jighub: no conoce la operación «trunks». Actualiza jigd a una versión de jig que entre y una cambios sin carpeta de trabajo." {
 		t.Fatalf("jigd viejo: %v", err)
-	}
-}
-
-// Un `git_push` entra las confirmaciones de una en una: su `Busy` puede llegar con parte dentro y no se repite a ciegas.
-func TestBusyDeGitPushNoSeRepite(t *testing.T) {
-	var n atomic.Int64
-	c := fakeJigd(t, func(string, map[string]any) (any, *Error) {
-		n.Add(1)
-		return nil, &Error{Code: "Busy", Message: "la confirmación abc123 no entró: el lote cambió mientras tanto"}
-	})
-	_, err := c.GitPush(context.Background(), "jig", "/srv/espejo.git", "b", "a")
-	if _, busy := Limited(err); !busy || n.Load() != 1 {
-		t.Fatalf("intentos=%d err=%v", n.Load(), err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -434,6 +435,18 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *FileVM, p store.Project
 			older := sk.LineTx[i]
 			rg := sk.Info[older]
 			lines[i] = BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older), Skipped: skipped}
+			lineTx[i] = older
+		}
+	}
+	if mv, ok := s.followLines(ctx, vm, p, rel, data, tx, lineTx, br.RenamedFrom); ok {
+		for i, from := range mv.From {
+			if from.By == 0 {
+				continue
+			}
+			older := mv.LineTx[i]
+			rg := mv.Info[older]
+			lines[i] = BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older),
+				Skipped: lines[i].Skipped, MovedBy: from.By, MovedFrom: from.Path, MovedLine: from.Line}
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
@@ -526,6 +539,16 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		vm.Crumbs = append(vm.Crumbs, crumbs...)
 		vm.Crumbs = append(vm.Crumbs, Crumb{Label: "historia"})
 	}
+	// El nombre viejo de un archivo movido dice adónde fue, como en principal.
+	if rel != "" && !vm.IsDir && !filter.Active() && len(vm.Rows) > 0 {
+		if _, err := s.catMemo(ctx, p, upTo, rel); jigd.IsNotFound(err) {
+			cctx, cancel := context.WithTimeout(ctx, lostBudget)
+			defer cancel()
+			if f := s.whatBecameOf(cctx, p, vm.L.Trunk, rel, upTo); f.MovedTo != "" {
+				vm.MovedTo, vm.MovedIn = f.MovedTo, f.RemovedIn
+			}
+		}
+	}
 	s.render(w, r, http.StatusOK, historyPageView(*vm))
 }
 
@@ -587,10 +610,29 @@ type TrunkLogVM struct {
 	Rows   []TrunkRow
 	NextTo uint64
 	Note   string
+	// Agent, Task y Path son los filtros puestos; Path es un archivo (jig no filtra la historia por carpeta).
+	Agent, Task, Path string
 }
 
-// trunkLog es la lista de cambios de un tronco que no es principal. Los filtros por agente, etiqueta, tarea y ruta del Tronco de
-// principal viven en el índice de jighub y no valen aquí.
+// trunkTaskScan es cuántos cambios se miran por página al filtrar por tarea, que jig no sabe filtrar.
+const trunkTaskScan = 500
+
+// Filtered dice si hay algún filtro puesto.
+func (vm TrunkLogVM) Filtered() bool { return vm.Agent != "" || vm.Task != "" || vm.Path != "" }
+
+// moreHref sigue por los cambios anteriores sin perder los filtros.
+func (vm TrunkLogVM) moreHref() string {
+	h := vm.Proj.TroncoHref(vm.NextTo)
+	for _, f := range []struct{ k, v string }{{"agente", vm.Agent}, {"tarea", vm.Task}, {"ruta", vm.Path}} {
+		if f.v != "" {
+			h += "&" + f.k + "=" + url.QueryEscape(f.v)
+		}
+	}
+	return h
+}
+
+// trunkLog es la lista de cambios de un tronco que no es principal. Agente, tarea y archivo se filtran con lo que da jig; el
+// texto, las etiquetas y la revisión viven en el índice de jighub, que es el de principal, y no valen aquí.
 func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, name string) {
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, name)
 	if !ok {
@@ -607,28 +649,73 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if to == 0 || to > st.Tip {
 		to = st.Tip
 	}
-	vm := TrunkLogVM{Page: pg}
-	if q.Get("agente") != "" || q.Get("q") != "" || q.Get("tarea") != "" || q.Get("ruta") != "" {
-		vm.Note = "Los filtros del Tronco leen el índice de jighub, que es el de principal: aquí se muestran todos los cambios."
+	vm := TrunkLogVM{Page: pg, Agent: strings.TrimSpace(q.Get("agente"))}
+	vm.Task, vm.Path = trunkQuery(r)
+	if q.Get("q") != "" {
+		vm.Note = "La búsqueda por texto, las etiquetas y la revisión leen el índice de jighub, que es el de principal: aquí no se aplican."
 	}
-	lr, err := s.jd.Log(ctx, ref.Project.JigdProject, 0, to, trunkPageSize+1)
+	if vm.Path != "" {
+		rel, cleanErr := cleanPath(vm.Path)
+		good := cleanErr == nil
+		if good {
+			if _, err := s.jd.Tree(ctx, ref.Project.JigdProject, 0, rel); err == nil {
+				good = false // una carpeta: jig no la filtra, y contestar vacío engañaría
+			}
+		}
+		if !good {
+			vm.Note, rel = "En un tronco de versión la ruta tiene que ser un archivo: por carpeta solo se filtra en principal. Se muestran sin filtrar por ruta.", ""
+		}
+		vm.Path = rel
+	}
+	recs, next, err := s.trunkRecords(ctx, ref.Project, vm, to)
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	recs := lr.Records
-	if len(recs) > trunkPageSize {
-		vm.NextTo = recs[trunkPageSize-1].Tx - 1
-		recs = recs[:trunkPageSize]
-	}
+	vm.NextTo = next
 	vm.Rows = rowsOfRecords(st, recs)
 	s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Rows, trunkMotive)...)
+	vm.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
 	s.render(w, r, http.StatusOK, trunkLogPageView(vm))
+}
+
+// trunkRecords es una página de cambios hasta @to con los filtros de vm, y desde qué @N sigue la siguiente (0: no hay más).
+func (s *Server) trunkRecords(ctx context.Context, p store.Project, vm TrunkLogVM, to uint64) ([]jigd.Record, uint64, error) {
+	var recs []jigd.Record
+	limit, more := trunkPageSize+1, false
+	if !vm.Filtered() {
+		lr, err := s.jd.Log(ctx, p.JigdProject, 0, to, limit)
+		if err != nil {
+			return nil, 0, err
+		}
+		recs = lr.Records
+	} else {
+		if vm.Task != "" {
+			limit = trunkTaskScan
+		}
+		res, err := s.jd.LogQuery(ctx, p.JigdProject, jigd.LogQuery{Path: vm.Path, Agent: vm.Agent, To: to, Limit: limit})
+		if err != nil {
+			return nil, 0, err
+		}
+		recs, more = res.Records, res.More
+	}
+	var next uint64
+	if n := len(recs); n > 0 && (more || n >= limit) {
+		next = recs[n-1].Tx - 1
+	}
+	if task := strings.ToLower(vm.Task); task != "" {
+		recs = slices.DeleteFunc(recs, func(r jigd.Record) bool { return !strings.Contains(strings.ToLower(r.Task), task) })
+	}
+	if len(recs) > trunkPageSize {
+		next = recs[trunkPageSize-1].Tx - 1
+		recs = recs[:trunkPageSize]
+	}
+	return recs, next, nil
 }
 
 // logRows son las filas de la lista con el enlace de cada cambio apuntando a lo que cambió (`tronco@N-1..N`).
 func (vm TrunkLogVM) logRows() []ui.TrunkRowProps {
-	rows := trunkRows(vm.Proj.Base(), vm.Rows, TrunkExtra{})
+	rows := trunkRows(vm.Proj.Base(), vm.Rows, TrunkExtra{Refs: vm.MotiveRefs})
 	for i := range rows {
 		rows[i].Href = vm.Proj.TxHref(uint64(rows[i].Tx))
 	}
@@ -637,7 +724,7 @@ func (vm TrunkLogVM) logRows() []ui.TrunkRowProps {
 
 // compareRows son las filas de «Cambios incluidos» de una comparación, con el enlace de cada cambio propio del tronco.
 func compareRows(vm CompareVM) []ui.TrunkRowProps {
-	rows := trunkRows(vm.Base, vm.Changes, TrunkExtra{})
+	rows := trunkRows(vm.Base, vm.Changes, TrunkExtra{Refs: vm.MotiveRefs})
 	if vm.Proj.Trunk != "" {
 		for i := range rows {
 			rows[i].Href = vm.Proj.TxHref(uint64(rows[i].Tx))

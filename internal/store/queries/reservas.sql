@@ -7,9 +7,7 @@ WHERE expires_at <= now() AND ((org_id = sqlc.arg(org_id) AND jighub_clave(slug)
 RETURNING org_id, slug, jigd_project, origin_project_id;
 
 -- name: ProjectSlotTaken :one
-SELECT (EXISTS (SELECT 1 FROM projects p WHERE p.org_id = sqlc.arg(org_id) AND (jighub_clave(p.slug) = jighub_clave(sqlc.arg(slug)::text) OR p.jigd_project = sqlc.arg(jigd_project)))
-    OR EXISTS (SELECT 1 FROM project_imports i WHERE ((i.org_id = sqlc.arg(org_id) AND jighub_clave(i.slug) = jighub_clave(sqlc.arg(slug)::text)) OR i.jigd_project = sqlc.arg(jigd_project))
-        AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering')))::boolean AS taken;
+SELECT EXISTS (SELECT 1 FROM projects p WHERE p.org_id = sqlc.arg(org_id) AND (jighub_clave(p.slug) = jighub_clave(sqlc.arg(slug)::text) OR p.jigd_project = sqlc.arg(jigd_project))) AS taken;
 
 -- Si alguna organización tiene ya registrado ese proyecto de jig (con rls.Maintenance).
 -- name: JigdNameRegistered :one

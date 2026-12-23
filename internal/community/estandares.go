@@ -67,6 +67,8 @@ type StandardInput struct {
 	DiscussionsOn bool
 	// ProfileName es el nombre del proyecto de origen de lo heredado («equipo/perfil»); solo para el texto.
 	ProfileName string
+	// ProfileRoot son las rutas de ese proyecto, si quien mira lo puede ver: de ahí se heredan las plantillas de propuesta.
+	ProfileRoot map[string]string
 }
 
 // Standard es un ítem de la lista de estándares de comunidad: algo que se comprueba, no una puntuación.
@@ -79,6 +81,8 @@ type Standard struct {
 	Help      string // para qué sirve
 	File      string // clave del archivo de comunidad que lo cumple (guia, conducta…); vacío si no es un archivo
 	Setting   bool   // se arregla en Ajustes → Presentación
+	// InheritedPath es la ruta en el proyecto `perfil` de lo heredado que no es un archivo de comunidad.
+	InheritedPath string
 }
 
 // StandardsOf evalúa los estándares en el orden en que se muestran. Cada uno es un hecho comprobable en el tronco o en los ajustes.
@@ -135,12 +139,34 @@ func StandardsOf(in StandardInput) []Standard {
 	if named := namedProposalTemplates(in.Root); !prop.Done && len(named) > 0 {
 		prop.Done, prop.Detail = true, named[0]
 	}
+	if !prop.Done && HasProposalTemplates(in.ProfileRoot) {
+		for _, n := range ProposalTemplateNames {
+			if p, ok := in.ProfileRoot[n]; ok {
+				prop.InheritedPath = p
+				break
+			}
+		}
+		if prop.InheritedPath == "" {
+			prop.InheritedPath = namedProposalTemplates(in.ProfileRoot)[0]
+		}
+		prop.Done, prop.Inherited, prop.Detail = true, true, "heredado de "+in.ProfileName
+	}
 	out = append(out, tpl, prop,
 		Standard{Key: "temas", Label: "Temas", Help: "Palabras que permiten encontrar el proyecto en el inicio.", Setting: true, Done: len(in.Topics) > 0},
 		Standard{Key: "discusiones", Label: "Discusiones activadas", Help: "Un lugar para preguntas e ideas que no son un issue.", Setting: true, Done: in.DiscussionsOn},
 	)
 	return out
 }
+
+// standardPaths es la ruta con la que se añade cada estándar que es un archivo.
+var standardPaths = map[string]string{
+	"readme": "README.md", "licencia": "LICENSE", "conducta": "CODE_OF_CONDUCT.md", "guia": "CONTRIBUTING.md",
+	"seguridad": "SECURITY.md", "soporte": "SUPPORT.md", "plantillas-issue": ".jighub/ISSUE_TEMPLATE/error.md",
+	"plantilla-propuesta": ".jighub/propuesta.md",
+}
+
+// StandardPath es esa ruta; vacía si el estándar se cambia en los ajustes.
+func StandardPath(key string) string { return standardPaths[key] }
 
 // StandardsDone cuenta los ítems cumplidos.
 func StandardsDone(list []Standard) int {

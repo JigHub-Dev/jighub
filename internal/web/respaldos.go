@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/accounts"
+	"jighub/internal/api"
 	"jighub/internal/audit"
+	"jighub/internal/claves"
 	"jighub/internal/quota"
 	"jighub/internal/store"
 )
@@ -22,6 +25,7 @@ import (
 func init() {
 	auditLabels[audit.BackupRequested] = "Pidió un respaldo"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
+		s.api.SetBackups(backupTools()) // /api/v1/instance/backups
 		g.HandleFunc("GET /admin/respaldos", s.adminOnly(s.adminBackups))
 		g.HandleFunc("POST /admin/respaldos", s.adminOnly(s.adminAskBackup))
 	})
@@ -38,8 +42,14 @@ type AdminBackupsVM struct {
 	Size      string    // vacío: sin dato
 	Checked   bool
 	RestoreOK time.Time // última restauración de prueba buena (solo el servidor con systemd)
-	// Lo que además mira el correo a la administración (internal/jobs/alertas.go).
+	// La última pasada de verificar.sh; VerifiedAt cero: no consta ninguna.
+	VerifiedAt   time.Time
+	VerifiedOK   bool
+	VerifyReason string // por qué no salió bien, ya limpio
+	// Lo que además mira el correo a la administración (internal/salud).
 	Late, Failed, RestoreFailed bool
+	OffsiteFailed               bool     // la última copia fuera de la máquina falló
+	Room                        string   // lo que dice el respaldo del sitio que le queda; vacío: hay sitio
 	Notes                       []string // lo que va mal o está a medias
 	CanAsk                      bool
 	NoAsk                       bool // este despliegue no recoge pedidos
@@ -112,9 +122,11 @@ func readBackups(dir, request string, now time.Time) (vm AdminBackupsVM) {
 		}
 	}
 	if !modTime(filepath.Join(dir, "copia_externa_fallo")).IsZero() {
+		vm.OffsiteFailed = true
 		vm.Notes = append(vm.Notes, "La última copia fuera de esta máquina falló: esa copia solo está aquí.")
 	}
 	if a := text("aviso_sitio"); a != "" {
+		vm.Room = a
 		vm.Notes = append(vm.Notes, capitalize(a)+".")
 	}
 	if !modTime(filepath.Join(dir, "restauracion_fallo")).IsZero() {
@@ -122,9 +134,73 @@ func readBackups(dir, request string, now time.Time) (vm AdminBackupsVM) {
 		vm.Notes = append(vm.Notes, "La última restauración de prueba falló.")
 	}
 	vm.RestoreOK = modTime(filepath.Join(dir, "restauracion_ok"))
+	vm.VerifiedAt, vm.VerifiedOK, vm.VerifyReason = lastVerification(dir)
 	vm.NoAsk = request == ""
 	vm.CanAsk = request != "" && !running
 	return vm
+}
+
+// lastVerification lee lo que dejó verificar.sh en «verificacion»: «<segundos desde 1970> SI|NO <motivo>». Sin archivo o con
+// otra cosa dentro, at es cero. El motivo solo se da con NO.
+func lastVerification(dir string) (at time.Time, good bool, reason string) {
+	raw, err := os.ReadFile(filepath.Join(dir, "verificacion"))
+	if err != nil {
+		return at, false, ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	stamp, rest, _ := strings.Cut(line, " ")
+	result, why, _ := strings.Cut(rest, " ")
+	v, err := strconv.ParseInt(stamp, 10, 64)
+	if err != nil || v <= 0 || result != "SI" && result != "NO" {
+		return at, false, ""
+	}
+	if result == "NO" {
+		reason = safeReason(why)
+	}
+	return time.Unix(v, 0), result == "SI", reason
+}
+
+var (
+	firstMissingFile = regexp.MustCompile(`\s*\(el primero,.*$`) // la clave de almacenamiento de un archivo
+	anyPath          = regexp.MustCompile(`[^\s«»()'"]*[/\\][^\s«»()'":;,]*`)
+)
+
+// safeReason quita del motivo las claves, las rutas y direcciones y el nombre del archivo que falta: el detalle entero está en el
+// registro del respaldo.
+func safeReason(s string) string {
+	s = claves.Redact(strings.ToValidUTF8(s, ""))
+	s = anyPath.ReplaceAllString(firstMissingFile.ReplaceAllString(s, ""), "…")
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return strings.TrimSpace(s)
+}
+
+// backupTools es lo mismo que la página, para la API.
+func backupTools() api.BackupTools {
+	t := api.BackupTools{State: func(now time.Time) api.BackupState {
+		vm := ReadBackups(now)
+		out := api.BackupState{Known: vm.Known, Size: vm.Size, Verified: vm.Checked, Late: vm.Late, Failed: vm.Failed, OffsiteFailed: vm.OffsiteFailed,
+			RestoreFailed: vm.RestoreFailed, Notes: []string{}, CanRequest: vm.CanAsk}
+		out.Notes = append(out.Notes, vm.Notes...)
+		if !vm.Last.IsZero() {
+			at := vm.Last.UTC()
+			out.LastSuccess = &at
+		}
+		if !vm.RestoreOK.IsZero() {
+			at := vm.RestoreOK.UTC()
+			out.RestoreOK = &at
+		}
+		if !vm.VerifiedAt.IsZero() {
+			at, good := vm.VerifiedAt.UTC(), vm.VerifiedOK
+			out.VerifiedAt, out.VerificationOK, out.VerificationError = &at, &good, vm.VerifyReason
+		}
+		return out
+	}}
+	if _, request := backupDirs(); request != "" {
+		t.Request = func() error { return askBackup(request) }
+	}
+	return t
 }
 
 // askBackup deja el pedido entero y de una vez (systemd lo ve al renombrarlo).

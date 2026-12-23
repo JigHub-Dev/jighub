@@ -20,7 +20,9 @@ SELECT target_id FROM discussion_votes WHERE discussion_id = $1 AND user_id = $2
 INSERT INTO discussion_poll_options (discussion_id, position, label) VALUES ($1, $2, $3);
 
 -- name: ListPollOptions :many
-SELECT o.id, o.position, o.label, (SELECT count(*) FROM discussion_poll_votes v WHERE v.option_id = o.id)::int AS votes
+SELECT o.id, o.position, o.label,
+       ((SELECT count(*) FROM discussion_poll_votes v WHERE v.option_id = o.id)
+        + (SELECT count(*) FROM discussion_poll_picks k WHERE k.option_id = o.id))::int AS votes
 FROM discussion_poll_options o WHERE o.discussion_id = $1 ORDER BY o.position;
 
 -- name: PollVoteOf :one
@@ -36,8 +38,36 @@ DELETE FROM discussion_poll_votes WHERE discussion_id = $1 AND user_id = $2;
 -- name: MarkDiscussionPoll :exec
 UPDATE discussions SET poll = true WHERE id = $1;
 
+-- Varias respuestas: se decide al abrirla y no cambia. Sus votos van en discussion_poll_picks, una fila por persona y opción.
+-- name: SetDiscussionPollMultiple :exec
+UPDATE discussions SET poll_multiple = true WHERE id = $1;
+
+-- Que una persona no mezcle dos selecciones mandadas a la vez.
+-- name: LockPollVoter :exec
+SELECT pg_advisory_xact_lock(hashtextextended('poll:' || @voter::text, 0));
+
+-- name: InsertPollPick :exec
+INSERT INTO discussion_poll_picks (discussion_id, user_id, option_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: PollPicksOf :many
+SELECT option_id FROM discussion_poll_picks WHERE discussion_id = $1 AND user_id = $2;
+
+-- name: DeletePollPicks :execrows
+DELETE FROM discussion_poll_picks WHERE discussion_id = $1 AND user_id = $2;
+
+-- name: CountPollVoters :one
+SELECT count(DISTINCT user_id)::int FROM discussion_poll_picks WHERE discussion_id = $1;
+
 -- name: SetDiscussionPollClosed :exec
 UPDATE discussions SET poll_closed = $2, last_activity_at = now() WHERE id = $1;
+
+-- La fecha de cierre se pone al abrir la encuesta; que haya pasado se comprueba al leer y al votar (community.PollEnded).
+-- name: SetDiscussionPollCloses :exec
+UPDATE discussions SET poll_closes_at = $2 WHERE id = $1;
+
+-- Reabrir una encuesta cuya fecha ya pasó quita la fecha; una fecha por venir se conserva.
+-- name: ClearExpiredPollCloses :exec
+UPDATE discussions SET poll_closes_at = NULL WHERE id = $1 AND poll_closes_at <= now();
 
 -- ---- convertir en issue ----
 
@@ -72,12 +102,6 @@ SELECT count(*) FROM discussions WHERE category_id = $1;
 SELECT category_id, count(*)::int AS n FROM discussions WHERE project_id = $1 GROUP BY category_id;
 
 -- ---- feed Atom ----
-
--- name: ListDiscussionsFeed :many
-SELECT d.*, c.name AS category_name
-FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
-WHERE d.project_id = $1 AND d.hidden = false
-ORDER BY d.created_at DESC LIMIT $2;
 
 -- name: DiscussionDescriptions :many
 -- Para el feed: lo oculto por moderación no sale.

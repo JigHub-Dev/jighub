@@ -7,14 +7,24 @@
 // Con el foco dentro del diff, Ctrl/Cmd+F y «/» abren la búsqueda propia, que recorre todo el archivo.
 import { render, Fragment } from 'preact'
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'preact/hooks'
-import { Colgante, PanelRevision, useComentarios, envia, mudaBorrador, aMedias, Viejos } from './comentarios.jsx'
+import { Colgante, PanelRevision, useComentarios, envia, mudaBorrador, aMedias, Viejos, DelArchivo, archivoAMedias } from './comentarios.jsx'
 import { alPintar } from '../js/visto.js'
 import { trozos, entre } from '../js/color-diff.js'
+import { parteOcultos, hayOcultos } from '../js/ocultos.js'
 import { noCodigo, enCodigo } from '../js/no-codigo.js'
 import { consulta, recuerdaMotivos, dice, sello } from '../js/motivo.js'
 import { abreHoja, cierraHoja, pintaCambio, notaHoja } from '../js/hoja-autoria.js'
 import { K, empareja, enColumna, admiteDos, leeModo, guardaModo } from '../js/dos-columnas.js'
 import { sinEspacios, leeOcultar, guardaOcultar } from '../js/espacios.js'
+import { salto } from '../js/saltos.js'
+import { hilo, abiertos as hilosAbiertos } from '../js/hilos.js'
+import { porCarpetas, filasDeArbol, filaDeRuta, teclaArbol, revela, leeCarpetas, guardaCarpetas, leePlegadas, guardaPlegadas } from '../js/carpetas.js'
+import { porFila, parte } from '../js/palabras.js'
+import { movidas } from '../js/movidas.js'
+import { filtrar, pideResumen } from '../js/filtrar.js'
+import { urlResumen, filaDeLinea, leeResumen, guardaResumen, porUrgencia } from '../js/resumen.js'
+import { Resumen } from './resumen.jsx'
+import { entero, traeLineas } from '../js/entero.js'
 import { numeroLado, clavesDe, clavesDeRango, dentro, rango, siguiente, primeraPosible } from '../js/rango.js'
 import { Imagenes } from './imagenes.jsx'
 import { Celdas } from './celdas.jsx'
@@ -24,6 +34,8 @@ const RH = 24 // alto de una fila del diff
 // Atajos de una sola tecla: el diálogo de ayuda del shell los puede apagar (WCAG 2.1.4).
 const atajosOn = () => !window.jighub || !window.jighub.atajos || window.jighub.atajos()
 const LH = 32 // alto de un archivo en la lista
+const LH_DEDO = 44 // en estrecho o con el dedo (diff.css)
+const DEDO = '(max-width: 700px), (pointer: coarse)'
 const SOBRA = 12 // filas extra arriba y abajo de la ventana visible
 const PLEGAR_DESDE = 16 // una racha de contexto más larga se pliega
 const PLEGAR_DEJA = 3 // líneas de contexto que se dejan a cada lado del pliegue
@@ -74,19 +86,51 @@ function textoError(st) {
 }
 
 // Lo que la persona marcó como visto en este cambio (GET vistos.json): ruta → hash del diff que vio. Solo hay casilla si el
-// servidor dice canMark. Sin `base` no se pide: la propuesta y la comparación no llevan data-vistos porque no tienen la ruta.
-function useVistos(base, tx) {
+// servidor dice canMark. Sin `url` no se pide: la comparación no lleva data-vistos porque no guarda lo visto.
+function useVistos(url) {
   const [st, setSt] = useState({ puede: false, vistos: {} })
   useEffect(() => {
-    if (!base || !tx) return
+    if (!url) return
     const ac = new AbortController()
-    pide(`${base}/cambio/${tx}/vistos.json`, ac.signal).then(
+    pide(url, ac.signal).then(
       (d) => setSt({ puede: !!(d && d.canMark), vistos: (d && d.seen) || {} }),
       () => {},
     )
     return () => ac.abort()
-  }, [base, tx])
+  }, [url])
   return [st, setSt]
+}
+
+// El resumen de revisión (resumen.json) se pide solo cuando alguien lo quiere ver o filtra por «riesgo:», y una vez.
+function useResumen(url, quiere) {
+  const [st, setSt] = useState({})
+  const pedir = quiere && !st.datos
+  useEffect(() => {
+    if (!pedir) return
+    const ac = new AbortController()
+    setSt({})
+    pide(url, ac.signal).then(
+      (d) => setSt({ datos: { ...d, porRuta: new Map(d.files.map((f) => [f.path, f])) } }),
+      (e) => { if (e?.name !== 'AbortError') setSt({ fallo: textoError(e.status) }) },
+    )
+    return () => ac.abort()
+  }, [url, pedir])
+  return st
+}
+
+// data-mios: los archivos del cambio que CODEOWNERS da a quien mira.
+function useMios(url) {
+  const [mios, setMios] = useState(null)
+  useEffect(() => {
+    if (!url) return
+    const ac = new AbortController()
+    pide(url, ac.signal).then(
+      (d) => setMios(new Set((d && d.paths) || [])),
+      () => {},
+    )
+    return () => ac.abort()
+  }, [url])
+  return mios
 }
 
 // Misma forma que el contador que pinta el servidor en la pestaña (filesTabCount, internal/web/vistos.go).
@@ -224,7 +268,8 @@ function useVentanaVar(el, offsets) {
 }
 
 // Clave de una fila para colgarle comentarios: «n12» (línea 12 del lado nuevo) u «o7» (línea 7 del lado viejo); null si no se comenta.
-const claveFila = (r) => (r[0] === K.add || r[0] === K.ctx ? 'n' + r[2] : r[0] === K.del ? 'o' + r[1] : null)
+// Una línea fuera del diff (r[5], entero.js) no se comenta ni se enlaza.
+const claveFila = (r) => (r[5] ? null : r[0] === K.add || r[0] === K.ctx ? 'n' + r[2] : r[0] === K.del ? 'o' + r[1] : null)
 
 // Lleva la fila que empieza en `top` px a la vista con el mínimo desplazamiento (o centrada si centra).
 function muestraFila(el, top, alto, centra) {
@@ -265,7 +310,15 @@ function Delta({ a, r }) {
 
 // El texto de una línea: sus trozos de color, encima las coincidencias de la búsqueda y, por fuera, los enlaces de los nombres
 // con definición que estén en código (`huecos`: los comentarios y cadenas de la línea).
-const colorea = (ps) => ps.map(([t, c]) => (c ? <span class={'hl-' + c}>{t}</span> : t))
+// Lo que no se ve o le da la vuelta al texto se marca con su código, igual que en la vista de archivo (ocultos.js).
+function ocul(t) {
+  const ps = parteOcultos(t)
+  if (ps.length === 1 && !ps[0][1]) return t
+  return ps.map(([s, c]) => (c ? <span class="car-oculto" data-u={c} title={'Carácter oculto ' + c}>{s}</span> : s))
+}
+// Una clase acabada en «+» es una palabra que cambió (palabras.js), además de su color.
+const claseDe = (c) => (c.endsWith('+') ? (c.length > 1 ? `hl-${c.slice(0, -1)} dp` : 'dp') : 'hl-' + c)
+const colorea = (ps) => ps.map(([t, c]) => (c ? <span class={claseDe(c)}>{ocul(t)}</span> : ocul(t)))
 function marca(txt, partes, q, primera) {
   if (!q) return colorea(partes)
   const t = txt.toLowerCase(), out = []
@@ -280,12 +333,12 @@ function marca(txt, partes, q, primera) {
   if (desde < txt.length) out.push(colorea(entre(partes, desde, txt.length)))
   return out
 }
-function pinta(txt, hl, q, activa, sim, huecos) {
-  const partes = trozos(txt, hl)
+function pinta(txt, hl, q, activa, sim, huecos, cambiado) {
+  const partes = cambiado ? parte(trozos(txt, hl), cambiado) : trozos(txt, hl)
   const primera = { act: activa }
   const codigo = enCodigo(huecos)
   const hallados = sim ? [...txt.matchAll(NOMBRE)].filter((m) => sim.nombres.has(m[0]) && codigo(m.index)) : []
-  if (!hallados.length) return q || hl ? marca(txt, partes, q, primera) : txt
+  if (!hallados.length) return q || hl || cambiado ? marca(txt, partes, q, primera) : ocul(txt)
   const out = []
   let desde = 0
   const tramo = (a, b) => marca(txt.slice(a, b), entre(partes, a, b), q, primera)
@@ -413,7 +466,7 @@ const Numero = ({ n, m }) =>
   )
 
 // marcas: « marca» (líneas de un rango comentado) y « elegida» (el rango que se está eligiendo). an: lo que dice el análisis.
-function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color, sim, huecos, marcas, an }) {
+function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color, sim, huecos, marcas, an, palabras }) {
   const k = r[0]
   if (k === K.hunk)
     return (
@@ -452,14 +505,14 @@ function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color, sim, huecos,
         <Numero n={r[2] || ''} m={m} />
         <span class="sg">{k === K.add ? '+' : k === K.del ? '−' : ''}</span>
       </span>
-      <span class="c">{pinta(r[3], color && color[r[4]], q, activa, sim, huecos && huecos[r[4]])}</span>
+      <span class="c">{pinta(r[3], color && color[r[4]], q, activa, sim, huecos && huecos[r[4]], palabras && palabras(r))}</span>
     </div>
   )
 }
 
 // Media fila en dos columnas: la línea en su lado («o» antes, «n» después), o el hueco si ahí no hay ninguna. Se comenta en el
 // lado donde se guarda el hilo: lo quitado a la izquierda; lo añadido y lo que no cambió, a la derecha.
-function Celda({ r, i, lado, q, cur, activa, iconos, comenta, color, sim, huecos, marcas, an }) {
+function Celda({ r, i, lado, q, cur, activa, iconos, comenta, color, sim, huecos, marcas, an, palabras }) {
   if (!r) return <div class="hueco" data-lado={lado} aria-hidden="true" />
   const k = r[0]
   if (k === K.meta)
@@ -483,7 +536,7 @@ function Celda({ r, i, lado, q, cur, activa, iconos, comenta, color, sim, huecos
         <Numero n={no} m={m} />
         <span class="sg">{k === K.add ? '+' : k === K.del ? '−' : ''}</span>
       </span>
-      <span class="c"><span class="tx">{pinta(r[3], color && color[r[4]], q, activa, sim, huecos && huecos[r[4]])}</span></span>
+      <span class="c"><span class="tx">{pinta(r[3], color && color[r[4]], q, activa, sim, huecos && huecos[r[4]], palabras && palabras(r))}</span></span>
     </div>
   )
 }
@@ -510,26 +563,35 @@ function diceFila(r, lado) {
 }
 
 // ---------- lista de archivos ----------
-function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos, cierra, vv }) {
+function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos, cierra, vv, mios, orden, carpetas }) {
   const [el, setEl] = useState(null)
-  const [a, b] = useVentana(el, vis.length, LH)
-  const pos = vis.indexOf(sel)
+  const lh = window.matchMedia(DEDO).matches ? LH_DEDO : LH
+  // Con «Por carpetas» la lista es un árbol (carpetas.js) y el cursor también para en las carpetas.
+  const enArbol = carpetas.puesto
+  const filas = useMemo(() => (enArbol ? filasDeArbol(vis, files, carpetas.plegadas) : vis.map((fi) => ({ fi }))), [vis, files, enArbol, carpetas.plegadas])
+  const [a, b] = useVentana(el, filas.length, lh)
+  const [foco, setFoco] = useState(null) // la carpeta con el cursor; null: está en el archivo elegido
+  useEffect(() => setFoco(null), [sel])
+  const enCarpeta = enArbol && foco !== null ? filas.findIndex((x) => x.dir === foco) : -1
+  const pos = enCarpeta >= 0 ? enCarpeta : files[sel] ? filaDeRuta(filas, files, files[sel].path) : -1
+  const idFila = (x) => (x.fi === undefined ? `dl-${uid}-d-${encodeURIComponent(x.dir)}` : `dl-${uid}-${x.fi}`)
   useEffect(() => {
-    if (el && pos >= 0) muestraFila(el, pos * LH, LH)
+    if (el && pos >= 0) muestraFila(el, pos * lh, lh)
   }, [el, pos])
+  const alterna = (dir) => {
+    setFoco(dir)
+    carpetas.alterna(dir)
+  }
   const tecla = (e) => {
-    const mueve = (p) => {
-      if (!vis.length) return
-      e.preventDefault()
-      onSel(vis[Math.max(0, Math.min(vis.length - 1, p))])
-    }
-    if (e.key === 'ArrowDown') mueve(pos + 1)
-    else if (e.key === 'ArrowUp') mueve(pos < 0 ? 0 : pos - 1)
-    else if (e.key === 'Home') mueve(0)
-    else if (e.key === 'End') mueve(vis.length - 1)
-    else if (e.key === 'PageDown') mueve(pos + 10)
-    else if (e.key === 'PageUp') mueve(pos - 10)
-    else if (e.key === 'Enter') cierra()
+    const hace = teclaArbol(filas, pos, e.key)
+    if (!hace) return
+    e.preventDefault()
+    if (hace.abre) return cierra()
+    if (hace.alterna !== undefined) return alterna(hace.alterna)
+    const x = filas[hace.ir]
+    if (x.fi === undefined) return setFoco(x.dir)
+    setFoco(null)
+    onSel(x.fi)
   }
   return (
     <aside class="dl" aria-label="Archivos del cambio" onKeyDown={(e) => e.key === 'Escape' && cierra()}>
@@ -538,32 +600,61 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
         <div class="dl-filtro">
           <I n="search" iconos={iconos} />
           <label class="sr" for={`dl-f-${uid}`}>Filtrar archivos</label>
-          <input id={`dl-f-${uid}`} type="search" placeholder="Filtrar archivos" value={filtro} autocomplete="off" spellcheck={false}
+          <input id={`dl-f-${uid}`} type="search" placeholder="Filtrar archivos" value={filtro} autocomplete="off" spellcheck={false} title="Parte de la ruta, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; con - delante, lo contrario"
             onInput={(e) => setFiltro(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'ArrowDown' && el) { e.preventDefault(); el.focus() } }} />
         </div>
+        {mios && (
+          <label class="dl-mios">
+            <input type="checkbox" checked={mios.solo} onChange={(e) => mios.pon(e.currentTarget.checked)} />
+            Solo los tuyos ({mios.n} de {files.length})
+          </label>
+        )}
+        {files.length > 1 && (
+          <label class="dl-mios">
+            <input type="checkbox" checked={carpetas.puesto} onChange={(e) => carpetas.pon(e.currentTarget.checked)} />
+            Por carpetas
+          </label>
+        )}
+        {orden && files.length > 1 && (
+          <label class="dl-mios" title="Zonas protegidas, código sin pruebas y lo que quita o cambia firmas, arriba; lo generado, abajo">
+            <input type="checkbox" checked={orden.puesto} onChange={(e) => orden.pon(e.currentTarget.checked)} />
+            Primero lo delicado{orden.puesto && orden.fallo ? ': no se pudo ordenar' : ''}
+          </label>
+        )}
       </div>
-      <div class="dl-lista" ref={setEl} role="listbox" tabindex={0} aria-label="Archivos"
-        aria-activedescendant={pos >= 0 ? `dl-${uid}-${sel}` : undefined} onKeyDown={tecla}>
+      <div class="dl-lista" ref={setEl} role={enArbol ? 'tree' : 'listbox'} tabindex={0} aria-label="Archivos"
+        aria-activedescendant={pos >= 0 ? idFila(filas[pos]) : undefined} onKeyDown={tecla}>
         {vis.length === 0 ? (
           <p class="dl-nada" role="status">{filtro ? `Ningún archivo coincide con «${filtro}».` : 'Sin archivos.'}</p>
         ) : (
-          <div class="dl-lienzo" style={{ height: vis.length * LH + 'px' }}>
-            {vis.slice(a, b).map((fi, k) => {
+          <div class="dl-lienzo" style={{ height: filas.length * lh + 'px' }}>
+            {filas.slice(a, b).map((x, k) => {
+              const estilo = { top: (a + k) * lh + 'px', '--n': Math.min(x.nivel || 0, 8) }
+              const nivel = enArbol ? x.nivel + 1 : undefined
+              if (x.fi === undefined)
+                return (
+                  <div key={x.dir} id={idFila(x)} class="dl-carpeta" role="treeitem" aria-level={nivel} aria-expanded={x.abierta}
+                    data-cursor={a + k === pos ? '' : undefined} style={estilo} title={x.dir} onClick={() => alterna(x.dir)}>
+                    <I n={x.abierta ? 'chevron-down' : 'chevron-right'} iconos={iconos} />
+                    <span class="sr">Carpeta </span><span>{x.nom}</span> {x.n}
+                  </div>
+                )
+              const fi = x.fi
               const f = files[fi]
               const [dir, nom] = partePath(f.path)
               const visto = vv.puede && vv.es(f)
               return (
-                <div key={fi} id={`dl-${uid}-${fi}`} class="dl-item" role="option" data-op={f.op} data-visto={visto ? 'si' : undefined} aria-selected={fi === sel}
-                  style={{ top: (a + k) * LH + 'px' }} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}
-                  onClick={() => { onSel(fi); cierra() }}>
+                <div key={fi} id={idFila(x)} class="dl-item" role={enArbol ? 'treeitem' : 'option'} aria-level={nivel} data-op={f.op} data-visto={visto ? 'si' : undefined} aria-selected={fi === sel}
+                  style={estilo} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}
+                  onClick={() => { setFoco(null); onSel(fi); cierra() }}>
                   {vv.puede && (
                     <input type="checkbox" class="dl-visto" tabindex={-1} checked={visto} aria-label={`Marcar ${f.path} como visto`}
                       onClick={(e) => e.stopPropagation()} onChange={(e) => vv.marca(f, e.currentTarget.checked)} />
                   )}
                   <I n={ICONO_OP[f.op] || 'file'} iconos={iconos} />
                   <span class="sr">{visto ? 'Visto. ' : ''}{TEXTO_OP[f.op] || ''}:</span>
-                  <span class="dl-ruta"><span class="dl-nom">{nom}</span>{dir && <span class="dl-dir">{dir}</span>}</span>
+                  <span class="dl-ruta"><span class="dl-nom">{nom}</span>{dir && <span class={carpetas.puesto ? 'sr' : 'dl-dir'}>{dir}</span>}</span>
                   <Delta a={f.added || 0} r={f.removed || 0} />
                 </div>
               )
@@ -579,7 +670,7 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
 const sinTextoPlano = (f) => !!f.binary || !f.diff
 
 // ---------- vista del archivo ----------
-function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv, simbolos, modo, ponModo, ocultar, ponOcultar, enlace, enlaceHecho, analisis }) {
+function Vista({ ver, verAntes, file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv, simbolos, modo, ponModo, ocultar, ponOcultar, todo, enlace, enlaceHecho, analisis, irA, otroArchivo, resumen, aHilo, hilos }) {
   const ancha = useAncha()
   const informe = useAnalisis(analisis, file)
   const an = informe && informe.lines
@@ -594,14 +685,25 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
   const [why, setWhy] = useState(null)
   const ancla = useRef(-1) // la fila de arriba al cambiar de diseño, para no perder el sitio
   const busca = useRef(null)
+  const raros = useMemo(() => hayOcultos(file.diff), [file.diff])
   const tWhy = useRef(0)
   const abortWhy = useRef(null)
   const diana = useRef({ i: -1, lado: undefined, espera: false, teclado: false }) // la línea por la que se pregunta o cuyo motivo se enseña
   const ql = q.trim().toLowerCase()
   const visto = vv.puede && vv.es(file)
   const sinResolver = vv.sinResolver(file.path)
-  const plegado = visto && vv.plegado(file.path)
+  const vistoPlegado = visto && vv.plegado(file.path)
+  // Un archivo que escribe una herramienta y cambia mucho llega plegado, salvo que tenga hilos o el enlace señale sus líneas.
+  const [abiertoGen, setAbiertoGen] = useState(null)
+  const recogido = !!file.generated && file.added + file.removed > 50 && abiertoGen !== file.path && !enlace && !com.hilos.some((h) => h.path === file.path)
+  useEffect(() => { if (enlace) setAbiertoGen(file.path) }, [enlace, file.path])
+  const plegado = vistoPlegado || recogido
   const [nuevo, setNuevo] = useState(null) // hilo que se escribe: {clave de su última fila, desde: su primera línea}
+  // Hilos sobre el archivo entero (sin línea), y el que se escribe: 'abre', 'repuesto' (un borrador que volvió) o nada.
+  const delArchivo = useMemo(() => com.hilos.filter((h) => h.path === file.path && h.line === 0 && !h.outdated), [com.hilos, file.path])
+  const [escribeArchivo, setEscribeArchivo] = useState(() => (archivoAMedias(base, tx, file.path) ? 'repuesto' : null))
+  const cajaArchivo = useRef(null)
+  const botonArchivo = useRef(null)
   const [sel, setSel] = useState(null) // rango que se está eligiendo: {lado, desde, hasta}
   const origen = useRef(null) // desde dónde se extiende el rango: {r: fila, columna}
   const arrastre = useRef(null) // arrastrando por la numeración
@@ -614,7 +716,7 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
   const porClave = useMemo(() => {
     const m = new Map()
     for (const h of com.hilos) {
-      if (h.path !== file.path || h.outdated) continue
+      if (h.path !== file.path || h.outdated || h.cell || !h.line) continue // los de celdas y los del archivo entero van aparte
       const k = (h.side === 'old' ? 'o' : 'n') + h.line
       if (!m.has(k)) m.set(k, [])
       m.get(k).push(h)
@@ -637,6 +739,12 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
 
   // Con una búsqueda activa no se pliega nada, y elegir líneas no rehace las filas (llevaría la vista a la coincidencia).
   const rows = useMemo(() => (analizado ? aplana(analizado.raw, abiertos, !!ql, (r) => clavesDe(r).some((k) => porClave.has(k) || marcadas.has(k) || elegidas.has(k) || k === nuevo?.clave)) : []), [analizado, abiertos, ql, porClave, nuevo, ql ? null : elegidas])
+  const movida = useMemo(() => (analizado ? movidas(analizado.raw) : new Set()), [analizado])
+  // Lo movido va entero en su color: compararlo palabra a palabra con la línea de al lado no dice nada.
+  const palabras = useMemo(() => {
+    const de = analizado ? porFila(analizado.raw) : null
+    return de && ((r) => (movida.has(r) ? null : de(r)))
+  }, [analizado, movida])
   // Lo que cuelga de cada fila (si la hay) y dónde empieza cada una: las filas valen 24 px y los comentarios, lo que midan.
   // Cada fila puede llevar lo de su lado de antes (o) y lo del de después (n).
   const colgantes = useMemo(() => {
@@ -683,7 +791,9 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
   const conCeldas = !!file.cells && !file.gone && !(file.op === 'rename' && !file.added && !file.removed)
   const conTexto = !file.binary && !!(file.diff || file.pending)
   const [eligeLineas, setEligeLineas] = useState(null)
-  const comoCeldas = conCeldas && !(conTexto && (eligeLineas ?? (porClave.size > 0 || marcadas.size > 0)))
+  // Un markdown se abre por líneas; su vista pintada (por bloques) se pide.
+  const documento = file.cells === 'documento'
+  const comoCeldas = conCeldas && !(conTexto && (eligeLineas ?? (documento || porClave.size > 0 || marcadas.size > 0)))
   const sinLineas = comoImagen || comoCeldas
   const ofreceDos = ancha && conLineas && !plegado && !sinLineas && admiteDos(file)
   const dos = ofreceDos && modo === 'dos'
@@ -1098,7 +1208,7 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     setCur(i)
     muestraFila(el, offsets[visual(i)], RH)
     // El cursor es solo visual: el lector necesita oír la línea.
-    window.jighub?.anuncia?.(diceFila(rows[i], columna))
+    window.jighub?.anuncia?.(diceFila(rows[i], columna) + (movida.has(rows[i]) ? '. Línea movida' : ''))
     programaWhy(i, true, columna)
   }
   // v es una fila visual. La columna se recuerda al pasar por un hueco.
@@ -1145,6 +1255,78 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     else if (e.key === 'Home') (e.preventDefault(), muevePuntero(0))
     else if (e.key === 'End') (e.preventDefault(), muevePuntero(total - 1))
   }
+  // n y p (y sus botones): la tanda de cambios siguiente o anterior; acabadas las del archivo, las del que sigue en la lista.
+  const conSaltos = conLineas && !plegado && !sinLineas
+  const vaA = (i) => {
+    setLado(rows[i][0] === K.del ? 'o' : 'n')
+    ponCursor(i, dos ? (rows[i][0] === K.del ? 'o' : 'n') : undefined)
+  }
+  const saltaCambio = (d) => {
+    const sinCursor = cur < 0 || cur >= rows.length
+    // Sin cursor se cuenta desde lo que se ve: el cambio de la primera fila a la vista también vale.
+    const desde = !conSaltos ? -1 : sinCursor ? logica(Math.min(total - 1, filaEn(offsets, el?.scrollTop || 0)), lado) - (d > 0 ? 1 : 0) : cur
+    const i = conSaltos && total ? salto(rows, desde, d) : -1
+    if (i >= 0) return (limpia(), vaA(i))
+    if (!otroArchivo(d)) window.jighub?.anuncia?.(d > 0 ? 'No hay más cambios' : 'No hay cambios antes')
+  }
+  const alSaltar = useRef(null)
+  alSaltar.current = saltaCambio
+  useEffect(() => {
+    const f = (e) => {
+      if ((e.key !== 'n' && e.key !== 'p') || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !atajosOn()) return
+      if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable],dialog')) return
+      e.preventDefault()
+      alSaltar.current(e.key === 'n' ? 1 : -1)
+    }
+    document.addEventListener('keydown', f)
+    return () => document.removeEventListener('keydown', f)
+  }, [])
+  // Al llegar desde otro archivo: a su primer cambio (o al último, si se venía hacia atrás), cuando ya hay filas.
+  useEffect(() => {
+    const d = irA.current
+    if (!d) return
+    if (!file.pending && !conSaltos) irA.current = 0
+    if (!conSaltos || !el || !rows.length) return
+    irA.current = 0
+    const i = salto(rows, d > 0 ? -1 : rows.length, d)
+    if (i >= 0) vaA(i)
+  }, [el, rows])
+
+  // Del resumen a una línea: si cae en un tramo plegado se despliega y el cursor va cuando las filas estén puestas.
+  const esperada = useRef(null)
+  const irALinea = (ladoDef, n) => {
+    const k = conSaltos ? filaDeLinea(analizado.raw, ladoDef, n) : -1
+    if (k < 0) return window.jighub?.anuncia?.('Esa línea no está en este diff')
+    const r = analizado.raw[k]
+    const i = rows.indexOf(r)
+    if (i >= 0) return (limpia(), vaA(i))
+    const pliegue = rows.findLast((x) => x[0] === K.pliegue && x[1] <= k)
+    if (!pliegue) return
+    esperada.current = r
+    abre(fi, pliegue[1])
+  }
+  // Un salto pedido desde fuera (el comentario sin resolver que sigue), cuando las filas de su archivo estén puestas.
+  useEffect(() => {
+    const d = aHilo.current
+    if (!d || d.path !== file.path) return
+    if (!d.n) { // sobre el archivo entero: está encima del diff, haya líneas o no
+      const c = cajaArchivo.current?.querySelector('.hilo:not(.hilo-resuelto) .com')
+      if (!c) return
+      aHilo.current = null
+      c.scrollIntoView({ block: 'nearest' })
+      return c.focus({ preventScroll: true })
+    }
+    if (file.pending || (conSaltos && (!el || !rows.length))) return
+    aHilo.current = null
+    irALinea(d.lado, d.n)
+  }, [el, rows, hilos?.pedido])
+  useEffect(() => {
+    const i = esperada.current ? rows.indexOf(esperada.current) : -1
+    if (i < 0) return
+    esperada.current = null
+    vaA(i)
+  }, [rows])
+
   const teclaBusca = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -1165,7 +1347,7 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     : !file.diff && file.truncated
       ? { t: 'Sin comparar línea a línea', x: file.note || 'El diff es demasiado grande para mostrarlo.' }
     : !file.diff
-      ? { t: file.op === 'rename' ? 'Solo cambió el nombre' : file.op === 'add' ? 'Archivo vacío' : 'Sin cambios de contenido', x: file.op === 'rename' ? 'El contenido del archivo es el mismo que antes.' : '' }
+      ? { t: file.op === 'rename' ? 'Solo cambió el nombre' : file.op === 'add' ? 'Archivo vacío' : 'Sin cambios de contenido', x: file.op === 'rename' ? 'El contenido del archivo es el mismo que antes.' : file.note || '' }
       : null
 
   const marcasDe = (claves) => (claves.some((k) => marcadas.has(k)) ? ' marca' : '') + (claves.some((k) => elegidas.has(k)) ? ' elegida' : '')
@@ -1174,8 +1356,8 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
     const esCur = !!r && i === cur && (r[0] !== K.ctx || lr === lado)
     const no = r ? numeroLado(r, lr) : 0
     return (
-      <Celda r={r} i={i} lado={lr} q={ql} cur={esCur} activa={esCur && !!ql} iconos={iconos} color={color} sim={sim} huecos={huecos}
-        marcas={no ? marcasDe([lr + no]) : ''} an={an} comenta={comenta && r && claveFila(r) ? comenta : null} />
+      <Celda r={r} i={i} lado={lr} q={ql} cur={esCur} activa={esCur && !!ql} iconos={iconos} color={color} sim={sim} huecos={huecos} palabras={palabras}
+        marcas={(no ? marcasDe([lr + no]) : '') + (movida.has(r) ? ' mv' : '')} an={an} comenta={comenta && r && claveFila(r) ? comenta : null} />
     )
   }
   const colgante = (w) => (
@@ -1190,8 +1372,8 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
       const w = colgantes.get(izq)
       return (
         <Fragment key={v}>
-          <Fila r={r} i={izq} q={ql} cur={izq === cur} iconos={iconos} activa={izq === cur && !!ql} color={color} sim={sim} huecos={huecos}
-            marcas={marcasDe(clavesDe(r))} an={an} comenta={comenta && claveFila(r) ? comenta : null}
+          <Fila r={r} i={izq} q={ql} cur={izq === cur} iconos={iconos} activa={izq === cur && !!ql} color={color} sim={sim} huecos={huecos} palabras={palabras}
+            marcas={marcasDe(clavesDe(r)) + (movida.has(r) ? ' mv' : '')} an={an} comenta={comenta && claveFila(r) ? comenta : null}
             abre={(inicio) => { abre(fi, inicio); if (el) el.focus() }} />
           {w?.a && <Anotacion key={w.a.clave} w={w.a} ancho={dos ? 0 : ancho} onAlto={altoReal} />}
           {w?.o && colgante(w.o)}
@@ -1234,7 +1416,26 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           {file.old_path ? <span>{file.old_path} →</span> : dir && <span>{dir}</span>}
           <b>{nom}</b>
         </div>
+        <button type="button" class="boton-icono" aria-label="Copiar la ruta" title="Copiar la ruta" data-copiar={file.path} data-copiado="Ruta copiada">
+          <I n="copy" iconos={iconos} />
+        </button>
         <Delta a={file.added || 0} r={file.removed || 0} />
+        {com.puede && (
+          <button type="button" ref={botonArchivo} class="boton-icono" aria-label="Comentar el archivo entero" title="Comentar el archivo entero, sin línea" aria-expanded={!!escribeArchivo}
+            onClick={() => (escribeArchivo ? cajaArchivo.current?.querySelector('textarea')?.focus() : setEscribeArchivo('abre'))}>
+            <I n="message-square-plus" iconos={iconos} />
+          </button>
+        )}
+        {ver && file.op !== 'delete' && (
+          <a class="btn btn-pequeno btn-fantasma" href={ver.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como queda">
+            <I n="file" iconos={iconos} />Ver archivo
+          </a>
+        )}
+        {verAntes && file.op === 'delete' && (
+          <a class="btn btn-pequeno btn-fantasma" href={verAntes.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como era antes de borrarlo">
+            <I n="file" iconos={iconos} />Ver antes de borrarlo
+          </a>
+        )}
         {!sinTexto && !plegado && !sinLineas && rangoDeEnlace() && (
           <button type="button" class="btn btn-pequeno btn-fantasma" title="Copiar el enlace a las líneas elegidas (y)" onClick={copiaEnlace}>
             <I n="link" iconos={iconos} />Copiar enlace
@@ -1248,9 +1449,18 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
         )}
         {conCeldas && conTexto && !plegado && (
           <div class="conmutador" role="group" aria-label="Cómo comparar este archivo">
-            <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>Celdas</button>
+            <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>{documento ? 'Vista' : 'Celdas'}</button>
             <button type="button" aria-pressed={!comoCeldas} onClick={() => setEligeLineas(true)}>Líneas</button>
           </div>
+        )}
+        {conSaltos && (
+          <span role="group" aria-label="Saltar entre cambios">
+            <button type="button" class="boton-icono" title="Cambio anterior (p)" aria-label="Cambio anterior" onClick={() => saltaCambio(-1)}><I n="chevron-up" iconos={iconos} /></button>
+            <button type="button" class="boton-icono" title="Cambio siguiente (n)" aria-label="Cambio siguiente" onClick={() => saltaCambio(1)}><I n="chevron-down" iconos={iconos} /></button>
+          </span>
+        )}
+        {hilos && hilos.n > 0 && (
+          <button type="button" class="btn btn-fantasma btn-pequeno" title="Ir al comentario sin resolver que sigue (h; H, al anterior)" onClick={() => hilos.salta(1)}>{hilos.n} sin resolver</button>
         )}
         {ofreceDos && (
           <div class="conmutador dv-modo" role="group" aria-label="Diseño del diff">
@@ -1262,6 +1472,19 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           <label class="dv-esp" title="Lo que solo cambió en espacios o sangría se ve como sin cambios">
             <input type="checkbox" checked={ocultar} onChange={(e) => { setCur(-1); limpia(); ocultaWhy(); ponOcultar(e.currentTarget.checked) }} />
             <span>Ocultar espacios</span>
+          </label>
+        )}
+        {todo && conLineas && !plegado && !sinLineas && (
+          <label class="dv-esp" title="Trae el resto del archivo: cada tramo sin cambios se despliega donde está">
+            {/* sin «disabled»: la casilla perdería el foco del teclado mientras llega el archivo */}
+            <input type="checkbox" checked={todo.puesto} aria-busy={todo.pidiendo} onChange={(e) => { if (todo.pidiendo) { e.currentTarget.checked = false; return } setCur(-1); limpia(); ocultaWhy(); todo.pon(e.currentTarget.checked) }} />
+            <span aria-live="polite">{todo.fallo || 'Archivo entero'}</span>
+          </label>
+        )}
+        {resumen && (
+          <label class="dv-esp" title="Funciones y tipos tocados en el archivo, y señales de riesgo">
+            <input type="checkbox" checked={resumen.puesto} onChange={(e) => resumen.pon(e.currentTarget.checked)} />
+            <span>Resumen</span>
           </label>
         )}
         {vv.puede && (
@@ -1286,6 +1509,7 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           </div>
         )}
       </div>
+      {resumen?.puesto && <Resumen datos={resumen.datos} fallo={resumen.fallo} archivo={file.path} tx={tx} irALinea={irALinea} filtra={resumen.filtra} />}
       {file.truncated && file.diff && !sinLineas && (
         <p class="dv-aviso" role="status">
           <I n="triangle-alert" iconos={iconos} />
@@ -1304,6 +1528,12 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           <span>{analizado.ocultas === 1 ? '1 línea que solo cambió en espacios sale como sin cambios.' : `${analizado.ocultas.toLocaleString('es')} líneas que solo cambiaron en espacios salen como sin cambios.`}</span>
         </p>
       )}
+      {raros && !vistoPlegado && (
+        <p class="dv-aviso" role="status">
+          <I n="triangle-alert" iconos={iconos} />
+          <span>Este diff tiene caracteres que no se ven o que cambian el orden en que se lee. Van marcados con su código: míralos antes de aprobar.</span>
+        </p>
+      )}
       {file.aviso && (
         <p class="dv-aviso" role="status">
           <I n="triangle-alert" iconos={iconos} />
@@ -1316,8 +1546,18 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           <span>Marcado como visto, pero tiene {plural(sinResolver, 'comentario sin resolver', 'comentarios sin resolver')}: el diff sigue abierto.</span>
         </p>
       )}
+      {(delArchivo.length > 0 || (escribeArchivo && com.puede)) && (
+        <div class="dv-archivo" ref={cajaArchivo}>
+          <DelArchivo hilos={delArchivo} nuevo={com.puede ? escribeArchivo : null} com={com} base={base} tx={tx} path={file.path}
+            cierraNuevo={() => { setEscribeArchivo(null); botonArchivo.current?.focus({ preventScroll: true }) }} />
+        </div>
+      )}
       {!plegado && <Viejos hilos={com.hilos.filter((h) => h.outdated && h.path === file.path)} com={com} base={base} tx={tx} />}
-      {plegado ? (
+      {!plegado && !comoCeldas && <Viejos deCeldas hilos={com.hilos.filter((h) => h.cell && !h.outdated && h.path === file.path)} com={com} base={base} tx={tx} />}
+      {recogido && !vistoPlegado ? (
+        <Estado icono="info" titulo="Lo escribe una herramienta" texto={`Cambian ${(file.added + file.removed).toLocaleString('es')} líneas y su diff está plegado.`} iconos={iconos}
+          accion={<button type="button" class="btn" onClick={() => setAbiertoGen(file.path)}>Mostrar el diff</button>} />
+      ) : vistoPlegado ? (
         <Estado icono="circle-check" titulo="Archivo visto" texto="Plegamos su diff. Sigue marcado como visto." iconos={iconos}
           accion={<button type="button" class="btn" onClick={() => vv.despliega(file.path)}>Mostrar el diff</button>} />
       ) : comoImagen ? (
@@ -1325,7 +1565,8 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           nombre={file.path} pide={pide} textoError={textoError} Estado={Estado} iconos={iconos} />
       ) : comoCeldas ? (
         <Celdas url={`${recuerdoSrc.src}${recuerdoSrc.src.includes('?') ? '&' : '?'}celdas=1&archivo=${encodeURIComponent(file.path)}${file.old_path ? `&antes=${encodeURIComponent(file.old_path)}` : ''}`}
-          nombre={file.path} pide={pide} textoError={textoError} verLineas={conTexto ? () => setEligeLineas(true) : null} Estado={Estado} iconos={iconos} />
+          nombre={file.path} pide={pide} textoError={textoError} verLineas={conTexto ? () => setEligeLineas(true) : null} Estado={Estado} iconos={iconos}
+          com={com} base={base} tx={tx} />
       ) : file.pending ? (
         file.falla != null ? (
           <Estado error icono="triangle-alert" titulo="No se pudo cargar este archivo" texto={textoError(file.falla)} iconos={iconos}
@@ -1355,6 +1596,7 @@ function Vista({ file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, 
           <b>{sello(why.d)}</b>
           {why.d.agent && <span class="ag">{why.d.agent}</span>}
           {why.d.motive && <p>{why.d.motive}</p>}
+          {why.d.saltado && <p class="mut">Se saltó @{why.d.saltado} (solo formato)</p>}
         </div>
       )}
     </section>
@@ -1432,15 +1674,67 @@ function Isla({ el }) {
   }, [estado.d])
 
   const files = estado.files || []
+  const mios = useMios(el.dataset.mios || '')
+  const [soloMios, setSoloMios] = useState(false)
+  const nMios = useMemo(() => (mios ? files.reduce((n, f) => n + (mios.has(f.path) ? 1 : 0), 0) : 0), [files, mios])
+  const filtraMios = soloMios && nMios > 0
+  // ----- archivos vistos -----
+  // En un @N, data-vistos es «1» y las rutas salen de la base; una propuesta trae las suyas.
+  const deCambio = el.dataset.vistos === '1'
+  const urlVistos = deCambio ? (base && tx ? `${base}/cambio/${tx}/vistos.json` : '') : el.dataset.vistos || ''
+  const urlMarcar = deCambio ? `${base}/cambio/${tx}/visto` : el.dataset.marcar
+  const [vs, setVs] = useVistos(urlVistos)
+  const urlRes = urlResumen(src)
+  const [conResumen, setConResumen] = useState(() => leeResumen())
+  const ponResumen = (v) => {
+    guardaResumen(v)
+    setConResumen(v)
+  }
+  const [urgentes, setUrgentes] = useState(false) // «Primero lo delicado»: ordena la lista con el resumen
+  const [carpetas, setCarpetas] = useState(() => leeCarpetas())
+  const ponCarpetas = (v) => {
+    guardaCarpetas(v)
+    setCarpetas(v)
+  }
+  // Las carpetas plegadas se recuerdan por proyecto. Filtrando salen todas abiertas y lo que se pliegue entonces no se guarda.
+  const proyecto = location.pathname.split('/').slice(0, 3).join('/')
+  const [guardadas, setGuardadas] = useState(() => leePlegadas(proyecto))
+  const [alFiltrar, setAlFiltrar] = useState(() => new Set())
+  const filtrando = !!filtro.trim() || filtraMios
+  useEffect(() => setAlFiltrar(new Set()), [filtro, filtraMios])
+  const plegadas = filtrando ? alFiltrar : guardadas
+  const ponPlegadas = (s) => {
+    if (filtrando) return setAlFiltrar(s)
+    guardaPlegadas(proyecto, s)
+    setGuardadas(s)
+  }
+  const alternaCarpeta = (dir) => {
+    const s = new Set(plegadas)
+    if (!s.delete(dir)) s.add(dir)
+    ponPlegadas(s)
+  }
+  // Ir a un archivo de una carpeta plegada (j, k, h, un enlace) la abre; al cargar, lo plegado se respeta.
+  const rutaAntes = useRef('')
+  const rutaElegida = files[sel]?.path || ''
+  useEffect(() => {
+    const antes = rutaAntes.current
+    rutaAntes.current = rutaElegida
+    if (!antes || !rutaElegida || antes === rutaElegida || !carpetas) return
+    const s = revela(plegadas, rutaElegida)
+    if (s !== plegadas) ponPlegadas(s)
+  }, [rutaElegida])
+  const res = useResumen(urlRes, !!urlRes && (conResumen || urgentes || pideResumen(filtro)))
   const vis = useMemo(() => {
-    const ts = filtro.toLowerCase().split(/\s+/).filter(Boolean)
+    const entra = filtrar(filtro)
     const r = []
     for (let i = 0; i < files.length; i++) {
-      const p = files[i].path.toLowerCase()
-      if (ts.every((t) => p.includes(t))) r.push(i)
+      if (filtraMios && !mios.has(files[i].path)) continue
+      const f = files[i]
+      if (entra(f, !!f.hash && vs.vistos[f.path] === f.hash, res.datos?.porRuta.get(f.path))) r.push(i)
     }
-    return r
-  }, [files, filtro])
+    const ordenados = urgentes && res.datos ? porUrgencia(r, files, res.datos) : r
+    return carpetas ? porCarpetas(ordenados, files) : ordenados
+  }, [files, filtro, filtraMios, mios, vs.vistos, res.datos, urgentes, carpetas])
 
   // En un cambio grande el texto de casi todos los archivos no viaja con la lista (pending): se pide al elegir cada uno.
   const [pideOtra, setPideOtra] = useState(0)
@@ -1462,6 +1756,8 @@ function Isla({ el }) {
   }, [pendiente, src, pideOtra])
 
   const elige = useCallback((i) => { m.sel = i; setSel(i) }, [])
+  // n/p al acabar un archivo: 1 o -1 mientras el que sigue no haya llevado el cursor a su cambio.
+  const irA = useRef(0)
   // Enlace a líneas (#archivo=…&linea=…): manda sobre el archivo que se recordaba. Pegar otro en la misma pestaña también vale.
   const [enlace, setEnlace] = useState(() => (m.hecho === window.location.hash ? null : leeEnlace(window.location.hash)))
   useEffect(() => {
@@ -1483,6 +1779,7 @@ function Isla({ el }) {
       return setEnlace(null)
     }
     setFiltro('')
+    setSoloMios(false)
     elige(i)
   }, [enlace, estado.fase])
   // Si el filtro deja fuera el archivo elegido, se pasa al primero que coincide.
@@ -1508,14 +1805,38 @@ function Isla({ el }) {
     return cache.current.get(sel)
   }, [estado, sel])
 
-  // Las filas que se pintan: las del diff o, sin los cambios de espacios, las que quedan.
-  const aLaVista = useMemo(() => (analizado && ocultar ? { ...analizado, ...sinEspacios(analizado.raw, TOPE_LINEA) } : analizado), [analizado, ocultar])
+  // data-entero es la dirección del archivo como queda, con {path}: solo donde el servidor la tiene.
+  const [enteros, setEnteros] = useState({}) // ruta → 'pidiendo' | {lineas} | {fallo}
+  const urlEntero = el.dataset.entero || ''
+  const rutaSel = files[sel]?.path
+  const tengo = enteros[rutaSel]
+  const ponEntero = (si) => {
+    const path = rutaSel, pos = sel
+    const pon = (v) => {
+      setEnteros((p) => ({ ...p, [path]: v }))
+      setAbiertos((p) => ({ ...p, [pos]: [] })) // los pliegues van por posición, y las filas cambian
+    }
+    if (!si) return pon(undefined)
+    pon('pidiendo')
+    const url = urlEntero.replace('{path}', path.split('/').map(encodeURIComponent).join('/'))
+    traeLineas(url)
+      .then((lineas) => pon(lineas ? { lineas } : { fallo: 'Demasiado grande para verlo entero' }))
+      .catch(() => pon({ fallo: 'No se pudo traer el archivo: reintenta' }))
+  }
+  const todo = urlEntero && files[sel] && files[sel].op !== 'add' && files[sel].op !== 'delete'
+    ? { puesto: !!tengo?.lineas, pidiendo: tengo === 'pidiendo', fallo: tengo?.fallo, pon: ponEntero }
+    : null
+
+  // Las filas que se pintan: las del diff o, sin los cambios de espacios, las que quedan; con el archivo entero, lo demás.
+  const aLaVista = useMemo(() => {
+    let a = analizado && ocultar ? { ...analizado, ...sinEspacios(analizado.raw, TOPE_LINEA) } : analizado
+    if (a && tengo?.lineas) a = { ...a, raw: entero(a.raw, tengo.lineas, TOPE_LINEA), ancho: tengo.lineas.reduce((m, t) => Math.max(m, Math.min(t.length, 320)), a.ancho) }
+    return a
+  }, [analizado, ocultar, tengo])
 
   // data-sintaxis lo pone el servidor si la instalación colorea los diffs: sin él no se pide nada.
   const color = useColor(src, el.dataset.sintaxis && estado.fase === 'listo' ? files[sel] : null)
 
-  // ----- archivos vistos -----
-  const [vs, setVs] = useVistos(el.dataset.vistos ? base : '', tx)
   const [plegados, setPlegados] = useState({})
   const [anuncio, setAnuncio] = useState('')
   const es = (f) => !!f.hash && vs.vistos[f.path] === f.hash
@@ -1541,7 +1862,7 @@ function Isla({ el }) {
     const n = nVistos + (v ? 1 : -1)
     setAnuncio(`${v ? 'Visto' : 'Sin ver'}: ${f.path}. ${n} de ${files.length} vistos.` + (v && abiertas ? ` Tiene ${plural(abiertas, 'comentario sin resolver', 'comentarios sin resolver')}; el diff sigue abierto.` : ''))
     try {
-      await envia(`${base}/cambio/${tx}/visto`, { path: f.path, seen: v })
+      await envia(urlMarcar, { path: f.path, seen: v })
     } catch (e) {
       pon(antes || null)
       setPlegados((p) => { const m = { ...p }; delete m[f.path]; return m })
@@ -1551,7 +1872,7 @@ function Isla({ el }) {
   }
   const vv = {
     puede: vs.puede, n: nVistos, es, marca, sinResolver,
-    plegado: (path) => !!plegados[path],
+    plegado: (path) => Object.hasOwn(plegados, path), // un archivo puede llamarse «constructor»
     despliega: (path) => setPlegados((p) => { const m = { ...p }; delete m[path]; return m }),
   }
   // La pestaña Archivos lleva «3 de 23 vistos»: el servidor la pinta al cargar y la isla la mantiene al día.
@@ -1579,6 +1900,22 @@ function Isla({ el }) {
       const pos = vis.indexOf(sel)
       const sig = [...vis.slice(pos + 1), ...vis.slice(0, Math.max(0, pos))].find((i) => !vv.es(files[i]))
       if (sig !== undefined) elige(sig)
+    }
+    document.addEventListener('keydown', f)
+    return () => document.removeEventListener('keydown', f)
+  }, [])
+
+  // h y H: el comentario sin resolver que sigue o precede, cambiando de archivo si hace falta.
+  const aHilo = useRef(null)
+  const visitado = useRef(null)
+  const saltaHilo = useRef(null)
+  const [pedido, setPedido] = useState(0)
+  useEffect(() => {
+    const f = (e) => {
+      if ((e.key !== 'h' && e.key !== 'H') || e.ctrlKey || e.metaKey || e.altKey || !atajosOn()) return
+      if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable],dialog')) return
+      e.preventDefault()
+      saltaHilo.current?.(e.key === 'h' ? 1 : -1)
     }
     document.addEventListener('keydown', f)
     return () => document.removeEventListener('keydown', f)
@@ -1623,6 +1960,27 @@ function Isla({ el }) {
     </>
   )
   const file = files[sel] || files[0]
+  const orden = vis.map((i) => files[i].path)
+  saltaHilo.current = (d) => {
+    const antes = visitado.current?.path === file.path ? visitado.current : { path: file.path }
+    const h = hilo(com.hilos, orden, antes, d)
+    if (!h) return window.jighub?.anuncia?.(d > 0 ? 'No hay más comentarios sin resolver' : 'No hay comentarios sin resolver antes')
+    visitado.current = h
+    aHilo.current = h
+    const i = files.findIndex((f) => f.path === h.path)
+    if (i !== sel) elige(i)
+    else setPedido((n) => n + 1)
+  }
+  const otroArchivo = (d) => {
+    for (let p = vis.indexOf(sel) + d; p >= 0 && p < vis.length; p += d) {
+      const f = files[vis[p]]
+      if (f.binary || (!f.diff && !f.pending)) continue
+      irA.current = d
+      elige(vis[p])
+      return true
+    }
+    return false
+  }
   return (
     <div class="diff" ref={diff} data-lista={lista ? 'abierta' : undefined}>
       {aviso && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{aviso}</span><button type="button" class="boton-icono" aria-label="Cerrar el aviso" onClick={() => setAviso('')}><I n="x" iconos={iconos} /></button></p>}
@@ -1631,8 +1989,14 @@ function Isla({ el }) {
       <div class="sr" role="status">{anuncio}</div>
       <PanelRevision com={com} base={base} tx={tx} />
       <Lista files={files} vis={vis} sel={sel} onSel={elige} filtro={filtro} setFiltro={setFiltro} resumen={resumen} uid={uid} iconos={iconos}
-        cierra={() => setLista(false)} vv={vv} />
-      <Vista key={sel} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
+        cierra={() => setLista(false)} vv={vv}
+        orden={urlRes ? { puesto: urgentes, pon: setUrgentes, fallo: res.fallo } : null}
+        carpetas={{ puesto: carpetas, pon: ponCarpetas, plegadas, alterna: alternaCarpeta }}
+        mios={nMios > 0 && nMios < files.length ? { n: nMios, solo: soloMios, pon: setSoloMios } : null} />
+      <Vista key={sel} ver={el.dataset.verArchivo || ''} verAntes={el.dataset.verAntes || ''} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} todo={todo} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
+        irA={irA} otroArchivo={otroArchivo}
+        aHilo={aHilo} hilos={{ n: hilosAbiertos(com.hilos, orden).length, pedido, salta: (d) => saltaHilo.current?.(d) }}
+        resumen={urlRes ? { puesto: conResumen, pon: ponResumen, datos: res.datos, fallo: res.fallo, filtra: (t) => { setFiltro(t); setLista(true) } } : null}
         recuerdoSrc={m} muestraLista={() => setLista(true)} vv={vv} modo={modo} ponModo={ponModo}
         enlace={enlace && enlace.path === file.path ? enlace : null} enlaceHecho={() => { m.hecho = window.location.hash; setEnlace(null) }}
         abre={(fi, inicio) => setAbiertos((p) => ({ ...p, [fi]: [...(p[fi] || []), inicio] }))} />

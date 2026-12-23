@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -27,6 +28,9 @@ type HTMLOptions struct {
 	// Autolinks son las referencias automáticas del proyecto (autoenlaces.go). Solo las notas de versión: en los archivos de un
 	// proyecto, como un README, el texto se enseña como está escrito.
 	Autolinks []Autolink
+	// FrontMatter pinta como tabla el bloque YAML con que empieza un documento (portadilla.go). Para archivos, no conversaciones:
+	// allí una raya es una raya.
+	FrontMatter bool
 }
 
 // idPrefix va delante de los ids que salen de un documento: nadie pisa las anclas de jighub.
@@ -89,6 +93,8 @@ type resolver struct {
 	user *userHTML // no nil: se pinta el HTML escrito a mano (html.go)
 }
 
+var reLineFragment = regexp.MustCompile(`^L[1-9]\d{0,6}(-L?[1-9]\d{0,6})?$`)
+
 // link es el destino de un enlace: http, https, mailto, anclaje o ruta del proyecto. "" lo deja sin enlace.
 func (s *resolver) link(v string) string {
 	u, raw, ok := cleanURL(v)
@@ -116,15 +122,36 @@ func (s *resolver) link(v string) string {
 	if strings.HasPrefix(raw, "?") {
 		return raw
 	}
+	// Como en GitHub: «archivo?raw=true» es el contenido, y «archivo?plain=1», la vista del código.
+	query := u.Query()
+	if raw := query.Get("raw"); (raw == "true" || raw == "1") && s.o.RawBase != "" {
+		return s.relative(u, s.o.RawBase)
+	}
 	out := s.relative(u, s.o.FileBase)
+	if out != "" && query.Get("plain") == "1" && u.Fragment == "" {
+		return out + "?fuente=1"
+	}
+	// «archivo#L10-L20» son líneas del código, no un título: el ancla va tal cual y se pide la vista con líneas.
+	if out != "" && reLineFragment.MatchString(u.Fragment) {
+		return out + "?fuente=1#" + u.Fragment
+	}
 	if out != "" && u.Fragment != "" {
 		out += "#" + idPrefix + url.PathEscape(strings.TrimPrefix(u.Fragment, idPrefix))
 	}
 	return out
 }
 
-// image es el origen de una imagen: la de fuera va por el proxy y la relativa sale del proyecto. "" la descarta.
+// image es el origen de una imagen: la de fuera va por el proxy y la relativa sale del proyecto. "" la descarta. El ancla
+// `#gh-dark-mode-only` o `#gh-light-mode-only` de GitHub se conserva: la hoja de estilos enseña la imagen solo en ese tema.
 func (s *resolver) image(v string) string {
+	out := s.imageSource(v)
+	if _, frag, _ := strings.Cut(strings.TrimSpace(v), "#"); out != "" && (frag == "gh-dark-mode-only" || frag == "gh-light-mode-only") {
+		out += "#" + frag
+	}
+	return out
+}
+
+func (s *resolver) imageSource(v string) string {
 	u, raw, ok := cleanURL(v)
 	if !ok {
 		return ""
@@ -196,6 +223,19 @@ func (readmeLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.Co
 			}
 			parent.RemoveChild(parent, v)
 		case *ast.Image:
+			if dest := string(util.URLEscape(v.Destination, true)); isVideo(dest) {
+				if u := res.file(dest); u != "" {
+					parent.ReplaceChild(parent, v, &videoNode{src: u, label: nodeText(v, src)})
+					continue
+				}
+			}
+			if dest := string(util.URLEscape(v.Destination, true)); isAudio(dest) {
+				// El audio no tiene reproductor dentro de un documento: un enlace a su página, que sí lo tiene.
+				if u := res.link(dest); u != "" {
+					parent.ReplaceChild(parent, v, audioLink(v, u, src))
+					continue
+				}
+			}
 			u := res.image(string(util.URLEscape(v.Destination, true)))
 			if u == "" {
 				parent.RemoveChild(parent, v)

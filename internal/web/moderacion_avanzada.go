@@ -27,9 +27,14 @@ func (s *Server) registerModeracionAvanzada(p *http.ServeMux) {
 	s.com.SetAccess(s.comAccess)
 	s.api.SetCommunity(api.CommunityTools{Com: s.com, Access: s.comAccess, Pool: s.pool, Jig: s.jd}) // la API pasa por la misma puerta que la web (internal/api/comunidad.go)
 	s.registerSanciones(p)
+	s.registerPrimeras(p) // primeras.go
+	s.registerApartar(p)  // apartar.go
 	p.HandleFunc("POST /{org}/{proj}/moderacion/limite", s.project(s.limitSet))
 	p.HandleFunc("POST /{org}/{proj}/moderacion/limite/quitar", s.project(s.limitLift))
 	p.HandleFunc("POST /{org}/{proj}/moderacion/interruptor", s.project(s.policySet))
+	p.HandleFunc("POST /{org}/{proj}/moderacion/en-bloque", s.project(s.moderateBulk)) // moderacion_bloque.go
+	p.HandleFunc("POST /{org}/{proj}/moderacion/topes", s.project(s.openCapsSet))      // moderacion_topes.go
+	p.HandleFunc("POST /{org}/{proj}/moderacion/fuera", s.project(s.outsideClose))     // moderacion_fuera.go
 	// Escribir como moderador: el permiso mínimo es el de ajustes, y el handler exige además que sea una persona.
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/ocultar", s.project(s.writer(authz.ProjectSettings, s.commentHide)))
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.commentShow)))
@@ -95,18 +100,28 @@ type LimitRow struct {
 // AdvVM reúne lo de la moderación avanzada que se pinta en la cola del proyecto.
 type AdvVM struct {
 	Action         string
+	ForOrg         bool      // el panel de límites es el de una organización
 	Limit          *LimitRow // el vigente
 	LimitHistory   []LimitRow
 	LimitKinds     []community.LimitKind
 	LimitDurations []community.LimitDuration
 	DefaultNewDays int
 	Policy         community.Policy // el interruptor general
+	Caps           community.OpenCaps
+	Claims         community.ClaimSettings // apartar tareas para empezar (apartar.go)
+	ClaimList      []community.TaskClaim
+	Outside        community.OutsideQueue // lo abierto por cuentas sin rol
+	ProjectBase    string
 	WhoOptions     []community.WhoOption
 	Conduct        community.Conduct // los pasos de sanción que usa el proyecto y su nota
 	Steps          []community.Step
 	Sanctions      []SanctionRowVM
 	Appeals        []AppealRowVM
 	OpenAppeals    int
+	HoldOn         bool // retener primeras contribuciones (primeras.go)
+	HoldOrg        bool // la organización lo tiene puesto: el proyecto no puede quitarlo
+	HeldWaiting    int
+	HeldHref       string
 }
 
 func limitRow(l community.Limit) LimitRow {
@@ -128,6 +143,24 @@ func (s *Server) loadAdv(ctx context.Context, ref ProjectRef, u *store.User) (*A
 	if vm.Policy, err = s.com.PolicyOf(ctx, ref.Project.ID); err != nil {
 		return nil, err
 	}
+	if vm.Caps, err = s.com.OpenCapsOf(ctx, ref.Project.ID); err != nil {
+		return nil, err
+	}
+	vm.ProjectBase = ref.Base()
+	if vm.Claims, err = s.com.ClaimSettingsOf(ctx, ref.Project.ID); err != nil {
+		return nil, err
+	}
+	if vm.ClaimList, err = s.com.ProjectClaims(ctx, ref.Project); err != nil {
+		return nil, err
+	}
+	if u != nil {
+		if err := s.com.VeilClaims(ctx, actorOf(u), u, vm.ClaimList); err != nil {
+			return nil, err
+		}
+	}
+	if vm.Outside, err = s.com.Outside(ctx, ref.Project); err != nil {
+		return nil, err
+	}
 	hist, err := s.com.LimitHistory(ctx, ref.Project.ID, 8)
 	if err != nil {
 		return nil, err
@@ -139,6 +172,13 @@ func (s *Server) loadAdv(ctx context.Context, ref ProjectRef, u *store.User) (*A
 			continue
 		}
 		vm.LimitHistory = append(vm.LimitHistory, row)
+	}
+	vm.HeldHref = ref.Base() + "/en-espera"
+	if vm.HoldOn, vm.HoldOrg, err = s.conv.HoldEnabled(ctx, ref.Project.ID); err != nil {
+		return nil, err
+	}
+	if vm.HeldWaiting, err = s.conv.HeldCount(ctx, ref.Project.ID); err != nil {
+		return nil, err
 	}
 	if err := s.loadSanctions(ctx, ref, u, vm); err != nil {
 		return nil, err
@@ -221,7 +261,7 @@ func hiddenNoticeHTML(c conv.Comment, base string) string {
 	}
 	report := ""
 	if c.Mine {
-		report = `<p><a href="` + html.EscapeString(base+"/comentarios/"+c.ID.String()+"/reportar") + `">Reportar</a></p>`
+		report = `<p><a href="` + takedownsPath + `">Ver el motivo y apelar</a> · <a href="` + html.EscapeString(base+"/comentarios/"+c.ID.String()+"/reportar") + `">Reportar</a></p>`
 	}
 	if c.Hidden.Reason == "" {
 		return `<p class="mut">Comentario oculto por moderación.</p>` + report

@@ -46,6 +46,8 @@ WHERE d.id = sqlc.arg(id) AND d.user_id = sqlc.arg(user_id)
 
 -- name: UpdatePushDevice :execrows
 UPDATE push_devices SET broken = sqlc.arg(broken), review = sqlc.arg(review), mentions = sqlc.arg(mentions),
+    questions = sqlc.arg(questions), agent_stuck = sqlc.arg(agent_stuck), swarm_stall = sqlc.arg(swarm_stall), limits = sqlc.arg(limits),
+    agent_idle = sqlc.arg(agent_idle), queue_drained = sqlc.arg(queue_drained),
     show_text = sqlc.arg(show_text), quiet_from = sqlc.narg(quiet_from), quiet_to = sqlc.narg(quiet_to), next_at = now()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 
@@ -77,29 +79,39 @@ LIMIT sqlc.arg(max_rows)::int;
 -- name: ListPushNotices :many
 -- Los avisos de jighub que van al teléfono. Las propuestas, solo las que esperan a quien las recibe. Los bloqueos, el agente
 -- silenciado y el texto de un comentario retirado, como en el correo (ListPendingEmail). El permiso de lectura lo comprueba
--- internal/push antes de enviar.
-SELECT n.id, n.kind, n.title, n.href, p.id AS project_id, p.org_id, p.slug AS project_slug, o.slug AS org_slug,
-       (CASE WHEN EXISTS (SELECT 1 FROM conv_comments c
-             WHERE c.id = (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END)
-               AND (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+-- internal/push antes de enviar. Las preguntas, solo mientras esperan respuesta. Los topes y los presupuestos pueden no ser de
+-- ningún proyecto: entonces project_id y org_id van a cero.
+SELECT n.id, n.kind, n.title, n.href, COALESCE(p.id, '00000000-0000-0000-0000-000000000000')::uuid AS project_id,
+       COALESCE(p.org_id, '00000000-0000-0000-0000-000000000000')::uuid AS org_id, COALESCE(p.slug, '')::text AS project_slug,
+       COALESCE(o.slug, '')::text AS org_slug, COALESCE(n.detail->>'por', '')::text AS by_agent,
+       COALESCE(q.blocked, false)::boolean AS blocked, COALESCE(q.fallback <> '', false)::boolean AS has_fallback, q.expires_at,
+       (CASE WHEN EXISTS (SELECT 1 FROM (SELECT (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END) AS cid OFFSET 0) k JOIN conv_comments c ON c.id = k.cid
+             WHERE (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
                  OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)))
             THEN '' ELSE n.body END)::text AS body
 FROM notifications n
-JOIN projects p ON p.id = n.project_id
-JOIN organizations o ON o.id = p.org_id
+LEFT JOIN projects p ON p.id = n.project_id
+LEFT JOIN organizations o ON o.id = p.org_id
+LEFT JOIN agent_questions q ON n.kind = 'pregunta' AND q.project_id = n.project_id AND n.subject = 'pregunta ' || q.id::text
 WHERE n.user_id = sqlc.arg(user_id) AND n.state = 'nueva' AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND n.updated_at > sqlc.arg(since)::timestamptz AND n.updated_at <= sqlc.arg(upto)::timestamptz
   AND n.updated_at > now() - interval '3 days'
   AND jighub_enlace_abierto(n.project_id, n.href)
-  AND n.kind IN ('incidente', 'reversion', 'reparacion', 'atascado', 'aprobacion', 'propuesta', 'mencion')
+  AND (n.kind IN ('incidente', 'reversion', 'reparacion', 'atascado', 'aprobacion', 'propuesta', 'mencion', 'pregunta',
+          'agente-atascado', 'enjambre-atascado', 'tope-agente', 'presupuesto', 'parado')
+      OR (n.kind = 'analisis-grave' AND n.urgency = 'inmediata')
+      OR (n.kind = 'cola-agentes' AND n.subject = 'cola-sin-tareas'))
+  AND (n.project_id IS NOT NULL OR n.kind IN ('tope-agente', 'presupuesto'))
+  AND (n.kind <> 'pregunta' OR (q.state = 'waiting' AND q.expires_at > now()))
   AND (n.kind <> 'propuesta' OR n.detail->>'te_espera' = 'true')
   AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND ob.user_id = n.user_id)
   AND NOT EXISTS (SELECT 1 FROM users a JOIN user_blocks ub
         ON (ub.blocker_id = n.user_id AND ub.blocked_id = COALESCE(a.responsible_user_id, a.id))
         OR (ub.blocked_id = n.user_id AND ub.blocker_id = COALESCE(a.responsible_user_id, a.id))
       WHERE a.handle = COALESCE(NULLIF(n.detail->>'por', ''), (SELECT e.actor FROM events e WHERE e.id = n.event_id)))
-  AND (n.kind IN ('mencion', 'aprobacion') OR NOT EXISTS (SELECT 1 FROM muted_agents m JOIN events e ON e.actor = m.agent
-      WHERE m.user_id = n.user_id AND e.id = n.event_id))
+  AND (n.kind IN ('mencion', 'aprobacion') OR NOT EXISTS (SELECT 1 FROM events e JOIN muted_agents m ON m.user_id = n.user_id AND (m.agent = e.actor OR m.agent IN
+        (SELECT r.handle FROM users a JOIN users r ON r.id = a.responsible_user_id WHERE a.handle = e.actor))
+      WHERE e.id = n.event_id))
 ORDER BY n.updated_at DESC, n.id DESC
 LIMIT sqlc.arg(max_rows)::int;
 

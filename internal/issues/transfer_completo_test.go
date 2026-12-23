@@ -204,11 +204,11 @@ func TestTransferredClosedIssueReopensOnRevert(t *testing.T) {
 func TestCrossCloseNeedsPermissionInTarget(t *testing.T) {
 	e := setup(t)
 	ctx := conv.WithReadable(context.Background(), readsAll)
-	_, ocp := e.second(t)
-	e.svc.MayCloseFrom = func(context.Context, store.User, uuid.UUID) bool { return false }
+	other, ocp := e.second(t)
+	e.svc.MayCloseFrom = func(context.Context, store.User, uuid.UUID) (bool, error) { return false, nil }
 	e.create(t, ocp, "Ajeno")
 	_ = e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 0})
-	e.land(t, 1, "land", "fixes otro#1", "", nil)
+	e.land(t, 1, "land", "fixes otro#1 "+e.confirmado(t, 1, issues.Confirmado{Project: other.ID, Number: 1}), "", nil)
 	if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestFixesDoesNotFollowTransferWithoutPermission(t *testing.T) {
 	e := setup(t)
 	ctx := conv.WithReadable(context.Background(), readsAll)
 	_, ocp := e.second(t)
-	e.svc.MayCloseFrom = func(_ context.Context, _ store.User, target uuid.UUID) bool { return target == e.proj.ID }
+	e.svc.MayCloseFrom = func(_ context.Context, _ store.User, target uuid.UUID) (bool, error) { return target == e.proj.ID, nil }
 	n := e.create(t, e.cp, "Se muda antes de cerrarse")
 	_ = e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasSolas, Tip: 0})
 	e.land(t, 1, "land", "fixes #1", "", nil)
@@ -246,8 +246,8 @@ func TestFixesDoesNotFollowTransferWithoutPermission(t *testing.T) {
 	}
 }
 
-// Un `fixes` que espera @verde se muda con el issue: sale en el nuevo, «Cerrar sin esperar las pruebas» lo ata y revertir lo
-// reabre.
+// Un `fixes` que espera @verde se muda con el issue, pero en el otro proyecto queda como cita: no consta que quien lo entró
+// pudiera cerrar allí con ese acceso. Una persona lo cierra por ese cambio, y revertirlo lo reabre.
 func TestPendingFixMovesWithTransferredIssue(t *testing.T) {
 	e := setup(t)
 	ctx := conv.WithReadable(context.Background(), readsAll)
@@ -264,13 +264,20 @@ func TestPendingFixMovesWithTransferredIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	lands, err := e.svc.Lands(ctx, ocp, res.Issue.Number)
-	if err != nil || len(lands) != 1 || lands[0].Rel != "fixes" || lands[0].State != "pending" {
+	if err != nil || len(lands) != 1 || lands[0].Rel != "refs" || lands[0].NotClosed != issues.SinPermiso {
 		t.Fatalf("en el nuevo: %+v %v", lands, err)
 	}
 	if old, err := e.svc.Lands(ctx, e.cp, n); err != nil || len(old) != 1 || old[0].Rel != "refs" {
 		t.Fatalf("en el original: %+v %v", old, err)
 	}
-	if err := e.svc.CloseWithoutTests(ctx, ocp, res.Issue.Number, ana); err != nil {
+	green := uint64(1)
+	if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasSolas, Green: &green, Tip: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if i, _ := e.svc.Get(ctx, ocp, res.Issue.Number); !i.Open() {
+		t.Fatal("se cerró solo en otro proyecto")
+	}
+	if err := e.svc.CloseForChange(ctx, ocp, res.Issue.Number, ana, e.proj.ID, 1); err != nil {
 		t.Fatal(err)
 	}
 	one := int64(1)
@@ -307,7 +314,7 @@ func TestFixReadAfterTransferLinksToNewIssue(t *testing.T) {
 func TestCloseNoticeHidesForeignProject(t *testing.T) {
 	e := setup(t)
 	ctx := conv.WithReadable(context.Background(), readsAll)
-	_, ocp := e.second(t)
+	other, ocp := e.second(t)
 	outsider, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "eva", DisplayName: "Eva"})
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +333,7 @@ func TestCloseNoticeHidesForeignProject(t *testing.T) {
 		}
 	}
 	_ = e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 0})
-	e.land(t, 1, "land", "fixes otro#1", "", nil)
+	e.land(t, 1, "land", "fixes otro#1 "+e.confirmado(t, 1, issues.Confirmado{Project: other.ID, Number: n}), "", nil)
 	if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 1}); err != nil {
 		t.Fatal(err)
 	}

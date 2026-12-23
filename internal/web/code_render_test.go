@@ -11,6 +11,7 @@ import (
 func TestFileBodyPollsWhileBlameIsPending(t *testing.T) {
 	l := codeLinks{Base: "/e/p", Tx: 5}
 	vm := FileVM{L: l, Ref: RefInfo{Tx: 5, Tip: 5}, Path: "a.go", Name: "a.go", Kind: KindText, Lines: []string{"package a", ""}, NLines: 2, Chunks: 1, Cols: 9, BState: BlameWaiting}
+	vm.Proj = &ProjectRef{} // la vista lo pide para data-base
 	vm.BPoll = vm.pollURL()
 	var buf bytes.Buffer
 	if err := fileBody(vm).Render(context.Background(), &buf); err != nil {

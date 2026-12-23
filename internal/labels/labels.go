@@ -8,15 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -27,7 +31,16 @@ var (
 	ErrDesc     = errors.New("la descripción admite hasta 200 caracteres")
 	ErrTaken    = errors.New("ya hay una etiqueta con ese nombre")
 	ErrNotFound = errors.New("esa etiqueta no existe en este proyecto")
+	// Lo que sigue siendo de quien mantiene aunque colaborar baste para crear, cambiar y borrar a la papelera.
+	ErrRename = errors.New("cambiar el nombre de una etiqueta es de quien mantiene el proyecto (rol Mantenedor y `project.settings`); puedes cambiar su color y su descripción")
+	ErrShadow = errors.New("ese nombre es de una etiqueta del juego de la organización: taparla en el proyecto es de quien lo mantiene (rol Mantenedor y `project.settings`); usa la heredada u otro nombre")
 )
+
+// Shadows dice si una etiqueta nueva con ese nombre taparía a una heredada de la organización.
+func Shadows(list []Label, name string) bool {
+	name = strings.TrimSpace(name)
+	return slices.ContainsFunc(list, func(l Label) bool { return l.Inherited && strings.EqualFold(l.Name, name) })
+}
 
 // Label es una etiqueta efectiva de un proyecto.
 type Label struct {
@@ -38,6 +51,7 @@ type Label struct {
 	Inherited   bool // viene del juego de la organización
 	Uses        int
 	Formerly    []string // nombres de las que se fusionaron en ella (former.go); solo en Effective y ForSubjects
+	Regrouped   bool     // solo en lo que devuelve Update: el nombre nuevo la metió en un grupo exclusivo (grupos_dobles.go)
 }
 
 // Hex es el color con almohadilla, para fill y style.
@@ -177,20 +191,6 @@ func IsFactory(name string) bool {
 	return false
 }
 
-// Yield cede una etiqueta del juego por omisión a la homónima que trae una importación: toma su color y su descripción. En un
-// proyecto que no nació con el juego de su organización no hace nada.
-func (s *Service) Yield(ctx context.Context, p conv.Project, in Input) error {
-	own, err := s.q.ProjectHasOwnLabels(ctx, p.ID)
-	if err != nil || !own {
-		return err
-	}
-	in, err = in.clean()
-	if err != nil {
-		return err
-	}
-	return s.q.RecolorProjectLabel(ctx, store.RecolorProjectLabelParams{ProjectID: p.ID, Name: in.Name, Color: in.Color, Description: in.Description})
-}
-
 // SeedOrg crea el juego por defecto de la organización la primera vez (una sola vez: si alguien borra todas, no vuelven).
 func (s *Service) SeedOrg(ctx context.Context, orgID uuid.UUID) error {
 	n, err := s.q.MarkLabelsSeeded(ctx, orgID)
@@ -271,7 +271,8 @@ func (s *Service) Create(ctx context.Context, p conv.Project, org bool, in Input
 }
 
 // Update cambia nombre, color y descripción. Una etiqueta heredada se cambia solo editando la de la organización;
-// para que el proyecto tenga la suya, se crea otra con el mismo nombre (la del proyecto tapa a la heredada).
+// para que el proyecto tenga la suya, se crea otra con el mismo nombre (la del proyecto tapa a la heredada). Si el nombre
+// nuevo la mete en un grupo exclusivo, lo ya puesto no cambia (grupos_dobles.go).
 func (s *Service) Update(ctx context.Context, p conv.Project, id uuid.UUID, in Input) (Label, error) {
 	in, err := in.clean()
 	if err != nil {
@@ -285,16 +286,40 @@ func (s *Service) Update(ctx context.Context, p conv.Project, id uuid.UUID, in I
 	if isUnique(err) {
 		return Label{}, ErrTaken
 	}
-	return fromRow(l), err
+	out := fromRow(l)
+	out.Regrouped = err == nil && Group(in.Name) != "" && !SameGroup(cur.Name, in.Name)
+	return out, err
 }
 
 // Delete borra una etiqueta (y la quita de todo lo que la tenía).
-func (s *Service) Delete(ctx context.Context, p conv.Project, id uuid.UUID) error {
+func (s *Service) Delete(ctx context.Context, p conv.Project, by authz.Actor, id uuid.UUID) error {
 	cur, err := s.own(ctx, p, id)
 	if err != nil {
 		return err
 	}
-	return s.q.DeleteLabel(ctx, cur.ID)
+	if by.IsHuman() {
+		return s.q.DeleteLabel(ctx, cur.ID)
+	}
+	return s.trash(ctx, p, by, cur)
+}
+
+// Trash quita una etiqueta del proyecto dejándola en la papelera, sea quien sea: es lo que puede quien colabora sin mantener.
+func (s *Service) Trash(ctx context.Context, p conv.Project, by authz.Actor, id uuid.UUID) error {
+	cur, err := s.own(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	return s.trash(ctx, p, by, cur)
+}
+
+func (s *Service) trash(ctx context.Context, p conv.Project, by authz.Actor, cur store.Label) error {
+	if cur.ProjectID == nil {
+		return papelera.ErrOrgWide
+	}
+	what := papelera.What{Kind: papelera.Label, ID: cur.ID, Org: p.OrgID, Project: p.ID, Always: true}
+	return papelera.Delete(ctx, s.conv.Pool(), by, what, func(ctx context.Context, tx pgx.Tx) error {
+		return store.New(tx).DeleteLabel(ctx, cur.ID)
+	})
 }
 
 // own devuelve la etiqueta si es del proyecto o del juego de su organización.
@@ -306,14 +331,55 @@ func (s *Service) own(ctx context.Context, p conv.Project, id uuid.UUID) (store.
 	return l, nil
 }
 
-// Apply pone una etiqueta a un sujeto y lo deja en su línea de tiempo. Devuelve si cambió algo.
+// ApplyMissing pone la etiqueta si el sujeto no la lleva. Si ya la lleva no hace nada, ni quita las demás de su grupo: es para
+// quien repite una regla, que no está poniendo ninguna nueva.
+func (s *Service) ApplyMissing(ctx context.Context, sub conv.Subject, id uuid.UUID, actor conv.Actor) (bool, error) {
+	on, err := s.q.LabelsForSubjects(ctx, store.LabelsForSubjectsParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, Column3: []string{sub.Key}})
+	if err != nil {
+		return false, err
+	}
+	for _, l := range on {
+		if l.ID == id {
+			return false, nil
+		}
+	}
+	return s.Apply(ctx, sub, id, actor)
+}
+
+// Apply pone una etiqueta a un sujeto y lo deja en su línea de tiempo. Devuelve si cambió algo. Si es de un grupo exclusivo
+// (grupos.go), quita en la misma transacción las otras de su grupo.
 func (s *Service) Apply(ctx context.Context, sub conv.Subject, id uuid.UUID, actor conv.Actor) (bool, error) {
 	l, err := s.visible(ctx, sub.Project, id)
 	if err != nil {
 		return false, err
 	}
-	return s.conv.LabelChange(ctx, sub, actor, "labeled", map[string]any{"label": l.Name, "color": l.Color}, func(ctx context.Context, q *store.Queries) (int64, error) {
+	data := map[string]any{"label": l.Name, "color": l.Color}
+	apply := func(ctx context.Context, q *store.Queries) (int64, error) {
 		return q.ApplyLabel(ctx, store.ApplyLabelParams{LabelID: l.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, AppliedBy: actor.Name})
+	}
+	if Group(l.Name) == "" {
+		return s.conv.LabelChange(ctx, sub, actor, "labeled", data, apply)
+	}
+	return s.conv.LabelSwap(ctx, sub, actor, data, func(ctx context.Context, q *store.Queries) (int64, []map[string]any, error) {
+		rows, err := q.LabelsForSubjects(ctx, store.LabelsForSubjectsParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, Column3: []string{sub.Key}})
+		if err != nil {
+			return 0, nil, err
+		}
+		var removed []map[string]any
+		for _, o := range rows {
+			if o.ID == l.ID || !SameGroup(o.Name, l.Name) {
+				continue
+			}
+			n, err := q.RemoveLabel(ctx, store.RemoveLabelParams{LabelID: o.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+			if err != nil {
+				return 0, nil, err
+			}
+			if n > 0 {
+				removed = append(removed, map[string]any{"label": o.Name, "color": o.Color})
+			}
+		}
+		n, err := apply(ctx, q)
+		return n, removed, err
 	})
 }
 

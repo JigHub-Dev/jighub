@@ -58,8 +58,5 @@ type page[T any] struct {
 	Next string `json:"next_cursor"`
 }
 
-func (p page[T]) more(t *text) {
-	if p.Next != "" {
-		t.line("(hay más en la web)")
-	}
-}
+// more dice cómo pedir lo que sigue: la herramienta que lo llama acepta «cursor».
+func (p page[T]) more(t *text) { t.nextPage("cursor", p.Next) }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -20,6 +21,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
+	"jighub/internal/onboarding"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -122,6 +124,10 @@ type InboxItem struct {
 	Saved    bool      // guardado: no se cierra con «Marcar todo como hecho»
 	Snoozed  bool      // pospuesto y todavía no es la hora
 	Until    time.Time // cuándo vuelve, si está pospuesto
+	Thread   bool      // es de una conversación que se puede silenciar
+	Informa  bool      // solo cuenta algo (notify.Informational): va detrás de lo que pide a la persona
+	More     int       // cuántos avisos más como este quedan plegados en su fila (paramirar_muchos.go)
+	MoreHref string    // dónde verlos todos
 	project  uuid.UUID // el del aviso, para los títulos de sus motivos
 }
 
@@ -133,23 +139,26 @@ type InboxVM struct {
 	Digests  []InboxItem
 	Selected *InboxItem
 	Preview  *InboxPreview
-	NewCount int
-	Fragment bool
-	Tipo     string // filtro por tipo (?tipo=)
-	Proyecto string // filtro por proyecto (?proyecto=organización/proyecto)
-	NParam   string // lo que la URL guarda de la selección: la clave del aviso, o «-» si no hay ninguno elegido
-	Tabs     []InboxTab
-	TabNow   string         // nombre del tipo elegido, para el menú de pantallas estrechas
-	Projects []InboxProject // vacío si todo viene de un solo proyecto
-	Presets  []SnoozePreset
-	Empty    bool           // no hay nada en ningún filtro: ni pendientes ni pospuestos
-	Welcome  *WelcomeNotice // aviso de primeros pasos para una cuenta nueva (bienvenida.go)
+	// TitleRich es el título del elegido con sus referencias automáticas: en la lista la fila entera es un enlace.
+	TitleRich templ.Component
+	NewCount  int
+	Fragment  bool
+	Tipo      string // filtro por tipo (?tipo=)
+	Proyecto  string // filtro por proyecto (?proyecto=organización/proyecto)
+	NParam    string // lo que la URL guarda de la selección: la clave del aviso, o «-» si no hay ninguno elegido
+	Tabs      []InboxTab
+	TabNow    string         // nombre del tipo elegido, para el menú de pantallas estrechas
+	Projects  []InboxProject // vacío si todo viene de un solo proyecto
+	Presets   []SnoozePreset
+	Empty     bool           // no hay nada en ningún filtro: ni pendientes ni pospuestos
+	Welcome   *WelcomeNotice // aviso de primeros pasos para una cuenta nueva (bienvenida.go)
 	// StrongAuth son las organizaciones cuyos avisos no llegan por falta de un segundo factor (dospasos.go).
 	StrongAuth []string
 	Invited    int            // invitaciones que la persona tiene por contestar (la nube)
 	Waiting    []InboxWaiting // «Se unirán solas» (paramirar_esperando.go); solo sin filtro de tipo
 	PrevPage   string         // páginas de «Guardados» (paramirar_guardados.go); vacíos si no hay
 	NextPage   string
+	Question   *InboxQuestion // el aviso elegido es una pregunta que espera: se contesta en la vista previa (paramirar_preguntas.go)
 }
 
 // InboxTab es una pestaña de la lista: un tipo de aviso con su contador.
@@ -176,51 +185,8 @@ type SnoozePreset struct {
 	Hint  string
 }
 
-// inboxTypes son los tipos que filtran la lista, en el orden de las pestañas.
-var inboxTypes = []struct{ Key, Label string }{
-	{"aprobacion", "Aprobaciones"},
-	{"decision", "Decisiones"},
-	{"incidente", "Incidentes"},
-	{"reversion", "Reversiones"},
-	{"reparo", "Reparos"},
-	{"parado", "Parados"},
-	{"atascado", "Atascados"},
-	{"dependencia", "Dependencias"},
-	{"analisis-grave", "Análisis"},
-	{"pregunta", "Preguntas"},
-	{"tope-agente", "Topes"},
-	{"mencion", "Menciones"},
-	{"revision", "Revisiones"},
-	{"propuesta", "Propuestas"},
-	{"discusion", "Discusiones"},
-	{"despliegue", "Despliegues"},
-	{"solicitud-app", "Solicitudes"},
-	{"issue", "Issues"},
-	{"filtro", "Filtros"},
-	{"espacio", "Espacio"},
-	{"clave", "Claves"},
-	{"caducidad", "Caducidades"},
-}
-
-// inboxGroup lleva el tipo de un aviso (de jighub o de la conversación) al tipo del filtro.
-func inboxGroup(kind string) string {
-	switch kind {
-	case "mencion", "mention", "reply", "ref", conv.NoticePurgeRequest, conv.NoticePurgeConfirm:
-		return "mencion"
-	case "review", "review_ok", "review_request":
-		return "revision"
-	case "assigned", "closed", "reopened", "unblocked", "stale", "repeticion":
-		return "issue"
-	case conv.NoticeFollowComment, conv.NoticeFollowVersion, conv.NoticeFollowMerged, conv.NoticeFollowClosed,
-		conv.NoticeFollowApproved, conv.NoticeFollowChanges:
-		return "propuesta"
-	case conv.NoticeDiscussionFollow:
-		return "discusion"
-	case "reparacion":
-		return "reversion" // mismo filtro: son roturas del tronco
-	}
-	return kind
-}
+// inboxTypes son los tipos que filtran la lista, en el orden de las pestañas (los mismos de la API).
+var inboxTypes = conv.NoticeTypes
 
 const inboxSaved = "guardados"
 
@@ -258,11 +224,13 @@ func inboxQuery(tipo, proyecto, n string) string {
 type InboxPreview struct {
 	Agent  string
 	Motive string
-	Task   string
-	Files  []jigd.FileDiff
-	Added  int
-	Remove int
-	Hidden int
+	// MotiveRich, si no es nil, pinta el motivo en lugar de Motive (con sus referencias automáticas).
+	MotiveRich templ.Component
+	Task       string
+	Files      []jigd.FileDiff
+	Added      int
+	Remove     int
+	Hidden     int
 	// SinPruebas dice que no hay ningún runner que vaya a probarlo; PuedeConectar, si quien mira puede poner uno.
 	SinPruebas    string
 	PuedeConectar bool
@@ -291,6 +259,8 @@ func kindLabel(k string) (string, string) {
 		return "Aprobación pendiente", "shield-check"
 	case "despliegue":
 		return "Despliegue", "globe"
+	case onboarding.KindImportRetired:
+		return "Importación cancelada", "folders"
 	case "historia":
 		return "Historia de git subida", "activity"
 	case "decision":
@@ -311,12 +281,52 @@ func kindLabel(k string) (string, string) {
 		return "Credencial que caduca", "key-round"
 	case "repeticion":
 		return "Issue que se repite, apagado", "circle-pause"
+	case "regla":
+		return "Automatización apagada", "circle-pause"
+	case "cola-agentes":
+		return "Cola de agentes", "enjambre"
+	case "apartada":
+		return "Tarea apartada", "circle-dot"
+	case "wiki-sugerencia":
+		return "Sugerencia a la wiki", "git-compare"
+	case "ofrecimiento":
+		return "Ofrecimiento de ayuda", "users"
+	case "reconocimiento":
+		return "Ayuda reconocida", "users"
+	case "primera-contribucion":
+		return "Textos en espera", "clock"
+	case "afecta-fuera":
+		return "Propuesta que afecta a lo tuyo", "git-compare"
 	case "filtro":
 		return "Nuevo en un filtro", "funnel"
+	case "vence":
+		return "Issue por vencer", "circle-dot"
 	case "pregunta":
 		return "Pregunta de un agente", "message-square"
+	case "enjambre-atascado":
+		return "El enjambre se atasca", "triangle-alert"
+	case "recordatorio":
+		return "Recordatorio", "clock"
+	case "agente-atascado":
+		return "Agente atascado", "circle-pause"
 	case "tope-agente":
 		return "Agente parado por un tope", "circle-pause"
+	case "presupuesto":
+		return "Presupuesto de tokens", "chart-column"
+	case "version-nueva":
+		return "Versión nueva", "tag"
+	case "marcador-movido":
+		return "Marcador movido", "bookmark"
+	case "ruta-cambiada":
+		return "Cambió un archivo que sigues", "eye"
+	case "busqueda-nueva":
+		return "Nuevo en una búsqueda guardada", "search"
+	case "reporte-seguridad":
+		return "Reporte de seguridad", "shield-check"
+	case "webhook-pausado":
+		return "Webhook en pausa", "circle-pause"
+	case "espejo-fallido":
+		return "Falló el espejo saliente", "triangle-alert"
 	case "mencion", "mention":
 		return "Mención", "message-square"
 	case conv.NoticePurgeRequest:
@@ -325,6 +335,12 @@ func kindLabel(k string) (string, string) {
 		return "Eliminación por confirmar", "trash-2"
 	case "reply":
 		return "Respuesta", "message-square"
+	case conv.NoticeAnswerAccepted:
+		return "Aceptaron tu respuesta", "circle-check"
+	case conv.NoticeAnnouncement:
+		return "Anuncio en un proyecto que observas", "message-square"
+	case conv.NoticeWelcome:
+		return "Saludo de un proyecto", "message-square"
 	case "ref":
 		return "Referencia", "link"
 	case conv.NoticeDiscussionFollow:
@@ -348,13 +364,19 @@ func kindLabel(k string) (string, string) {
 	case "assigned":
 		return "Te asignaron un issue", "circle-dot"
 	case "stale":
-		return "Issue sin actividad", "circle-dot"
+		return "Sin actividad", "circle-dot"
 	case "closed":
 		return "Issue cerrado", "circle-check"
 	case "reopened":
 		return "Issue reabierto", "refresh-cw"
 	case "unblocked":
 		return "Issue desbloqueado", "circle-check"
+	case "subs_done":
+		return "Sub-issues cerrados", "circle-check"
+	case "sub_replaced":
+		return "Un sub-issue cambió de padre", "list-tree"
+	case "dep_removed":
+		return "Se quitó un bloqueo", "list-tree"
 	case "issue-abierto":
 		return "Issues nuevas", "circle-dot"
 	case "resumen-tarea":
@@ -362,23 +384,37 @@ func kindLabel(k string) (string, string) {
 	case "digest-seguidos":
 		return "Resumen semanal de lo que sigues", "activity"
 	case "resumen-dia":
-		return "Resumen del día", "activity"
+		return "Resumen de Hoy", "activity"
 	case "propuesta":
 		return "Propuesta", "git-compare"
 	case "parado":
 		return "Agente parado", "circle-pause"
 	case "atascado":
 		return "Cola de land atascada", "git-merge"
+	case "tarea-espera":
+		return "Tarea y su aprobación", "circle-pause"
+	case "tarea-fallo":
+		return "Falló una tarea", "triangle-alert"
 	case "dependencia":
 		return "Fallo en una dependencia", "shield-check"
+	case "pase":
+		return "Pase de congelación", "circle-pause"
+	case "regla-saltada":
+		return "Entró saltándose una regla", "triangle-alert"
 	case "analisis-grave":
-		return "Resultado de seguridad grave", "shield-check"
+		return "Análisis de código", "shield-check"
 	case "reporte":
 		return "Reporte nuevo", "flag"
 	case "apelacion":
 		return "Apelación nueva", "gavel"
 	case "sancion":
 		return "Sanción en un proyecto", "gavel"
+	case "retirada":
+		return "Algo tuyo se ocultó o retiró", "eye-off"
+	case "retirada-resuelta":
+		return "Respuesta a tu apelación", "gavel"
+	case "reporte-revisado":
+		return "Reporte revisado", "flag"
 	case "apelacion-resuelta":
 		return "Respuesta a tu apelación", "gavel"
 	case "comentario-fragmento":
@@ -391,6 +427,8 @@ func kindLabel(k string) (string, string) {
 		return "Acceso nuevo", "shield-check"
 	case "solicitud-app":
 		return "Solicitud de aplicación", "shield-check"
+	case "visibilidad":
+		return "Cambió quién puede verlo", "shield-check"
 	case "auditoria-pausada":
 		return "Envío de auditoría en pausa", "circle-pause"
 	case "auditoria-descartada":
@@ -436,7 +474,7 @@ func (s *Server) noticeHref(base, subjectKind, key string, comment *uuid.UUID) s
 // loadInbox junta los avisos de jighub (aprobaciones, incidentes, reversiones, reparos y resúmenes) y las menciones de la
 // conversación en una sola lista, de la más nueva a la más vieja.
 func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (items, digests []InboxItem, err error) {
-	rows, err := s.q.ListInbox(ctx, store.ListInboxParams{UserID: u.ID, IncluirHechas: withDone, MaxFilas: 200})
+	rows, err := s.inboxRows(ctx, u.ID, withDone)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -466,6 +504,7 @@ func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (it
 		items = append(items, s.inboxNotice(n, ref))
 	}
 	sortInbox(items)
+	asksFirst(items)
 	return items, digests, nil
 }
 
@@ -473,8 +512,8 @@ func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (it
 func inboxNotification(n store.ListInboxRow) InboxItem {
 	label, icon := kindLabel(n.Kind)
 	it := InboxItem{Key: "a" + strconv.FormatInt(n.ID, 10), Kind: n.Kind, Label: label, Icon: icon, Title: n.Title, Body: n.Body, Href: noticeLink(n.Kind, n.Href, n.OrgSlug, n.ProjectSlug),
-		At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: n.Kind == "resumen-tarea" || n.Kind == "digest-seguidos" || n.Kind == "resumen-dia",
-		Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
+		At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: notify.IsDigest(n.Kind),
+		Group: conv.NoticeType(n.Kind), Saved: n.SavedAt.Valid, Informa: notify.Informational(n.Kind, n.Urgency)}
 	it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, n.State == "hecha")
 	if n.Tx != nil {
 		it.Tx = uint64(*n.Tx)
@@ -487,6 +526,8 @@ func inboxNotification(n store.ListInboxRow) InboxItem {
 		it.ProjHref = "/" + it.Project
 	}
 	_ = json.Unmarshal(n.Detail, &it.Detail)
+	number, _ := it.Detail["number"].(float64)
+	it.Thread = n.Kind == string(notify.KindProposal) && n.ProjectID != nil && number > 0
 	return it
 }
 
@@ -497,8 +538,18 @@ func (s *Server) inboxNotice(n store.ListNoticesForUserRow, ref func(uuid.UUID, 
 	base := "/" + n.OrgSlug + "/" + n.ProjectSlug
 	it := InboxItem{Key: "m" + n.ID.String(), Kind: n.Kind, Label: label, Icon: icon, Title: n.FromName + " " + noticeVerb(n.Kind) + " " + ref(n.ProjectID, n.SubjectKind, n.SubjectKey),
 		Body: n.Excerpt, Href: s.noticeHref(base, n.SubjectKind, n.SubjectKey, n.CommentID), Project: ui.FullName(n.OrgSlug, n.ProjectSlug), ProjHref: base, At: n.CreatedAt.Time, New: unread, Done: !unread,
-		Group: inboxGroup(n.Kind), Saved: n.SavedAt.Valid}
+		Group: conv.NoticeType(n.Kind), Saved: n.SavedAt.Valid, Informa: notify.Informational(n.Kind, "")}
 	it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, !unread)
+	it.Thread = s.conv.Silenceable(n.SubjectKind) && !purgeNotice(n.Kind)
+	if n.Kind == conv.NoticeDiscussionFollow && n.SubjectKind == "issue" { // pidió cada comentario del issue
+		it.Label, it.Group = "Comentario en un issue que sigues", "issue"
+	}
+	if n.Kind == conv.NoticeDiscussionFollow && n.SubjectKind == "discussion" && n.CommentID == nil { // conv/discusiones_temas.go
+		it.Label, it.Title = "Discusión en algo que sigues", n.FromName+" abrió "+ref(n.ProjectID, n.SubjectKind, n.SubjectKey)
+	}
+	if n.Kind == "assigned" && n.SubjectKind == "proposal" {
+		it.Label, it.Group = "Te asignaron una propuesta", "propuesta"
+	}
 	if purgeNotice(n.Kind) {
 		it.Href = base + "/eliminaciones"
 	}
@@ -585,6 +636,12 @@ func noticeVerb(kind string) string {
 		return "te mencionó en"
 	case "reply":
 		return "te respondió en"
+	case conv.NoticeAnswerAccepted:
+		return "aceptó tu respuesta en"
+	case conv.NoticeAnnouncement:
+		return "anunció en"
+	case conv.NoticeWelcome:
+		return "te saluda en"
 	case conv.NoticeDiscussionFollow:
 		return "comentó en"
 	case "review":
@@ -616,6 +673,12 @@ func noticeVerb(kind string) string {
 		return "reabrió"
 	case "unblocked":
 		return "desbloqueó"
+	case "subs_done":
+		return "cerró el último sub-issue de"
+	case "sub_replaced":
+		return "cambió el padre de un sub-issue de"
+	case "dep_removed":
+		return "quitó un bloqueo de"
 	case conv.NoticePurgeRequest:
 		return "pidió eliminar para siempre un texto tuyo en"
 	case conv.NoticePurgeConfirm:
@@ -633,6 +696,9 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, u store.User) {
 	vm.StrongAuth = s.strongAuthPending(r.Context(), u)
 	if invited, err := s.myInvites(r.Context(), u.ID); err == nil {
 		vm.Invited = len(invited)
+	}
+	if kind, text := s.takeFlash(w, r); text != "" {
+		vm.Flash, vm.FlashKind = text, kind
 	}
 	s.render(w, r, http.StatusOK, inboxPage(vm))
 }
@@ -707,6 +773,9 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 			vm.NewCount++
 		}
 	}
+	if tipo == "" {
+		vm.Items = foldRepeated(vm.Items, q.Get("n"))
+	}
 	vm.Empty = len(vm.Items) == 0 && len(vm.Snoozed) == 0 && len(saved) == 0 && tipo == "" && proyecto == ""
 	sel := q.Get("n")
 	if sel == "-" { // «no leído» deja la lista sin selección para que el aviso no se vea al instante
@@ -728,6 +797,8 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 			s.markSeen(r, u, vm.Selected)
 		}
 		vm.Preview = s.inboxPreview(ctx, u, vm.Selected)
+		s.inboxRefs(ctx, &vm)
+		vm.Question = s.inboxQuestion(ctx, u, vm.Selected, inboxQuery(vm.Tipo, vm.Proyecto, ""))
 	}
 	return vm, true
 }
@@ -813,17 +884,12 @@ func snoozeOf(t pgtype.Timestamptz, done bool) (bool, time.Time) {
 // snoozePresets son las opciones de «Posponer»: en una hora, mañana a las 9 y el lunes de la semana próxima a las 9
 // (en la zona horaria del servidor, como el resto de las horas de la web).
 func snoozePresets(now time.Time) []SnoozePreset {
-	now = now.Local()
-	nine := func(d time.Time) time.Time { return time.Date(d.Year(), d.Month(), d.Day(), 9, 0, 0, 0, d.Location()) }
-	monday := nine(now.AddDate(0, 0, 1))
-	for monday.Weekday() != time.Monday {
-		monday = monday.AddDate(0, 0, 1)
+	preset := func(key, label string) SnoozePreset {
+		at, _ := notify.SnoozeAt(key, now)
+		return SnoozePreset{Key: key, Label: label, At: at}
 	}
-	list := []SnoozePreset{
-		{Key: "1h", Label: "En 1 hora", At: now.Add(time.Hour).Truncate(time.Minute)},
-		{Key: "manana", Label: "Mañana", At: nine(now.AddDate(0, 0, 1))},
-		{Key: "semana", Label: "Semana próxima", At: monday},
-	}
+	list := []SnoozePreset{preset(notify.SnoozeHour, "En 1 hora"), preset(notify.SnoozeTomorrow, "Mañana"), preset(notify.SnoozeWeek, "Semana próxima")}
+	monday := list[2].At
 	list[0].Hint, list[1].Hint = list[0].At.Format("15:04"), list[1].At.Format("15:04")
 	list[2].Hint = snoozeDias[monday.Weekday()] + " " + strconv.Itoa(monday.Day()) + " " + snoozeMeses[monday.Month()-1] + ", 09:00"
 	return list
@@ -864,6 +930,25 @@ func (s *Server) markSeen(r *http.Request, u store.User, it *InboxItem) {
 	if id, err := strconv.ParseInt(it.Key[1:], 10, 64); err == nil {
 		_ = s.q.MarkNotificationSeen(r.Context(), store.MarkNotificationSeenParams{ID: id, UserID: u.ID})
 		it.New = false
+	}
+}
+
+// inboxRefs pone las referencias automáticas del proyecto en el título y el motivo de la vista previa.
+func (s *Server) inboxRefs(ctx context.Context, vm *InboxVM) {
+	if vm.Selected.ProjHref == "" {
+		return
+	}
+	p, err := s.projectAt(ctx, vm.Selected.ProjHref)
+	if err != nil {
+		return
+	}
+	rules := s.conv.Autolinks(rls.WithOrg(ctx, p.OrgID), p.ID)
+	if len(rules) == 0 {
+		return
+	}
+	vm.TitleRich = autolinked(vm.Selected.Title, rules)
+	if vm.Preview != nil && vm.Preview.Motive != "" {
+		vm.Preview.MotiveRich = autolinked(vm.Preview.Motive, rules)
 	}
 }
 
@@ -963,13 +1048,17 @@ func inboxBack(w http.ResponseWriter, r *http.Request, n string) {
 	http.Redirect(w, r, inboxQuery(tipo, proyecto, n), http.StatusSeeOther)
 }
 
+// key es el aviso para las acciones de internal/notify, las mismas de la API.
+func (k inboxKey) key() notify.Key {
+	if k.notice {
+		return notify.Key{Mention: k.nid}
+	}
+	return notify.Key{ID: k.id}
+}
+
 func (s *Server) inboxDone(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		if k.notice {
-			_ = s.q.MarkNoticeRead(r.Context(), store.MarkNoticeReadParams{ID: k.nid, RecipientUserID: &u.ID})
-		} else {
-			_ = s.q.MarkNotificationDone(r.Context(), store.MarkNotificationDoneParams{ID: k.id, UserID: u.ID})
-		}
+		_ = notify.Done(r.Context(), s.q, u.ID, k.key())
 	}
 	inboxBack(w, r, "")
 }
@@ -977,19 +1066,8 @@ func (s *Server) inboxDone(w http.ResponseWriter, r *http.Request, u store.User)
 // inboxSnooze pospone un aviso: sale de la lista y del contador y vuelve a la hora elegida.
 func (s *Server) inboxSnooze(w http.ResponseWriter, r *http.Request, u store.User) {
 	k, ok := parseInboxKey(r.PathValue("id"))
-	var until time.Time
-	for _, p := range snoozePresets(ui.Ahora()) {
-		if p.Key == r.PostFormValue("hasta") {
-			until = p.At
-		}
-	}
-	if ok && !until.IsZero() {
-		at := pgtype.Timestamptz{Time: until, Valid: true}
-		if k.notice {
-			_ = s.q.SnoozeNotice(r.Context(), store.SnoozeNoticeParams{ID: k.nid, RecipientUserID: &u.ID, Until: at})
-		} else {
-			_ = s.q.SnoozeNotification(r.Context(), store.SnoozeNotificationParams{ID: k.id, UserID: u.ID, Until: at})
-		}
+	if until, known := notify.SnoozeAt(r.PostFormValue("hasta"), ui.Ahora()); ok && known {
+		_ = notify.Snooze(r.Context(), s.q, u.ID, k.key(), until)
 	}
 	inboxBack(w, r, "")
 }
@@ -997,11 +1075,7 @@ func (s *Server) inboxSnooze(w http.ResponseWriter, r *http.Request, u store.Use
 // inboxWake devuelve ahora un aviso pospuesto.
 func (s *Server) inboxWake(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		if k.notice {
-			_ = s.q.WakeNotice(r.Context(), store.WakeNoticeParams{ID: k.nid, RecipientUserID: &u.ID})
-		} else {
-			_ = s.q.WakeNotification(r.Context(), store.WakeNotificationParams{ID: k.id, UserID: u.ID})
-		}
+		_ = notify.Wake(r.Context(), s.q, u.ID, k.key())
 		inboxBack(w, r, r.PathValue("id"))
 		return
 	}
@@ -1011,11 +1085,7 @@ func (s *Server) inboxWake(w http.ResponseWriter, r *http.Request, u store.User)
 // inboxUnread vuelve a «nuevo» un aviso visto o cerrado. La lista queda sin selección para que no se vea de nuevo al instante.
 func (s *Server) inboxUnread(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		if k.notice {
-			_ = s.q.MarkNoticeUnread(r.Context(), store.MarkNoticeUnreadParams{ID: k.nid, RecipientUserID: &u.ID})
-		} else {
-			_ = s.q.MarkNotificationUnread(r.Context(), store.MarkNotificationUnreadParams{ID: k.id, UserID: u.ID})
-		}
+		_ = notify.Unread(r.Context(), s.q, u.ID, k.key())
 	}
 	inboxBack(w, r, "-")
 }
@@ -1024,13 +1094,18 @@ func (s *Server) inboxUnread(w http.ResponseWriter, r *http.Request, u store.Use
 func (s *Server) inboxSave(w http.ResponseWriter, r *http.Request, u store.User) {
 	saved := r.PostFormValue("guardar") == "1"
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		if k.notice {
-			_ = s.q.SaveNotice(r.Context(), store.SaveNoticeParams{ID: k.nid, RecipientUserID: &u.ID, Saved: saved})
-		} else {
-			_ = s.q.SaveNotification(r.Context(), store.SaveNotificationParams{ID: k.id, UserID: u.ID, Saved: saved})
-		}
+		_ = notify.Save(r.Context(), s.q, u.ID, k.key(), saved)
 		inboxBack(w, r, r.PathValue("id"))
 		return
+	}
+	inboxBack(w, r, "")
+}
+
+// inboxMute silencia la conversación del aviso: se cierra y no vuelve a avisar, salvo mención directa. Un aviso que no es de
+// una conversación se queda como está.
+func (s *Server) inboxMute(w http.ResponseWriter, r *http.Request, u store.User) {
+	if k, ok := parseInboxKey(r.PathValue("id")); ok {
+		_ = s.conv.MuteNotice(r.Context(), u.ID, k.key(), true)
 	}
 	inboxBack(w, r, "")
 }
@@ -1043,26 +1118,16 @@ func (s *Server) inboxAllDone(w http.ResponseWriter, r *http.Request, u store.Us
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
 		return
 	}
-	var ids []int64
-	var nids []uuid.UUID
+	var keys []notify.Key
 	for _, it := range all {
 		if it.Done || it.Snoozed || it.Saved || !inboxMatch(it, tipo, proyecto) {
 			continue
 		}
 		if k, ok := parseInboxKey(it.Key); ok {
-			if k.notice {
-				nids = append(nids, k.nid)
-			} else {
-				ids = append(ids, k.id)
-			}
+			keys = append(keys, k.key())
 		}
 	}
-	if len(ids) > 0 {
-		_ = s.q.MarkNotificationsDone(r.Context(), store.MarkNotificationsDoneParams{UserID: u.ID, Ids: ids})
-	}
-	if len(nids) > 0 {
-		_ = s.q.MarkNoticesReadByIDs(r.Context(), store.MarkNoticesReadByIDsParams{RecipientUserID: &u.ID, Ids: nids})
-	}
+	_ = notify.DoneAll(r.Context(), s.q, u.ID, keys)
 	inboxBack(w, r, "")
 }
 

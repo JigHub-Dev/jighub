@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/boards"
+	"jighub/internal/issues"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -48,6 +49,8 @@ type BoardVM struct {
 	// Mine dice que la pantalla muestra solo los ítems de quien mira («Mis ítems»); Me es su nombre. No se guarda en la vista.
 	Mine bool
 	Me   string
+	// LastStatus es el último informe de estado, si lo hay (tableros_informes.go).
+	LastStatus *boards.StatusUpdate
 
 	Items  []boards.Item // los que pasan el filtro, ya ordenados
 	Total  int
@@ -80,7 +83,9 @@ type BoardVM struct {
 	Scale      string         // weeks | months
 
 	Commentable []store.Project
-	Now         time.Time
+	// AddFrom son los proyectos de los que se puede añadir por búsqueda (los que se leen y tienen issues).
+	AddFrom []store.Project
+	Now     time.Time
 
 	// Reorder deja mover las filas de la tabla: se puede cambiar el tablero y la tabla está en el orden manual.
 	Reorder bool
@@ -226,6 +231,9 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 	vm := BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: sel.Dirty, Edit: c.Edit, AllCols: allCols(d), Now: now,
 		Q: sel.Q, Me: sel.Me, Mine: sel.Mine, Items: sel.Items, CanKeep: keep}
 	vm.Total, vm.Closed = boards.Totals(vm.Items)
+	if list, err := s.boards.svc.StatusUpdates(ctx, c.Board, 1); err == nil && len(list) > 0 {
+		vm.LastStatus = &list[0]
+	}
 	for _, f := range d.Fields {
 		if f.Selectable() {
 			vm.Fields = append(vm.Fields, f)
@@ -233,6 +241,9 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 	}
 	if c.Edit {
 		for _, p := range s.readableProjects(ctx, c) {
+			if !p.IssuesOff {
+				vm.AddFrom = append(vm.AddFrom, p)
+			}
 			if s.authz.Can(ctx, c.Actor, authz.ProjectComment, authz.ProjectRes(p)) {
 				vm.Commentable = append(vm.Commentable, p)
 			}
@@ -371,6 +382,7 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 		return data
 	}
 	data.Group = f.ID.String()
+	data.Unit = d.EffortName(items)
 	switch f.Kind {
 	case boards.KindSelect:
 		for _, o := range f.Options {
@@ -393,6 +405,12 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 		}
 		if it.Type != "" {
 			k.Extras = append(k.Extras, it.Type)
+		}
+		if it.EstimateLabel != "" {
+			k.Extras = append(k.Extras, issues.EstimateText(it.EstimateLabel))
+		}
+		if v, ok := d.EffortOf(it); ok {
+			k.Points = v
 		}
 		for _, l := range it.Labels {
 			k.Labels = append(k.Labels, l.Name)
@@ -428,6 +446,7 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 func capColumns(data *BoardData, limit int, more string) {
 	shown := map[string]int{}
 	rest := map[string]int{}
+	restPoints := map[string]float64{}
 	kept := data.Cards[:0]
 	for _, k := range data.Cards {
 		if shown[k.Col] < limit {
@@ -435,12 +454,14 @@ func capColumns(data *BoardData, limit int, more string) {
 			kept = append(kept, k)
 		} else {
 			rest[k.Col]++
+			restPoints[k.Col] += k.Points
 		}
 	}
 	data.Cards = kept
 	for i := range data.Cols {
 		if n := rest[data.Cols[i].ID]; n > 0 {
 			data.Cols[i].Rest, data.Cols[i].More = n, more
+			data.Cols[i].RestPoints = restPoints[data.Cols[i].ID]
 		}
 	}
 }

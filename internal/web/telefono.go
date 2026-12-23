@@ -140,6 +140,9 @@ type PhoneDevice struct {
 	ID, Name, Print          string
 	Created                  time.Time
 	Broken, Review, Mentions bool
+	Questions, AgentStuck    bool
+	SwarmStall, Limits       bool
+	AgentIdle, QueueDrained  bool
 	ShowText                 bool
 	QuietFrom, QuietTo, TZ   string
 	// NoSession: sin sesión viva en ese navegador no recibe.
@@ -166,7 +169,9 @@ func (s *Server) phoneView(w http.ResponseWriter, r *http.Request, u store.User,
 			d := row.PushDevice
 			vm.Devices = append(vm.Devices, PhoneDevice{ID: d.ID.String(), Name: d.Name, Print: push.Fingerprint(d.Endpoint),
 				Created: d.CreatedAt.Time, Broken: d.Broken, Review: d.Review, Mentions: d.Mentions, ShowText: d.ShowText,
-				QuietFrom: clockText(d.QuietFrom), QuietTo: clockText(d.QuietTo), TZ: d.Tz, NoSession: !row.Live})
+				Questions: d.Questions, AgentStuck: d.AgentStuck, SwarmStall: d.SwarmStall, Limits: d.Limits, AgentIdle: d.AgentIdle,
+				QueueDrained: d.QueueDrained,
+				QuietFrom:    clockText(d.QuietFrom), QuietTo: clockText(d.QuietTo), TZ: d.Tz, NoSession: !row.Live})
 		}
 	}
 	noStore(w)
@@ -233,7 +238,8 @@ func (s *Server) phoneUpdate(w http.ResponseWriter, r *http.Request, u store.Use
 	from, to, err := quietHours(formVal(r, "desde"), formVal(r, "hasta"))
 	if err == nil {
 		err = phoneErr(s.push.Update(r.Context(), u.ID, id, push.Prefs{Broken: formVal(r, "rotos") != "", Review: formVal(r, "revision") != "",
-			Mentions: formVal(r, "menciones") != "", ShowText: formVal(r, "texto") != "", QuietFrom: from, QuietTo: to}))
+			Mentions: formVal(r, "menciones") != "", Questions: formVal(r, "preguntas") != "", AgentStuck: formVal(r, "atascados") != "",
+			SwarmStall: formVal(r, "enjambre") != "", Limits: formVal(r, "topes") != "", AgentIdle: formVal(r, "parados") != "", QueueDrained: formVal(r, "cola_vacia") != "", ShowText: formVal(r, "texto") != "", QuietFrom: from, QuietTo: to}))
 	}
 	s.finish(w, r, phonePath, err, "Guardado.")
 }

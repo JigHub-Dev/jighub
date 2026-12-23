@@ -46,6 +46,12 @@ func (s *Server) cancelNote(ctx context.Context, p store.Project, vm VerifyVM, m
 	return note
 }
 
+// forgetVerify olvida lo que la web tenía guardado del verificador: la corrida se canceló, por la web o por la API.
+func (s *Server) forgetVerify(p store.Project) {
+	j := p.JigdProject
+	s.cache.drop("status:"+j, "verifyfull:"+j, "runs:"+j+"#", "refresh:"+j)
+}
+
 // cancelVerify detiene la corrida en marcha. Puede hacerlo quien mantiene el proyecto (la clase de jig para pedirla es `admin`).
 func (s *Server) cancelVerify(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx := r.Context()
@@ -66,7 +72,6 @@ func (s *Server) cancelVerify(w http.ResponseWriter, r *http.Request, ref Projec
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: audit.VerifyCancelled, ResourceKind: "project", ResourceID: ref.Project.ID.String(), IP: clientIP(r),
 			Detail: map[string]any{"punta": res.Tip, "fase": res.Phase}}.By(actorOf(u)))
 	}
-	j := ref.Project.JigdProject
-	s.cache.drop("status:"+j, "verifyfull:"+j, "runs:"+j+"#", "refresh:"+j)
+	s.forgetVerify(ref.Project)
 	http.Redirect(w, r, ref.Base()+"/verificacion?corrida="+result, http.StatusSeeOther)
 }

@@ -4,10 +4,10 @@ package web
 // avisos de fallos, quien puede entrar cambios; descartarlos, quien mantiene.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,6 +19,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/deps"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -34,6 +35,8 @@ const (
 func (s *Server) routesDeps(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/dependencias", s.project(s.depsPage))
 	p.HandleFunc("GET /{org}/{proj}/dependencias/sbom", s.project(s.depsSBOM))
+	p.HandleFunc("GET /{org}/{proj}/dependencias/revision", s.project(s.depsReviewPage)) // deps_revision.go
+	p.HandleFunc("GET /{org}/{proj}/dependencias/dependientes", s.project(s.depsDependentsPage))
 	p.HandleFunc("POST /{org}/{proj}/dependencias/{id}/descartar", s.project(s.writer(authz.ProjectSettings, s.depsDismiss)))
 	p.HandleFunc("POST /{org}/{proj}/dependencias/{id}/reabrir", s.project(s.writer(authz.ProjectSettings, s.depsReopen)))
 }
@@ -50,14 +53,21 @@ type DepsVM struct {
 	Dismissed []deps.Alert
 	Resolved  int
 
-	Query  string // filtro por nombre
-	File   string // filtro por archivo de bloqueo
-	Focus  string // «nombre@versión» del que se quiere saber quién depende
-	Rows   []deps.Package
-	Found  int // paquetes que cumplen el filtro
-	Number int // página, desde 1
-	Pages  int
-	Detail []DepsFocus
+	Query     string // filtro por nombre
+	Ecosystem string // filtro
+	License   string // filtro: la licencia exacta, o «-» para los que no la dicen
+	File      string // filtro por archivo de bloqueo o manifiesto
+	Focus     string // «nombre@versión» del que se quiere saber quién depende
+	Rows      []deps.Listed
+	Found     int // paquetes que cumplen el filtro
+	// Lo que hay para elegir en los filtros, y si quedó algún manifiesto sin leer.
+	Ecosystems []string
+	Files      []string
+	Licenses   []string // las que escriben los archivos; vacía: ninguno dice licencias
+	Partial    bool
+	Number     int // página, desde 1
+	Pages      int
+	Detail     []DepsFocus
 }
 
 // DepsFocus es un paquete concreto en un archivo: por qué está y qué arrastra.
@@ -69,7 +79,7 @@ type DepsFocus struct {
 // Link arma la dirección de la página con los filtros puestos y los que se cambian.
 func (vm DepsVM) Link(changes ...string) string {
 	v := url.Values{}
-	for k, val := range map[string]string{"q": vm.Query, "archivo": vm.File, "paquete": vm.Focus} {
+	for k, val := range map[string]string{"q": vm.Query, "ecosistema": vm.Ecosystem, "licencia": vm.License, "archivo": vm.File, "paquete": vm.Focus} {
 		if val != "" {
 			v.Set(k, val)
 		}
@@ -207,7 +217,7 @@ func (s *Server) depsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 }
 
 func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q url.Values) (DepsVM, error) {
-	vm := DepsVM{OSVOff: !s.cfg.OSV, Query: strings.TrimSpace(q.Get("q")), File: q.Get("archivo"), Focus: q.Get("paquete")}
+	vm := DepsVM{OSVOff: !s.cfg.OSV, Query: strings.TrimSpace(q.Get("q")), Ecosystem: q.Get("ecosistema"), License: q.Get("licencia"), File: q.Get("archivo"), Focus: q.Get("paquete")}
 	vm.CanAlerts, vm.CanTriage = s.depsAllowed(ctx, u, ref)
 	var err error
 	if vm.State, err = s.deps.Status(ctx, ref.Project); err != nil {
@@ -234,7 +244,6 @@ func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q ur
 		}
 	}
 	name := strings.ToLower(vm.Query)
-	var list []deps.Package
 	var chains deps.Chains
 	for _, p := range all {
 		if vm.Focus != "" && p.Ref() == vm.Focus {
@@ -243,12 +252,36 @@ func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q ur
 			}
 			vm.Detail = append(vm.Detail, DepsFocus{Package: p, Chain: chains.To(p.Path, vm.Focus)})
 		}
-		if (vm.File == "" || p.Path == vm.File) && (name == "" || strings.Contains(strings.ToLower(p.Name), name)) {
+	}
+	// Dónde se declara cada uno: los manifiestos se leen ahora. Si jig no contesta, la página sale sin ese dato.
+	var declared []deps.Declared
+	if s.jd != nil {
+		if declared, vm.Partial, err = s.deps.Manifests(rls.WithOrg(ctx, ref.Project.OrgID), s.jd, ref.Project); err != nil {
+			slog.WarnContext(ctx, "dependencias: no se pudieron leer los manifiestos", "proyecto", ref.Project.Slug, "error", err)
+			declared, vm.Partial = nil, true
+		}
+	}
+	joined := deps.Join(all, declared)
+	ecosystems, files, licenses := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	var list []deps.Listed
+	for _, p := range joined {
+		ecosystems[p.Ecosystem], files[p.Path] = true, true
+		if p.License != "" {
+			licenses[p.License] = true
+		}
+		for _, d := range p.Declared {
+			files[d.Manifest] = true
+		}
+		if (vm.File == "" || p.DeclaredIn(vm.File)) && (vm.Ecosystem == "" || p.Ecosystem == vm.Ecosystem) &&
+			(name == "" || strings.Contains(strings.ToLower(p.Name), name)) &&
+			(vm.License == "" || p.License == vm.License || vm.License == "-" && p.License == "") {
 			list = append(list, p)
 		}
 	}
+	vm.Ecosystems, vm.Files = slices.Sorted(maps.Keys(ecosystems)), slices.Sorted(maps.Keys(files))
+	vm.Licenses = slices.Sorted(maps.Keys(licenses))
 	// Primero lo que consta que es directo: es lo que se puede subir a mano.
-	slices.SortStableFunc(list, func(a, b deps.Package) int {
+	slices.SortStableFunc(list, func(a, b deps.Listed) int {
 		switch {
 		case deps.Yes(a.Direct) == deps.Yes(b.Direct):
 			return 0
@@ -264,29 +297,6 @@ func (s *Server) depsVM(ctx context.Context, ref ProjectRef, u *store.User, q ur
 	from := (vm.Number - 1) * depsPerPage
 	vm.Rows = list[from:min(from+depsPerPage, len(list))]
 	return vm, nil
-}
-
-func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref ProjectRef, _ *store.User) {
-	format := r.URL.Query().Get("formato")
-	r, release, ok := s.depsRoom(w, r)
-	if !ok {
-		return
-	}
-	defer release()
-	var out bytes.Buffer
-	if err := s.deps.SBOM(r.Context(), &out, ref.Project, ref.Org.Slug+"/"+ref.Project.Slug, format); err != nil {
-		if errors.Is(err, deps.ErrFormat) {
-			s.notFound(w, r)
-			return
-		}
-		slog.ErrorContext(r.Context(), "dependencias: no se pudo armar el SBOM", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el SBOM", "Falló la lectura de la base de datos. Vuelve a intentarlo en unos segundos.")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+deps.SBOMFile(ref.Project.Slug, format)+`"`)
-	w.Header().Set("Cache-Control", "private, no-store")
-	_, _ = w.Write(out.Bytes())
 }
 
 func (s *Server) depsDismiss(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {

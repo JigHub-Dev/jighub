@@ -1,0 +1,126 @@
+package web
+
+import (
+	"strings"
+
+	"jighub/internal/debajo"
+	"jighub/internal/web/ui"
+)
+
+templ underPageView(vm UnderVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Qué cambió debajo</h1>
+					if vm.Prop > 0 {
+						<p>Lo que entró en principal en los archivos de <a href={ templ.SafeURL(vm.PropHref) }>{ propN(vm.Prop) } { vm.PropTitle }</a> desde que se hizo su versión actual.</p>
+					} else {
+						<p>Lo que entró en principal desde un <span class="mono">{ "@N" }</span> en las rutas que te importan, con quién y por qué.</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia", Href: vm.L.Base + "/historia", Icon: "file"})
+				</div>
+			</header>
+			if vm.Prop == 0 {
+				<form method="get" action={ templ.SafeURL(vm.L.Base + "/debajo") } class="caja">
+					<div class="caja-cuerpo">
+						<p>
+							<label for="debajo-desde">Desde el cambio</label>
+							<input id="debajo-desde" class="entrada mono" type="text" name="desde" value={ vm.Since } placeholder="@42" required autocomplete="off"/>
+						</p>
+						<p>
+							<label for="debajo-rutas">Rutas, una por línea (vacío: todo)</label>
+							<textarea id="debajo-rutas" class="entrada mono" name="ruta" rows="3" spellcheck="false" placeholder="src/&#10;go.mod&#10;src/a.go:10-40">{ vm.Paths }</textarea>
+						</p>
+						<button class="btn btn-secundario" type="submit">Mirar</button>
+					</div>
+				</form>
+			}
+			if vm.Why != "" {
+				<p class="mut">{ vm.Why }</p>
+			} else if vm.Pending {
+				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
+			} else if vm.Under != nil {
+				@underResult(vm, *vm.Under)
+			}
+		</div>
+	}
+}
+
+templ underResult(vm UnderVM, x debajo.Under) {
+	<p role="status"><strong>{ underVerdictText(x) }</strong></p>
+	if len(x.Changes) > 0 {
+		<section aria-label="Cambios que entraron debajo">
+			<ol class="prop-lista">
+				for _, c := range x.Changes {
+					<li class="prop-fila">
+						<div class="prop-cuerpo">
+							<p class="prop-titulo">
+								<a class="mono" href={ templ.SafeURL(vm.Proj.TxHref(c.Tx)) }>{ at(c.Tx) }</a>
+								<span>{ c.Motive }</span>
+							</p>
+							<p class="prop-meta">
+								<span>{ c.Agent }</span>
+								if c.Human != nil && *c.Human != "" {
+									<span>de { *c.Human }</span>
+								}
+								if c.Reverts != nil {
+									<span>revierte { at(*c.Reverts) }</span>
+								}
+								if c.CreatedAt != nil {
+									@ui.TimeEl(*c.CreatedAt)
+								}
+							</p>
+							<ul class="archivos" role="list">
+								for _, f := range c.Files {
+									<li>
+										<a class="mono" href={ templ.SafeURL(vm.L.History(f.Path)) }>{ f.Path }</a>
+										if f.Lines != "" {
+											<span class="pill">{ underLinesText(f.Lines) }</span>
+										}
+										if len(f.Symbols) > 0 {
+											<span class="mut">{ strings.Join(f.Symbols, ", ") }</span>
+										}
+									</li>
+								}
+							</ul>
+							if c.MoreFiles > 0 {
+								<p class="mut">y { plural(c.MoreFiles, "archivo más", "archivos más") }</p>
+							}
+						</div>
+					</li>
+				}
+			</ol>
+		</section>
+	}
+	if x.More {
+		<p class="mut">Hay más cambios de los que caben. <a href={ templ.SafeURL(underHref(vm.L.Base, x.Next, strings.Split(vm.Paths, "\n")...)) }>Seguir desde { at(x.Next) }</a></p>
+	}
+	if len(x.Unlisted) > 0 {
+		<p class="mut">Algún cambio tocó demasiados archivos para saber si alguno era de estos.</p>
+	}
+}
+
+// underSignalSlot es el hueco que se llena al pintarse: la página no espera a jig.
+templ underSignalSlot(base string, n int, short bool) {
+	<span
+		hx-get={ underSlotURL(base, n, short) }
+		hx-trigger={ underTrigger(short) }
+		hx-target="this"
+		hx-swap="outerHTML"
+		hx-push-url="false"
+	></span>
+}
+
+templ underSignalView(href string, sig debajo.Signal, short bool) {
+	if short {
+		<a class="pill" href={ templ.SafeURL(href) } title={ strings.Join(sig.Files, ", ") }>Cambios debajo en las mismas líneas</a>
+	} else {
+		<p class={ "prop-debajo", templ.KV("mut", sig.Lines == 0) }>
+			@ui.Icon("git-compare")
+			<a href={ templ.SafeURL(href) } title={ strings.Join(sig.Files, ", ") }>{ underSignalText(sig) }</a>
+		</p>
+	}
+}

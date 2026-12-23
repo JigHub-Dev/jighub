@@ -2,9 +2,11 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/api"
@@ -13,7 +15,9 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
+	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 )
 
 // POST /issues/{n}/transfer: pide project.land en los dos proyectos y un destino que no se puede leer es como uno que no existe.
@@ -122,7 +126,13 @@ func TestIssueClosedFromPrivateProjectHidesTheLand(t *testing.T) {
 	if err := svc.Reconcile(ctx, f.priv, cp, issues.Verde{Pruebas: jigd.PruebasNadie, Tip: 0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: f.priv.ID, Tx: 1, Kind: "land", Agent: "robot", Motive: "secreto; fixes abierto#1",
+	// En otro proyecto solo cierra lo confirmado al unir: la marca de jighub, con su cierre.
+	svc.Jig = entradoPor("robot")
+	mark, err := issues.Marcar(ctx, f.q, f.priv.ID, robot.ID, 1, []issues.Confirmado{{Project: f.pub.ID, Number: 1}}, issues.Entra{Agent: "robot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: f.priv.ID, Tx: 1, Kind: "land", Agent: "robot", Motive: "secreto; fixes abierto#1 " + mark,
 		LandedAt: pgtype.Timestamptz{Time: time.Now().Add(time.Second), Valid: true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,5 +150,67 @@ func TestIssueClosedFromPrivateProjectHidesTheLand(t *testing.T) {
 	}
 	if code, obj, _ := f.send("GET", src+"/issues/1", maint, ""); code != 200 || obj["closed_by_project"] != "cerrado" || obj["closed_by_tx"].(float64) != 1 {
 		t.Fatalf("quien lee los dos: %d %v", code, obj)
+	}
+}
+
+// entradoPor es un jig que dice que todo @N lo entró esa cuenta.
+type entradoPor string
+
+func (e entradoPor) Show(context.Context, string, uint64) (jigd.Show, error) {
+	return jigd.Show{Record: jigd.Record{Agent: string(e)}}, nil
+}
+
+func (e entradoPor) Approval(context.Context, string, string) (jigd.Approval, error) {
+	return jigd.Approval{}, nil
+}
+
+func (e entradoPor) DiffStat(context.Context, string, uint64) (jigd.Diff, error) {
+	return jigd.Diff{}, nil
+}
+
+// Un token limitado a un proyecto no cierra en otro aunque su dueña pueda: al unir, `Cierra cerrado#1` no se confirma.
+func TestProjectTokenDoesNotCloseElsewhere(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	cs := conv.New(f.pool, f.q)
+	l := labels.New(f.q, cs)
+	iss := issues.New(f.pool, f.q, cs, l)
+	iss.CanUserRead = func(context.Context, uuid.UUID, uuid.UUID) bool { return true }
+	f.a.SetIssues(api.IssueTools{Issues: iss, Conv: cs, Labels: l})
+	svc := proposals.New(f.pool, f.q, &apiJig{}, cs, nil)
+	cs.Register(svc.Kind())
+	svc.SetAccess(authz.New(f.q))
+	f.a.SetTools(api.Tools{Conv: cs})
+	f.a.SetProposals(api.ProposalTools{Props: svc})
+	perms := []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand}
+	owner := f.token(t, f.ana, f.ana, perms...)
+	if code, o, _ := f.send("POST", "/api/v1/projects/acme/cerrado/issues", owner, `{"title":"De otro"}`); code != 201 {
+		t.Fatalf("issue: %d %v", code, o)
+	}
+	limited, _, err := f.tok.Create(ctx, f.caller(f.ana), tokens.CreateInput{Owner: f.ana, Name: "solo", Permissions: perms, ProjectIDs: []uuid.UUID{f.pub.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project = "/api/v1/projects/acme/abierto"
+	code, o, _ := f.send("POST", project+"/proposals", limited, `{"title":"Errata","body":"Cierra cerrado#1","files":[{"path":"a.txt","content":"a\n"}]}`)
+	if code != 201 {
+		t.Fatalf("propuesta: %d %v", code, o)
+	}
+	number := int(o["number"].(float64))
+	path := project + "/proposals/" + fmt.Sprint(number)
+	_, cur, _, _ := f.get(path, limited)
+	code, o, _ = f.send("POST", path+"/merge", limited, `{"version":`+fmt.Sprint(cur["version"])+`,"close_fixes":["cerrado#1"]}`)
+	if code != 200 {
+		t.Fatalf("unir: %d %v", code, o)
+	}
+	var stored int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM change_marks, jsonb_array_elements(closes) c WHERE proposal = $1", number).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 0 {
+		t.Fatalf("la unión quedó con %d cierres que el token no alcanza", stored)
+	}
+	if code, o, _, _ := f.get("/api/v1/projects/acme/cerrado/issues/1", owner); code != 200 || o["state"] != "open" {
+		t.Fatalf("issue: %d %v", code, o["state"])
 	}
 }

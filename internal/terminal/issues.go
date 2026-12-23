@@ -3,19 +3,27 @@ package terminal
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+
+	"jighub/internal/terminalid"
 )
 
 type comentario struct {
 	ID         string      `json:"id"`
+	URL        string      `json:"url"`
 	Author     quienEsJSON `json:"author"`
 	Body       string      `json:"body"`
 	HiddenText bool        `json:"hidden_text"`
 	CreatedAt  time.Time   `json:"created_at"`
+	Reply      bool        `json:"reply"` // va dentro de un hilo (solo discusiones)
 	Anchor     *struct {
+		Tx    uint64 `json:"tx"`
+		Side  string `json:"side"`
 		Path  string `json:"path"`
 		Line  int    `json:"line"`
 		Start int    `json:"start"`
+		Cell  int    `json:"cell"`
 	} `json:"anchor"`
 }
 
@@ -23,13 +31,25 @@ func (p *peticion) comentario(c comentario) {
 	donde := ""
 	if c.Anchor != nil {
 		donde = linea(c.Anchor.Path) + ":" + strconv.Itoa(c.Anchor.Line)
+		if c.Anchor.Line == 0 {
+			donde = linea(c.Anchor.Path) + " (archivo entero)"
+		}
 		if c.Anchor.Start > 0 {
 			donde = linea(c.Anchor.Path) + ":" + strconv.Itoa(c.Anchor.Start) + "-" + strconv.Itoa(c.Anchor.Line)
+		}
+		if c.Anchor.Cell > 0 {
+			donde += " (celda o fila " + strconv.Itoa(c.Anchor.Cell) + ")"
+		}
+		if c.Anchor.Side == "old" {
+			donde += " (lado de antes)"
 		}
 	}
 	id := ""
 	if c.ID != "" {
 		id = "id " + linea(c.ID)
+	}
+	if c.Reply {
+		donde = "↳ en un hilo"
 	}
 	p.di("\n%s", partes(arroba(c.Author.Handle), fecha(c.CreatedAt), donde, id))
 	p.escondido(c.HiddenText)
@@ -51,20 +71,96 @@ type issue struct {
 	Comments  int           `json:"comments"`
 	Milestone string        `json:"milestone"`
 	Type      string        `json:"type"`
+	Estimate  string        `json:"estimate"`
+	DueOn     string        `json:"due_on"`
+	Overdue   bool          `json:"overdue"`
 	Status    string        `json:"status"`
+	Accepted  bool          `json:"accepted"` // quien mantiene lo aceptó: lo que pide «exige issue aceptado»
 	URL       string        `json:"url"`
 	Body      string        `json:"body"`
 	Visto     string        `json:"text_version"`
 	Thread    []comentario  `json:"thread"`
 	Next      string        `json:"thread_next_cursor"`
+	// Los cambios enlazados (issues_cierre.go).
+	Lands []cambioDeIssue `json:"lands"`
+	// Fijado, bloqueo y relaciones (issue_mas.go).
+	Pinned      bool       `json:"pinned"`
+	Locked      bool       `json:"locked"`
+	LockReason  string     `json:"lock_reason"`
+	DuplicateOf int        `json:"duplicate_of"`
+	Parent      int        `json:"parent"`
+	SubIssues   []issueRef `json:"sub_issues"`
+	BlockedBy   []issueRef `json:"blocked_by"`
+	// Con issues de otros proyectos, las que quien pregunta puede ver (issues_cross.go).
+	Relations []relacionFuera `json:"project_relations"`
+	// Padres de otro proyecto que fueron sustituidos, los que quien pregunta puede leer.
+	PreviousParents  []padreAnterior      `json:"previous_parents"`
+	PreviousBlockers []bloqueadorAnterior `json:"previous_blockers"`
+	// Su sitio en la cola de agentes, para miembros.
+	Queue *colaFila `json:"queue"`
 }
 
 func (p *peticion) issueLinea(i issue) {
+	p.di("%s", partes(resumenIssue(i)...))
+}
+
+func resumenIssue(i issue) []string {
 	etiquetas := ""
 	for _, l := range i.Labels {
 		etiquetas += "[" + linea(l.Name) + "]"
 	}
-	p.di("%s", partes("#"+strconv.Itoa(i.Number), linea(i.State), linea(i.Title), arroba(i.Author.Handle), etiquetas))
+	aceptado := ""
+	if i.Accepted {
+		aceptado = "aceptado"
+	}
+	return []string{"#" + strconv.Itoa(i.Number), enClaro(i.State), aceptado, linea(i.Title), arroba(i.Author.Handle), etiquetas}
+}
+
+// issueFila es la línea de la lista: además, lo que hace falta para planificar sin abrir cada uno.
+type issueFila struct {
+	issue
+	SubTotal  int  `json:"sub_issues_total"`
+	SubClosed int  `json:"sub_issues_closed"`
+	Blocked   bool `json:"blocked"`
+}
+
+func (p *peticion) issueFila(i issueFila) {
+	p.di("%s", partes(camposDeFila(i)...))
+}
+
+// camposDeFila son las partes de esa línea; la primera es «#N».
+func camposDeFila(i issueFila) []string {
+	campos := resumenIssue(i.issue)
+	if i.Milestone != "" {
+		campos = append(campos, "hito: "+linea(i.Milestone))
+	}
+	var de []string
+	for _, a := range i.Assignees {
+		de = append(de, arroba(a.Handle))
+	}
+	if len(de) > 0 {
+		campos = append(campos, "responsables: "+strings.Join(de, " "))
+	}
+	if i.DueOn != "" {
+		vence := "vence " + linea(i.DueOn)
+		if i.Overdue {
+			vence += " (vencido)"
+		}
+		campos = append(campos, vence)
+	}
+	if i.Estimate != "" {
+		campos = append(campos, "estimación "+linea(i.Estimate))
+	}
+	if i.Parent > 0 {
+		campos = append(campos, "parte de #"+strconv.Itoa(i.Parent))
+	}
+	if i.SubTotal > 0 {
+		campos = append(campos, "sub-issues "+strconv.Itoa(i.SubClosed)+"/"+strconv.Itoa(i.SubTotal))
+	}
+	if i.Blocked {
+		campos = append(campos, "bloqueado")
+	}
+	return campos
 }
 
 func (p *peticion) issues() error {
@@ -76,10 +172,21 @@ func (p *peticion) issues() error {
 	if err != nil {
 		return err
 	}
-	if v, ok := p.valores["buscar"]; ok {
+	filtros, err := p.calificadores([2]string{"etiqueta", "etiqueta"}, [2]string{"autor", "autor"}, [2]string{"responsable", "asignado"}, [2]string{"hito", "hito"})
+	if err != nil {
+		return err
+	}
+	estado := p.valores["estado"]
+	if v, ok := p.valores["buscar"]; len(filtros) > 0 || estado != "" { // filtros_listas.go
+		consulta, err := consultaDeIssues(estado, v, filtros)
+		if err != nil {
+			return err
+		}
+		q.Set("q", consulta)
+	} else if ok {
 		q.Set("q", v)
 	}
-	return lista(p, base+"/issues", q, "No hay issues que cumplan eso.", p.issueLinea)
+	return lista(p, base+"/issues", q, "No hay issues que cumplan eso.", p.issueFila)
 }
 
 // issueRuta es /projects/o/p/issues/n.
@@ -103,13 +210,19 @@ func (p *peticion) issueVer() error {
 	}
 	return leer(p, ruta, q, func(i issue) {
 		p.issueLinea(i)
+		p.quienEscribe(i.Author.Handle, "issue", i.Number)
 		if i.Reason != "" {
-			p.di("Cerrado como %s.", linea(i.Reason))
+			p.di("Cerrado como %s.", enClaro(i.Reason))
 		}
 		for _, a := range i.Assignees {
 			p.di("Responsable: %s", arroba(a.Handle))
 		}
 		p.clasificacion(i)
+		if i.Queue != nil {
+			p.filaCola("En la cola: ", *i.Queue)
+		}
+		p.relaciones(i)
+		p.cambiosDe(i)
 		p.di("%s", linea(i.URL))
 		p.escondido(i.HiddenText)
 		p.cuerpo(i.Body)
@@ -133,8 +246,17 @@ func (p *peticion) issueAbrir() error {
 		return err
 	}
 	in := map[string]any{"title": p.valores["titulo"]}
-	if p.valores["titulo"] == "" {
+	if v, ok := p.valores["copia-de"]; ok {
+		n, err := numero(strings.TrimPrefix(v, "#"), "--copia-de")
+		if err != nil {
+			return err
+		}
+		in["copy_of"] = n
+	} else if p.valores["titulo"] == "" {
 		return uso("Falta --titulo.")
+	}
+	if v := p.valores["desde-comentario"]; v != "" {
+		in["from_comment"] = v
 	}
 	if texto != "" {
 		in["body"] = texto
@@ -142,9 +264,80 @@ func (p *peticion) issueAbrir() error {
 	if v := p.valores["plantilla"]; v != "" {
 		in["template"] = v
 	}
-	return hecho(p, http.MethodPost, base+"/issues", nil, in, func(i issue) {
+	campos, err := p.respuestasDeFormulario()
+	if err != nil {
+		return err
+	}
+	if len(campos) > 0 {
+		in["fields"] = campos
+	}
+	if err := p.alAbrir(in); err != nil {
+		return err
+	}
+	type abierto struct {
+		issue
+		Warnings []string `json:"warnings"`
+	}
+	return hecho(p, http.MethodPost, base+"/issues", nil, in, func(i abierto) {
 		p.di("Abierto el issue #%d: %s", i.Number, linea(i.URL))
+		defer p.paraDeshacer("issue cerrar", p.args[0], strconv.Itoa(i.Number), "--motivo", "not_planned")
+		p.clasificacion(i.issue)
+		if i.Parent > 0 {
+			p.di("Parte de #%d.", i.Parent)
+		}
+		for _, r := range i.BlockedBy {
+			p.di("Lo bloquea #%d (%s).", r.Number, enClaro(r.State))
+		}
+		for _, w := range i.Warnings {
+			p.di("Aviso: %s", linea(w))
+		}
 	})
+}
+
+// alAbrir añade a la petición de «issue abrir» la clasificación y las relaciones que se hayan dicho.
+func (p *peticion) alAbrir(in map[string]any) error {
+	for flag, campo := range map[string]string{"hito": "milestone", "tipo": "type", "estimacion": "estimate", "vence": "due_on"} {
+		if v := strings.TrimSpace(p.valores[flag]); v != "" {
+			in[campo] = v
+		}
+	}
+	trozos := func(flag string) []string {
+		var out []string
+		for _, x := range strings.Split(p.valores[flag], ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	if v := trozos("etiquetas"); len(v) > 0 {
+		in["labels"] = v
+	}
+	if v := trozos("responsables"); len(v) > 0 {
+		for i := range v {
+			v[i] = strings.TrimPrefix(v[i], "@")
+		}
+		in["assignees"] = v
+	}
+	if v := p.valores["padre"]; v != "" {
+		n, err := numero(strings.TrimPrefix(v, "#"), "--padre")
+		if err != nil {
+			return err
+		}
+		in["parent"] = n
+	}
+	var bloquean []uint64
+	for _, x := range trozos("bloqueado-por") {
+		n, err := numero(strings.TrimPrefix(x, "#"), "--bloqueado-por")
+		if err != nil {
+			return err
+		}
+		bloquean = append(bloquean, n)
+	}
+	if len(bloquean) > 0 {
+		in["blocked_by"] = bloquean
+	}
+	return nil
 }
 
 func (p *peticion) issueComentar() error {
@@ -156,7 +349,18 @@ func (p *peticion) issueComentar() error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodPost, ruta+"/comments", nil, map[string]string{"body": texto}, func(struct{}) { p.di("Comentario publicado.") })
+	return hecho(p, http.MethodPost, ruta+"/comments", nil, map[string]string{"body": texto}, func(c publicado) {
+		if c.ID == "" {
+			p.di("Comentario publicado.")
+			return
+		}
+		p.di("Comentario publicado (comentario %s).", linea(c.ID))
+		if c.URL != "" {
+			p.di("%s", linea(c.URL))
+			p.di("Para corregirlo: %s issue comentario editar %s %s %s", terminalid.Nombre, linea(p.args[0]), linea(p.args[1]), linea(c.ID))
+			p.paraDeshacer("issue comentario borrar", p.args[0], p.args[1], c.ID)
+		}
+	})
 }
 
 func (p *peticion) issueEstado(in map[string]any) error {
@@ -164,11 +368,22 @@ func (p *peticion) issueEstado(in map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodPatch, ruta, nil, in, func(i issue) { p.di("El issue #%d quedó %s.", i.Number, linea(i.State)) })
+	return hecho(p, http.MethodPatch, ruta, nil, in, func(i struct {
+		issue
+		Warnings []string `json:"warnings"` // p. ej. se cerró con sub-issues abiertos
+	}) {
+		p.di("El issue #%d quedó %s.", i.Number, enClaro(i.State))
+		for _, w := range i.Warnings {
+			p.di("Aviso: %s", linea(w))
+		}
+	})
 }
 
 func (p *peticion) issueCerrar() error {
 	in := map[string]any{"state": "closed"}
+	if err := p.atarCierre(in); err != nil {
+		return err
+	}
 	switch m := p.valores["motivo"]; m {
 	case "":
 	case "resolved", "not_planned":
@@ -176,7 +391,21 @@ func (p *peticion) issueCerrar() error {
 	default:
 		return uso("--motivo es resolved o not_planned.")
 	}
-	return p.issueEstado(in)
+	if v, hay := p.valores["duplicado-de"]; hay {
+		if p.valores["motivo"] != "" {
+			return uso("--duplicado-de va sin --motivo.")
+		}
+		of, err := numero(strings.TrimPrefix(v, "#"), "--duplicado-de")
+		if err != nil {
+			return err
+		}
+		in["state_reason"], in["duplicate_of"] = "duplicate", of
+	}
+	ruta, err := p.issueRuta()
+	if err != nil {
+		return err
+	}
+	return p.conComentario(ruta, func() error { return p.issueEstado(in) }) // con_comentario.go
 }
 
 func (p *peticion) issueReabrir() error {

@@ -25,6 +25,7 @@ const CodeClosed = "crear proyectos y escribir en ellos se abrirá pronto"
 var codeActions = map[Action]bool{
 	OrgProjectCreate: true, ProjectCreate: true, ProjectPropose: true, ProjectLand: true, ProjectApprove: true,
 	ProjectSettings: true, ProjectVisibility: true, ProjectDelete: true,
+	ProjectArchive: true, ProjectCredentials: true, ProjectRename: true, ProjectTasksRun: true,
 }
 
 // Accounts es lo que hace falta para saber quién responde por una cuenta.

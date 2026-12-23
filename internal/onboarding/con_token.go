@@ -3,19 +3,14 @@ package onboarding
 import (
 	"context"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
 )
 
-// Lo propio de crear con un token (la API, y con ella el MCP y `jh`): el permiso es `project.create`, el proyecto no se publica
-// y el de un agente queda a nombre de quien responde por él.
-
-// PublishNeedsWeb es lo que se le dice a quien pide nacer público con un token.
-const PublishNeedsWeb = "Publicar pide confirmar tu identidad en la web: créalo privado y publícalo después desde sus ajustes."
+// Lo propio de crear con un token (la API, y con ella el MCP y `jh`): el permiso es `project.create`, publicar pide además
+// `project.visibility` (lo mira publishWithToken) y el proyecto de un agente queda a nombre de quien responde por él.
 
 // mayCreateWithToken es mayCreate para quien lleva un token.
 func (s *Service) mayCreateWithToken(ctx context.Context, c accounts.Caller, org store.Organization) error {
@@ -27,42 +22,41 @@ func (s *Service) mayCreateWithToken(ctx context.Context, c accounts.Caller, org
 	}
 	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
 		Detail: map[string]any{"acción": string(authz.ProjectCreate)}}.By(c.Actor))
+	if d, err := s.Authz.Decide(ctx, c.Actor, authz.ProjectCreate, authz.OrgRes(org.ID)); err == nil && d.Reason == authz.OwnersCreateProjectsReason {
+		return forbidden("En " + org.Name + " solo sus dueños crean proyectos: pídeselo a uno. Un token no cambia esto.")
+	}
 	return forbidden("Crear proyectos en " + org.Name + " pide el permiso «" + authz.ActionLabel(authz.ProjectCreate) + "» en el token, sin limitarlo a " +
 		"proyectos concretos, y que tú (o quien responde por el agente) seas mantenedor de la organización.")
 }
 
-// privateForTokens deja en privado lo que no dice visibilidad (no vale la que la organización propone en el formulario) y rechaza
-// publicar: la web pide confirmar identidad, y un token no puede.
-func privateForTokens(visibility *string) error {
-	switch *visibility {
-	case "":
-		*visibility = authz.VisPrivate
-	case authz.VisPublic:
-		return forbidden(PublishNeedsWeb)
-	}
-	return nil
-}
-
-// grantAgentProject da el proyecto recién creado por un agente a quien responde por él (dueña) y al agente lo justo para subirle
-// su historia; el de un agente de organización ya es de los dueños de ella. A las personas ya las hizo dueñas register.
-func grantAgentProject(ctx context.Context, q *store.Queries, actor authz.Actor, p store.Project) error {
-	// Sin CreatedBy, a quien lo pidió lo sacaron mientras se escribía: queda sin roles propios.
-	if actor.IsHuman() || p.CreatedBy == nil || *p.CreatedBy != actor.ID {
-		return nil
-	}
-	u, err := q.GetUser(ctx, actor.ID)
-	if err != nil {
-		return err
-	}
-	grant := func(user uuid.UUID, role authz.Role) error {
-		return q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: p.OrgID, ProjectID: p.ID, UserID: &user, Role: string(role), CreatedBy: &actor.ID})
-	}
-	if u.ResponsibleUserID != nil {
-		if err := grant(*u.ResponsibleUserID, authz.RoleOwner); err != nil {
+// publishWithToken mira que quien lleva un token pueda además publicar: el permiso concedido aparte sustituye a la
+// confirmación de identidad que la web pide a la persona. Que pueda crear ahí lo mira quien llama. El proyecto del agente de
+// una persona queda a nombre de ella; el de un agente de organización, de sus dueños: ahí quien emitió el token tiene que serlo.
+func (s *Service) publishWithToken(ctx context.Context, c accounts.Caller, org store.Organization) error {
+	may := c.Actor.Token.AllowsOrg(authz.ProjectVisibility, org.ID) // authz no lo pide solo: la organización pública no basta
+	if may && !c.Actor.IsHuman() {
+		u, err := s.Q.GetUser(ctx, c.Actor.ID)
+		if err != nil {
 			return err
 		}
+		if u.ResponsibleUserID == nil {
+			may = false
+			if who := c.Actor.Token.Issuer; who != nil {
+				p, err := s.Q.GetUser(ctx, *who)
+				if err != nil {
+					return err
+				}
+				may = p.Kind != "agent" && s.Authz.Can(ctx, authz.ActorOf(p), authz.OrgSettings, authz.OrgRes(org.ID))
+			}
+		}
 	}
-	return grant(actor.ID, authz.RoleContributor)
+	if may {
+		return nil
+	}
+	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
+		Detail: map[string]any{"acción": string(authz.ProjectVisibility)}}.By(c.Actor))
+	return forbidden("Publicar pide además el permiso «" + authz.ActionLabel(authz.ProjectVisibility) + "», que se marca al aprobar `jh` o al crear el token, " +
+		"y, si es un agente, que quien responde por él pueda publicarlo. Créalo privado o publícalo desde la web.")
 }
 
 // Upload es la orden que sube el repositorio de una carpeta a p, recién creado, y lo que hay que saber de ella. Sin orden, note

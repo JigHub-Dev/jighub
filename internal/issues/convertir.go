@@ -19,8 +19,8 @@ var (
 
 // notConverted es ErrConverted si el issue se convirtió en una discusión de su proyecto.
 func (s *Service) notConverted(ctx context.Context, p conv.Project, number int) error {
-	_, err := s.q.DiscussionFromIssue(ctx, store.DiscussionFromIssueParams{ProjectID: p.ID, Issue: int32(number)})
-	if errors.Is(err, pgx.ErrNoRows) {
+	d, err := s.q.DiscussionFromIssue(ctx, store.DiscussionFromIssueParams{ProjectID: p.ID, Issue: int32(number)})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && d.FromIssueUndone {
 		return nil
 	}
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *Service) ToDiscussion(ctx context.Context, p conv.Project, number int, 
 		if err != nil {
 			return err
 		}
-		if became != nil {
+		if became != nil && !became.FromIssueUndone {
 			return ErrConverted
 		}
 		if born != nil {

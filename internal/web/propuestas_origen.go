@@ -8,6 +8,8 @@ import (
 	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
+	"jighub/internal/authz"
+	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -19,8 +21,33 @@ type PropOrigin struct {
 	Gone     bool
 	Name     string // «org/proyecto»
 	Base     string // su dirección
+	Trunk    string // "" es `principal`
 	From, To uint64
 	Rev      int // la versión que trajo el rango, si no es la que se mira (0: es esa)
+}
+
+// PropMoved es el aviso de que el original avanzó y choca, con adónde ir para traerlo.
+type PropMoved struct {
+	Behind  int
+	Derived string // organización/proyecto
+	Href    string // su página de traer
+}
+
+// propMoved solo dice algo a quien puede leer este proyecto y traer a la copia de la que salió (proposals.OriginMoved).
+func (s *Server) propMoved(ctx context.Context, ref ProjectRef, u *store.User, pr proposals.Proposal, checks []proposals.Check) *PropMoved {
+	if u == nil {
+		return nil
+	}
+	m := s.props.OriginMoved(ctx, ref.Project, pr, checks, func(ctx context.Context, act authz.Action, p store.Project) bool {
+		if act == authz.ProjectRead {
+			return s.canViewThere(ctx, p, u)
+		}
+		return s.can(ctx, u, act, ProjectRef{Project: p})
+	})
+	if m == nil {
+		return nil
+	}
+	return &PropMoved{Behind: int(m.Behind), Derived: m.Path(), Href: "/" + m.Path() + "/traer"}
 }
 
 // propSources son, de los proyectos de origen de esas propuestas, los que puede ver quien mira. Pueden ser de otras
@@ -71,7 +98,11 @@ func propOrigenTx(o *PropOrigin, tx uint64) templ.Attributes {
 	if tx == 0 {
 		return nil
 	}
-	return templ.Attributes{"href": templ.SafeURL(txHref(o.Base, tx)), "aria-label": txs(tx) + " de " + o.Name}
+	href := txHref(o.Base, tx)
+	if o.Trunk != "" { // el @N es de ese tronco: /ir lo resuelve
+		href = o.Base + "/ir?ref=" + qs(jigd.Ref(o.Trunk, tx))
+	}
+	return templ.Attributes{"href": templ.SafeURL(href), "aria-label": jigd.Ref(o.Trunk, tx) + " de " + o.Name}
 }
 
 func propOriginOf(pr proposals.Proposal, seen map[uuid.UUID]ProjectRef) *PropOrigin {
@@ -85,7 +116,7 @@ func propOriginOf(pr proposals.Proposal, seen map[uuid.UUID]ProjectRef) *PropOri
 	if !ok {
 		return &PropOrigin{}
 	}
-	return &PropOrigin{Name: ref.Org.Slug + "/" + ref.Project.Slug, Base: ref.Base(), From: pr.Source.From, To: pr.Source.To}
+	return &PropOrigin{Name: ref.Org.Slug + "/" + ref.Project.Slug, Base: ref.Base(), Trunk: pr.Source.Trunk, From: pr.Source.From, To: pr.Source.To}
 }
 
 // propOriginRev anota de qué versión es el rango cuando la que se mira no lo trajo (se escribió aquí o se puso al día): la

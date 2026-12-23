@@ -69,8 +69,10 @@ func reconocidoPorNombre(base string) bool {
 // porPatron es lexers.Match con memoria.
 func porPatron(name string) chroma.Lexer {
 	base := path.Base(name)
-	if stem, ok := strings.CutSuffix(base, ".geojson"); ok {
-		base = stem + ".json" // chroma no conoce la extensión
+	for _, ext := range []string{".geojson", ".topojson"} {
+		if stem, ok := strings.CutSuffix(base, ext); ok {
+			base = stem + ".json" // chroma no conoce la extensión
+		}
 	}
 	key := base
 	if i := strings.IndexByte(base, '.'); i >= 0 && !reconocidoPorNombre(base) {

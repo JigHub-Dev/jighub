@@ -11,6 +11,10 @@ El **dueño de una organización** envía la auditoría de su organización desd
 
 Se envía lo que pase **desde que creas el destino**. Lo anterior se descarga en la página de auditoría (CSV o JSON Lines).
 
+La de toda la instalación la lee y la descarga quien la administra también sin entrar en la web: `jh instalacion auditoria` y
+`jh instalacion auditoria exportar --csv`, la herramienta MCP `instance_audit_log` o `GET /api/v1/instance/audit-log`, con un
+token sin recortar que lleve marcado `org.audit.read`.
+
 ## Qué llega
 
 Cada hecho lleva los mismos campos que la exportación en JSON Lines: `id`, `at`, `org`, `actor`, `actor_kind`, `action`, `resource_kind`, `resource_id`, `result`, `ip`, `detail` y, si los hay, `on_behalf_of` y `token_id`. Además lleva `uid`, que no cambia nunca.

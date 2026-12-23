@@ -1,0 +1,30 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ deletionGraceView(vm DeletionGraceVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Margen al borrar", "Que borrar un proyecto siempre deje 7 días para cancelarlo.")
+			<section class="seccion" aria-labelledby="mg-t">
+				<h2 id="mg-t">
+					if vm.On {
+						Ahora: solo con margen
+					} else {
+						Ahora: también en el momento
+					}
+				</h2>
+				<p>Con el margen obligatorio, los proyectos de { vm.Org.Slug } no se borran en el momento: se programan, quedan archivados 7 días y los dueños reciben un correo.</p>
+				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/margen-de-borrado"}) {
+					if vm.On {
+						<input type="hidden" name="margen" value="no"/>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Permitir borrar en el momento", Type: "submit"})</div>
+					} else {
+						<input type="hidden" name="margen" value="si"/>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Exigir el margen", Type: "submit"})</div>
+					}
+				}
+			</section>
+		</div>
+	}
+}

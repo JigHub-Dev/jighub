@@ -200,26 +200,29 @@ func TestQuienAprueba(t *testing.T) {
 		{"el propio agente", who(bot), "forbidden"},
 		{"otro agente", who(e.agent(t, "claude-olga", e.owner)), "forbidden"},
 		{"contributor", who(dev), "forbidden"},
-		{"token sin project.approve", withToken(e.owner, e.owner, authz.ProjectRead, authz.ProjectDeploy), "forbidden"},
+		{"token personal con project.approve", withToken(e.owner, e.owner, authz.ProjectRead, authz.ProjectApprove), "approve_on_web"},
+		{"token del agente", withToken(bot, issuer, authz.ProjectRead, authz.ProjectDeploy), "approve_on_web"},
 		{"quien responde del agente", who(responsible), "own_change"},
 		{"quien le dio una credencial", who(launcher), "own_change"},
 		{"quien emitió el token del pedido", who(issuer), "own_change"},
 	} {
-		_, err := e.svc.Decide(e.ctx, e.p, c.who, d.ID, true, "")
+		_, err := e.svc.Decide(e.ctx, e.p, c.who, d.ID, true, "", 0)
 		wantKind(t, c.name, err, deployments.KindForbidden, c.code)
 	}
-	got, err := e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, true, "")
+	_, err := e.svc.Decide(e.ctx, e.p, withToken(e.owner, e.owner, authz.ProjectRead, authz.ProjectApprove), d.ID, false, "", 0)
+	wantKind(t, "negar con token", err, deployments.KindForbidden, "approve_on_web")
+	got, err := e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, true, "", 0)
 	if err != nil || got.State != deployments.StateAuthorized || got.DecidedBy != "olga" || got.DecidedAt.IsZero() {
 		t.Fatalf("visto bueno: %+v %v", got, err)
 	}
-	_, err = e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, false, "")
+	_, err = e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, false, "", 0)
 	wantKind(t, "decidir dos veces", err, deployments.KindConflict, "")
 
 	// Lo que pide una persona no lo aprueba ella.
 	d = e.request(t, who(responsible), "produccion", 3)
-	_, err = e.svc.Decide(e.ctx, e.p, who(responsible), d.ID, true, "")
+	_, err = e.svc.Decide(e.ctx, e.p, who(responsible), d.ID, true, "", 0)
 	wantKind(t, "lo suyo", err, deployments.KindForbidden, "own_change")
-	got, err = e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, false, "  todavía no  ")
+	got, err = e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, false, "  todavía no  ", 0)
 	if err != nil || got.State != deployments.StateRejected || got.OutcomeNote != "todavía no" {
 		t.Fatalf("rechazo: %+v %v", got, err)
 	}
@@ -231,7 +234,7 @@ func TestQuienAprueba(t *testing.T) {
 	if _, err := e.pool.Exec(e.ctx, "UPDATE users SET responsible_user_id = $1 WHERE id = $2", e.owner.ID, bot.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, true, "")
+	_, err = e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, true, "", 0)
 	wantKind(t, "responsable nueva", err, deployments.KindForbidden, "own_change")
 }
 
@@ -288,7 +291,7 @@ func TestEstados(t *testing.T) {
 		wantKind(t, "SetState no da "+state, to(d, state), deployments.KindInvalid, "")
 	}
 	e.actions = nil
-	if _, err := e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, true, ""); err != nil {
+	if _, err := e.svc.Decide(e.ctx, e.p, who(e.owner), d.ID, true, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := to(d, deployments.StateRunning); err != nil {
@@ -372,13 +375,14 @@ func TestNotaDeCierre(t *testing.T) {
 	}
 }
 
-// La base admite en una política de CI todo lo que citrust deja dar, también project.deploy.
+// La base admite en una política de CI todo lo que el canje reconoce, también project.deploy, que ya no se ofrece pero siguen
+// teniendo las políticas de antes.
 func TestPoliticaDeCIConDespliegue(t *testing.T) {
 	e := setup(t)
 	bot := e.agent(t, "claude-olga", e.owner)
-	perms, err := citrust.NormalizePermissions(citrust.Grantable)
-	if err != nil {
-		t.Fatal(err)
+	var perms []string
+	for _, a := range citrust.Grantable {
+		perms = append(perms, string(a))
 	}
 	if !slices.Contains(perms, string(authz.ProjectDeploy)) {
 		t.Fatalf("una política no puede desplegar: %v", perms)
@@ -387,4 +391,45 @@ func TestPoliticaDeCIConDespliegue(t *testing.T) {
 		Audience: "jighub", Conditions: []byte(`{"sub":"repo"}`), AgentID: bot.ID, Permissions: perms, TtlSeconds: 300, CreatedBy: &e.owner.ID}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Un equipo elegido despliega; sus agentes no, y salir del equipo quita el derecho.
+func TestEquipoQueDespliega(t *testing.T) {
+	e := setup(t)
+	dev, other := e.user(t, "dani", "contributor"), e.user(t, "rita", "contributor")
+	team, err := e.q.CreateTeam(e.ctx, store.CreateTeamParams{OrgID: e.org.ID, Slug: "guardia", Name: "Guardia"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.AddTeamMember(e.ctx, store.AddTeamMemberParams{TeamID: team.ID, OrgID: e.org.ID, UserID: dev.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.environment(t, deployments.EnvironmentInput{Name: "produccion", PeopleOnly: true, Deployers: []string{"equipo/guardia"}})
+	env, err := e.svc.Environment(e.ctx, e.p, "produccion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := env.DeployerNames(); len(names) != 1 || names[0] != "equipo/guardia" {
+		t.Fatalf("elegidos: %v", names)
+	}
+	e.request(t, who(dev), "produccion", 1)
+	_, err = e.svc.Request(e.ctx, e.p, who(other), deployments.Request{Environment: "produccion", Tx: 2})
+	wantKind(t, "quien no está en el equipo", err, deployments.KindForbidden, "")
+	_, _, err = e.svc.SaveEnvironment(e.ctx, e.p, who(e.owner), deployments.EnvironmentInput{Name: "malo", PeopleOnly: true, Deployers: []string{"equipo/nadie"}})
+	wantKind(t, "equipo que no existe", err, deployments.KindInvalid, "invalid")
+}
+
+// Un token limitado a un entorno no despliega ni bloquea en otro, aunque su titular pueda.
+func TestTokenLimitadoAUnEntorno(t *testing.T) {
+	e := setup(t)
+	dev := e.user(t, "dani", "contributor")
+	e.environment(t, deployments.EnvironmentInput{Name: "pruebas", Position: 1})
+	e.environment(t, deployments.EnvironmentInput{Name: "produccion", Position: 2})
+	w := withToken(dev, dev, authz.ProjectRead, authz.ProjectDeploy)
+	w.Actor.Token.DeployEnvironments = []string{"pruebas"}
+	e.request(t, w, "pruebas", 2)
+	_, err := e.svc.Request(e.ctx, e.p, w, deployments.Request{Environment: "produccion", Tx: 2})
+	wantKind(t, "otro entorno", err, deployments.KindForbidden, "")
+	_, err = e.svc.Lock(e.ctx, e.p, w, "produccion", "no toca")
+	wantKind(t, "bloquear otro entorno", err, deployments.KindForbidden, "")
 }

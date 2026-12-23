@@ -109,7 +109,7 @@ func (c *ciEnv) target() accounts.CITarget { return accounts.CITarget{Org: c.org
 
 func (c *ciEnv) input() accounts.CIPolicyInput {
 	return accounts.CIPolicyInput{Name: "Despliegue desde main", IssuerKey: "custom", IssuerURL: c.idp.srv.URL, Audience: ciAud, Subject: ciSub,
-		AgentHandle: c.agent.Handle, Permissions: []authz.Action{authz.ProjectRead, authz.ProjectLand, authz.ProjectChecks}}
+		AgentHandle: c.agent.Handle, Permissions: []authz.Action{authz.ProjectRead, authz.ProjectLand}}
 }
 
 func (c *ciEnv) policy(t *testing.T, mut func(*accounts.CIPolicyInput)) store.TrustPolicy {
@@ -166,7 +166,7 @@ func TestCIIntercambioFeliz(t *testing.T) {
 	if cl.Sub != "claude-ana" || cl.Kind != "agent" || cl.Human != "ana" || cl.Responsible != "user:"+c.person.ID.String() || cl.ResponsibleKind != "person" {
 		t.Errorf("identidad del token: %+v", cl)
 	}
-	// Alcance: lo que la política concede (leer, entrar cambios; «checks» no tiene alcance en jigd) y solo en el proyecto de la política.
+	// Alcance: lo que la política concede (leer, entrar cambios) y solo en el proyecto de la política.
 	if cl.Scope != "project:cerrado:land project:cerrado:read" {
 		t.Errorf("alcance: %q", cl.Scope)
 	}

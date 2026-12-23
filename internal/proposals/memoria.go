@@ -15,15 +15,16 @@ import (
 const unknownInput = 1 << 20
 
 // weigh es armar una versión: una base fija (lecturas de jig, diffs, filas) más varias copias de lo que llega.
-func weigh(input int) int64 { return 32<<20 + 10*int64(min(input, MaxTotal)) }
+func weigh(input int) int64 { return 32<<20 + 10*int64(min(input, CurrentLimits().Total)) }
 
-// viewWeight es enseñar una versión guardada: cargarla una vez con lo del tronco que se compara con ella. 56 MiB como mucho;
+// viewWeight es enseñar una versión guardada: cargarla una vez con lo del tronco que se compara con ella. 56 MiB como mucho con
+// los topes de fábrica;
 // si no cabe en el fondo de los visitantes sin cuenta, el suyo corre cuando no hay otro de visitante.
-func viewWeight(stored int64) int64 { return 8<<20 + 3*min(stored, MaxStored) }
+func viewWeight(stored int64) int64 { return 8<<20 + 3*min(stored, maxStored()) }
 
 // changeWeight es actuar sobre una versión guardada (unir, poner al día, aplicar una sugerencia, subirla a su tronco): pesa lo
 // que pesa armar una versión de su tamaño, así un cambio de tres líneas no cuesta como uno de megas.
-func changeWeight(stored int64) int64 { return weigh(int(min(stored, MaxTotal))) }
+func changeWeight(stored int64) int64 { return weigh(int(min(stored, int64(CurrentLimits().Total)))) }
 
 func inputSize(in Input) int {
 	n := len(in.Patch)
@@ -31,7 +32,7 @@ func inputSize(in Input) int {
 		n += len(f.Content)
 	}
 	if in.Patch != "" || in.Source != nil { // lo que se lee de la base no guarda proporción con lo que llega
-		n = max(n, unknownInput)
+		n = max(n, unknownSize())
 	}
 	return n
 }
@@ -47,7 +48,7 @@ func reserve(ctx context.Context, input int) (context.Context, func(), error) {
 }
 
 // waitWeight es lo que sigue apartado mientras se espera a jig: loaded, los bytes de la versión en la mano, con sus copias.
-func waitWeight(loaded int) int64 { return 16<<20 + 5*int64(min(loaded, MaxTotal)) }
+func waitWeight(loaded int) int64 { return 16<<20 + 5*int64(min(loaded, CurrentLimits().Total)) }
 
 // changesLoaded son los bytes que tienen en la mano esos cambios.
 func changesLoaded(changes []Change) (n int) {
@@ -73,7 +74,7 @@ func bodyWeight(length, limit, total int64) int64 {
 		length = limit
 	}
 	// El suelo cubre lo que un parche pequeño hace leer de la base.
-	return min(weigh(int(max(length, unknownInput))), total-total/4)
+	return min(weigh(int(max(length, int64(unknownSize())))), total-total/4)
 }
 
 // ReserveBody aparta, antes de leer el cuerpo de una propuesta o de una versión, lo de leerlo y armarla.
@@ -83,16 +84,16 @@ func ReserveBody(ctx context.Context, length, limit int64) (context.Context, fun
 
 // ReserveFiles aparta lo de una operación sobre n archivos del tronco (aplicar sugerencias a un cambio).
 func ReserveFiles(ctx context.Context, n int) (context.Context, func(), error) {
-	return reserve(ctx, max(n, 1)*unknownInput)
+	return reserve(ctx, max(n, 1)*unknownSize())
 }
 
 // MemoryWeights son las operaciones de propuestas con lo menos y lo más que aparta cada una, para comprobar que todas caben.
 func MemoryWeights(pool, apiBody, webBody int64) []tope.Weight {
 	total := pool / 3 * 4
 	return []tope.Weight{
-		{Name: "proponer, subir versión y parche", Min: weigh(0), Max: weigh(MaxTotal)},
-		{Name: "ver una propuesta", Min: viewWeight(0), Max: viewWeight(MaxStored)},
-		{Name: "unir, poner al día, sugerencia y tronco corto", Min: changeWeight(0), Max: changeWeight(MaxStored)},
+		{Name: "proponer, subir versión y parche", Min: weigh(0), Max: weigh(CurrentLimits().Total)},
+		{Name: "ver una propuesta", Min: viewWeight(0), Max: viewWeight(maxStored())},
+		{Name: "unir, poner al día, sugerencia y tronco corto", Min: changeWeight(0), Max: changeWeight(maxStored())},
 		{Name: "sugerencias sobre un cambio", Min: weigh(unknownInput), Max: weigh(MaxSuggestions * unknownInput)},
 		{Name: "leer el cuerpo por la API", Min: bodyWeight(0, apiBody, total), Max: bodyWeight(-1, apiBody, total)},
 		{Name: "leer el formulario de la web", Min: bodyWeight(0, webBody, total), Max: bodyWeight(-1, webBody, total)},

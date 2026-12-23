@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
+
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -54,6 +56,8 @@ type GlobalChangeRow struct {
 	Task   string
 	At     time.Time
 	Notes  bool // la coincidencia está en las notas largas
+	// Refs son las referencias automáticas del motivo, que ya es un enlace: van a su lado.
+	Refs templ.Component
 }
 
 // globalChangesHref es la búsqueda de un texto en los cambios de todos los proyectos.
@@ -90,7 +94,14 @@ func (s *Server) globalChanges(w http.ResponseWriter, r *http.Request, u store.U
 		s.render(w, r, limitStatus(w, r, err, http.StatusOK), globalChangesPage(vm))
 		return
 	}
-	s.render(w, r, http.StatusOK, globalChangesPage(globalChangesResult(vm, res, after)))
+	vm = globalChangesResult(vm, res, after)
+	refs := s.listRefs(ctx)
+	for i, h := range res.Hits { // vm.Projects va en el orden de res.Hits
+		for j := range vm.Projects[i].Rows {
+			vm.Projects[i].Rows[j].Refs = refs.beside(h.Project, vm.Projects[i].Rows[j].Motive)
+		}
+	}
+	s.render(w, r, http.StatusOK, globalChangesPage(vm))
 }
 
 // globalChangesResult pasa lo hallado a lo que pinta la página.

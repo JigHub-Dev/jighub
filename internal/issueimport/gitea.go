@@ -35,7 +35,6 @@ var (
 	errGiteaNotFound = newErr(ErrNotFound, "Gitea/Forgejo no encontró ese repositorio. Si es privado, hace falta un token con permiso de lectura")
 	errGiteaAuth     = newErr(ErrAuth, "Gitea/Forgejo rechazó el token: revisa que sea válido y que pueda leer repositorios, issues, organizaciones y usuarios")
 	errGiteaNoIssues = newErr(ErrNotFound, "ese repositorio tiene los issues desactivados o los lleva en otro sitio")
-	errGiteaAccount  = newErr(ErrRepoName, "Escribe la cuenta u organización de Gitea o Forgejo, como https://codeberg.org/mi-equipo, o su nombre y aparte el servidor.")
 )
 
 // GiteaProject identifica un repositorio (o una cuenta) de una instalación.
@@ -193,57 +192,6 @@ func giteaRepo(srv string, segs []string) (GiteaProject, error) {
 		return none, errGiteaRepo
 	}
 	return p, nil
-}
-
-// ParseGiteaAccount entiende `https://servidor/cuenta`, `servidor/cuenta` y, con el servidor aparte, `cuenta`; el servidor
-// puede llevar subruta. La dirección completa de una cuenta tiene que ser del servidor escrito, si se escribió.
-func ParseGiteaAccount(server, account string) (GiteaProject, error) {
-	var none GiteaProject
-	account = strings.TrimSpace(account)
-	if !strings.Contains(account, "://") && strings.TrimSpace(server) == "" {
-		if first, _, ok := strings.Cut(strings.Trim(account, "/"), "/"); ok && strings.Contains(first, ".") {
-			account = "https://" + strings.Trim(account, "/")
-		}
-	}
-	srv := ""
-	if strings.Contains(account, "://") {
-		u, err := url.Parse(account)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" {
-			return none, errGiteaAccount
-		}
-		if u.Scheme != "https" {
-			return none, errGiteaServer
-		}
-		if strings.TrimSpace(server) != "" {
-			if _, err := ParseGiteaServer(server); err != nil {
-				return none, err
-			}
-			s, rest, ok := underServer(server, u)
-			if !ok {
-				return none, newErr(ErrServer, "La dirección de la cuenta no es de ese servidor.")
-			}
-			srv, account = s, rest
-		} else {
-			segs := strings.Split(strings.Trim(u.Path, "/"), "/")
-			if srv, err = ParseGiteaServer("https://" + u.Host + "/" + strings.Join(segs[:len(segs)-1], "/")); err != nil {
-				return none, err
-			}
-			account = segs[len(segs)-1]
-		}
-	} else {
-		var err error
-		if srv, err = ParseGiteaServer(server); err != nil {
-			return none, err
-		}
-		account = strings.Trim(account, "/")
-		if base := strings.TrimPrefix(srv, "https://"); strings.HasPrefix(strings.ToLower(account), strings.ToLower(base)+"/") {
-			account = account[len(base)+1:]
-		}
-	}
-	if !validGiteaName(account) {
-		return none, errGiteaAccount
-	}
-	return GiteaProject{Server: srv, Path: account}, nil
 }
 
 // Gitea lee la API v1 de una instalación de Gitea o Forgejo.
@@ -457,16 +405,23 @@ type gtIssue struct {
 	CreatedAt time.Time        `json:"created_at"`
 	UpdatedAt time.Time        `json:"updated_at"`
 	ClosedAt  *time.Time       `json:"closed_at"`
+	DueDate   *time.Time       `json:"due_date"`
 	PullReq   *struct{}        `json:"pull_request"`
+	Locked    bool             `json:"is_locked"`
+	Assets    Bounded[gtAsset] `json:"assets"`
 }
 
 func (g *Gitea) neutral(i gtIssue) Issue {
 	out := Issue{
-		Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State != "closed", URL: g.project.URL() + "/issues/" + strconv.Itoa(i.Number),
+		Number: i.Number, Title: i.Title, Body: g.project.attached(g.project.Links(i.Body), i.Assets), Open: i.State != "closed", URL: g.project.URL() + "/issues/" + strconv.Itoa(i.Number),
 		Author: gtLogin(i.User), Comments: i.Comments, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, ClosedAt: i.ClosedAt, Skipped: i.PullReq != nil,
+		Locked: i.Locked,
 	}
 	if !out.Open {
 		out.Reason = issues.Resolved
+	}
+	if i.DueDate != nil {
+		out.Due = i.DueDate.UTC().Format(time.DateOnly)
 	}
 	for _, l := range i.Labels {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: glColor(l.Color), Description: l.Description})
@@ -636,6 +591,8 @@ type gtComment struct {
 	Body      string    `json:"body"`
 	User      *gtUser   `json:"user"`
 	CreatedAt time.Time `json:"created_at"`
+
+	Assets Bounded[gtAsset] `json:"assets"`
 }
 
 // Comments implementa Provider. Este camino solo da los comentarios de personas.
@@ -647,7 +604,7 @@ func (g *Gitea) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 			return g.unreadable(err)
 		}
 		link := g.project.URL() + "/issues/" + strconv.Itoa(i.Number) + "#issuecomment-" + strconv.FormatInt(c.ID, 10)
-		return t.add(Comment{ID: c.ID, Body: c.Body, URL: link, Author: gtLogin(c.User), CreatedAt: c.CreatedAt})
+		return t.add(Comment{ID: c.ID, Body: g.project.attached(g.project.Links(c.Body), c.Assets), URL: link, Author: gtLogin(c.User), CreatedAt: c.CreatedAt})
 	})
 	return t.all, err
 }
@@ -658,6 +615,8 @@ func (g *Gitea) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 type GiteaRepo struct {
 	FullName        string    `json:"full_name"`
 	Description     string    `json:"description"`
+	Website         string    `json:"website"`
+	Topics          []string  `json:"topics"`
 	Private         *bool     `json:"private"`
 	Internal        bool      `json:"internal"`
 	Empty           bool      `json:"empty"`
@@ -696,74 +655,4 @@ func (g *Gitea) Repository(ctx context.Context) (GiteaRepo, error) {
 	var r GiteaRepo
 	err := g.GetJSON(ctx, "", nil, &r)
 	return r, err
-}
-
-// Visibility lee la visibilidad que tiene ahora el repositorio. «Público» se confirma además sin token: una instalación que
-// exige entrar para verlo todo sigue declarando sus repositorios como no privados.
-func (g *Gitea) Visibility(ctx context.Context) (string, error) {
-	r, err := g.Repository(ctx)
-	if err != nil {
-		return "private", err
-	}
-	v := r.Visibility()
-	if v != "public" || !g.Authenticated() {
-		return v, nil
-	}
-	anon := NewGitea("", g.project)
-	anon.Base, anon.Now = g.Base, g.Now
-	anon.HTTP = g.HTTP // la misma política de red
-	seen, err := anon.Repository(ctx)
-	switch {
-	case errors.Is(err, ErrAuth), errors.Is(err, ErrNotFound):
-		return "private", nil
-	case err != nil:
-		return "private", err
-	}
-	return seen.Visibility(), nil
-}
-
-// AccountRepos lista los repositorios de la cuenta u organización del cliente (ParseGiteaAccount). Con token salen también
-// los privados a los que alcanza.
-func (g *Gitea) AccountRepos(ctx context.Context) (out []AccountRepo, truncated bool, err error) {
-	account := g.project.Path
-	add := func(raw json.RawMessage) error {
-		var r GiteaRepo
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return g.unreadable(err)
-		}
-		owner, name, ok := strings.Cut(r.FullName, "/")
-		if !ok || !strings.EqualFold(owner, account) || !validGiteaName(name) {
-			return nil
-		}
-		if len(out) >= MaxAccountRepos {
-			truncated = true
-			return errEnough
-		}
-		a := AccountRepo{Path: r.FullName, Description: Clip(r.Description, 300), Size: -1, Visibility: r.Visibility(), Archived: r.Archived, Fork: r.Fork, Empty: r.Empty}
-		if r.Size != nil && *r.Size >= 0 && *r.Size < 1<<50 {
-			a.Size = *r.Size * 1024
-		}
-		out = append(out, a)
-		return nil
-	}
-	list := func(rest string) error {
-		out, truncated = nil, false
-		err := g.walk(ctx, func(q url.Values) string { return g.Base + rest + "?" + q.Encode() }, url.Values{}, g.Max.Pages, add)
-		if errors.Is(err, errEnough) {
-			return nil
-		}
-		return err
-	}
-	esc := url.PathEscape(account)
-	err = list("/orgs/" + esc + "/repos")
-	// Un token sin permiso de organizaciones recibe 403 antes de saber que es una cuenta personal.
-	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrAuth) {
-		first := err
-		if err = list("/users/" + esc + "/repos"); errors.Is(err, ErrNotFound) {
-			if err = errNoAccount; errors.Is(first, ErrAuth) {
-				err = first
-			}
-		}
-	}
-	return out, truncated, err
 }

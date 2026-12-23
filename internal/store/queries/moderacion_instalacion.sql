@@ -41,3 +41,26 @@ ORDER BY (a.state = 'abierta') DESC, a.created_at DESC LIMIT $1;
 
 -- name: CountOpenAppealsOfInstance :one
 SELECT count(*) FROM appeals WHERE state = 'abierta';
+
+-- ---- límite de interacción de la organización ----
+
+-- name: ActiveOrgInteractionLimit :one
+SELECT * FROM org_interaction_limits
+WHERE org_id = $1 AND lifted_at IS NULL AND expires_at > now()
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: LiftOrgInteractionLimits :execrows
+UPDATE org_interaction_limits SET lifted_at = now(), lifted_by = $2
+WHERE org_id = $1 AND lifted_at IS NULL AND expires_at > now();
+
+-- name: CreateOrgInteractionLimit :one
+INSERT INTO org_interaction_limits (org_id, kind, new_days, reason, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
+
+-- name: ListOrgInteractionLimits :many
+SELECT l.*, coalesce(c.handle, '') AS created_by_handle, coalesce(x.handle, '') AS lifted_by_handle
+FROM org_interaction_limits l
+LEFT JOIN users c ON c.id = l.created_by
+LEFT JOIN users x ON x.id = l.lifted_by
+WHERE l.org_id = $1
+ORDER BY l.created_at DESC LIMIT $2;

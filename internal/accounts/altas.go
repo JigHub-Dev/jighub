@@ -68,6 +68,20 @@ func (l *DailyLimit) Check(ctx context.Context, by uuid.UUID) error {
 	return l.apply(ctx, by, uuid.Nil)
 }
 
+// Left es cuántas altas le quedan a by en la ventana de 24 horas, sin gastar ninguna. false: no tiene cupo.
+func (l *DailyLimit) Left(ctx context.Context, by uuid.UUID) (int, bool, error) {
+	subject, limited, err := l.subject(ctx, by)
+	if err != nil || !limited {
+		return 0, false, err
+	}
+	times, err := store.New(l.Pool).ListCreationTimes(ctx, store.ListCreationTimesParams{Subject: subject,
+		Since: pgtype.Timestamptz{Time: l.now().Add(-dailyWindow), Valid: true}})
+	if err != nil {
+		return 0, false, err
+	}
+	return max(0, l.PerDay-len(times)), true, nil
+}
+
 // Spend gasta una plaza del cupo de by para el proyecto ref (el id de su reserva o de su importación): repetirlo con el mismo ref,
 // como un reintento, no gasta otra. Devuelve un *Error KindRate si no queda.
 func (l *DailyLimit) Spend(ctx context.Context, by, ref uuid.UUID) error {
@@ -131,6 +145,13 @@ func waitFor(retry, now time.Time) (in, at string) {
 		in = fmt.Sprintf("%d h %d min", mins/60, mins%60)
 	}
 	return in, retry.Add(time.Minute - 1).Truncate(time.Minute).UTC().Format("15:04")
+}
+
+// dayLimit es el aviso de un tope de 24 horas: oldest es lo más viejo que cuenta; cuando salga de la ventana vuelve a caber.
+func dayLimit(oldest, now time.Time, format string, a ...any) error {
+	retry := oldest.Add(dailyWindow)
+	in, at := waitFor(retry, now)
+	return &Error{Kind: KindRate, Retry: max(retry.Sub(now), time.Second), Msg: fmt.Sprintf(format, a...) + " Puedes volver a intentarlo dentro de " + in + " (a las " + at + " UTC)."}
 }
 
 func tooMany(limit int, retry, now time.Time) error {

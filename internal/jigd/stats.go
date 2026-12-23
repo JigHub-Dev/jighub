@@ -1,6 +1,9 @@
 package jigd
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Estadísticas y tropiezos de jig (docs/PROTOCOLO.md de jig: `stats`, `cuts`, `cuts_resolve`). Las tasas y el agrupado de errores
 // los calcula jig; jighub solo los enseña.
@@ -98,6 +101,17 @@ type Cut struct {
 		Count int    `json:"count"`
 	} `json:"agents"`
 	Examples []CutExample `json:"examples"`
+}
+
+// OnlyIn dice si el tropiezo se dio entero en ese proyecto. Por red, con el alcance de un proyecto, jig solo deja marcar esos.
+func (c Cut) OnlyIn(project string) bool {
+	return len(c.Projects) == 1 && c.Projects[project] == c.Count
+}
+
+// CutsRefused dice si jig se negó a entregar o cambiar los tropiezos con ese permiso (desde `@194` los pide con alcance global).
+func CutsRefused(err error) bool {
+	var je *Error
+	return errors.As(err, &je) && (je.Code == "Forbidden" || je.Code == "Unauthorized" || je.Code == CodeOutdated)
 }
 
 // Cuts lista los tropiezos de un proyecto (state: open, resolved o all), el más repetido primero. Con `id` devuelve solo ese, con

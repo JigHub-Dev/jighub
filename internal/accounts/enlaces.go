@@ -1,7 +1,7 @@
 package accounts
 
 // Enlaces de invitación (docs/diseno/enlace-de-invitacion.md): quien puede dar acceso a una organización o a un proyecto crea
-// un enlace de un solo uso, lo copia y lo manda por donde quiera. Abrirlo no acepta nada: se acepta a mano, con una cuenta que
+// un enlace de uno o varios usos, lo copia y lo manda por donde quiera. Abrirlo no acepta nada: se acepta a mano, con una cuenta que
 // ya entró, y ahí se vuelve a comprobar todo.
 
 import (
@@ -18,6 +18,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/miembros"
 	"jighub/internal/quota"
+	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
 )
@@ -26,7 +27,19 @@ const (
 	invitationTTL = 7 * 24 * time.Hour
 	// MaxPendingLinks es cuántos enlaces sin usar puede tener a la vez una organización, los de sus proyectos incluidos.
 	MaxPendingLinks = 50
+	// MaxLinkUses y MaxLinkTTL son lo más que admite un enlace.
+	MaxLinkUses = 100
+	MaxLinkTTL  = 30 * 24 * time.Hour
 )
+
+// LinkSpec es cómo se pide un enlace. Uses 0 es uno; TTL 0, siete días.
+type LinkSpec struct {
+	Role        authz.Role
+	Note        string
+	Uses        int
+	TTL         time.Duration
+	AccessUntil *time.Time // solo en los de proyecto: cuándo caduca el acceso que da
+}
 
 // LinkGone responde a todo enlace que no vale, exista o no.
 const LinkGone = "Esa invitación no existe, ya se usó o venció."
@@ -96,33 +109,74 @@ func FindLink(ctx context.Context, q store.Querier, hashes [][]byte, viewer uuid
 
 // CreateInvitation emite un enlace para sumar a alguien a la organización. Devuelve el secreto: solo existe ahora.
 func (s *Service) CreateInvitation(ctx context.Context, c Caller, org store.Organization, role authz.Role, note string) (string, store.OrgInvitation, error) {
-	return s.createLink(ctx, c, org.ID, org.Slug, nil, role, note, nil)
+	return s.CreateLink(ctx, c, org, nil, LinkSpec{Role: role, Note: note})
 }
 
 // CreateProjectInvitation emite un enlace que da un rol en el proyecto, sin sumar a la organización.
 func (s *Service) CreateProjectInvitation(ctx context.Context, c Caller, p store.Project, role authz.Role, note string) (string, store.OrgInvitation, error) {
-	return s.createLink(ctx, c, p.OrgID, "", &p, role, note, nil)
+	return s.CreateProjectInvitationUntil(ctx, c, p, role, note, nil)
 }
 
 // CreateProjectInvitationUntil es CreateProjectInvitation con la fecha en que caducará el acceso que da (nil: sin fecha).
 func (s *Service) CreateProjectInvitationUntil(ctx context.Context, c Caller, p store.Project, role authz.Role, note string, until *time.Time) (string, store.OrgInvitation, error) {
-	return s.createLink(ctx, c, p.OrgID, "", &p, role, note, until)
+	return s.CreateLink(ctx, c, store.Organization{ID: p.OrgID}, &p, LinkSpec{Role: role, Note: note, AccessUntil: until})
 }
 
-func (s *Service) createLink(ctx context.Context, c Caller, org uuid.UUID, slug string, p *store.Project, role authz.Role, note string, until *time.Time) (string, store.OrgInvitation, error) {
-	act, res, kind, name := authz.OrgMembersManage, authz.OrgRes(org), "org", slug
+// linkPerm es con qué se gestionan los enlaces de una organización (p nil) o de un proyecto. Quien llega con un token (jh, la
+// API, MCP) necesita el permiso que la persona marcó para eso.
+func linkPerm(c Caller, org store.Organization, p *store.Project) (act authz.Action, res authz.Resource, kind, name string) {
+	token := c.Actor.Token != nil
 	if p != nil {
-		act, res, kind, name = authz.ProjectAccess, authz.ProjectRes(*p), "project", p.Slug
+		act = authz.ProjectAccess
+		if token {
+			act = authz.ProjectInvites
+		}
+		return act, authz.ProjectRes(*p), "project", p.Slug
+	}
+	act = authz.OrgMembersManage
+	if token {
+		act = authz.OrgInvites
+	}
+	return act, authz.OrgRes(org.ID), "org", org.Slug
+}
+
+// CreateLink emite un enlace a la organización (p nil) o a un proyecto suyo. Devuelve el secreto: solo existe ahora.
+func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization, p *store.Project, spec LinkSpec) (string, store.OrgInvitation, error) {
+	org, role, note, until := o.ID, spec.Role, spec.Note, spec.AccessUntil
+	act, res, kind, name := linkPerm(c, o, p)
+	uses, ttl := spec.Uses, spec.TTL
+	if uses == 0 {
+		uses = 1
+	}
+	if ttl == 0 {
+		ttl = invitationTTL
 	}
 	var inv store.OrgInvitation
 	if err := s.must(ctx, c, act, res, &org, kind, name); err != nil {
 		return "", inv, err
 	}
+	if !c.Actor.IsHuman() { // quien abra el enlace entra: eso es dar acceso
+		return "", inv, forbidden("Un agente no crea enlaces de invitación, porque dan acceso a quien los abra: los crea una persona. Sí puede verlos y anularlos.")
+	}
 	if !role.Valid() || role == authz.RoleOwner {
-		return "", inv, invalid("Una invitación da lector, contribuidor o mantenedor; el dueño se nombra después.")
+		return "", inv, atField(invalid("Una invitación da lector, contribuidor o mantenedor; el dueño se nombra después."), badLinkRole)
+	}
+	if uses < 1 || uses > MaxLinkUses {
+		return "", inv, atField(invalid("Un enlace admite de 1 a %d usos.", MaxLinkUses), badLinkUses)
+	}
+	if ttl < time.Hour || ttl > MaxLinkTTL {
+		return "", inv, atField(invalid("Un enlace vale entre una hora y 30 días."), badLinkHours)
 	}
 	if err := s.checkAccessDate(until, role); err != nil {
 		return "", inv, err
+	}
+	by := c.Actor.ID
+	if p != nil { // el enlace de un proyecto sirve a cualquiera: es invitar a gente de fuera (privilegios.go)
+		if only, err := onlyOwnersInvite(rls.WithOrg(ctx, org), s.q, c.Actor, org); err != nil {
+			return "", inv, err
+		} else if only {
+			return "", inv, forbidden("En esta organización solo sus dueños crean enlaces de proyecto, porque dan acceso a gente de fuera. A un miembro dale el rol directamente.")
+		}
 	}
 	token := secret.New("jh_inv_", 32)
 	err := s.locked(ctx, org, s.allowed(c, act, res, org, kind, name), nil, func(ctx context.Context, q *store.Queries) (err error) {
@@ -138,16 +192,18 @@ func (s *Service) createLink(ctx context.Context, c Caller, org uuid.UUID, slug 
 				return conflict("El proyecto está archivado: reábrelo antes de invitar.")
 			}
 		}
-		if err := s.spendLink(ctx, q, c, org); err != nil {
+		if err := s.spendLink(ctx, q, c.Actor.Admin, by, org); err != nil {
 			return err
 		}
-		by := c.Actor.ID
 		in := store.CreateInvitationParams{OrgID: org, Role: string(role), Note: strings.TrimSpace(note), TokenHash: linkHash(token, p != nil),
-			CreatedBy: &by, ExpiresAt: ts(s.now().Add(invitationTTL)), AccessExpiresAt: accessDate(until)}
-		if in.CreaCuentas, err = ByAdmin(ctx, q, &by); err != nil {
-			return err
+			CreatedBy: &by, ExpiresAt: ts(s.now().Add(ttl)), AccessExpiresAt: accessDate(until), MaxUses: int32(uses)}
+		// Solo el de un uso, creado a mano, puede crear una cuenta: los demás exigen tenerla ya.
+		if uses == 1 && c.Actor.Token == nil {
+			if in.CreaCuentas, err = ByAdmin(ctx, q, &by); err != nil {
+				return err
+			}
 		}
-		detail := map[string]any{"rol": role, "enlace": true}
+		detail := map[string]any{"rol": role, "enlace": true, "usos": uses, "vence": in.ExpiresAt.Time.UTC().Format(time.RFC3339)}
 		if p != nil {
 			in.ProjectID, detail["proyecto"] = &p.ID, p.Slug
 			withDate(detail, until)
@@ -167,7 +223,7 @@ func (s *Service) createLink(ctx context.Context, c Caller, org uuid.UUID, slug 
 
 // spendLink aplica los topes de un enlace nuevo: los pendientes de la organización, con su cerrojo ya tomado, y el cupo diario
 // de quien invita, compartido con las invitaciones por nombre.
-func (s *Service) spendLink(ctx context.Context, q *store.Queries, c Caller, org uuid.UUID) error {
+func (s *Service) spendLink(ctx context.Context, q *store.Queries, admin bool, by, org uuid.UUID) error {
 	pending, err := q.ListPendingLinkExpiries(ctx, org)
 	if err != nil {
 		return err
@@ -177,26 +233,41 @@ func (s *Service) spendLink(ctx context.Context, q *store.Queries, c Caller, org
 		return &Error{Kind: KindRate, Retry: max(free.Sub(s.now()), time.Minute), Msg: fmt.Sprintf("La organización ya tiene %d enlaces de invitación sin usar. "+
 			"Anula alguno, o espera: podrás crear otro el %s a las %s UTC.", MaxPendingLinks, free.UTC().Format("02/01"), free.UTC().Format("15:04"))}
 	}
-	if c.Actor.Admin {
+	if admin {
 		return nil
 	}
-	return s.spendInvite(ctx, q, c.Actor.ID)
+	return s.spendInvite(ctx, q, by)
 }
 
 // RevokeInvitation anula un enlace pendiente a la organización.
 func (s *Service) RevokeInvitation(ctx context.Context, c Caller, org store.Organization, id uuid.UUID) error {
-	if err := s.must(ctx, c, authz.OrgMembersManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+	act, res, kind, name := linkPerm(c, org, nil)
+	if err := s.must(ctx, c, act, res, &org.ID, kind, name); err != nil {
 		return err
 	}
-	return s.revokeLink(ctx, c, org.ID, nil, id, s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug))
+	return s.revokeLink(ctx, c, org.ID, nil, id, s.allowed(c, act, res, org.ID, kind, name))
 }
 
 // RevokeProjectLink anula un enlace pendiente a un proyecto.
 func (s *Service) RevokeProjectLink(ctx context.Context, c Caller, p store.Project, id uuid.UUID) error {
-	if err := s.must(ctx, c, authz.ProjectAccess, authz.ProjectRes(p), &p.OrgID, "project", p.Slug); err != nil {
+	act, res, kind, name := linkPerm(c, store.Organization{ID: p.OrgID}, &p)
+	if err := s.must(ctx, c, act, res, &p.OrgID, kind, name); err != nil {
 		return err
 	}
-	return s.revokeLink(ctx, c, p.OrgID, &p.ID, id, s.allowed(c, authz.ProjectAccess, authz.ProjectRes(p), p.OrgID, "project", p.Slug))
+	return s.revokeLink(ctx, c, p.OrgID, &p.ID, id, s.allowed(c, act, res, p.OrgID, kind, name))
+}
+
+// Links son los enlaces de la organización (p nil) o de un proyecto, con quién entró por cada uno.
+func (s *Service) Links(ctx context.Context, c Caller, org store.Organization, p *store.Project) ([]store.ListLinksWithUsesRow, error) {
+	act, res, kind, name := linkPerm(c, org, p)
+	if err := s.must(ctx, c, act, res, &org.ID, kind, name); err != nil {
+		return nil, err
+	}
+	in := store.ListLinksWithUsesParams{OrgID: org.ID}
+	if p != nil {
+		in.ProjectID = &p.ID
+	}
+	return s.q.ListLinksWithUses(ctx, in)
 }
 
 // revokeLink solo toca los del ámbito que se autorizó: project nulo son los de la organización.
@@ -370,6 +441,9 @@ func ClaimInvitation(ctx context.Context, q *store.Queries, gate JoinGate, l Lin
 	if err := linkJoinable(ctx, q, gate, l, user); err != nil {
 		return err
 	}
+	if l.Inv.MaxUses > 1 { // no se lo queda nadie: la cuenta nueva lo acepta como las demás
+		return nil
+	}
 	n, err := q.ClaimInvitation(ctx, store.ClaimInvitationParams{ID: l.Inv.ID, UserID: user.ID})
 	if err != nil {
 		return err
@@ -386,6 +460,18 @@ func ClaimInvitation(ctx context.Context, q *store.Queries, gate JoinGate, l Lin
 func consumeLink(ctx context.Context, q *store.Queries, gate JoinGate, l Link, user store.User, ip string, now time.Time) (runners []uuid.UUID, err error) {
 	if err := linkJoinable(ctx, q, gate, l, user); err != nil {
 		return nil, err
+	}
+	if l.Project != nil { // un enlace de antes de la política, o de quien dejó de ser dueño, no mete a nadie de fuera
+		if blocked, err := outsideBlockedBy(ctx, q, l.Inv.CreatedBy, l.Org.ID, user); err != nil {
+			return nil, err
+		} else if blocked {
+			return nil, errOutsideOwnersOnly
+		}
+	}
+	if first, err := q.AddInvitationUse(ctx, store.AddInvitationUseParams{InvitationID: l.Inv.ID, UserID: user.ID, OrgID: l.Org.ID}); err != nil {
+		return nil, err
+	} else if first == 0 {
+		return nil, conflict("Ya entraste con este enlace: pide otro.")
 	}
 	n, err := q.UseInvitation(ctx, store.UseInvitationParams{ID: l.Inv.ID, UsedBy: user.ID})
 	if err != nil {

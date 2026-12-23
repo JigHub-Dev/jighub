@@ -8,62 +8,28 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
 )
 
-// Crear, traer y borrar proyectos (docs/PROTOCOLO.md de jig). `project_create` crea uno cuyo `@1` son los archivos que viajan en la
-// petición (clase `create`); `git_import` lo crea desde un repositorio git que ya está en el disco del servidor (clase `admin`, con ruta
-// absoluta: jighub y jigd tienen que ver la misma carpeta) y `import_status` dice cómo va; `project_delete` lo borra, tras tomar un
-// respaldo (clase `admin` del proyecto).
+// Crear y borrar proyectos (docs/PROTOCOLO.md de jig). `project_create` crea uno cuyo `@1` son los archivos que viajan en la
+// petición (clase `create`); `project_delete` lo borra, tras tomar un respaldo (clase `admin` del proyecto).
 func init() {
 	readOnlyOps["project_info"] = true
-	readOnlyOps["import_status"] = true
-	for op := range importOps {
-		writeOps[op] = true
-	}
 	writeOps["project_create"] = true
 	writeOps["project_delete"] = true
 }
-
-// importOps son las operaciones que crean un proyecto desde el disco de jigd: tardan (importTimeout). jighub las envía siempre a
-// petición de una persona con permiso de crear proyectos en la organización. Por red llevan `all:admin` (alcances.go): con un jigd
-// que solo aloja, es el único que lee una carpeta suya, y solo las de `[intake] import_roots`.
-var importOps = map[string]bool{"git_import": true}
-
-// gitImportArgs es todo lo que puede llevar una petición de `git_import` (ver tokenAsk).
-var gitImportArgs = []string{"project", "repo", "history", "branch"}
-
-// ImportRepoDir es la carpeta que jigd lee al importar: el clon que jighub hace bajo workDir (JIGHUB_IMPORT_DIR). La elige jighub
-// con el identificador que generó para la importación; de quien importa no entra nada en la ruta. El emisor no firma ningún
-// `git_import` con otra.
-func ImportRepoDir(workDir string, id uuid.UUID) string {
-	return filepath.Join(workDir, "importaciones", id.String(), "repo.git")
-}
-
-type importKey struct{}
-
-// WithImport dice por qué importación se hace el `git_import` de ctx. Sin ella el emisor no lo firma.
-func WithImport(ctx context.Context, id uuid.UUID) context.Context {
-	return context.WithValue(ctx, importKey{}, id)
-}
-
-// importTimeout es el plazo de `git_import`: el servidor lee todo el repositorio y escribe cada @N antes de contestar.
-const importTimeout = 45 * time.Minute
 
 // deleteTimeout es el plazo de `project_delete`: antes de borrar, el servidor toma y verifica un respaldo.
 const deleteTimeout = 15 * time.Minute
 
 type reqIDKey struct{}
 
-// WithRequestID fija el `id` de la petición que haga Call con este contexto. Un `id` repetido en `project_create` y `git_import` hace que
-// jigd compruebe el estado y devuelva la respuesta de la primera vez: es lo que permite reintentar una importación sin duplicarla.
+// WithRequestID fija el `id` de la petición que haga Call con este contexto. Un `id` repetido en `project_create` hace que jigd
+// compruebe el estado y devuelva la respuesta de la primera vez: es lo que permite reintentar un alta sin duplicarla.
 func WithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, reqIDKey{}, id)
 }
@@ -164,61 +130,6 @@ func (c *Client) ProjectCreate(ctx context.Context, project string, files map[st
 	}
 	var out Created
 	err := c.Call(ctx, "project_create", args, &out)
-	return out, err
-}
-
-// GitImported es lo que contesta `git_import`.
-type GitImported struct {
-	Project          string   `json:"project"`
-	Branch           string   `json:"branch"`
-	Commits          int      `json:"commits"`
-	Files            int      `json:"files"`
-	Head             string   `json:"head"`
-	Tx               uint64   `json:"tx"`
-	History          bool     `json:"history"`
-	ManifestChecked  int      `json:"manifest_checked"`
-	ManifestMismatch int      `json:"manifest_mismatch_count"`
-	SubmodulesSkiped []string `json:"submodules_skipped"`
-	Ms               int64    `json:"ms"`
-	// Excluded es lo que jig dejó fuera por no ser código fuente (los primeros); ExcludedCount, cuántos en total.
-	Excluded      []ExcludedFile `json:"excluded"`
-	ExcludedCount int            `json:"excluded_count"`
-}
-
-// ExcludedFile es un archivo que una importación dejó fuera y por qué.
-type ExcludedFile struct {
-	Path string `json:"path"`
-	Why  string `json:"why"`
-}
-
-// GitImport crea el proyecto desde la rama `branch` del repositorio git `repo` (ruta absoluta en el disco de jigd). Con `history` hay un
-// `@N` por confirmación de primer padre; sin ella, un solo `@1` con el árbol de la punta.
-func (c *Client) GitImport(ctx context.Context, project, repo, branch string, history bool) (GitImported, error) {
-	args := map[string]any{"project": project, "repo": repo, "history": history}
-	if branch != "" {
-		args["branch"] = branch
-	}
-	var out GitImported
-	err := c.Call(ctx, "git_import", args, &out)
-	return out, err
-}
-
-// ImportStatus es cómo va un `git_import`. State: `importing`, `done`, `failed` (con Error) o `unknown`. Done y Total son
-// confirmaciones ya escritas como `@N`; el avance vive en la memoria de jigd, así que tras reiniciarlo solo viene State.
-type ImportStatus struct {
-	State string `json:"state"`
-	Done  int    `json:"done"`
-	Total int    `json:"total"`
-	Error *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
-// ImportStatus pregunta, por otra conexión, por el `git_import` del proyecto.
-func (c *Client) ImportStatus(ctx context.Context, project string) (ImportStatus, error) {
-	var out ImportStatus
-	err := c.Call(ctx, "import_status", map[string]any{"project": project}, &out)
 	return out, err
 }
 

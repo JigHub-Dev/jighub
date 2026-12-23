@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/automations"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -32,6 +33,7 @@ type automationAPI struct {
 
 // SetAutomations registra las rutas de automatizaciones.
 func (a *API) SetAutomations(t AutomationTools) {
+	a.auto = t // copiar ajustes las copia
 	b := &automationAPI{API: a, AutomationTools: t}
 	base := projectGroup + "/automations"
 	a.handle("GET "+base, a.need(b.automationList))
@@ -45,8 +47,8 @@ func (a *API) SetAutomations(t AutomationTools) {
 
 type automationJSON struct {
 	ID             string     `json:"id"`
-	Trigger        string     `json:"trigger"` // labeled | closed | stale
-	Action         string     `json:"action"`  // assign | move | archive | notify
+	Trigger        string     `json:"trigger"` // labeled | opened | fixed | closed | stale
+	Action         string     `json:"action"`  // assign | move | label | archive | notify
 	Label          string     `json:"label,omitempty"`
 	Days           int        `json:"days,omitempty"`
 	Assignee       string     `json:"assignee,omitempty"`
@@ -59,7 +61,14 @@ type automationJSON struct {
 	Owner          string     `json:"owner,omitempty"`
 	TokenLimited   bool       `json:"token_limited"` // actúa con los límites del token con el que se creó o encendió
 	CreatedAt      time.Time  `json:"created_at"`
-	ThrottledAt    *time.Time `json:"throttled_at,omitempty"`
+	ThrottledAt    *time.Time `json:"throttled_at,omitempty"` // el tope por hora la frenó; lo que falta espera
+	// DisabledReasonText explica disabled_reason. Waiting: por qué está encendida y no actúa (archivado | issues_apagados |
+	// sin_enlace), y en llano.
+	DisabledReasonText string `json:"disabled_reason_text,omitempty"`
+	Waiting            string `json:"waiting,omitempty"`
+	WaitingReason      string `json:"waiting_reason,omitempty"`
+	AddLabel           string `json:"add_label,omitempty"` // action = label: la etiqueta que pone
+	URL                string `json:"url,omitempty"`       // la página web; va al crearla
 }
 
 type automationIn struct {
@@ -71,6 +80,7 @@ type automationIn struct {
 	Board    int    `json:"board,omitempty"`
 	Field    string `json:"field,omitempty"`
 	Option   string `json:"option,omitempty"`
+	AddLabel string `json:"add_label,omitempty"`
 }
 
 type automationPatchIn struct {
@@ -95,12 +105,22 @@ type automationRunJSON struct {
 	Result string    `json:"result"` // pending | done | failed
 	Code   string    `json:"code,omitempty"`
 	At     time.Time `json:"at"`
+	// CodeText explica `code`.
+	CodeText string `json:"code_text,omitempty"`
+}
+
+func runCodeText(code string) string {
+	if code == "issue" {
+		return "El issue ya no está."
+	}
+	return automations.ReasonText(code)
 }
 
 func automationView(r automations.Rule) automationJSON {
 	return automationJSON{ID: r.ID.String(), Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee,
 		Board: r.Board, Field: r.Field, Option: r.Option, Description: "Cuando " + r.When() + ", " + r.Then() + ".", Enabled: r.Enabled,
-		DisabledReason: r.Reason, Owner: r.Owner, TokenLimited: r.TokenLimited(), CreatedAt: r.CreatedAt, ThrottledAt: r.ThrottledAt}
+		DisabledReason: r.Reason, Owner: r.Owner, TokenLimited: r.TokenLimited(), CreatedAt: r.CreatedAt, ThrottledAt: r.ThrottledAt, AddLabel: r.AddLabel,
+		DisabledReasonText: automations.ReasonText(r.Reason), Waiting: r.Hold, WaitingReason: automations.HoldText(r.Hold)}
 }
 
 func (a *automationAPI) gate(w http.ResponseWriter, r *http.Request, c caller) (store.Project, conv.Project, bool) {
@@ -120,11 +140,11 @@ func (a *automationAPI) failAutomation(w http.ResponseWriter, err error) {
 	case errors.Is(err, automations.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, automations.ErrForbidden):
-		fail(w, http.StatusForbidden, "forbidden", "El token no permite esto.")
+		fail(w, http.StatusForbidden, "forbidden", "Las automatizaciones piden «"+authz.ActionLabel(authz.ProjectSettings)+"» (project.settings) en el token y rol de mantenedor o más en el proyecto.")
 	case errors.Is(err, automations.ErrTooMany):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case automations.UserError(err):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	default:
 		slog.Error("api: automatizaciones", "error", err)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
@@ -164,8 +184,10 @@ func (a *automationAPI) automationCreate(w http.ResponseWriter, r *http.Request,
 		a.failAutomation(w, err)
 		return
 	}
+	view := automationView(rule)
+	view.URL = a.projectBase(r.PathValue("org"), cp.Slug) + "/ajustes/automatizaciones"
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(automationView(rule))
+	_ = json.NewEncoder(w).Encode(view)
 }
 
 func (a *automationAPI) automationPreview(w http.ResponseWriter, r *http.Request, c caller) {
@@ -177,7 +199,8 @@ func (a *automationAPI) automationPreview(w http.ResponseWriter, r *http.Request
 	days, _ := strconv.Atoi(v.Get("days"))
 	board, _ := strconv.Atoi(v.Get("board"))
 	p, err := a.Automations.Preview(r.Context(), c.actor, cp, automations.Input{Trigger: v.Get("trigger"), Action: v.Get("action"),
-		Label: v.Get("label"), Days: days, Assignee: v.Get("assignee"), Board: board, Field: v.Get("field"), Option: v.Get("option")})
+		Label: v.Get("label"), Days: days, Assignee: v.Get("assignee"), Board: board, Field: v.Get("field"), Option: v.Get("option"),
+		AddLabel: v.Get("add_label")})
 	if err != nil {
 		a.failAutomation(w, err)
 		return
@@ -205,7 +228,7 @@ func (a *automationAPI) automationRuns(w http.ResponseWriter, r *http.Request, c
 		if x.Rule != uuid.Nil {
 			rule = x.Rule.String()
 		}
-		out = append(out, automationRunJSON{RuleID: rule, Issue: x.Issue, Result: x.Result, Code: x.Code, At: x.At})
+		out = append(out, automationRunJSON{RuleID: rule, Issue: x.Issue, Result: x.Result, Code: x.Code, At: x.At, CodeText: runCodeText(x.Code)})
 	}
 	key := func(x automationRunJSON) string {
 		return x.RuleID + "/" + strconv.Itoa(x.Issue) + "/" + x.At.Format(time.RFC3339Nano)
@@ -238,7 +261,7 @@ func (a *automationAPI) automationPatch(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if in.Enabled == nil {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "Falta `enabled`.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Falta `enabled`.", campoerr.Dato{Field: "enabled", Expected: "true o false"})
 		return
 	}
 	if _, err := a.Automations.SetEnabled(automations.WithIP(r.Context(), c.ip), c.actor, cp, id, *in.Enabled); err != nil {

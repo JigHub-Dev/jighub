@@ -22,7 +22,7 @@ templ sessionsPage(vm SessionsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Sesiones</h1>
-					<p>Los navegadores y dispositivos donde tu cuenta tiene la sesión abierta. Cierra los que no reconozcas.</p>
+					<p>Los navegadores, máquinas, aplicaciones y tokens que pueden actuar con tu cuenta o la de tus agentes. Cierra lo que no reconozcas.</p>
 				</div>
 			</header>
 			@settingsTabs("sesiones")
@@ -83,6 +83,7 @@ templ sessionsPage(vm SessionsVM) {
 					<p class="mut sesiones-nota">No tienes otras sesiones abiertas.</p>
 				}
 			</section>
+			@devicesSection(vm.Devices)
 		</div>
 	}
 }

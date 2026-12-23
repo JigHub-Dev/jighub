@@ -1,0 +1,246 @@
+package community
+
+// La página de una organización: qué hace (descripción, sitio y enlaces) y quién está. La web y /api/v1 usan lo mismo, para
+// que ninguna de las dos enseñe a alguien que la otra esconde.
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/authz"
+	"jighub/internal/campoerr"
+	"jighub/internal/store"
+)
+
+// MaxOrgDescription es el largo de la descripción de una organización.
+const MaxOrgDescription = 280
+
+// OrgAbout es qué hace una organización, como lo cuentan sus dueños.
+type OrgAbout struct {
+	Description string
+	Website     string
+	Links       []Link
+}
+
+// CleanOrgAbout valida todo antes de guardar nada. El sitio puede ir vacío; los pares de enlace vacíos se saltan.
+func CleanOrgAbout(description, website string, labels, urls []string) (OrgAbout, error) {
+	a := OrgAbout{Description: strings.Join(strings.Fields(description), " ")}
+	if utf8.RuneCountInString(a.Description) > MaxOrgDescription || hasControl(a.Description) {
+		return OrgAbout{}, campoerr.Con(userError("la descripción va en una línea de hasta 280 caracteres"), campoerr.Dato{Field: "description", Max: MaxOrgDescription})
+	}
+	if strings.TrimSpace(website) != "" {
+		l, err := CleanLink("Sitio", website)
+		if err != nil {
+			return OrgAbout{}, campoerr.Con(err, campoerr.Dato{Field: "website", Expected: "una dirección web"})
+		}
+		a.Website = l.URL
+	}
+	var err error
+	a.Links, err = CleanLinks(labels, urls)
+	return a, campoerr.Con(err, campoerr.Dato{Field: "links", Expected: "cada uno con su dirección web en url y su nombre en label", Max: MaxProfileLinks})
+}
+
+// OrgLinks son los enlaces de una organización en su orden.
+func (s *Service) OrgLinks(ctx context.Context, orgID uuid.UUID) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, `SELECT label, url FROM org_links WHERE org_id = $1 ORDER BY position`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Link
+	for rows.Next() {
+		var l Link
+		if err := rows.Scan(&l.Label, &l.URL); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// SetOrgAbout reemplaza la descripción, el sitio y los enlaces (ya validados con CleanOrgAbout). Quién puede lo decide quien
+// llama.
+func (s *Service) SetOrgAbout(ctx context.Context, orgID uuid.UUID, a OrgAbout) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE organizations SET description = $2, website = $3 WHERE id = $1`, orgID, a.Description, a.Website); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM org_links WHERE org_id = $1`, orgID); err != nil {
+		return err
+	}
+	for i, l := range a.Links {
+		if _, err := tx.Exec(ctx, `INSERT INTO org_links (org_id, position, label, url) VALUES ($1, $2, $3, $4)`, orgID, i, l.Label, l.URL); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// OrgPerson es una persona o un agente que la página de una organización enseña.
+type OrgPerson struct {
+	Handle string
+	Name   string
+	Kind   string     // person | agent, como users.kind
+	Role   authz.Role // RoleNone: un agente a su cargo que no es miembro
+}
+
+// OrgPeople son los miembros listables y los agentes públicos de una organización, hasta max miembros. Quién ve la página lo
+// decide antes quien llama (OrgShown).
+func (s *Service) OrgPeople(ctx context.Context, orgID uuid.UUID, max int) ([]OrgPerson, error) {
+	members, err := s.q.ListOrgMembers(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	concealed, err := s.concealedMembers(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	var out []OrgPerson
+	for _, m := range members {
+		if m.DisabledAt.Valid || concealed[m.UserID] || len(out) >= max {
+			continue
+		}
+		u, err := s.q.GetUser(ctx, m.UserID)
+		if err != nil || u.QuarantinedAt.Valid || !s.listedPerson(ctx, u) {
+			continue
+		}
+		out = append(out, OrgPerson{Handle: u.Handle, Name: u.DisplayName, Kind: u.Kind, Role: authz.Role(m.Role)})
+	}
+	agents, err := s.q.ListAgentsOfOrg(ctx, &orgID)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range agents {
+		if a.AgentPublic && !a.DisabledAt.Valid && !a.QuarantinedAt.Valid && !concealed[a.ID] && !slices.ContainsFunc(out, func(p OrgPerson) bool { return p.Handle == a.Handle }) {
+			out = append(out, OrgPerson{Handle: a.Handle, Name: a.DisplayName, Kind: "agent"})
+		}
+	}
+	return out, nil
+}
+
+// listedPerson es listable para una cuenta concreta: un agente de una organización privada no aparece aunque tenga el perfil
+// activado, y una persona que ocultó su perfil tampoco.
+func (s *Service) listedPerson(ctx context.Context, u store.User) bool {
+	if u.Kind == "agent" {
+		return s.AgentListed(ctx, u.AgentPublic, u.ResponsibleOrgID)
+	}
+	return !u.ProfileHidden
+}
+
+// OrgVerifiedDomain es el dominio verificado de la organización que cubre su sitio; vacío si ninguno. Solo se enseña lo que
+// la organización ya publica: un dominio verificado para el SSO que no es el de su sitio no sale.
+func (s *Service) OrgVerifiedDomain(ctx context.Context, orgID uuid.UUID, website string) (string, error) {
+	if website == "" {
+		return "", nil
+	}
+	domains, err := s.q.ListVerifiedOrgDomains(ctx, orgID)
+	if err != nil {
+		return "", err
+	}
+	return CoveringDomain(website, domains), nil
+}
+
+// CoveringDomain devuelve el dominio de la lista que es el del sitio, o del que el sitio es subdominio.
+func CoveringDomain(website string, domains []string) string {
+	u, err := url.Parse(website)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	for _, d := range domains {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return d
+		}
+	}
+	return ""
+}
+
+// OrgReleases son las últimas versiones publicadas, sin las preliminares, de los proyectos dados. Quien llama pasa solo los
+// que quien mira puede ver.
+func (s *Service) OrgReleases(ctx context.Context, projects []uuid.UUID, limit int) ([]FeedRelease, error) {
+	if len(projects) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT project_id, tag, title, published_at FROM releases
+		WHERE state = 'published' AND NOT prerelease AND published_at IS NOT NULL AND project_id = ANY($1)
+		ORDER BY published_at DESC, tag LIMIT $2`, projects, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (FeedRelease, error) {
+		var v FeedRelease
+		err := r.Scan(&v.ProjectID, &v.Tag, &v.Title, &v.At)
+		return v, err
+	})
+}
+
+// MemberReadme es el texto que la organización enseña solo a sus miembros; vacío si no hay. Quién es miembro lo decide quien
+// llama (org.read).
+func (s *Service) MemberReadme(ctx context.Context, orgID uuid.UUID) (string, error) {
+	var text string
+	err := s.pool.QueryRow(ctx, `SELECT readme FROM org_member_readmes WHERE org_id = $1`, orgID).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
+}
+
+// SetMemberReadme guarda el texto, ya validado con CleanProfileReadme; vacío lo quita.
+func (s *Service) SetMemberReadme(ctx context.Context, orgID uuid.UUID, text string) error {
+	if text == "" {
+		_, err := s.pool.Exec(ctx, `DELETE FROM org_member_readmes WHERE org_id = $1`, orgID)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO org_member_readmes (org_id, readme) VALUES ($1, $2)
+		ON CONFLICT (org_id) DO UPDATE SET readme = excluded.readme`, orgID, text)
+	return err
+}
+
+// concealedMembers son los miembros que pidieron no salir en la página.
+func (s *Service) concealedMembers(ctx context.Context, orgID uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM org_members WHERE org_id = $1 AND concealed`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// Listing dice si la cuenta es miembro y si sale en la página de la organización.
+func (s *Service) Listing(ctx context.Context, orgID, userID uuid.UUID) (member, listed bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT NOT concealed FROM org_members WHERE org_id = $1 AND user_id = $2`, orgID, userID).Scan(&listed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	return err == nil, listed, err
+}
+
+// SetListing pone o quita a la cuenta de la página de su organización; false si no es miembro. Solo cambia lo propio: quien
+// llama pasa la cuenta que actúa.
+func (s *Service) SetListing(ctx context.Context, orgID, userID uuid.UUID, listed bool) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE org_members SET concealed = $3 WHERE org_id = $1 AND user_id = $2`, orgID, userID, !listed)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}

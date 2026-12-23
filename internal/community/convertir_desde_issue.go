@@ -55,7 +55,7 @@ func movableTo(cat store.DiscussionCategory, poll, authorMaintains bool) error {
 	switch {
 	case cat.Archived:
 		return userError("esa categoría está archivada: elige otra")
-	case cat.Slug == PollCategorySlug && !poll:
+	case RequiresPoll(cat) && !poll:
 		return userError("«" + cat.Name + "» solo lleva discusiones con opciones para votar: elige otra categoría")
 	case cat.Kind == CatAnnouncement && !authorMaintains:
 		return userError("los anuncios los abre quien mantiene el proyecto: elige otra categoría")
@@ -84,6 +84,9 @@ func (s *Service) OpenFromIssue(ctx context.Context, q *store.Queries, in FromIs
 	if !in.Project.DiscussionsOn {
 		return none, userError("este proyecto tiene las discusiones apagadas")
 	}
+	if in.Project.DiscussionsReadOnly {
+		return none, userError("las discusiones de este proyecto están en solo lectura")
+	}
 	now, err := s.IssueSource(ctx, q, in.Project.ID, in.Number)
 	if err != nil {
 		return none, err
@@ -107,8 +110,27 @@ func (s *Service) OpenFromIssue(ctx context.Context, q *store.Queries, in FromIs
 	if err := movableTo(cat, false, true); err != nil {
 		return none, err
 	}
+	// Si la conversión se deshizo, se reusa aquella discusión: se devuelve con FromIssueUndone puesto para que quien llama
+	// no vuelva a escribir su texto.
+	prev, err := q.DiscussionFromIssue(ctx, store.DiscussionFromIssueParams{ProjectID: in.Project.ID, Issue: in.Number})
+	if err == nil && prev.FromIssueUndone {
+		if prev.Hidden {
+			return none, userError("la discusión de la conversión anterior está oculta: no se puede volver a convertir")
+		}
+		if prev.AnswerCommentID != nil && cat.Kind != CatQuestion {
+			return none, userError("la discusión anterior tiene una respuesta marcada: elige una categoría de preguntas")
+		}
+		if err := q.RedoDiscussionFromIssue(ctx, store.RedoDiscussionFromIssueParams{ID: prev.ID, CategoryID: cat.ID, Locked: in.Locked}); err != nil {
+			return none, err
+		}
+		prev.CategoryID, prev.Locked = cat.ID, prev.Locked || in.Locked
+		return prev, nil
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return none, err
+	}
 	if s.Meter != nil {
-		if err := s.Meter.Charge(ctx, q, in.Project.ID, in.Author.ID, conv.WriteDiscussion, len(title)+in.BodyBytes); err != nil {
+		// Convertir es de quien mantiene: el tope de abiertas del autor no frena mover lo que ya estaba abierto como issue.
+		if err := s.Meter.Charge(conv.Moving(ctx), q, in.Project.ID, in.Author.ID, conv.WriteDiscussion, len(title)+in.BodyBytes); err != nil {
 			return none, err
 		}
 	}

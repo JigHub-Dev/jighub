@@ -30,22 +30,34 @@ var purgeReaches = map[string]string{
 	"trunk_index":        "ScrubProposalMotiveIndex SetTrunkMotive",
 	"releases":           "ScrubProposalMotiveReleases",
 	"reputation_marks":   "ScrubProposalTitleMarks",
+	// El título de un lote de reemplazo es el de sus propuestas.
+	"replace_batch_items": "ScrubProposalTitleBatches",
 	// Convertir un issue en discusión copia su título: eliminar ese título anterior lo quita también aquí. El título propio de
-	// una discusión no se edita ni se elimina.
-	"discussions": "ScrubDiscussionIssueTitle",
+	// una discusión se cambia por la API y el anterior se pisa, sin historial que eliminar.
+	"discussions": "ScrubDiscussionIssueTitle ScrubTransferredDiscussionIssueTitle",
 }
 
 // purgeTriggers son las que limpia la propia base al eliminar, con los disparadores de estas funciones (en las migraciones).
 var purgeTriggers = map[string]string{
+	// El resumen que escribió un agente pierde su texto si lo resumido se borra, se oculta o se elimina.
+	"conversation_summaries": "jighub_resumen_retirar",
 	// De una página borrada no queda la fila; la vigente conserva su título y su dirección, que se cambian editándola.
 	"wiki_pages":     "jighub_wiki_purga_pagina",
 	"wiki_revisions": "jighub_wiki_purga_pagina jighub_wiki_olvida_version",
 	"wiki_aliases":   "jighub_wiki_purga_pagina jighub_wiki_olvida_version",
+	// Las sugerencias llevan copias del texto de su página: eliminar texto de ella las borra.
+	"wiki_suggestions": "jighub_wiki_sugerencias_purga",
 }
 
 // purgeLeaves son las tablas con texto escrito por personas que eliminar no alcanza, cada una con su porqué.
 var purgeLeaves = map[string]string{
+	"takedowns":                "motivo de la retirada, apelación y respuesta: de quien modera y de quien apela, no conversación; no copia el texto oculto y se va con la cuenta, el proyecto o la organización",
+	"help_offers":              "lo que alguien le escribió a quien mantiene para ofrecerse, y su respuesta: no es conversación ni se copia a ningún sitio, y se va con la cuenta o el proyecto",
+	"held_contributions":       "cola de primera contribución: lo que no llegó a publicarse, así que no está en la conversación ni se copió a ningún sitio; aprobado se vacía, y se va con la cuenta o el proyecto",
+	"quarantine_stash":         "lo que la cuarentena aparta tras un respaldo: vuelve solo si su comentario no se eliminó entretanto (restoreStash) y se borra al volver a eliminar (applyPurge)",
 	"analysis_finding":         "mensaje, regla y ruta de un informe de análisis que envió una herramienta; nada de conversación, y se borra con su informe",
+	"test_case":                "nombre, archivo, mensaje y traza de una prueba de un informe JUnit que envió una herramienta; nada de conversación, y se borra con su informe",
+	"analysis_proposal_report": "lo que dijo una herramienta sobre los archivos de una versión de propuesta; nada de conversación, y se borra con la versión siguiente o con la propuesta",
 	"analysis_dismissal":       "motivo de quien descarta un resultado de análisis: no es conversación ni tiene vía de eliminar",
 	"issue_file_imports":       "de dónde dice venir un archivo subido (instalación, proyecto y quién lo exportó) y qué tipos de issue nombra que aquí no hay; nada de conversación",
 	"issue_import_people":      "nombres del origen y a qué cuenta corresponden; nada de conversación",
@@ -56,13 +68,25 @@ var purgeLeaves = map[string]string{
 	"proposals":                "título vigente: se cambia, no se elimina; los anteriores están en conv_events",
 	"proposal_revisions":       "nota de cada versión: no es conversación ni tiene vía de eliminar",
 	"proposal_changes":         "código de la propuesta: se borra desde Ajustes → Espacio",
+	"proposal_verdicts":        "motivo corto de quien descarta un veredicto; el resumen es un comentario de la conversación y se elimina como cualquiera",
 	"review_requests":          "nota de quien pide la revisión: sin vía de eliminar",
 	"board_items":              "borradores de tablero: texto propio del tablero",
+	"board_status_updates":     "informe de estado que escribe quien cambia el tablero: no es conversación; una persona lo borra",
+	"org_announcements":        "aviso corto de la organización para sus miembros: lo cambian y lo quitan sus dueños; no es conversación",
+	"project_announcements":    "anuncio corto del proyecto: lo cambia y lo quita quien lo mantiene; no es conversación",
+	"org_member_readmes":       "presentación para miembros: texto de la organización, que cambian y quitan sus dueños",
 	"board_values":             "campos de texto de un tablero",
-	"issue_queue":              "nombre del agente que lo tiene y motivo corto de quien lo suelta: no es conversación; se pisa al volver a tomarlo y se borra al cerrar el issue",
+	"trash_entries":            "copia de lo que un agente quitó y puede restaurarse (borradores y valores de tablero, textos propios de etiquetas, hitos, reglas y plantillas): no es conversación; una persona lo elimina para siempre",
+	"issue_queue":              "nombre del agente que lo tiene, motivo corto de quien lo suelta y su estado de trabajo en líneas cortas (hecho, falta, dónde): no es conversación; se pisa al volver a tomarlo y se borra al soltar y al cerrar el issue",
+	"issue_queue_settings":     "motivo corto de quien pausa el reparto de la cola: no es conversación ni copia de ella; se borra al reanudar y con el proyecto",
+	"issue_queue_done":         "nombre del agente con que se tenía la tarea al terminarla: no es conversación ni copia de ella; al borrar la cuenta se firma sin su nombre y se borra con el issue",
+	"issue_queue_attempts":     "qué intentó, por qué no salió y, en un relevo, qué falta y dónde iba: líneas cortas de quien tuvo un issue de la cola; no es conversación ni copia de ella; quien tiene los ajustes del proyecto las borra (EraseAttempt) y se borran con el issue",
+	"agent_queue_rules":        "nombres de etiquetas y de carpetas que limitan lo que un agente toma de las colas: no es texto de nadie ni conversación",
+	"issue_queue_closed":       "lo que pedía saber y las carpetas de un issue de la cola que cerró un cambio: no es texto de nadie ni conversación; se borra al reabrirlo y con el issue",
+	"issue_queue_askers":       "nombre de agente, capacidades y carpetas que declaró al pedir de la cola: no es conversación; se borra al día",
 	"agent_hours":              "zona horaria, días y horas de un agente: no es texto de nadie ni conversación",
 	"agent_trunks":             "nombres de troncos donde puede entrar un agente: no es texto de nadie ni conversación",
-	"agent_questions":          "pregunta corta de un agente y la respuesta de una persona: no son conversación ni tienen vía de eliminar; se borran con el proyecto",
+	"agent_questions":          "pregunta corta de un agente y la respuesta de una persona: no son conversación; quien tiene los ajustes del proyecto la borra con sus avisos (issues.EraseQuestion) y todas se borran con el proyecto",
 	"incident_notes":           "notas de un incidente: su autora borra la suya; eliminar para siempre no pasa por ellas",
 	"migration_notes":          "notas de una migración: sin vía de eliminar",
 	"pull_imports":             "título del pull request en su origen",
@@ -85,9 +109,15 @@ var purgeLeaves = map[string]string{
 	"security_report_messages": "mensajes privados de un reporte de seguridad: se borran con él",
 	"wiki_images":              "imágenes de la wiki y su nombre: no son conversación; se borran de verdad desde la wiki",
 	"project_sites":            "motivo del apagado de un sitio web, que escribe la administración: no es conversación",
-	"recurring_issues":         "título y texto que quien mantiene deja escritos para repetirlos, y nombres de responsables: no son copia de la conversación; se quitan borrando la repetición",
+	"recurring_issues":         "título, texto y tareas de un plan que una persona deja escritos para repetirlos, y nombres de responsables y de capacidades: no son copia de la conversación; se quitan borrando la repetición",
 	"freeze_windows":           "motivo que escribe quien pone una ventana de congelación, y nombre del tronco: no es conversación ni copia de ella y no tiene vía de eliminar; se copia a la auditoría y, donde jig la aplica, a jig; cae con su proyecto",
 	"freeze_passes":            "motivo que escribe quien se salta una ventana de congelación: no es conversación ni tiene vía de eliminar; se copia a la auditoría; cae con su ventana",
+	"swarm_notes":              "nota corta que un agente o una persona deja para los que vengan después: no es conversación ni copia de ella; tiene su propio borrado, caduca y se va con el proyecto",
+	"agent_errands":            "recado corto de una persona a un agente: no es conversación ni copia de ella; quien lo mandó o gestiona el proyecto lo borra, caduca y se va con el proyecto",
+	"agent_progress":           "línea corta de en qué va un agente: no es conversación ni copia de ella; la sustituye la siguiente, caduca sola y se va con el proyecto",
+	"incident_issues":          "qué issue de la cola es cada incidente y el nombre de su tronco: no es conversación ni copia de ella; cae con el proyecto",
+	"incident_owners":          "nombre en jig de quien tiene un incidente: no es conversación ni copia de ella; se va al soltarlo, con la cuenta o con el proyecto",
+	"queue_breaker_stops":      "nombre del agente frenado por reversiones: no es conversación ni copia de ella; cae con el proyecto",
 }
 
 // noConversationText son las tablas cuyas columnas de texto no llevan conversación ni copias de ella: ids, estados, nombres,
@@ -98,40 +128,53 @@ var purgeLeaves = map[string]string{
 // huella SHA-256 de su enlace. topic_follows: el nombre del tema que sigue una cuenta, solo para ella. account_imports y
 // account_import_repos: de dónde se trae (proveedor, servidor, cuenta y rutas), el token cifrado, la ficha de cada repositorio
 // en su origen (nombre y descripción) y en qué va o por qué falló el traslado. org_properties y project_property_values:
-// nombres y valores de las propiedades de un proyecto, ajustes que cambian o quitan sus responsables. org_new_project_settings:
-// visibilidad y juego de etiquetas. api_usage: patrón de ruta y cuántas peticiones, nunca la dirección pedida.
+// nombres y valores de las propiedades de un proyecto, ajustes que cambian o quitan sus responsables. org_custom_roles: nombre
+// de un rol propio y los permisos que suma, que cambian o quitan los dueños. org_new_project_settings:
+// visibilidad y juego de etiquetas. agent_transfers: en qué quedó un traspaso. installation_keys: nombres y claves cifradas
+// de la instalación. org_agent_ceiling: un nombre de rol. project_deletions: el identificador en jig y por qué falló un
+// borrado. proposal_settings: reglas de ruta y etiqueta. api_usage: patrón de ruta y cuántas peticiones, nunca la dirección pedida.
 //
 // leaked_secrets: regla, ruta y línea del código, nombres en jig de agente y persona, estado (marcar no admite nota) y una huella
 // HMAC; del valor, como mucho el prefijo público y los cuatro últimos caracteres (claves.Match.Hint). secret_scan_state: hasta
 // dónde se revisó y lo que se saltó, con rutas del código. project_import_writes: nombre e identificador del proyecto en jig, y
 // en `kept` una de las frases fijas de onboarding, sin el detalle del error. audit_streams: ajustes del destino, credenciales
 // cifradas, y en last_error el código de respuesta o el error de red, nunca el cuerpo que devuelve el receptor.
-// proposal_auto_merges: su única columna de texto es la huella SHA-256 del título que vio quien pidió la unión. traffic_items: rutas
-// de páginas y dominios de procedencia contados (internal/trafico), se borran a los 14 días.
+// code_searches: la consulta que una persona guardó para sí y por qué proyecto va su repaso. user_issue_views: nombre y
+// búsqueda de issues que una cuenta guardó para sí.
+// proposal_auto_merges: la huella SHA-256 del título que vio quien pidió la unión y, si la pidió una aplicación, el alcance de su
+// credencial (permisos e ids). proposal_held_merges:
+// el número de la aprobación, el nombre del tronco, ids y el alcance de la credencial con la que se unió. proposal_backports: el
+// nombre del tronco de destino, el estado, el porqué de jig o de jighub y el alcance de la credencial. traffic_items: rutas
+// de páginas y dominios de procedencia contados (internal/trafico), se borran a los 14 días. issue_filter_alerts: números de
+// issue ya avisados y el alcance del token con que se encendió (clase, permisos e ids).
+// client_versions: con qué versión de jh y de jig entra cada cuenta.
 var noConversationText = strings.Fields(`
-	analysis_alerted analysis_coverage analysis_report analysis_settings
+	path_intents project_halts stall_alerts stall_watch
+	analysis_alerted analysis_coverage analysis_dismissal_cause analysis_report analysis_settings analysis_threshold project_badge project_badge_key test_report
+	closed_account_marks code_search_state code_watches help_credits org_links project_estimates proposal_assignees token_budgets
 	account_emails account_suspensions api_tokens app_installations app_listings app_screenshots app_withdrawals audit_events audit_streams auth_ceremonies auth_throttle automation_rules automation_runs avatars
 	blame_cache board_fields
 	board_iterations board_options board_rules board_user_views board_views boards change_authorship change_check_history change_checks
 	change_marks code_file collections event_marks land_check_skips land_clashes mail_suppressed purged_log trunk_counts conv_links conv_refs conv_subscriptions deleted_backups deps_file deps_package deps_state device_code_attempts device_codes
-	discussion_categories discussion_import_comments discussion_imports discussion_poll_options dpop_proofs email_authorship_optouts email_codes email_confirmations environments
+	discussion_categories discussion_import_comments discussion_imports discussion_poll_options discussion_transfers dpop_proofs email_authorship_optouts email_codes email_confirmations environments
 	file_views former_security_addresses identities imported_authors instance_settings interaction_limits invoices
-	issue_assignees issue_blocks issue_import_comments issue_imports issue_land_links issue_parents issue_transfers
+	issue_assignees issue_blocks issue_cross_links issue_import_comments issue_imports issue_land_links issue_parent_history issue_parents issue_transfers
 	jig_name_links jig_pending_closes jig_visibility_turns issue_types known_devices label_applications label_merges labels login_alerts mail_retries migration_steps
 	migrations milestones moderation_actions muted_agents notification_prefs oauth_apps oauth_codes oauth_grants oauth_org_apps oauth_tokens osv_affected osv_sync
-	org_autolinks org_blocks org_design_images org_designs org_domains org_invitations org_member_invites org_members org_networks org_quota_overrides org_rules org_subscriptions organizations
+	org_autolinks org_blocks org_contacts org_design_images org_designs org_domains org_duties org_images org_interaction_limits org_invitations org_member_invites org_member_privileges org_members org_networks org_quota_overrides org_rules org_subscriptions org_usage_days organizations
 	leaked_secrets path_current path_touch path_watches plans profile_design_images profile_designs profile_links profile_status project_blocks push_devices
-	project_autolinks project_conduct project_covers project_deploy_keys project_facets project_gallery project_import_authors project_import_writes project_imports
+	project_access_requests project_autolinks project_conduct project_covers project_deploy_keys project_facets project_gallery project_import_authors project_import_writes project_imports
 	project_interaction project_lists project_mirror_runs project_mirrors project_push_mirrors project_redirects project_reservations project_roles renamed_names
-	project_subscriptions project_transfer_requests projects proposal_auto_merges proposal_checks proposal_trunks pull_import_comments purge_requests recovery_codes
-	package_files package_numbers package_tags package_versions packages release_assets release_attachments release_downloads release_note_settings reputation runners saved_replies scim_bajas scim_resources scim_tokens
+	project_subscriptions project_transfer_requests projects proposal_auto_merges proposal_backports proposal_checks proposal_file_views proposal_held_merges proposal_trunks pull_import_comments purge_requests recovery_codes
+	package_files package_numbers package_tags package_versions packages release_assets release_attachments release_downloads release_note_settings reputation runners saved_replies shared_replies scim_bajas scim_resources scim_tokens
 	second_factor_challenges secret_scan_state security_mails sessions signing_keys source_commits sponsor_profiles sponsor_tiers sponsorships
-	sso_connections sso_saml_assertions sso_token_authorizations storage_alerts symbol_def symbol_file task_accepts task_marks task_secrets team_join_requests teams terms_acceptances text_writes topic_info
-	traffic_items trunk_owners trunk_settings trust_policies trust_token_uses upstream_pulls user_handles user_totp users verify_runs
+	sso_connections sso_group_rules sso_saml_assertions sso_token_authorizations storage_alerts symbol_def symbol_file task_accepts task_marks task_secrets team_join_requests teams terms_acceptances text_writes topic_info
+	conversation_pins conversation_summary_requests conversation_visits traffic_items trunk_owners trunk_settings trust_policies trust_token_uses upstream_pulls user_handles user_totp users verify_runs
 	webauthn_credentials webhooks
 	service_incidents service_incident_updates instance_announcement
-	account_import_repos account_imports api_usage org_new_project_settings org_properties project_property_values
-	status_subscribers status_subscription_requests topic_follows`)
+	account_import_repos account_imports api_usage org_custom_roles org_new_project_settings org_properties project_property_values
+	status_subscribers status_subscription_requests topic_follows agent_token_usage code_searches user_issue_views
+	agent_transfers installation_keys org_agent_ceiling project_deletions proposal_settings client_versions issue_filter_alerts`)
 
 func TestTodaTablaConTextoEstaClasificadaFrenteALaPurga(t *testing.T) {
 	tables := textTables(t)

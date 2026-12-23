@@ -2,6 +2,12 @@
    Solo tokens del sistema; el estado nunca va solo en color: cada alerta lleva icono y título. */
 
 /* ---------- código resaltado: las mismas clases cortas que la vista de archivo (codigo.css) ---------- */
+.md-plano { margin: 0 0 1em }
+.md-plano svg { display: block; width: 100%; max-height: 60vh; border: 1px solid var(--borde); border-radius: var(--r-control) }
+.md-plano path { vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round }
+.md-plano path[class^='geo-'] { stroke: var(--accion) }
+.md-plano path[class^='pieza-'] { stroke: currentColor; stroke-width: .5px }
+.prosa pre.readme-texto { white-space: pre-wrap; overflow-wrap: anywhere }
 .prosa pre .hl-k, .prosa pre .hl-kd, .prosa pre .hl-kn, .prosa pre .hl-kp, .prosa pre .hl-kr, .prosa pre .hl-ow { color: var(--sx-clave) }
 .prosa pre .hl-kc, .prosa pre .hl-m, .prosa pre .hl-mb, .prosa pre .hl-mf, .prosa pre .hl-mh, .prosa pre .hl-mi, .prosa pre .hl-il, .prosa pre .hl-mo, .prosa pre .hl-no { color: var(--sx-numero) }
 .prosa pre .hl-kt, .prosa pre .hl-nc, .prosa pre .hl-nn { color: var(--sx-tipo) }
@@ -83,6 +89,7 @@
 .sugerencia .sugerencia-diff code { display: flex; flex-direction: column; padding: 0 } /* flex: los saltos entre líneas no pintan renglones vacíos */
 .sg-lin { display: block; padding: 0 var(--e4) 0 2.5ch; text-indent: -2.5ch; white-space: pre-wrap; overflow-wrap: anywhere }
 .sugerencia-aplicar { display: contents }
+.sugerencia-lote { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer }
 .sugerencia .sugerencia-pie { margin: 0; padding: var(--e1) var(--e3); border-top: 1px solid var(--borde); color: var(--texto-3); font-size: var(--t-pequeno) }
 .sg-signo { display: inline-block; width: 2.5ch; text-indent: 0; text-align: center; user-select: none }
 .sg-del { background: var(--diff-del-fondo) } .sg-del .sg-signo { color: var(--diff-del-texto); background: var(--diff-del-gutter) }

@@ -1,0 +1,88 @@
+package web
+
+import (
+	"jighub/internal/boards"
+	"jighub/internal/web/ui"
+)
+
+// Informes de estado de un tablero: el más nuevo primero.
+templ boardStatusView(vm BoardStatusVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina" data-tableros>
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Informes de " + vm.Title }</h1>
+					<p>Cómo va, contado por quien lo lleva. No se editan: se publica otro.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al tablero", Href: vm.Base})
+				</div>
+			</header>
+			if vm.Write {
+				<section class="caja hito-nuevo">
+					<header class="caja-cab"><h2>Publicar un informe</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/informes") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/informes" }/>
+							<div class="campo">
+								<label for="inf-estado">Estado</label>
+								<select class="entrada" id="inf-estado" name="estado">
+									for _, st := range boards.Statuses {
+										<option value={ st }>{ boards.StatusLabel(st) }</option>
+									}
+								</select>
+							</div>
+							<div class="campo">
+								<label for="inf-texto">Qué pasó y qué falta <span class="opcional">(opcional)</span></label>
+								<textarea class="entrada" id="inf-texto" name="texto" rows="5" maxlength="4000"></textarea>
+							</div>
+							<div class="campo">
+								<label for="inf-inicio">Inicio <span class="opcional">(opcional)</span></label>
+								<input class="entrada" id="inf-inicio" name="inicio" type="date"/>
+							</div>
+							<div class="campo">
+								<label for="inf-fin">Fecha prevista <span class="opcional">(opcional)</span></label>
+								<input class="entrada" id="inf-fin" name="fin" type="date"/>
+							</div>
+							<div class="form-acciones">
+								<button class="btn btn-primario" type="submit">Publicar</button>
+							</div>
+						</form>
+					</div>
+				</section>
+			}
+			if len(vm.Updates) == 0 {
+				@ui.EmptyState("Todavía no hay informes", "Aquí se ve si el trabajo de este tablero va en plazo y por qué.", nil)
+			} else {
+				<ul class="hitos" role="list">
+					for _, u := range vm.Updates {
+						<li class="hito">
+							<div class="hito-cab">
+								<h2>
+									@ui.PillIcon(statusTone(u.Status), statusIcon(u.Status), boards.StatusLabel(u.Status))
+								</h2>
+								<span class="mut">
+									{ u.Author } · { ui.Fecha(u.CreatedAt) }
+								</span>
+							</div>
+							if statusDates(u, ui.Fecha) != "" {
+								<p class="mut">{ statusDates(u, ui.Fecha) }</p>
+							}
+							for _, line := range statusLines(u.Body) {
+								<p>{ line }</p>
+							}
+							if vm.Delete {
+								<div class="hito-acciones">
+									<form method="post" action={ templ.SafeURL(vm.Base + "/informes/" + u.ID.String() + "/borrar") }>
+										<input type="hidden" name="volver" value={ vm.Base + "/informes" }/>
+										<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm="¿Borrar este informe? No se deshace.">@ui.Icon("trash-2")<span>Borrar</span></button>
+									</form>
+								</div>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

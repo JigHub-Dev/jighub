@@ -26,36 +26,64 @@ import (
 const pushToken = "s3creto"
 
 type pushEnv struct {
-	*mirrorEnv
+	*env
+	root      string
+	project   store.Project
 	bare, url string
 	sent      []uuid.UUID
 }
 
+// historyProject crea un proyecto con dos cambios en su tronco.
+func historyProject(e *env) store.Project {
+	e.t.Helper()
+	p, err := e.svc.Create(e.ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "demo", Visibility: authz.VisPrivate, Initial: onboarding.Initial{Readme: true}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.jd.srv.Land(p.JigdProject, "", "segundo", map[string]string{"main.go": "contenido 1\n"})
+	return p
+}
+
 func newPushEnv(t *testing.T) *pushEnv {
 	t.Helper()
-	m := newMirrorEnv(t)
-	if ok, err := m.svc.JD.AcceptsGitBundle(m.ctx); err != nil {
+	e := newEnv(t)
+	if ok, err := e.svc.JD.AcceptsGitBundle(e.ctx); err != nil {
 		t.Fatal(err)
 	} else if !ok {
 		t.Skip("este jigd no tiene git_bundle")
 	}
-	source := serveGit(t, m.linearRepo(), "")
-	m.importProject(source.URL + "/demo.git")
-	root := filepath.Join(m.root, "destino")
-	bare := filepath.Join(root, "copia.git")
-	if err := os.MkdirAll(bare, 0o755); err != nil {
+	p := &pushEnv{env: e, project: historyProject(e)}
+	p.root, _ = os.MkdirTemp("", "jhm")
+	t.Cleanup(func() { os.RemoveAll(p.root) })
+	served := filepath.Join(p.root, "destino")
+	p.bare = filepath.Join(served, "copia.git")
+	if err := os.MkdirAll(p.bare, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	git(t, bare, nil, "init", "-q", "--bare", "-b", "main")
-	git(t, bare, nil, "config", "http.receivepack", "true")
-	p := &pushEnv{mirrorEnv: m, bare: bare}
-	p.url = serveGit(t, root, pushToken).URL + "/copia.git"
-	m.svc.PushAllowPrivate = true
-	m.svc.EnqueuePushMirror = func(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
+	git(t, p.bare, nil, "init", "-q", "--bare", "-b", "main")
+	git(t, p.bare, nil, "config", "http.receivepack", "true")
+	p.url = serveGit(t, served, pushToken).URL + "/copia.git"
+	p.svc.PushAllowPrivate = true
+	p.svc.EnqueuePushMirror = func(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 		p.sent = append(p.sent, id)
 		return nil
 	}
 	return p
+}
+
+func (p *pushEnv) author(date string) []string {
+	return []string{"GIT_AUTHOR_NAME=Ana Pérez", "GIT_AUTHOR_EMAIL=ana@example.com", "GIT_COMMITTER_NAME=Ana Pérez", "GIT_COMMITTER_EMAIL=ana@example.com",
+		"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date}
+}
+
+// records son los @N de jig, del más nuevo al más viejo.
+func (p *pushEnv) records() []jigd.Record {
+	p.t.Helper()
+	res, err := p.jd.client.Log(p.ctx, p.project.JigdProject, 0, 0, 200)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return res.Records
 }
 
 func (p *pushEnv) request() onboarding.PushMirrorRequest {
@@ -388,7 +416,7 @@ type noBundle struct{ onboarding.Jigd }
 func (noBundle) AcceptsGitBundle(context.Context) (bool, error) { return false, nil }
 
 func TestPushMirrorIsNotOfferedWithoutGitBundle(t *testing.T) {
-	m := newMirrorEnv(t)
+	m := newEnv(t)
 	m.svc.JD = noBundle{m.svc.JD}
 	if err := m.svc.PushMirrorsHere(m.ctx); !forbiddenKind(err) {
 		t.Fatalf("sin git_bundle el envío no está: %v", err)
@@ -396,7 +424,7 @@ func TestPushMirrorIsNotOfferedWithoutGitBundle(t *testing.T) {
 }
 
 func TestSweepRemovesOnlyTheLeftoversOfAPush(t *testing.T) {
-	m := newMirrorEnv(t)
+	m := newEnv(t)
 	root := filepath.Join(m.svc.WorkDir, "importaciones")
 	old, live := filepath.Join(root, "envio-viejo.git"), filepath.Join(root, "envio-vivo.git")
 	for _, dir := range []string{old, live} {

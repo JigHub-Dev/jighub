@@ -16,10 +16,21 @@ import (
 type ContentTooLarge struct {
 	Path string
 	Max  int64
+	Size int64 // lo que pesa; 0, no se sabe
 }
 
 func (e *ContentTooLarge) Error() string {
 	return fmt.Sprintf("%s pesa más de %d bytes", e.Path, e.Max)
+}
+
+// NotAFile es pedir el contenido de algo que no es un archivo corriente; Info dice qué es (un enlace trae su Target).
+type NotAFile struct {
+	Path string
+	Info CatInfo
+}
+
+func (e *NotAFile) Error() string {
+	return fmt.Sprintf("%s no es un archivo (es %s)", e.Path, e.Info.Kind)
 }
 
 // IsUnsupportedFile dice si jigd rechazó la petición por el tipo o el tamaño del archivo (binario, más de 2 MiB…).
@@ -158,7 +169,7 @@ func (c *Client) catInline(ctx context.Context, project string, tx uint64, path 
 		return ch, nil, err
 	}
 	if ch.Kind != "file" {
-		return ch, nil, fmt.Errorf("%s no es un archivo (es %s)", path, ch.Kind)
+		return ch, nil, &NotAFile{Path: path, Info: ch.CatInfo}
 	}
 	switch ch.Encoding {
 	case "base64":
@@ -183,7 +194,7 @@ func (c *Client) readInline(ctx context.Context, project string, tx uint64, path
 		info = ch.CatInfo
 		buf.Write(b)
 		if int64(buf.Len()) > max {
-			return nil, info, &ContentTooLarge{Path: path, Max: max}
+			return nil, info, &ContentTooLarge{Path: path, Max: max, Size: info.Size}
 		}
 		if ch.EOF || len(b) == 0 {
 			return buf.Bytes(), info, nil
@@ -200,3 +211,6 @@ type ReadSeekCloser interface {
 
 // maxServe es el tope de lo que se sirve y de lo que ReadFile lee sin otro tope.
 const maxServe = 64 << 20
+
+// MaxServe es el tamaño del archivo más grande que se sirve (OpenContent).
+const MaxServe = maxServe

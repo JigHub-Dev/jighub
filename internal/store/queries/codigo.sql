@@ -96,7 +96,7 @@ WHERE project_id = $1 AND kind = 'task' ORDER BY last_tx DESC LIMIT $2;
 -- conjunto de @N (los que llevan una etiqueta: only = true y txs). after_tx deja fuera los @N hasta él (0: ninguno).
 SELECT * FROM trunk_index
 WHERE project_id = @project_id AND tx > @after_tx::bigint
-  AND (@agent::text = '' OR agent = @agent)
+  AND (@agent::text = '' OR lower(agent) = lower(@agent))
   AND (@task::text = '' OR task ILIKE '%' || @task || '%')
   AND (NOT @restrict::boolean OR tx = ANY(@txs::bigint[]))
   AND (@q::text = '' OR motive ILIKE '%' || @q || '%' OR task ILIKE '%' || @q || '%' OR agent ILIKE '%' || @q || '%')
@@ -131,14 +131,14 @@ ORDER BY i.tx DESC
 LIMIT $4;
 
 -- name: FileHistoryFiltered :many
--- FileHistory con los filtros de la historia: agente y persona exactos («» no filtra) y landed_at en [since, until). Las mismas
+-- FileHistory con los filtros de la historia: agente y persona sin distinguir mayúsculas («» no filtra) y landed_at en [since, until). Las mismas
 -- columnas y en el mismo orden, que Go convierte una fila en la otra.
 SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i.landed_at, i.human
 FROM path_touch t
 JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
 WHERE t.project_id = sqlc.arg(project_id) AND t.path = sqlc.arg(path) AND t.tx <= sqlc.arg(tx)
-  AND (sqlc.arg(agent)::text = '' OR i.agent = sqlc.arg(agent)::text)
-  AND (sqlc.arg(human)::text = '' OR i.human = sqlc.arg(human)::text)
+  AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text))
+  AND (sqlc.arg(human)::text = '' OR lower(i.human) = lower(sqlc.arg(human)::text))
   AND i.landed_at >= sqlc.arg(since)::timestamptz AND i.landed_at < sqlc.arg(until)::timestamptz
 ORDER BY t.tx DESC
 LIMIT sqlc.arg(lim);
@@ -153,11 +153,29 @@ SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i
     i.human
 FROM trunk_index i
 WHERE i.project_id = sqlc.arg(project_id) AND i.tx <= sqlc.arg(tx)
-  AND (sqlc.arg(agent)::text = '' OR i.agent = sqlc.arg(agent)::text)
-  AND (sqlc.arg(human)::text = '' OR i.human = sqlc.arg(human)::text)
+  AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text))
+  AND (sqlc.arg(human)::text = '' OR lower(i.human) = lower(sqlc.arg(human)::text))
   AND i.landed_at >= sqlc.arg(since)::timestamptz AND i.landed_at < sqlc.arg(until)::timestamptz
   AND (sqlc.arg(prefix)::text = '' OR EXISTS (
         SELECT 1 FROM path_touch t
         WHERE t.project_id = i.project_id AND t.tx = i.tx AND t.path ~>=~ sqlc.arg(prefix)::text AND t.path ~<~ (left(sqlc.arg(prefix)::text, -1) || '0')))
 ORDER BY i.tx DESC
 LIMIT sqlc.arg(lim);
+
+-- name: PruneBlameCache :execrows
+-- Retira, hasta @lim, la autoría guardada de versiones que ya no son la vigente y se calcularon hace más de una semana: se
+-- vuelve a pedir a jig al mirar esa versión.
+DELETE FROM blame_cache b WHERE b.project_id = @project_id AND (b.path, b.tx) IN (
+    SELECT o.path, o.tx FROM blame_cache o
+    WHERE o.project_id = @project_id AND o.computed_at < now() - interval '7 days'
+      AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = o.project_id AND t.path = o.path AND t.tx > o.tx)
+    LIMIT @lim::int);
+
+-- name: TouchesSince :many
+-- Lo que tocaron, después de @since y hasta @upto, los archivos de `files` o lo que empiece por algún prefijo de `prefixes`
+-- ("" es todo): del @N más viejo al más nuevo, para seguir unas líneas cambio a cambio (cambios_debajo.go).
+SELECT t.tx, t.path, t.op FROM path_touch t
+WHERE t.project_id = @project_id AND t.tx > @since::bigint AND t.tx <= @upto::bigint
+  AND (t.path = ANY(@files::text[]) OR t.path ^@ ANY(@prefixes::text[]))
+ORDER BY t.tx, t.path
+LIMIT @lim::int;

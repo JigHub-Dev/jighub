@@ -8,14 +8,26 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/accounts"
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
 // «Exigir conversaciones resueltas» (la regla de protección de ramas de GitHub): con ella, una propuesta con hilos por línea
 // sin resolver no se une, ni a mano ni por la API ni con «Unir cuando pase». Un comentario pendiente de enviar no cuenta.
 
-// RequiresResolved dice si el proyecto la exige.
+// RequiresResolved dice si rige en el proyecto: la pide él o su organización.
 func (s *Service) RequiresResolved(ctx context.Context, p store.Project) (bool, error) {
+	own, err := s.ProjectRequiresResolved(ctx, p)
+	if err != nil || own || s.pool == nil {
+		return own, err
+	}
+	floor, err := accounts.ReviewFloorOf(ctx, db.Joined{Pool: s.pool}, p.OrgID)
+	return floor.RequireResolved, err
+}
+
+// ProjectRequiresResolved dice si la pide el proyecto, sin mirar la organización. Es lo que se edita.
+func (s *Service) ProjectRequiresResolved(ctx context.Context, p store.Project) (bool, error) {
 	r, err := s.q.GetProposalSettings(ctx, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -41,13 +53,18 @@ func unresolvedText(n int) string {
 	return fmt.Sprintf("Quedan %d conversaciones sin resolver.", n)
 }
 
+// openThreads dice si el proyecto exige resolverlas y, si lo exige, cuántas quedan.
+func (s *Service) openThreads(ctx context.Context, p store.Project, number int) (need bool, n int, err error) {
+	if need, err = s.RequiresResolved(ctx, p); err != nil || !need {
+		return need, 0, err
+	}
+	n, err = s.unresolved(ctx, p, number)
+	return need, n, err
+}
+
 // resolvedGuard es el motivo por el que no se puede unir, como error de quien lo pide; nil si nada lo impide.
 func (s *Service) resolvedGuard(ctx context.Context, p store.Project, number int) error {
-	need, err := s.RequiresResolved(ctx, p)
-	if err != nil || !need {
-		return err
-	}
-	n, err := s.unresolved(ctx, p, number)
+	_, n, err := s.openThreads(ctx, p, number)
 	if err != nil || n == 0 {
 		return err // ante la duda, no se une
 	}

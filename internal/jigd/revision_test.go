@@ -24,7 +24,6 @@ func TestReviewGate(t *testing.T) {
 		held bool
 	}{
 		{"entrar archivos", ctx, "land", map[string]any{"project": "app", "files": files}, true},
-		{"un espejo que empuja", ctx, "git_push", map[string]any{"project": "app"}, true},
 		{"otro proyecto", ctx, "land", map[string]any{"project": "otro", "files": files}, false},
 		{"un ensayo", ctx, "land", map[string]any{"project": "app", "files": files, "dry_run": true}, false},
 		{"un tronco aparte", ctx, "land", map[string]any{"project": "app", "files": files, "trunk": "p-1"}, false},

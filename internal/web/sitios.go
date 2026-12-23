@@ -20,9 +20,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/hechos"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/sites"
@@ -42,8 +44,8 @@ func init() {
 		}
 		g.HandleFunc("GET "+siteOpenPath, s.siteOpen)
 		g.HandleFunc("GET /admin/sitios", s.adminOnly(s.adminSites))
-		g.HandleFunc("POST /admin/sitios/{id}/apagar", s.adminOnly(s.fresh(s.adminSiteBlock)))
-		g.HandleFunc("POST /admin/sitios/{id}/permitir", s.adminOnly(s.fresh(s.adminSiteUnblock)))
+		g.HandleFunc("POST /admin/sitios/{id}/apagar", s.adminOnly(s.adminSiteBlock))
+		g.HandleFunc("POST /admin/sitios/{id}/permitir", s.adminOnly(s.adminSiteUnblock))
 		p.HandleFunc("GET /{org}/{proj}/ajustes/sitio", s.project(s.siteSettings))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/sitio", s.project(s.siteSave))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/sitio/apagar", s.project(s.siteOff))
@@ -288,7 +290,7 @@ func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request, ref Projec
 	s.render(w, r, http.StatusOK, siteSettingsPage(vm))
 }
 
-// siteSave enciende o cambia el sitio. Solo una persona: un sitio publica páginas a nombre del proyecto.
+// siteSave enciende o cambia el sitio desde la web, con la sesión de una persona. Un agente lo hace por /api/v1 (api/sitios.go).
 func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	if !s.formOrFail(w, r) {
 		return
@@ -298,7 +300,7 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		return
 	}
 	if !vm.Person {
-		s.fail(w, r, http.StatusForbidden, "Lo enciende una persona", "Un agente no puede encender ni cambiar el sitio.")
+		s.fail(w, r, http.StatusForbidden, "En la web, solo una persona", "Un agente enciende y cambia el sitio por la API, MCP o jh.")
 		return
 	}
 	ctx := r.Context()
@@ -347,6 +349,10 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	}
 	s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project",
 		ResourceID: ref.Project.ID.String(), IP: c.IP, Detail: map[string]any{"carpeta": folder, "publicar": mode}}.By(c.Actor))
+	if !vm.On {
+		hechos.Anotar(ctx, s.q, ref.Project, hechos.SiteEnabled, c.Actor, nil)
+		hechos.AvisarSitio(ctx, s.q, ref.Project, c.Actor, true)
+	}
 	s.finish(w, r, to, nil, done)
 }
 
@@ -364,6 +370,8 @@ func (s *Server) siteOff(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	if n > 0 {
 		s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &ref.Org.ID, Action: "site.disable", ResourceKind: "project",
 			ResourceID: ref.Project.ID.String(), IP: c.IP}.By(c.Actor))
+		hechos.Anotar(ctx, s.q, ref.Project, hechos.SiteDisabled, c.Actor, nil)
+		hechos.AvisarSitio(ctx, s.q, ref.Project, c.Actor, false)
 	}
 	s.finish(w, r, ref.Base()+"/ajustes/sitio", nil, "El sitio quedó apagado.")
 }
@@ -388,6 +396,33 @@ func (s *Server) siteFolderCheck(ctx context.Context, p store.Project, folder st
 	}
 	missing, err := s.siteFolderMissing(ctx, p, st.Tip, folder)
 	return st.Tip, missing, err
+}
+
+// siteServing es qué sirve ahora un sitio encendido de p, con las mismas reglas que serveSiteFile, para la API.
+func (s *Server) siteServing(ctx context.Context, p store.Project, folder, mode string) (api.SiteServing, error) {
+	anon := authz.WithActor(ctx, func() authz.Actor { return authz.Anonymous() })
+	v := api.SiteServing{LoginRequired: !s.canView(anon, p, nil)}
+	st, err := s.loadStatus(ctx, p)
+	if err != nil {
+		return v, err
+	}
+	v.Tip, v.VerifyOn, v.Verifying, v.Published = st.Tip, st.VerifyOn, st.Verifying, st.Green
+	if mode == sites.ModeTrunk {
+		v.Published = st.Tip
+	}
+	if v.Published == 0 {
+		return v, nil
+	}
+	if v.FolderMissing, err = s.siteFolderMissing(ctx, p, v.Published, folder); err != nil || v.FolderMissing {
+		return v, err
+	}
+	info, err := s.catMemo(ctx, p, v.Published, path.Join(folder, "index.html"))
+	if siteAbsent(err) {
+		v.NoIndex = true
+		return v, nil
+	}
+	v.NoIndex = err == nil && info.Kind != "file"
+	return v, err
 }
 
 // ---------- administración de la instalación ----------

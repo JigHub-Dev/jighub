@@ -77,31 +77,50 @@ DELETE FROM second_factor_challenges WHERE expires_at <= now();
 UPDATE organizations SET require_strong_auth = $2 WHERE id = $1;
 
 -- ¿Esta cuenta está bloqueada por la política de esta organización? El sujeto es la persona (o, si es un agente, su
--- responsable persona); cuenta si es miembro de la organización y no tiene ninguna passkey ni un TOTP confirmado.
+-- responsable persona); cuenta si es miembro de la organización o colaboradora externa (un rol vigente a su nombre en un
+-- proyecto de ella) y no tiene ninguna passkey ni un TOTP confirmado.
 -- name: StrongAuthBlocked :one
 SELECT EXISTS (
     SELECT 1
       FROM organizations o
       JOIN users a ON a.id = @user_id
       JOIN users p ON p.id = CASE WHEN a.kind = 'agent' THEN a.responsible_user_id ELSE a.id END
-      JOIN org_members m ON m.org_id = o.id AND m.user_id = p.id
      WHERE o.id = @org_id AND o.require_strong_auth
+       AND (EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = o.id AND m.user_id = p.id)
+            OR EXISTS (SELECT 1 FROM project_roles_live r WHERE r.org_id = o.id AND r.user_id = p.id))
        AND NOT EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = p.id)
        AND NOT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = p.id AND t.confirmed_at IS NOT NULL)
 );
 
 -- ¿Tiene la persona una passkey o los dos pasos confirmados? Para quien va a entrar en una organización que lo exige y
--- todavía no es miembro (StrongAuthBlocked solo mira a los miembros).
+-- todavía no tiene nada en ella (StrongAuthBlocked solo mira a miembros y colaboradores externos).
 -- name: HasStrongAuth :one
 SELECT (EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = sqlc.arg(user_id)::uuid)
     OR EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = sqlc.arg(user_id)::uuid AND t.confirmed_at IS NOT NULL))::boolean AS tiene;
 
--- Organizaciones con la política encendida de las que esta persona es miembro (para no dejarla sin su único factor).
+-- Organizaciones con la política encendida de las que esta persona es miembro o colaboradora externa (para no dejarla sin
+-- su único factor). A quien sumaron sin que aceptara (unaccepted) no le cuenta, tampoco por sus roles en proyectos.
 -- name: StrongAuthOrgsOf :many
 SELECT o.id, o.slug, o.name
-  FROM organizations o JOIN org_members m ON m.org_id = o.id
- WHERE m.user_id = $1 AND o.require_strong_auth AND NOT m.unaccepted
+  FROM organizations o
+ WHERE o.require_strong_auth
+   AND (EXISTS (SELECT 1 FROM org_members m
+                 WHERE m.org_id = o.id AND m.user_id = sqlc.arg(user_id)::uuid AND NOT m.unaccepted)
+        OR (EXISTS (SELECT 1 FROM project_roles_live r WHERE r.org_id = o.id AND r.user_id = sqlc.arg(user_id)::uuid)
+            AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = o.id AND m.user_id = sqlc.arg(user_id)::uuid)))
  ORDER BY o.name;
+
+-- Quién cumple entre los colaboradores externos: personas con un rol a su nombre en proyectos de la organización sin ser
+-- miembros.
+-- name: ListOrgOutsideFactors :many
+SELECT u.id, u.handle, u.display_name,
+       EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id) AS has_passkey,
+       EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS has_totp
+  FROM users u
+ WHERE u.kind = 'person' AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+   AND EXISTS (SELECT 1 FROM project_roles_live r WHERE r.org_id = sqlc.arg(org_id)::uuid AND r.user_id = u.id)
+   AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = sqlc.arg(org_id)::uuid AND m.user_id = u.id)
+ ORDER BY u.handle;
 
 -- Quién cumple y quién no en una organización (personas; los agentes cuelgan de su responsable).
 -- name: ListOrgMembersFactors :many
@@ -113,13 +132,17 @@ SELECT u.id, u.handle, u.display_name, m.role,
  WHERE m.org_id = $1 AND u.kind = 'person' AND u.disabled_at IS NULL
  ORDER BY u.handle;
 
--- Agentes de la organización cuyo responsable persona no cumple: se bloquean con él.
+-- Agentes con acceso a la organización cuyo responsable persona no cumple y es miembro o colaborador externo: se bloquean
+-- con él.
 -- name: CountOrgAgentsOfNonCompliant :one
 SELECT count(*)
-  FROM org_members m
-  JOIN users a ON a.id = m.user_id AND a.kind = 'agent'
+  FROM users a
   JOIN users p ON p.id = a.responsible_user_id
- WHERE m.org_id = $1 AND a.disabled_at IS NULL
+ WHERE a.kind = 'agent' AND a.disabled_at IS NULL
+   AND (EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = sqlc.arg(org_id)::uuid AND m.user_id = a.id)
+        OR EXISTS (SELECT 1 FROM project_roles_live r WHERE r.org_id = sqlc.arg(org_id)::uuid AND r.user_id = a.id))
+   AND (EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = sqlc.arg(org_id)::uuid AND m.user_id = p.id)
+        OR EXISTS (SELECT 1 FROM project_roles_live r WHERE r.org_id = sqlc.arg(org_id)::uuid AND r.user_id = p.id))
    AND NOT EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = p.id AND t.confirmed_at IS NOT NULL);
 

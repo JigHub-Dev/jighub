@@ -11,6 +11,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/conv"
 	"jighub/internal/md"
 	"jighub/internal/store"
 	"jighub/internal/tope"
@@ -73,6 +74,9 @@ func (s *Server) pageFor(w http.ResponseWriter, r *http.Request, u store.User, t
 // done termina un formulario: con error deja un aviso de peligro, y siempre vuelve a `to` con un redirect 303.
 func (s *Server) finish(w http.ResponseWriter, r *http.Request, to string, err error, okMsg string) {
 	switch {
+	case conv.IsHeld(err): // primeras.go
+		s.answerHeld(w, r, err)
+		return
 	case err == nil:
 		if okMsg != "" {
 			s.avisoSet(w, "ok", okMsg)
@@ -201,6 +205,10 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/miembros", s.acct(s.orgMembers))
 	g.HandleFunc("POST /orgs/{org}/ser-duena", s.acct(s.orgAnswerOwnership))
 	g.HandleFunc("POST /orgs/{org}/en-mi-perfil", s.acct(s.orgOnProfile))
+	g.HandleFunc("POST /orgs/{org}/mostrarme", s.acct(s.orgListingSave))
+	g.HandleFunc("GET /orgs/{org}/versiones.atom", s.orgReleasesAtom)
+	g.HandleFunc("GET /orgs/{org}/anuncios.atom", s.orgAnnouncementsAtom)                              // canales.go
+	g.HandleFunc("GET /orgs/{org}/actividad.atom", s.visitorTurn(http.HandlerFunc(s.orgActivityAtom))) // canales.go
 	g.HandleFunc("POST /orgs/{org}/miembros", s.acct(s.orgMemberAdd))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/rol", s.acct(s.orgMemberRole))
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/quitar", s.acct(s.orgMemberRemove))
@@ -219,8 +227,10 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones/{rid}/aceptar", s.acct(s.orgTeamAskAccept))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/peticiones/{rid}/rechazar", s.acct(s.orgTeamAskReject))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/borrar", s.acct(s.orgTeamDelete))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/editar", s.acct(s.orgTeamEdit))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/padre", s.acct(s.orgTeamParent))
 	g.HandleFunc("POST /orgs/{org}/equipos/{team}/proveedor", s.acct(s.orgTeamProvider))
+	g.HandleFunc("POST /orgs/{org}/equipos/{team}/reparto", s.acct(s.orgTeamReviewRule))
 	g.HandleFunc("GET /orgs/{org}/agentes", s.acct(s.orgAgents))
 	g.HandleFunc("POST /orgs/{org}/agentes", s.acct(s.orgAgentCreate))
 	g.HandleFunc("GET /orgs/{org}/agentes/{handle}", s.acct(s.agentView))

@@ -89,14 +89,13 @@ services:
       JIGD_JWKS_MODE: ${JIGD_JWKS_MODE:-file}
       JIGD_JWKS_FETCH: http://jighub:8080/.well-known/jwks.json
       JIGD_TRUSTED_PROXIES: ${JIGD_TRUSTED_PROXIES:-}
-      JIGHUB_IMPORT_DIR: /importaciones
-      JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-256}
+      JIGHUB_MAX_FILES: ${JIGHUB_MAX_FILES:-15000}
+      JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-128}
     volumes:
       - jigd-data:/data
-      - importaciones:/importaciones:ro # jigd solo lee lo que jighub clona
     ports:
       - "${JIGD_BIND:-127.0.0.1}:${JIGD_PORT:-7080}:7080"
-    stop_grace_period: 30s
+    stop_grace_period: 45s # jigd da 30 s a lo que está en marcha
     mem_limit: 1g
     cpus: 2
     pids_limit: 512
@@ -119,6 +118,7 @@ services:
       JIGHUB_BASE_URL: ${JIGHUB_BASE_URL:-http://localhost:8080}
       JIGHUB_DATABASE_URL: postgres://jighub:${POSTGRES_PASSWORD}@db:5432/jighub?sslmode=disable
       JIGHUB_SECRET_KEY: ${JIGHUB_SECRET_KEY:?define JIGHUB_SECRET_KEY en .env (openssl rand -base64 32; deploy/instalar.sh lo crea)}
+      JIGHUB_SECRET_KEY_ANTERIOR: ${JIGHUB_SECRET_KEY_ANTERIOR:-} # solo mientras se cambia la de arriba (docs/ROTAR-CLAVES.md)
       JIGHUB_JIGD_URL: http://jigd:7080
       JIGHUB_JIGD_PUBLIC_URL: ${JIGD_PUBLIC_URL:-http://jigd:7080}
       JIGHUB_JIGD_AUDIENCE: ${JIGD_PUBLIC_URL:-http://jigd:7080}
@@ -146,17 +146,18 @@ services:
       JIGHUB_INCIDENT_NOTES_PER_HOUR: ${JIGHUB_INCIDENT_NOTES_PER_HOUR:-}
       JIGHUB_INCIDENT_NOTES_PER_DAY: ${JIGHUB_INCIDENT_NOTES_PER_DAY:-}
       JIGHUB_IMPORT_DIR: /importaciones
-      JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-256} # la misma que recibe jigd: jighub lo dice en sus páginas
+      JIGHUB_MAX_FILES: ${JIGHUB_MAX_FILES:-15000}
+      JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-128} # la misma que recibe jigd: jighub lo dice en sus páginas
       JIGHUB_IMPORT_MAX_MB: ${JIGHUB_IMPORT_MAX_MB:-1024}
       JIGHUB_IMPORT_ALLOW_PRIVATE: ${JIGHUB_IMPORT_ALLOW_PRIVATE:-false}
       JIGHUB_IMPORT_ALLOW_HTTP: ${JIGHUB_IMPORT_ALLOW_HTTP:-false}
-      JIGHUB_GIT_IMPORT: ${JIGHUB_GIT_IMPORT:-} # on | off; vacío: on en una empresa, off en cloud
-      JIGHUB_GIT_MIRROR: ${JIGHUB_GIT_MIRROR:-} # espejos entrantes; vacío: on en una empresa, off en cloud
       JIGHUB_GIT_PUSH_MIRROR: ${JIGHUB_GIT_PUSH_MIRROR:-} # enviar el tronco a un git externo; vacío: on en una empresa, off en cloud
       JIGHUB_MIGRATE: ${JIGHUB_MIGRATE:-} # migrar desde GitHub o GitLab; vacío: on
       JIGHUB_OSV: ${JIGHUB_OSV:-} # fallos conocidos en dependencias: descarga la base de OSV; off la apaga; vacío: on
       JIGHUB_OSV_URL: ${JIGHUB_OSV_URL:-}
       JIGHUB_UPDATE_CHECK_URL: ${JIGHUB_UPDATE_CHECK_URL:-} # aviso de versión nueva en /admin; vacío: apagado
+      JIGHUB_ALERT_WEBHOOK_URL: ${JIGHUB_ALERT_WEBHOOK_URL:-} # avisos de la instalación por webhook; vacío: solo correo
+      JIGHUB_HEARTBEAT_URL: ${JIGHUB_HEARTBEAT_URL:-} # latido para un monitor externo; vacío: apagado
       JIGHUB_OSV_MAX_MB: ${JIGHUB_OSV_MAX_MB:-}
       JIGHUB_OSV_DB_MAX_MB: ${JIGHUB_OSV_DB_MAX_MB:-}
       JIGHUB_TRAFFIC: ${JIGHUB_TRAFFIC:-} # visitas por proyecto, sin guardar quién; off lo apaga; vacío: on
@@ -183,6 +184,10 @@ services:
       JIGHUB_MAIL_RESERVE: ${JIGHUB_MAIL_RESERVE:-}
       JIGHUB_MAIL_GROUP_MINUTES: ${JIGHUB_MAIL_GROUP_MINUTES:-}
       # Vacías: el valor por omisión del código (.env.example dice cuál es). Sin estar aquí, lo puesto en .env no llega.
+      JIGHUB_LOG_FORMAT: ${JIGHUB_LOG_FORMAT:-} # text (por omisión) o json
+      JIGHUB_SYNC_ALL_PROJECTS: ${JIGHUB_SYNC_ALL_PROJECTS:-}
+      JIGHUB_API_ORG_PER_MINUTE: ${JIGHUB_API_ORG_PER_MINUTE:-}
+      JIGHUB_FREE_ORGS_PER_PERSON: ${JIGHUB_FREE_ORGS_PER_PERSON:-}
       JIGHUB_ABUSE_CONTACT: ${JIGHUB_ABUSE_CONTACT:-}
       JIGHUB_SITES_DOMAIN: ${JIGHUB_SITES_DOMAIN:-}
       JIGHUB_ACCESS_CODES_PER_DAY: ${JIGHUB_ACCESS_CODES_PER_DAY:-}
@@ -191,11 +196,18 @@ services:
       JIGHUB_DIFF_COLOR: ${JIGHUB_DIFF_COLOR:-}
       JIGHUB_REGEX: ${JIGHUB_REGEX:-}
       JIGHUB_PUSH: ${JIGHUB_PUSH:-} # on activa los avisos en el teléfono (Web Push)
+      JIGHUB_JH: ${JIGHUB_JH:-false}
+      JIGHUB_CODE_JOBS: ${JIGHUB_CODE_JOBS:-}
+      JIGHUB_CODE_JOBS_PER_ACCOUNT: ${JIGHUB_CODE_JOBS_PER_ACCOUNT:-}
+      JIGHUB_CODE_JOB_SECONDS: ${JIGHUB_CODE_JOB_SECONDS:-}
       JIGHUB_DOWNLOAD_MAX_MB: ${JIGHUB_DOWNLOAD_MAX_MB:-}
       JIGHUB_DRAIN_TIMEOUT: ${JIGHUB_DRAIN_TIMEOUT:-}
       JIGHUB_FOTO_SUBIDA: ${JIGHUB_FOTO_SUBIDA:-}
       JIGHUB_ISSUE_IMAGES: ${JIGHUB_ISSUE_IMAGES:-}
       JIGHUB_HEAVY_MEMORY_MB: ${JIGHUB_HEAVY_MEMORY_MB:-}
+      JIGHUB_PROPOSAL_MAX_FILES: ${JIGHUB_PROPOSAL_MAX_FILES:-}
+      JIGHUB_PROPOSAL_MAX_FILE_KB: ${JIGHUB_PROPOSAL_MAX_FILE_KB:-}
+      JIGHUB_PROPOSAL_MAX_MB: ${JIGHUB_PROPOSAL_MAX_MB:-}
       JIGHUB_IMG_PER_HOST_PER_MINUTE: ${JIGHUB_IMG_PER_HOST_PER_MINUTE:-}
       JIGHUB_LANDING_JIG: ${JIGHUB_LANDING_JIG:-}
       JIGHUB_MAX_DOWNLOADS: ${JIGHUB_MAX_DOWNLOADS:-}
@@ -255,6 +267,8 @@ services:
       JIGHUB_DATA: /jighub-data
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
       BACKUP_HORA: ${BACKUP_HORA:-03:17}
+      BACKUP_ENSAYO_DIAS: ${BACKUP_ENSAYO_DIAS:-7}       # cada cuántos días se prueba a restaurar la copia más nueva; 0: nunca
+      BACKUP_VERIFICAR: ${BACKUP_VERIFICAR:-0}           # 1: tras cada respaldo, verificar.sh lo restaura aparte y mira filas y archivos
       BACKUP_MIN_FREE_PCT: ${BACKUP_MIN_FREE_PCT:-15}   # disco que debe quedar libre tras copiar (si no cabe, no copia)
       BACKUP_MAX_PCT: ${BACKUP_MAX_PCT:-35}             # orienta cuántas copias se guardan, sin bajar de 2
       <<: *rclone-env

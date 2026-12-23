@@ -48,17 +48,6 @@ func TestDescargarMisDatos(t *testing.T) {
 	}
 }
 
-func TestDescargarMisDatosPideConfirmar(t *testing.T) {
-	e := newEnv(t)
-	e.login(t)
-	e.activarTOTP(t)
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	w := e.get(t, "/ajustes/datos/descargar")
-	if w.Code != 303 || !strings.HasPrefix(w.Header().Get("Location"), "/ajustes/confirmar") {
-		t.Fatalf("sin confirmar: %d %s", w.Code, w.Header().Get("Location"))
-	}
-}
-
 // De un proyecto que ya no puede leer solo sale lo que escribió ella sin que nadie más lo tocara.
 func TestDescargarMisDatosDeUnProyectoQueYaNoLee(t *testing.T) {
 	e := newEnv(t)

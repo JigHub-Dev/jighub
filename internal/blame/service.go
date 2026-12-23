@@ -34,7 +34,13 @@ var ErrNotComputable = errors.New("este archivo no admite autoría por línea")
 // inmutable, así que la caché en PostgreSQL no vence nunca.
 type Service struct {
 	Q  store.Querier
-	JD *jigd.Client
+	JD Source
+}
+
+// Source es lo que Service le pide a jig; lo cumple *jigd.Client.
+type Source interface {
+	Blame(ctx context.Context, project, path string, tx uint64) (jigd.BlameResult, error)
+	ReadFile(ctx context.Context, project string, tx uint64, path string, maxBytes int64) ([]byte, jigd.CatInfo, error)
 }
 
 // Result es la autoría de una versión de un archivo.

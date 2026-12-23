@@ -97,6 +97,31 @@ func (s *Suggest) patch(newLines []string) string {
 	return b.String()
 }
 
+// LoteForm es el id del formulario de la página (GET a la lista de web/sugerencias_lote.go) que recoge las marcadas en el diff o
+// en la conversación; sin él, ni la casilla ni el botón hacen nada.
+const LoteForm = "lote-sugerencias"
+
+// writeBatchPick pinta la casilla «Añadir al lote» y el botón que lleva a la lista con las marcadas. El valor es el de las casillas
+// de la lista: comentario, revisión vista y, si no es el primero, bloque.
+func writeBatchPick(w util.BufWriter, apply string, block int) {
+	i := strings.LastIndex(apply, "/sugerencia/")
+	if i < 0 {
+		return
+	}
+	id, rev, ok := strings.Cut(apply[i+len("/sugerencia/"):], "?rev=")
+	if !ok {
+		return
+	}
+	// Apply puede llevar más parámetros detrás (conv añade &version=): el valor de la casilla acaba en la revisión.
+	rev, _, _ = strings.Cut(rev, "&")
+	value := id + ":" + rev
+	if block > 0 {
+		value += ":" + strconv.Itoa(block)
+	}
+	_, _ = w.WriteString(`<label class="sugerencia-lote"><input type="checkbox" form="` + LoteForm + `" name="s" value="` + escAttr(value) +
+		`">Añadir al lote</label><button type="submit" form="` + LoteForm + `" class="btn btn-fantasma btn-pequeno">Revisar el lote</button>`)
+}
+
 // writeSuggestion pinta el bloque de sugerencia completo; block es su posición entre los del texto.
 func writeSuggestion(w util.BufWriter, s *Suggest, body []byte, block int) {
 	nl := suggestionLines(body)
@@ -126,10 +151,7 @@ func writeSuggestion(w util.BufWriter, s *Suggest, body []byte, block int) {
 	case s.Apply != "":
 		_, _ = w.WriteString(`<form class="sugerencia-aplicar" method="post" hx-boost="false" action="` + escAttr(s.Apply) + `"><input type="hidden" name="bloque" value="` +
 			strconv.Itoa(block) + `"><button type="submit" class="btn btn-secundario btn-pequeno">Aplicar sugerencia</button></form>`)
-		// La página que aplica varias de una vez (web/sugerencias_lote.go) cuelga del mismo sitio que el envío.
-		if i := strings.LastIndex(s.Apply, "/sugerencia/"); i >= 0 {
-			_, _ = w.WriteString(`<a class="btn btn-fantasma btn-pequeno" hx-boost="false" href="` + escAttr(s.Apply[:i]+"/sugerencias") + `">Aplicar varias</a>`)
-		}
+		writeBatchPick(w, s.Apply, block)
 	}
 	_, _ = w.WriteString("</figcaption>\n")
 	_, _ = w.WriteString(`<pre class="sugerencia-diff" tabindex="0"><code>`)

@@ -125,7 +125,7 @@ func heldRelation(orgRole authz.Role, projectRoles []string, private, orgSeen, a
 
 // rolesOfAuthors: el puesto de cada cuenta ($3) en la organización ($1) y sus accesos al proyecto ($2). Las desactivadas no salen.
 const rolesOfAuthors = `
-	SELECT u.id, u.kind, u.profile_hidden, u.agent_public, u.responsible_org_id, coalesce(m.role, '')::text,
+	SELECT u.id, u.kind, u.profile_hidden, u.agent_public, u.responsible_org_id, coalesce(m.role, '')::text, coalesce(m.concealed, false),
 	       ARRAY(SELECT pr.role FROM project_roles_live pr WHERE pr.project_id = $2 AND pr.user_id = u.id
 	             UNION SELECT pr.role FROM project_roles_live pr JOIN team_reach tm ON tm.team_id = pr.team_id
 	             WHERE pr.project_id = $2 AND tm.user_id = u.id)::text[]
@@ -151,7 +151,7 @@ const contributorsOf = `
 		WHERE NOT EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = $2 AND r.kind = 'revert' AND r.of_tx = k.tx))`
 
 // firstWritesOf: lo primero que cada cuenta ($1) escribió o propuso en el proyecto ($2). Las discusiones ocultas no cuentan:
-// quien no modera no las ve.
+// quien no modera no las ve. Tampoco lo de una sección apagada ($3 discusiones encendidas, $4 issues encendidos): nadie lo ve.
 const firstWritesOf = `
 	WITH hidden AS (SELECT number::text AS key FROM discussions WHERE project_id = $2 AND hidden),
 	w AS (
@@ -159,10 +159,11 @@ const firstWritesOf = `
 		 WHERE c.project_id = $2 AND c.author_id = ANY($1) AND c.role = 'comment' AND c.pending_by IS NULL
 		   AND c.subject_kind IN ('land', 'issue', 'proposal', 'discussion')
 		   AND NOT (c.subject_kind = 'discussion' AND c.subject_key IN (SELECT key FROM hidden))
-		UNION ALL SELECT author_id, 'issue', number::text, created_at FROM issues WHERE project_id = $2 AND author_id = ANY($1)
+		   AND ($3::boolean OR c.subject_kind <> 'discussion') AND ($4::boolean OR c.subject_kind <> 'issue')
+		UNION ALL SELECT author_id, 'issue', number::text, created_at FROM issues WHERE project_id = $2 AND author_id = ANY($1) AND $4
 		UNION ALL SELECT author_id, 'proposal', number::text, created_at FROM proposals WHERE project_id = $2 AND author_id = ANY($1)
 		UNION ALL SELECT author_id, 'discussion', number::text, created_at FROM discussions
-			WHERE project_id = $2 AND author_id = ANY($1) AND NOT hidden
+			WHERE project_id = $2 AND author_id = ANY($1) AND NOT hidden AND $3
 		UNION ALL SELECT reviewer_id, 'land', tx::text, created_at FROM land_reviews WHERE project_id = $2 AND reviewer_id = ANY($1)
 	)
 	SELECT DISTINCT ON (id) id, kind, key, at FROM w ORDER BY id, at, kind, key`
@@ -204,11 +205,12 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 		responsible  *uuid.UUID
 		orgRole      string
 		projectRoles []string
+		concealed    bool // pidió no salir en la página de la organización
 	}
 	var standings []standing
 	for rows.Next() {
 		var st standing
-		if err := rows.Scan(&st.id, &st.kind, &st.hidden, &st.agentPublic, &st.responsible, &st.orgRole, &st.projectRoles); err != nil {
+		if err := rows.Scan(&st.id, &st.kind, &st.hidden, &st.agentPublic, &st.responsible, &st.orgRole, &st.concealed, &st.projectRoles); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -222,7 +224,7 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 		self := !anon && st.id == viewer.ID
 		orgSeen := self || seesOrg
 		// Fuera de la organización, su lista de miembros solo la enseña una pública, y solo de quien se deja listar.
-		if !orgSeen && st.orgRole != "" && !org.Private {
+		if !orgSeen && st.orgRole != "" && !org.Private && !st.concealed {
 			if st.kind == "agent" {
 				orgSeen = s.AgentListed(ctx, st.agentPublic, st.responsible)
 			} else {
@@ -258,7 +260,7 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 	if rest = without(rest, out.held); len(rest) == 0 {
 		return out, nil
 	}
-	rows, err = s.pool.Query(ctx, firstWritesOf, rest, p.ID)
+	rows, err = s.pool.Query(ctx, firstWritesOf, rest, p.ID, p.DiscussionsOn, !p.IssuesOff)
 	if err != nil {
 		return nil, err
 	}

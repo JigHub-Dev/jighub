@@ -18,15 +18,17 @@ func extractGo(text string) []Symbol {
 	}
 	lines := strings.Split(text, "\n")
 	pos := func(p token.Pos) (int, int) {
-		tp := fset.Position(p)
+		// Sin hacer caso de las directivas `//line` del archivo: con una sin columna, Column llega a 0 y la línea puede ser
+		// cualquiera.
+		tp := fset.PositionFor(p, false)
 		col := tp.Column
-		if tp.Line-1 < len(lines) {
+		if tp.Line >= 1 && tp.Column >= 1 && tp.Line <= len(lines) {
 			col = runeCol(lines[tp.Line-1], tp.Column-1)
 		}
 		return tp.Line, col
 	}
 	sigOf := func(p token.Pos, end token.Pos) string {
-		a, b := fset.Position(p).Offset, fset.Position(end).Offset
+		a, b := fset.PositionFor(p, false).Offset, fset.PositionFor(end, false).Offset
 		if a < 0 || b > len(text) || a >= b {
 			return ""
 		}

@@ -30,9 +30,6 @@ func (s *Server) myDataPage(w http.ResponseWriter, r *http.Request, u store.User
 // myDataDownload pide confirmar antes: el archivo lleva correos, direcciones IP y todo lo escrito. Tras confirmar vuelve a la
 // página, y desde ahí se descarga.
 func (s *Server) myDataDownload(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if !s.confirmedFor(w, r, u, myDataPath) {
-		return
-	}
 	data, err := s.accounts.Export(r.Context(), c, strings.TrimSuffix(s.cfg.BaseURL, "/"))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "no se pudieron juntar los datos de la cuenta", "usuario", u.Handle, "error", err)

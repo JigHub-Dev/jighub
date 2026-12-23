@@ -60,11 +60,14 @@ func TestFiltrosDeCambiosCombinados(t *testing.T) {
 			t.Fatalf("etiquetar @%d: %d %v", tx, code, obj)
 		}
 	}
+	// Un tipo que no existe se dice, no contesta una lista vacía.
+	if code, obj, _ := f.send("GET", base+"/changes?kind=nada", tok, ""); code != 422 || errCode(obj) != "invalid" {
+		t.Errorf("kind=nada: %d %v", code, obj)
+	}
 	for query, want := range map[string][]float64{
 		"kind=revert&limit=1":          {1},
 		"kind=revert&agent=claude-ana": {1},
 		"kind=revert&agent=otro":       {},
-		"kind=nada":                    {},
 		"label=100%25":                 {3, 2},
 		"label=100%25&agent=otro":      {2},
 		"label=100%25&kind=revert":     {},

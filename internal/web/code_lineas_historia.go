@@ -120,7 +120,7 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref Pro
 	info, err := s.catMemo(ctx, p, rf.Tx, rel)
 	if err != nil {
 		if jigd.IsNotFound(err) {
-			s.fail(w, r, http.StatusNotFound, "Ese archivo no existe en @"+strconv.FormatUint(rf.Tx, 10), "Pudo crearse después o borrarse antes. Mira su historia para saber en qué @N estuvo.")
+			s.lostPath(ctx, w, r, p, l, rf.Tx, rel, false) // ruta_perdida.go
 			return
 		}
 		s.jigdFail(w, r, err)
@@ -211,5 +211,6 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref Pro
 		vm.Next = codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: n.Tx}.LineHistory(n.Path) + "?l=" + strconv.Itoa(n.From) + "-" + strconv.Itoa(n.To)
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
+	vm.MotiveRefs = s.conv.Autolinks(ctx, p.ID)
 	s.render(w, r, http.StatusOK, lineHistoryPage(vm))
 }

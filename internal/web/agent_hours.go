@@ -128,15 +128,9 @@ func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.
 		}
 		days = append(days, time.Weekday(n))
 	}
-	event := audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentHoursSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP}
 	// Todo vacío es «siempre», igual que el botón de quitar.
 	if formVal(r, "quitar") != "" || zone == "" && from == "" && to == "" && len(days) == 0 {
-		err := s.q.AgentHoursDelete(ctx, a.ID)
-		if err == nil {
-			event.Detail = map[string]any{"horario": "siempre"}
-			s.audit.Log(ctx, event.By(c.Actor))
-		}
-		s.finish(w, r, base+"/horario", err, "Sin horario: puede trabajar siempre.")
+		s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, nil), "Sin horario: puede trabajar siempre.")
 		return
 	}
 	sc, err := horario.Parse(zone, days, from, to)
@@ -152,11 +146,23 @@ func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.
 		s.render(w, r, http.StatusUnprocessableEntity, agentHoursPage(vm))
 		return
 	}
-	by := c.Actor.ID
-	err = s.q.AgentHoursPut(ctx, store.AgentHoursPutParams{AgentID: a.ID, Timezone: sc.Zone, Days: int16(sc.Days), FromMin: int16(sc.From), ToMin: int16(sc.To), UpdatedBy: &by})
-	if err == nil {
+	s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, &sc), "Horario guardado.")
+}
+
+// putAgentHours pone el horario de un agente (nil lo quita) y lo apunta. Quien llama ya comprobó que c lo gestiona.
+func (s *Server) putAgentHours(ctx context.Context, c accounts.Caller, a store.User, sc *horario.Schedule) error {
+	event := audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentHoursSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP,
+		Detail: map[string]any{"horario": "siempre"}}
+	var err error
+	if sc == nil {
+		err = s.q.AgentHoursDelete(ctx, a.ID)
+	} else {
 		event.Detail = map[string]any{"horario": sc.String()}
+		by := c.Actor.ID
+		err = s.q.AgentHoursPut(ctx, store.AgentHoursPutParams{AgentID: a.ID, Timezone: sc.Zone, Days: int16(sc.Days), FromMin: int16(sc.From), ToMin: int16(sc.To), UpdatedBy: &by})
+	}
+	if err == nil {
 		s.audit.Log(ctx, event.By(c.Actor))
 	}
-	s.finish(w, r, base+"/horario", err, "Horario guardado.")
+	return err
 }

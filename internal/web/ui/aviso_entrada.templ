@@ -1,0 +1,15 @@
+package ui
+
+// SignInNotice es el aviso de uso o las condiciones que pone quien administra la instalación, en las pantallas de entrada.
+templ SignInNotice() {
+	if lines := signInNoticeLines(ctx); len(lines) > 0 {
+		<div class="flash info aviso-entrada" role="note" aria-label="Aviso de quien administra esta instalación">
+			@Icon("info")
+			<div>
+				for _, line := range lines {
+					<p>{ line }</p>
+				}
+			</div>
+		</div>
+	}
+}

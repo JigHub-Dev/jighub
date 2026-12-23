@@ -10,6 +10,7 @@ package proposals
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"slices"
@@ -43,6 +44,20 @@ func (e *ClashError) Error() string { return e.msg.Msg }
 
 // Unwrap la hace un error que se le enseña a la persona tal cual.
 func (e *ClashError) Unwrap() error { return e.msg }
+
+// PullResolve dice cómo resolver, en la máquina de quien pide, un choque al traer hasta el @to del original.
+func PullResolve(to uint64) string {
+	return fmt.Sprintf("Tu derivado no se tocó. Para resolverlo con jig en tu máquina: en una carpeta de tu derivado («jig start»), "+
+		"guarda aparte tu versión de esos archivos, déjalos como quedan en el @%d del original (en una copia del original hecha con "+
+		"«jig clone», «jig cat @%d RUTA»; los que allí no existan, bórralos) y entra con «jig land». Después trae hasta @%d y vuelve a "+
+		"aplicar tus cambios encima.", to, to, to)
+}
+
+// pullClash es el choque al traer: a diferencia del de una propuesta, dice los pasos.
+func pullClash(paths []string, to uint64) error {
+	return &ClashError{Paths: paths, msg: &Error{Msg: "Estos archivos cambiaron en los dos proyectos y no se pueden mezclar solos: " +
+		strings.Join(paths, ", ") + ". " + PullResolve(to)}}
+}
 
 // excluded son las rutas que el derivado dejó fuera al traer de ese original entre sus @after (sin él) y @upto. ctx debe ver la
 // organización del derivado.
@@ -106,7 +121,8 @@ func (s *Service) syncedAt(ctx context.Context, derived, origin store.Project, u
 // (o 0, 0): en el rango no se trajo nada.
 func (s *Service) broughtInRange(ctx context.Context, p store.Project, src SourceInput) (had, got uint64, err error) {
 	d := src.Project
-	if d.OriginProjectID == nil || *d.OriginProjectID != p.ID {
+	// Lo traído se apunta con los @N de `principal`. Otro tronco numera sus cambios aparte y su rango solo lleva lo suyo.
+	if d.OriginProjectID == nil || *d.OriginProjectID != p.ID || src.Trunk != "" {
 		return 0, 0, nil
 	}
 	ctx = rls.WithOrg(ctx, d.OrgID) // lo traído es del derivado, que puede ser de otra organización
@@ -128,30 +144,87 @@ func (s *Service) broughtInRange(ctx context.Context, p store.Project, src Sourc
 	return had, got, nil
 }
 
-// ownPaths quita las rutas que en el derivado quedan igual que en el original en el @got que ya trajo: ahí no hay nada suyo.
+// ownPaths quita las rutas que en el derivado quedan igual que en el original en el @got que ya trajo: ahí no hay nada suyo. Lo
+// traído pueden ser miles de archivos, así que se comparan por el hash de su carpeta y solo se leen si jig no lo da.
 func (s *Service) ownPaths(ctx context.Context, p store.Project, src SourceInput, got uint64, paths []string) ([]string, error) {
-	const most = 10 * MaxFiles // cada ruta son dos lecturas
-	if len(paths) > most {
-		return nil, fail("Ese rango toca %d archivos: propónlo por partes, con un @N más cercano.", len(paths))
-	}
+	theirs := &listing{s: s, project: src.Project.JigdProject, tx: src.To}
+	up := &listing{s: s, project: p.JigdProject, tx: got}
 	var out []string
 	for _, path := range paths {
 		if err := udiff.ValidPath(path); err != nil {
 			return nil, fail("%v", err)
 		}
-		theirs, err := s.fileAt(ctx, 0, src.Project.JigdProject, src.To, path)
+		a, inA, err := theirs.entry(ctx, path)
 		if err != nil {
 			return nil, err
 		}
-		up, err := s.fileAt(ctx, len(theirs.content), p.JigdProject, got, path)
+		b, inB, err := up.entry(ctx, path)
 		if err != nil {
 			return nil, err
 		}
-		if !theirs.same(up) {
+		switch {
+		case !inA && !inB:
+			continue
+		case inA != inB:
+			out = append(out, path)
+			continue
+		case a.Hash != nil && b.Hash != nil && a.Kind != "dir" && b.Kind != "dir":
+			if *a.Hash != *b.Hash || a.Mode != b.Mode || a.Kind != b.Kind {
+				out = append(out, path)
+			}
+			continue
+		}
+		mine, err := s.fileAt(ctx, 0, theirs.project, theirs.tx, path)
+		if err != nil {
+			return nil, err
+		}
+		brought, err := s.fileAt(ctx, len(mine.content), up.project, up.tx, path)
+		if err != nil {
+			return nil, err
+		}
+		if !mine.same(brought) {
 			out = append(out, path)
 		}
 	}
 	return out, nil
+}
+
+// listing es un árbol de un @N visto carpeta por carpeta; recuerda las que ya pidió.
+type listing struct {
+	s       *Service
+	project string
+	tx      uint64
+	dirs    map[string]map[string]jigd.TreeEntry
+}
+
+func (l *listing) entry(ctx context.Context, path string) (jigd.TreeEntry, bool, error) {
+	dir, name := "", path
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		dir, name = path[:i], path[i+1:]
+	}
+	entries, seen := l.dirs[dir]
+	if !seen {
+		var tree jigd.Tree
+		err := tope.Heavy.Await(ctx, waitWeight(0), func() (err error) {
+			tree, err = l.s.jig.Tree(ctx, l.project, l.tx, dir)
+			return err
+		})
+		var said *jigd.Error
+		// Que la carpeta no exista (o sea un archivo) es una respuesta: ahí no está la ruta.
+		if err != nil && !(errors.As(err, &said) && (said.Code == "NotFound" || said.Code == "InvalidArgument")) {
+			return jigd.TreeEntry{}, false, err
+		}
+		entries = make(map[string]jigd.TreeEntry, len(tree.Entries))
+		for _, e := range tree.Entries {
+			entries[e.Name] = e
+		}
+		if l.dirs == nil {
+			l.dirs = map[string]map[string]jigd.TreeEntry{}
+		}
+		l.dirs[dir] = entries
+	}
+	e, ok := entries[name]
+	return e, ok, nil
 }
 
 // withBrought devuelve la base de la que partió lo propio del derivado en una ruta: lo que tenía al empezar el rango (was) con lo
@@ -226,7 +299,7 @@ type ConfigChange struct {
 // PreviewPull calcula lo que entraría sin escribir nada en el derivado. until corta el rango del original (0: su punta). Quien
 // llama ya comprobó que la persona escribe en el derivado y lee el original.
 func (s *Service) PreviewPull(ctx context.Context, derived, origin store.Project, until uint64) (Pull, error) {
-	ctx, release, err := reserve(ctx, MaxTotal)
+	ctx, release, err := reserve(ctx, CurrentLimits().Total)
 	if err != nil {
 		return Pull{}, err
 	}
@@ -286,7 +359,7 @@ func (s *Service) planPull(ctx context.Context, derived, origin store.Project, u
 	case errors.As(err, &clash):
 		clashes = clash.Paths
 	case errors.As(err, &big):
-		return out, nil, fail("%s pesa más de %d MiB y no se puede traer desde la web: prueba hasta un @N anterior a ese cambio.", big.Path, MaxFileBytes>>20)
+		return out, nil, fail("%s pesa más de %s y no se puede traer desde la web: prueba hasta un @N anterior a ese cambio.", big.Path, size(int64(CurrentLimits().FileBytes)))
 	case err != nil:
 		return out, nil, pullError(err)
 	}
@@ -407,7 +480,7 @@ var errPullMoved = &Error{Msg: "Esto cambió mientras lo mirabas (puede que ya s
 // ApplyPull entra en el derivado lo nuevo del original como un solo cambio.
 func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, in PullRequest) (Pulled, error) {
 	var none Pulled
-	ctx, release, err := reserve(ctx, MaxTotal) // antes del cerrojo: con él tomado no se espera memoria
+	ctx, release, err := reserve(ctx, CurrentLimits().Total) // antes del cerrojo: con él tomado no se espera memoria
 	if err != nil {
 		return none, err
 	}
@@ -436,7 +509,7 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 	case plan.From != in.From || plan.To != in.To:
 		return none, errPullMoved
 	case len(plan.Clashes) > 0:
-		return none, clashError(plan.Clashes)
+		return none, pullClash(plan.Clashes, plan.To)
 	case len(ts) == 0 && len(plan.Excluded) > 0: // no entra nada: tampoco se da por traído
 		return none, errPullOnlyConfig
 	}
@@ -517,7 +590,7 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 			for i, x := range c.Conflicts {
 				paths[i] = x.Path
 			}
-			return none, clashError(paths)
+			return none, pullClash(paths, plan.To)
 		}
 		return none, err
 	}

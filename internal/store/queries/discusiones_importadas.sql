@@ -35,3 +35,8 @@ UPDATE discussions SET answer_comment_id = $3 WHERE project_id = $1 AND number =
 
 -- name: SetImportedDiscussionActivity :exec
 UPDATE discussions SET last_activity_at = $3 WHERE project_id = $1 AND number = $2 AND last_activity_at < $3;
+
+-- Los textos traídos de una discusión, para copiar lo que enlazan (internal/migrate/copiar.go).
+-- name: ListImportedDiscussionTexts :many
+SELECT id, body FROM conv_comments WHERE project_id = $1 AND subject_kind = 'discussion' AND subject_key = $2 AND author_kind = 'system'
+ORDER BY created_at, id;

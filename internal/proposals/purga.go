@@ -364,6 +364,9 @@ func scrubTitleCopies(ctx context.Context, q store.Querier, project uuid.UUID, n
 	if err := q.ScrubProposalTitleMarks(ctx, store.ScrubProposalTitleMarksParams{ProjectID: project, Ref: "#" + n, Title: title}); err != nil {
 		return err
 	}
+	if err := q.ScrubProposalTitleBatches(ctx, store.ScrubProposalTitleBatchesParams{ProjectID: project, Number: int32(number), Title: title}); err != nil {
+		return err
+	}
 	if err := q.ScrubProposalTitleDeliveries(ctx, store.ScrubProposalTitleDeliveriesParams{ProjectID: project, Number: n, Title: title}); err != nil {
 		return err
 	}

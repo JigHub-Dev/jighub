@@ -15,7 +15,7 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /admin/cuentas/{handle}/espacio", s.adminOnly(s.adminStorage))
-		g.HandleFunc("POST /admin/cuentas/{handle}/espacio", s.adminOnly(s.fresh(s.adminStorageSet)))
+		g.HandleFunc("POST /admin/cuentas/{handle}/espacio", s.adminOnly(s.adminStorageSet))
 	})
 }
 

@@ -65,34 +65,22 @@ func Live(state string) bool { return state == StQueued || state == StRunning ||
 // tokenTTL es cuánto vive el token guardado si la migración no termina antes.
 const tokenTTL = 24 * time.Hour
 
-// CodeImporter es lo que la migración pide a la importación del código. *onboarding.Service lo cumple.
-type CodeImporter interface {
-	StartImport(ctx context.Context, c accounts.Caller, in onboarding.ImportRequest) (store.ProjectImport, error)
-	Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, token string) (store.ProjectImport, error)
-	Cancel(ctx context.Context, c accounts.Caller, id uuid.UUID) error
-}
-
-// Service lleva la migración completa de un repositorio de otro sistema.
+// Service trae a un proyecto lo que un repositorio de otro sistema tiene además del código.
 type Service struct {
 	Pool      *pgxpool.Pool
 	Q         *store.Queries
 	Authz     *authz.Authorizer
-	Code      CodeImporter
 	Labels    *labels.Service
 	Issues    *issues.Service
 	Releases  *releases.Service
+	Wiki      *wiki.Service // nil: la pieza de la wiki no se trae
 	IssueMgr  *issueimport.Manager
 	Mirror    Mirror
 	MasterKey []byte // 32 bytes: con ella se cifra el token del origen mientras la migración lo necesita
 	// Enqueue pone en la cola River el trabajo de una migración, dentro de la misma transacción que su fila.
 	Enqueue func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
-	// EnqueueAccount es lo mismo para el trabajo que lleva una tanda (cuenta.go).
-	EnqueueAccount func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error
-	// Wiki y WikiSource guardan y traen la wiki del repositorio (wiki.go); sin ellos esa pieza no trae nada.
-	Wiki       *wiki.Service
-	WikiSource WikiSource
-	// Space dice cuánto le queda al dueño antes de empezar una tanda; nil: sin tope.
-	Space onboarding.Space
+	// BaseURL es la dirección de este jighub: las notas de una versión enlazan con ella lo que se copia (copiar.go).
+	BaseURL string
 	// Bases son las direcciones de la API de cada origen, solo para pruebas (vacío: la pública).
 	Bases map[string]string
 	// Policy dice qué direcciones de servidor propio se aceptan (la misma de onboarding).
@@ -150,9 +138,8 @@ func cleanToken(t string) (string, error) {
 
 // ---- pedir una migración ----
 
-// Target es el destino de una migración.
+// El destino de una migración es siempre un proyecto que ya existe.
 const (
-	TargetNew      = "new"      // proyecto nuevo: el código entra con su historia
 	TargetExisting = "existing" // proyecto que ya existe en jighub: se migra lo demás
 )
 
@@ -164,32 +151,21 @@ type StartRequest struct {
 	Server string
 	Token  string // opcional; solo se usa para esta migración
 	Org    store.Organization
-	Target string
-	// Project es el destino cuando Target es TargetExisting.
+	// Project es el proyecto de destino.
 	Project *store.Project
-	// Para un proyecto nuevo:
-	Name        string
-	Description string
-	Visibility  string
-	Branch      string
-	// Pieces son las piezas elegidas (ver Pieces). Para un proyecto nuevo el código va siempre.
+	// Pieces son las piezas elegidas (ver Pieces).
 	Pieces        []string
 	IncludeClosed bool // issues cerrados también
 }
 
 // normPieces valida las piezas y las deja en el orden en que corren, sin repetir.
-func normPieces(in []string, target string) ([]string, error) {
+func normPieces(in []string) ([]string, error) {
 	want := map[string]bool{}
 	for _, p := range in {
 		if !ValidPiece(p) {
 			return nil, invalid("«%s» no es una pieza que se pueda migrar.", p)
 		}
 		want[p] = true
-	}
-	if target == TargetNew {
-		want[PieceCode] = true
-	} else {
-		delete(want, PieceCode)
 	}
 	var out []string
 	for _, p := range Pieces {
@@ -203,8 +179,7 @@ func normPieces(in []string, target string) ([]string, error) {
 	return out, nil
 }
 
-// Start valida el encargo, comprueba que el origen existe y se puede leer, deja la migración en la cola y devuelve su ficha. Para un
-// proyecto nuevo encarga también la importación del código con historia (onboarding), y la migración sigue cuando esa termina.
+// Start valida el encargo, comprueba que el origen existe y se puede leer, deja la migración en la cola y devuelve su ficha.
 func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest) (store.Migration, error) {
 	if s.Off {
 		return store.Migration{}, forbidden(Soon)
@@ -223,10 +198,7 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 		return store.Migration{}, err
 	}
 	defer release()
-	if in.Target != TargetNew && in.Target != TargetExisting {
-		return store.Migration{}, invalid("Elige si migras a un proyecto nuevo o a uno que ya existe.")
-	}
-	pieces, err := normPieces(in.Pieces, in.Target)
+	pieces, err := normPieces(in.Pieces)
 	if err != nil {
 		return store.Migration{}, err
 	}
@@ -256,35 +228,20 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 		return store.Migration{}, err
 	}
 	m := store.CreateMigrationParams{ID: uuid.New(), OrgID: in.Org.ID, Provider: in.Provider, Source: prov.Source(), Repo: repoText(prov), Pieces: pieces,
-		IncludeClosed: in.IncludeClosed, Target: in.Target, Visibility: in.Visibility, Branch: strings.TrimSpace(in.Branch)}
+		IncludeClosed: in.IncludeClosed, Target: TargetExisting}
 	by := c.Actor.ID
 	m.RequestedBy = &by
-	switch in.Target {
-	case TargetExisting:
-		p := in.Project
-		if p == nil || p.OrgID != in.Org.ID {
-			return store.Migration{}, invalid("Elige el proyecto al que migrar.")
-		}
-		if !s.Authz.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(*p)) {
-			return store.Migration{}, forbidden("Migrar a «" + p.Slug + "» pide poder cambiar sus ajustes.")
-		}
-		if p.ArchivedAt.Valid {
-			return store.Migration{}, conflict("El proyecto está archivado: reábrelo para migrarle cosas.")
-		}
-		m.ProjectID, m.Slug, m.Name, m.Description, m.Visibility = &p.ID, p.Slug, p.Name, p.Description, p.Visibility
-	default:
-		name := strings.TrimSpace(in.Name)
-		if name == "" {
-			name = lastSegment(prov.Source())
-		}
-		if m.Slug, err = onboarding.ValidateName(name); err != nil {
-			return store.Migration{}, err
-		}
-		m.Name, m.Description = m.Slug, strings.TrimSpace(in.Description)
-		if !s.Authz.Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(in.Org.ID)) {
-			return store.Migration{}, forbidden("Crear proyectos en " + in.Org.Name + " pide ser mantenedor de la organización.")
-		}
+	p := in.Project
+	if p == nil || p.OrgID != in.Org.ID {
+		return store.Migration{}, invalid("Elige el proyecto al que migrar.")
 	}
+	if !s.Authz.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(*p)) {
+		return store.Migration{}, forbidden("Migrar a «" + p.Slug + "» pide poder cambiar sus ajustes.")
+	}
+	if p.ArchivedAt.Valid {
+		return store.Migration{}, conflict("El proyecto está archivado: reábrelo para migrarle cosas.")
+	}
+	m.ProjectID, m.Slug, m.Name, m.Description, m.Visibility = &p.ID, p.Slug, p.Name, p.Description, p.Visibility
 	// El origen tiene que existir y poder leerse antes de encolar nada: así un token malo se dice aquí y no minutos después.
 	if _, err := prov.Describe(ctx); err != nil {
 		return store.Migration{}, startFailure(err)
@@ -294,14 +251,6 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 			return store.Migration{}, err
 		}
 		m.TokenExpiresAt = pgtype.Timestamptz{Time: s.now().Add(tokenTTL), Valid: true}
-	}
-	if in.Target == TargetNew {
-		imp, err := s.Code.StartImport(ctx, c, onboarding.ImportRequest{Org: in.Org, URL: prov.CloneURL(), Name: m.Slug, Description: m.Description,
-			Visibility: in.Visibility, Branch: m.Branch, History: true, Token: token})
-		if err != nil {
-			return store.Migration{}, err
-		}
-		m.ImportID = &imp.ID
 	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -325,7 +274,7 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 		}
 	}
 	if err := audit.Write(ctx, q, audit.Event{OrgID: &in.Org.ID, Action: ActStarted, ResourceKind: "migration", ResourceID: row.ID.String(), IP: c.IP,
-		Detail: map[string]any{"origen": row.Source, "proyecto": in.Org.Slug + "/" + row.Slug, "piezas": pieces, "con_token": token != "", "destino": in.Target}}.By(c.Actor)); err != nil {
+		Detail: map[string]any{"origen": row.Source, "proyecto": in.Org.Slug + "/" + row.Slug, "piezas": pieces, "con_token": token != ""}}.By(c.Actor)); err != nil {
 		return store.Migration{}, err
 	}
 	if err := s.Enqueue(ctx, tx, row.ID); err != nil {
@@ -368,13 +317,6 @@ func repoText(p Provider) string {
 		return rr.RepoRef()
 	}
 	return strings.TrimPrefix(p.Source(), p.Name()+".com/")
-}
-
-func lastSegment(source string) string {
-	if i := strings.LastIndex(source, "/"); i >= 0 {
-		return source[i+1:]
-	}
-	return source
 }
 
 // startFailure traduce el fallo de comprobar el origen a algo que se le puede mostrar a la persona.
@@ -430,9 +372,6 @@ func (s *Service) Cancel(ctx context.Context, c accounts.Caller, id uuid.UUID) e
 	} else if n == 0 {
 		return conflict("Esa migración ya terminó.")
 	}
-	if m.ImportID != nil && m.State == StQueued {
-		_ = s.Code.Cancel(ctx, c, *m.ImportID) // si ya no se puede cancelar, la importación sigue sola
-	}
 	// Una migración que espera el límite del origen o a que arranque no mira la bandera hasta despertar: se cierra aquí.
 	if m.State != StRunning || s.abandoned(m) {
 		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "")
@@ -474,13 +413,6 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, t
 		}
 		expires = pgtype.Timestamptz{Time: s.now().Add(tokenTTL), Valid: true}
 	}
-	if m.ImportID != nil { // el código falló: se reanuda su importación, que sigue donde se quedó
-		if imp, err := s.Q.GetImport(ctx, *m.ImportID); err == nil && imp.State == onboarding.StFailed {
-			if _, err := s.Code.Resume(ctx, c, imp.ID, token); err != nil {
-				return m, err
-			}
-		}
-	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return m, err
@@ -514,12 +446,6 @@ func (s *Service) Sweep(ctx context.Context) {
 	} else if n > 0 {
 		slog.Info("migrar: tokens borrados", "cantidad", n)
 	}
-	if _, err := s.Q.PurgeAccountImportTokens(ctx); err != nil {
-		slog.Warn("traer cuenta: no se pudieron purgar los tokens", "error", err)
-	}
-	if err := s.Q.DeleteStaleDraftAccountImports(ctx); err != nil {
-		slog.Warn("traer cuenta: no se pudieron borrar las listas sin empezar", "error", err)
-	}
 }
 
 // ---- lo que ve la pantalla ----
@@ -536,7 +462,6 @@ type View struct {
 	Steps     []Step
 	Notes     []store.MigrationNote
 	NoteCount map[string]int
-	Import    *store.ProjectImport
 	Log       []LogLine
 }
 
@@ -569,12 +494,6 @@ func (s *Service) View(ctx context.Context, m store.Migration) (View, error) {
 	}
 	for _, c := range counts {
 		v.NoteCount[c.Piece] = int(c.N)
-	}
-	if m.ImportID != nil {
-		if imp, err := s.Q.GetImport(ctx, *m.ImportID); err == nil {
-			imp.Detail, imp.Error = motivo.Limpio(imp.Detail), motivo.Limpio(imp.Error)
-			v.Import = &imp
-		}
 	}
 	var lines []struct {
 		T time.Time `json:"t"`

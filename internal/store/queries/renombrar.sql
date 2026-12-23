@@ -61,8 +61,6 @@ DELETE FROM project_redirects WHERE org_id = @org_id AND jighub_clave(slug) = ji
 SELECT (CASE
     WHEN EXISTS (SELECT 1 FROM projects o WHERE o.org_id = @org_id AND jighub_clave(o.slug) = jighub_clave(@new_slug::text) AND o.id <> @project_id::uuid)
         OR EXISTS (SELECT 1 FROM project_reservations v WHERE v.org_id = @org_id AND jighub_clave(v.slug) = jighub_clave(@new_slug::text) AND v.expires_at > now())
-        OR EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = @org_id AND jighub_clave(i.slug) = jighub_clave(@new_slug::text)
-                   AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
         OR EXISTS (SELECT 1 FROM project_redirects r WHERE r.org_id = @org_id AND jighub_clave(r.slug) = jighub_clave(@new_slug::text)
                    AND r.project_id IS DISTINCT FROM @project_id::uuid)
         THEN 'nombre'
@@ -71,9 +69,7 @@ SELECT (CASE
                    OR jsonb_exists(s.hidden -> 'projects', sqlc.arg(project_id)::uuid::text))
         THEN 'moderacion'
     WHEN EXISTS (SELECT 1 FROM packages k WHERE k.project_id = @project_id::uuid AND k.format = 'generic') THEN 'paquetes'
-    WHEN EXISTS (SELECT 1 FROM project_imports i WHERE i.project_id = @project_id::uuid
-                 AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
-        OR EXISTS (SELECT 1 FROM migrations g WHERE g.project_id = @project_id::uuid AND g.state IN ('queued', 'running', 'waiting'))
+    WHEN EXISTS (SELECT 1 FROM migrations g WHERE g.project_id = @project_id::uuid AND g.state IN ('queued', 'running', 'waiting'))
         THEN 'importando'
     ELSE '' END)::text AS motivo;
 
@@ -84,9 +80,7 @@ SELECT (CASE
     WHEN EXISTS (SELECT 1 FROM moderation_actions m JOIN projects p ON p.id = m.project_id WHERE p.org_id = @org_id::uuid AND m.undone_at IS NULL)
         THEN 'moderacion'
     WHEN EXISTS (SELECT 1 FROM packages k WHERE k.org_id = @org_id::uuid) THEN 'paquetes'
-    WHEN EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = @org_id::uuid
-                 AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
-        OR EXISTS (SELECT 1 FROM migrations g WHERE g.org_id = @org_id::uuid AND g.state IN ('queued', 'running', 'waiting'))
+    WHEN EXISTS (SELECT 1 FROM migrations g WHERE g.org_id = @org_id::uuid AND g.state IN ('queued', 'running', 'waiting'))
         THEN 'importando'
     ELSE '' END)::text AS motivo;
 
@@ -120,6 +114,8 @@ WITH cc AS (UPDATE conv_comments SET
                 author_name = CASE WHEN author_id = @user_id::uuid THEN @new_handle::text ELSE author_name END,
                 deleted_by = CASE WHEN deleted_by = @old_handle::text THEN @new_handle::text ELSE deleted_by END
             WHERE author_id = @user_id::uuid OR deleted_by = @old_handle::text),
+     pa AS (UPDATE proposal_assignees a SET name = @new_handle::text WHERE a.user_id = @user_id::uuid
+              AND NOT EXISTS (SELECT 1 FROM proposal_assignees o WHERE o.project_id = a.project_id AND o.number = a.number AND o.name = @new_handle::text)),
      ia AS (UPDATE issue_assignees a SET name = @new_handle::text WHERE a.user_id = @user_id::uuid
               AND NOT EXISTS (SELECT 1 FROM issue_assignees o WHERE o.issue_id = a.issue_id AND o.name = @new_handle::text)),
      nt AS (UPDATE conv_notices SET
@@ -128,6 +124,10 @@ WITH cc AS (UPDATE conv_comments SET
             WHERE from_name = @old_handle::text OR recipient_agent = @old_handle::text),
      wk AS (UPDATE wiki_revisions SET author_name = @new_handle::text WHERE author_id = @user_id::uuid),
      wi AS (UPDATE wiki_images SET uploaded_by_name = @new_handle::text WHERE uploaded_by = @user_id::uuid),
+     wsg AS (UPDATE wiki_suggestions SET
+                author_name = CASE WHEN author_id = @user_id::uuid THEN @new_handle::text ELSE author_name END,
+                decided_name = CASE WHEN decided_by = @user_id::uuid THEN @new_handle::text ELSE decided_name END
+            WHERE author_id = @user_id::uuid OR decided_by = @user_id::uuid),
      snc AS (UPDATE snippet_comments SET author_name = @new_handle::text WHERE author_id = @user_id::uuid),
      cm AS (UPDATE conv_moderation SET by_name = @new_handle::text WHERE by_id = @user_id::uuid),
      cr AS (UPDATE conv_revisions SET

@@ -9,7 +9,7 @@ import (
 // AdminForgetLeftover quita el apunte de una importación que no terminó: aquí se decide el permiso y se deja el evento;
 // `forget` lo quita y dice qué proyecto de jig era.
 func (s *Service) AdminForgetLeftover(ctx context.Context, c Caller, id string, forget func() (string, error)) (string, error) {
-	if err := s.mustAdmin(ctx, c, "importaciones"); err != nil {
+	if err := s.mustAdminWithToken(ctx, c, "importaciones"); err != nil {
 		return "", err
 	}
 	name, err := forget()

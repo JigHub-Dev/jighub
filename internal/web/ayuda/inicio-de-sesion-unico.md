@@ -31,7 +31,30 @@ En la organización, pestaña **Seguridad**, apartado **Inicio de sesión único
 
 Si encienden la exigencia, tus tokens, aplicaciones y sesiones de terminal no valen en esa organización hasta que [los autorizas](/ayuda/tokens).
 
-Los tokens de agentes de organización emitidos antes siguen entrando. Quien es dueño los ve en la pestaña **Seguridad** y les puede [quitar el acceso](/ayuda/tokens) a su organización.
+Los tokens y las sesiones de agentes de organización abiertos antes de exigirlo dejan de entrar en ella (una credencial ya entregada a `jig` vale como mucho 5 minutos más). Quien es dueño los ve en la pestaña **Seguridad** y puede [quitarles el acceso](/ayuda/tokens) del todo.
+
+## Rol y equipo según los grupos
+
+En la pantalla de la conexión, **Grupos del proveedor**, una dueña dice qué recibe quien llega con un grupo: un rol (lector, contribuidor o mantenedor), un equipo o las dos cosas. Si varias reglas dan rol, vale el más alto; si ninguna, el de la conexión.
+
+- Se aplica **al sumarse** a la organización. A quien ya es miembro no se le cambia el rol ni se le mete o saca de equipos; para mantenerlo al día usa SCIM.
+- Un grupo nunca hace dueño a nadie, no abre nada fuera de la organización y no quita la verificación en dos pasos de la persona.
+- Tu proveedor tiene que mandar los grupos: en OIDC, el claim `groups` del id_token; en SAML, un atributo como `groups` o `memberOf`. Si usa otro nombre, escríbelo en esa misma sección.
+- La entrada de prueba dice qué grupos llegaron y qué daría cada uno.
+
+## Cuando alguien no puede entrar
+
+Abajo en la pantalla de la conexión salen las **entradas rechazadas** de los últimos 30 días: en qué paso se quedó cada una, el motivo completo y qué revisar. Las ven las dueñas de la organización. Todo queda además en la auditoría (`sso.login.failed`).
+
+## Ver el estado sin entrar en la web
+
+`jh seguridad identidad acme` enseña la conexión (activa, probada, qué caduca, entradas rechazadas) y la sincronización SCIM (última llamada del proveedor, personas, equipos y tokens). Por la API, `GET /api/v1/orgs/{org}/identity`; por MCP, `identity_status`. Solo dueñas; un token o un agente necesita **`org.security.read`** marcado. Cambiar algo se hace en la web.
+
+## Antes de que algo caduque
+
+Una conexión activa se rompe cuando caduca el secreto del cliente (OIDC), el certificado de firma del proveedor o el del SP (SAML). jighub avisa a las dueñas 30 días antes, en Para mirar y por correo, y otra vez cuando caduca. La pantalla de la conexión lo dice arriba.
+
+La fecha de los certificados sale de ellos. La del secreto no la da el proveedor: escríbela en la conexión.
 
 ## Altas y bajas desde tu directorio (SCIM)
 

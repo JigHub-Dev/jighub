@@ -16,12 +16,13 @@ org: { slug: equipo, name: Equipo, visibility: private } # visibility: public | 
 signup: invite
 dbMaxConns: 24          # JIGHUB_DB_MAX_CONNS: conexiones máximas a PostgreSQL
 
-landMaxMB: 256           # lo más que trae un cambio o una subida de git, en MB: jigd lo aplica y jighub lo dice
+maxFiles: 15000          # archivos que puede tener un proyecto (JIGHUB_MAX_FILES); "" = el de jig
+landMaxMB: 128           # lo más que trae un cambio o una subida de git, en MB: jigd lo aplica y jighub lo dice
 
-# Importar proyectos desde git (JIGHUB_IMPORT_*). jighub clona en /importaciones y le pasa a jigd la ruta; el volumen es un emptyDir
-# compartido por los dos contenedores del pod (se vacía al reprogramar el pod: solo es zona de trabajo, el proyecto ya importado vive en jigd).
+# Envío a un repositorio externo (JIGHUB_IMPORT_*): jighub arma cada envío en /importaciones, un emptyDir que se vacía al reprogramar
+# el pod. JIGHUB_IMPORT_ALLOW_* valen además para migrar desde un GitLab o Gitea propios.
 import:
-  maxMB: 1024            # tope de un repositorio clonado, en MB (0 = sin tope)
+  maxMB: 1024            # tope de la historia que se envía a un repositorio externo, en MB (0 = el del envío)
   allowPrivate: false    # true: admite repositorios en la red interna (un GitLab de la empresa); por omisión no, protege de SSRF
   allowHttp: false       # true: admite direcciones http:// sin cifrar
   sizeLimit: 4Gi         # tope del emptyDir (almacenamiento efímero del nodo); "" = sin tope
@@ -32,9 +33,19 @@ signupBlockedDomains: ""   # JIGHUB_SIGNUP_BLOCKED_DOMAINS: se suman a la lista 
 
 updateCheckUrl: ""         # JIGHUB_UPDATE_CHECK_URL: aviso de versión nueva en /admin; vacío: apagado
 
+traffic: true              # JIGHUB_TRAFFIC: visitas por proyecto, sin guardar quién; false: no se cuentan
+
+jh: false                  # JIGHUB_JH: repartir jh (/jh/install.sh); los paquetes van en la imagen
+push: false                # JIGHUB_PUSH: avisos al teléfono o al escritorio (Web Push)
+regex: false               # JIGHUB_REGEX: expresiones regulares en la búsqueda de código
 issueImages: false         # JIGHUB_ISSUE_IMAGES: imágenes en la descripción y los comentarios de los issues
 
-# Secret existente con: JIGHUB_SECRET_KEY, JIGHUB_DATABASE_URL, JIGHUB_METRICS_TOKEN (y opcionales de OAuth y SMTP)
+# Secret existente con: JIGHUB_SECRET_KEY, JIGHUB_DATABASE_URL, JIGHUB_METRICS_TOKEN. Solo mientras se cambia la clave:
+# JIGHUB_SECRET_KEY_ANTERIOR (docs/ROTAR-CLAVES.md). Opcionales, también en el Secret porque
+# llevan credenciales: JIGHUB_SMTP_ADDR, JIGHUB_SMTP_FROM, JIGHUB_SMTP_USER, JIGHUB_SMTP_PASS, JIGHUB_GITHUB_CLIENT_ID,
+# JIGHUB_GITHUB_CLIENT_SECRET, JIGHUB_GOOGLE_CLIENT_ID, JIGHUB_GOOGLE_CLIENT_SECRET,
+# JIGHUB_ALERT_WEBHOOK_URL (avisos de la instalación; la dirección suele llevar un token) y JIGHUB_HEARTBEAT_URL (latido para un
+# monitor externo).
 existingSecret: jighub-secrets
 
 ingress:
@@ -51,6 +62,81 @@ ingress:
 sites:
   domain: ""      # p. ej. paginas-ejemplo.net
   tlsSecret: ""   # Secret TLS con el certificado comodín de *.domain (reto DNS-01, p. ej. con cert-manager)
+
+# Cualquier otro ajuste de jighub, tal cual (qué hace cada uno: .env.example del código). Sin ponerlo vale el valor por omisión.
+# Lo que ya tiene un valor propio arriba no se repite aquí, y lo secreto va en existingSecret.
+jighubEnv: {}
+  # JIGHUB_ABUSE_CONTACT: ""
+  # JIGHUB_SECURITY_CONTACT: ""
+  # JIGHUB_LEGAL_OWNER: ""
+  # JIGHUB_LEGAL_ADDRESS: ""
+  # JIGHUB_LEGAL_LAW: ""
+  # JIGHUB_PURGA: ""
+  # JIGHUB_BILLING: ""
+  # JIGHUB_PROJECT_CREATION: ""
+  # JIGHUB_OPEN_ORG_CREATION: ""
+  # JIGHUB_FREE_ORGS_PER_PERSON: ""
+  # JIGHUB_SYNC_ALL_PROJECTS: ""
+  # JIGHUB_MAX_ACCOUNTS: ""
+  # JIGHUB_SIGNUPS_PER_DAY: ""
+  # JIGHUB_ACCESS_CODES_PER_DAY: ""
+  # JIGHUB_OAUTH_DYNAMIC_REGISTRATION: ""
+  # JIGHUB_LANDING_JIG: ""
+  # JIGHUB_FOTO_SUBIDA: ""
+  # JIGHUB_DIFF_COLOR: ""
+  # JIGHUB_GIT_PUSH_MIRROR: ""
+  # JIGHUB_MIGRATE: ""
+  # JIGHUB_SSO_ALLOW_PRIVATE: ""
+  # JIGHUB_WEBHOOKS_ALLOW_PRIVATE: ""
+  # JIGHUB_OSV: ""
+  # JIGHUB_OSV_URL: ""
+  # JIGHUB_OSV_MAX_MB: ""
+  # JIGHUB_OSV_DB_MAX_MB: ""
+  # JIGHUB_MAIL_DAILY_LIMIT: ""
+  # JIGHUB_MAIL_RESERVE: ""
+  # JIGHUB_MAIL_GROUP_MINUTES: ""
+  # JIGHUB_STORAGE_TOTAL_MB: ""
+  # JIGHUB_OWNER_STORAGE_MB: ""
+  # JIGHUB_MERGED_FREE_MB: ""
+  # JIGHUB_PROJECTS_PER_DAY: ""
+  # JIGHUB_AGENTS_PER_PERSON: ""
+  # JIGHUB_AGENTS_PER_DAY: ""
+  # JIGHUB_ORG_AGENTS_PER_MINUTE: ""
+  # JIGHUB_API_ORG_PER_MINUTE: ""
+  # JIGHUB_ANON_REPORTS_PER_HOUR: ""
+  # JIGHUB_SNIPPETS_PER_HOUR: ""
+  # JIGHUB_SNIPPETS_PER_PERSON: ""
+  # JIGHUB_ANALYSIS_UPLOADS_PER_HOUR: ""
+  # JIGHUB_LABELS_PER_HOUR: ""
+  # JIGHUB_LABELS_PER_DAY: ""
+  # JIGHUB_INCIDENT_NOTES_PER_HOUR: ""
+  # JIGHUB_INCIDENT_NOTES_PER_DAY: ""
+  # JIGHUB_MENTIONS_PER_COMMENT: ""
+  # JIGHUB_NOTICES_PER_DAY: ""
+  # JIGHUB_IMG_PER_HOST_PER_MINUTE: ""
+  # JIGHUB_WEBHOOK_PER_HOST_PER_MINUTE: ""
+  # JIGHUB_WEBHOOK_PER_DAY: ""
+  # JIGHUB_LOG_FORMAT: ""
+  # JIGHUB_POLL_EVERY: ""
+  # JIGHUB_DRAIN_TIMEOUT: ""
+  # JIGHUB_HEAVY_MEMORY_MB: ""
+  # JIGHUB_MAX_IMPORTS: ""
+  # JIGHUB_MAX_INDEXING: ""
+  # JIGHUB_CODE_JOBS: ""
+  # JIGHUB_CODE_JOBS_PER_ACCOUNT: ""
+  # JIGHUB_CODE_JOB_SECONDS: ""
+  # JIGHUB_MAX_RELEASE_BUILDS: ""
+  # JIGHUB_MAX_DOWNLOADS: ""
+  # JIGHUB_DOWNLOAD_MAX_MB: ""
+  # JIGHUB_SEARCH_INDEX_MB: ""
+  # JIGHUB_SEARCH_INDEX_TOTAL_MB: ""
+  # JIGHUB_SYMBOLS_MAX_MB: ""
+  # JIGHUB_SEARCH_VISITOR_SECONDS: ""
+  # JIGHUB_SEARCH_VISITOR_WAIT_SECONDS: ""
+  # JIGHUB_SEARCH_VISITOR_QUEUE: ""
+  # JIGHUB_PROPOSAL_MAX_FILES: ""
+  # JIGHUB_PROPOSAL_MAX_FILE_KB: ""
+  # JIGHUB_PROPOSAL_MAX_MB: ""
 
 persistence:
   jigd: { size: 20Gi, storageClass: "" }
@@ -76,6 +162,9 @@ backup:
   keep: 14                         # BACKUP_KEEP: respaldos que se conservan
   minFreePct: 15                   # BACKUP_MIN_FREE_PCT: volumen que debe quedar libre tras copiar
   maxPct: 35                       # BACKUP_MAX_PCT: orienta cuántas copias se guardan (nunca menos de 2)
+  # BACKUP_ENSAYO_DIAS: cada cuántos días se prueba a restaurar la copia más nueva; 0: nunca. Necesita que database.user pueda
+  # crear bases (ALTER ROLE ... CREATEDB); sin ese permiso no prueba nada y lo dice en el registro del respaldo.
+  restoreTestDays: 7
   activeDeadlineSeconds: 7200
   sameNode: true
   # Monta el PVC de jigd en solo lectura. Si `jig backup` pide escribir en el hogar (un candado, por ejemplo), pon false.
@@ -95,6 +184,11 @@ backup:
     backups: { size: 20Gi, storageClass: "", existingClaim: "" }
     status: { size: 64Mi, storageClass: "" }
   resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: "1", memory: 512Mi } }
+
+# Restaurar un respaldo (necesita backup.enabled). Con true se paran jighub y jigd, se suspende el respaldo y aparece el pod
+# «<release>-restaurar» con los volúmenes en escritura; después se vuelve a false. Pasos: docs/DESPLIEGUE.md, «Restaurar con Helm».
+restore:
+  enabled: false
 
 # Solo ingress desde el controlador de ingress (8080 y 7080), egress a DNS, a PostgreSQL y a HTTPS. Necesita un CNI que aplique
 # NetworkPolicy. Apagado por omisión: el espacio de nombres del controlador cambia de un clúster a otro y una selección equivocada

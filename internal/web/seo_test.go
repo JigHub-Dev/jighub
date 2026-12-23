@@ -175,7 +175,7 @@ func TestSEOTarjetasEInsignia(t *testing.T) {
 	w := anon.get(t, "/equipo/jig/tarjeta.png")
 	isPNG(t, w)
 	etag := w.Header().Get("ETag")
-	if etag == "" || !strings.Contains(w.Header().Get("Cache-Control"), "max-age=300") || !strings.HasPrefix(w.Header().Get("Cache-Control"), "public") {
+	if etag == "" || !strings.Contains(w.Header().Get("Cache-Control"), "no-cache") || !strings.HasPrefix(w.Header().Get("Cache-Control"), "public") {
 		t.Errorf("caché de la tarjeta: etag=%q cc=%q", etag, w.Header().Get("Cache-Control"))
 	}
 	// 304 con If-None-Match.
@@ -252,7 +252,7 @@ func TestSEORobotsYSitemap(t *testing.T) {
 		t.Fatalf("sitemap inválido: %v %s", err, b)
 	}
 	for _, u := range set.URLs {
-		if (strings.Contains(u.Loc, "/?tema=") || strings.Contains(u.Loc, "/ayuda")) && u.LastMod == "" { // temas y colecciones no guardan cuándo cambiaron: sin lastmod
+		if (strings.Contains(u.Loc, "/?tema=") || strings.HasSuffix(u.Loc, "/temas") || strings.Contains(u.Loc, "/ayuda")) && u.LastMod == "" { // temas y colecciones no guardan cuándo cambiaron: sin lastmod
 			continue
 		}
 		if _, err := time.Parse("2006-01-02T15:04:05Z", u.LastMod); err != nil {

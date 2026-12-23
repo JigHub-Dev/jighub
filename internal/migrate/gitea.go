@@ -107,15 +107,6 @@ func (g *Gitea) Describe(ctx context.Context) (Repo, error) {
 	return Repo{FullName: name, URL: g.gt.Project().URL(), Private: in.Visibility() != "public"}, nil
 }
 
-// HasWiki evita clonar una wiki que el origen dice no tener (o que vive en otro sitio).
-func (g *Gitea) HasWiki(ctx context.Context) (bool, error) {
-	in, err := g.repository(ctx)
-	if err != nil {
-		return false, err
-	}
-	return !off(in.HasWiki) && !off(in.HasWikiContents) && in.ExternalWiki == nil, nil
-}
-
 type gtUser struct {
 	Login string `json:"login"`
 }
@@ -164,7 +155,7 @@ func (g *Gitea) Milestones(ctx context.Context, fn func(Milestone) error) error 
 		DueOn       *time.Time `json:"due_on"`
 	}
 	return gtEach(ctx, g, "/milestones", url.Values{"state": {"all"}}, func(x m) error {
-		return fn(Milestone{Title: x.Title, Description: x.Description, Due: x.DueOn, Closed: x.State == "closed"})
+		return fn(Milestone{Title: x.Title, Description: g.gt.Project().Links(x.Description), Due: x.DueOn, Closed: x.State == "closed"})
 	})
 }
 
@@ -214,7 +205,7 @@ func (g *Gitea) Releases(ctx context.Context, fn func(Release) error) error {
 	}
 	var list releaseList
 	err = gtEach(ctx, g, "/releases", nil, func(x r) error {
-		rel := Release{Tag: x.TagName, Title: x.Name, Body: x.Body, Author: gtLogin(x.Author), URL: g.gt.Project().URL() + "/releases/tag/" + url.PathEscape(x.TagName),
+		rel := Release{Tag: x.TagName, Title: x.Name, Body: g.gt.Project().Links(x.Body), Author: gtLogin(x.Author), URL: g.gt.Project().URL() + "/releases/tag/" + url.PathEscape(x.TagName),
 			CommitSHA: tags[x.TagName], Draft: x.Draft, Prerelease: x.Prerelease, CreatedAt: x.CreatedAt, Files: x.Assets.list, FilesOver: x.Assets.over}
 		if x.PublishedAt != nil {
 			rel.PublishedAt = *x.PublishedAt
@@ -303,7 +294,7 @@ func (g *Gitea) PullRequests(ctx context.Context, fn func(PullRequest) error) er
 		if x == nil || x.State != "closed" {
 			return nil
 		}
-		p := PullRequest{Number: x.Number, Title: x.Title, Body: x.Body, Author: gtLogin(x.User), URL: g.pullURL(x.Number),
+		p := PullRequest{Number: x.Number, Title: x.Title, Body: g.gt.Project().Links(x.Body), Author: gtLogin(x.User), URL: g.pullURL(x.Number),
 			CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.Merged}
 		if x.Head != nil {
 			p.HeadRef = x.Head.Ref
@@ -362,7 +353,7 @@ func (g *Gitea) Conversation(ctx context.Context, number int) ([]Comment, error)
 		if strings.TrimSpace(x.Body) == "" {
 			return nil
 		}
-		c := Comment{Kind: kind, ID: x.ID, Author: gtLogin(x.User), Body: x.Body, URL: base + "#" + anchor + strconv.FormatInt(x.ID, 10), Path: x.Path,
+		c := Comment{Kind: kind, ID: x.ID, Author: gtLogin(x.User), Body: g.gt.Project().Links(x.Body), URL: base + "#" + anchor + strconv.FormatInt(x.ID, 10), Path: x.Path,
 			Line: x.Position, CreatedAt: x.CreatedAt}
 		if c.Line == 0 {
 			c.Line = x.OrigPos
@@ -388,10 +379,13 @@ func (g *Gitea) Conversation(ctx context.Context, number int) ([]Comment, error)
 			if x.Comments > 0 && len(threads) < maxReviewThreads {
 				threads = append(threads, x.ID)
 			}
-			if strings.TrimSpace(x.Body) == "" {
-				return nil
+			if strings.TrimSpace(x.Body) == "" { // sin texto solo se guarda quién aprobó o pidió cambios
+				if verdict != "approved" && verdict != "changes_requested" {
+					return nil
+				}
+				x.Body = noReviewText
 			}
-			return t.add(Comment{Kind: CommentReview, ID: x.ID, Author: gtLogin(x.User), Body: x.Body, URL: base,
+			return t.add(Comment{Kind: CommentReview, ID: x.ID, Author: gtLogin(x.User), Body: g.gt.Project().Links(x.Body), URL: base,
 				Verdict: verdict, CreatedAt: x.Submitted})
 		}))
 	}
@@ -424,9 +418,9 @@ func (g *Gitea) ImportIssues(ctx context.Context, env IssueEnv, progress func(Is
 		return IssueProgress{}, nil
 	}
 	neutral := func(x issueimport.Run) IssueProgress {
-		return IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Errors: x.Errors, Omitted: x.Omitted}
+		return IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Relations: x.Relations, Pictures: x.Pictures, Files: x.Files, Left: x.Left, Errors: x.Errors, Omitted: x.Omitted}
 	}
-	run, err := env.Manager.ImportIssues(ctx, g.gt, env.Project, env.IncludeClosed, env.By, env.Check, func(x issueimport.Run) {
+	run, err := env.Manager.ImportIssues(ctx, g.gt, env.Project, env.IncludeClosed, env.By, env.ByID, env.Check, func(x issueimport.Run) {
 		if progress != nil {
 			progress(neutral(x))
 		}

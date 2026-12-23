@@ -8,18 +8,31 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/tope"
 )
 
 // Mutaciones de proyectos en /api/v1 sobre internal/accounts: crear un proyecto, cambiar su nombre y descripción y leer quién
-// tiene acceso. Todo lo que decide permisos (acceso, visibilidad, borrado, miembros) queda fuera a propósito: son acciones de
-// personas con sesión y no pueden ir en un token (authz.TokenGrantable), así que no hay ruta que las ofrezca (docs/API.md).
+// tiene acceso. Todo lo que decide permisos (acceso, borrado, miembros) queda fuera a propósito: son acciones de personas con
+// sesión y no pueden ir en un token (authz.TokenGrantable), así que no hay ruta que las ofrezca (docs/API.md). La visibilidad
+// va aparte (proyectos_visibilidad.go).
 
 func (a *API) registerAccounts() {
 	a.handle("POST /api/v1/orgs/{org}/projects", a.need(a.projectCreate))
 	a.handle("PATCH /api/v1/projects/{org}/{project}", a.need(a.projectPatch))
+	a.handle(visibilityRoute, a.need(a.projectVisibility))
+	a.registerProjectImage()
+	for _, base := range []string{orgLinksRoute, projectLinksRoute} {
+		a.handle("POST "+base, a.need(a.inviteLinkCreate))
+		a.handle("GET "+base, a.need(a.inviteLinkList))
+		a.handle("DELETE "+base+"/{id}", a.need(a.inviteLinkRevoke))
+	}
+	a.registerArchive()
+	a.handle(renameRoute, a.need(a.projectRename))
 	a.handle("GET /api/v1/projects/{org}/{project}/access", a.need(a.projectAccess))
 }
 
@@ -33,7 +46,7 @@ type projectCreateIn struct {
 type projectPatchIn struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
-	// Sections enciende o apaga secciones; lo que no se diga queda como está. Lo cambia una persona.
+	// Sections enciende o apaga secciones; lo que no se diga queda como está. A un agente le pide project.sections.
 	Sections *sectionsPatchIn `json:"sections,omitempty"`
 }
 
@@ -41,6 +54,9 @@ type sectionsPatchIn struct {
 	Issues      *bool `json:"issues,omitempty"`
 	Wiki        *bool `json:"wiki,omitempty"`
 	Discussions *bool `json:"discussions,omitempty"`
+	// Solo lectura: la sección se ve y no se escribe.
+	WikiReadOnly        *bool `json:"wiki_read_only,omitempty"`
+	DiscussionsReadOnly *bool `json:"discussions_read_only,omitempty"`
 }
 
 type accessJSON struct {
@@ -52,26 +68,15 @@ type accessJSON struct {
 	GrantedAt   time.Time `json:"granted_at"`
 	// ExpiresAt es cuándo caduca el acceso; no sale si no caduca.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// CustomRole es el nombre del rol propio puesto encima de Role (docs/diseno/roles-propios.md).
+	CustomRole string `json:"custom_role,omitempty"`
 }
 
 // readStrict lee el cuerpo y rechaza los campos que la ruta no acepta: lo que decide permisos no se cuela por aquí.
 func readStrict(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		if field, found := strings.CutPrefix(err.Error(), "json: unknown field "); found {
-			msg := "El campo " + field + " no se acepta en esta ruta."
-			if field == `"visibility"` {
-				msg = "La visibilidad no se fija por la API: el proyecto nace privado y una persona la cambia desde la web."
-			}
-			fail(w, http.StatusBadRequest, "invalid_request", msg)
-			return false
-		}
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido.")
-		return false
-	}
-	return true
+	return readBody(w, r, v, bodyRules{max: 64 << 10, strict: true, unknown: map[string]bodyHint{
+		"visibility": {"invalid_request", "La visibilidad no va en esta ruta: el proyecto nace privado y se cambia con PUT …/visibility."},
+	}})
 }
 
 // failAccounts traduce un error de internal/accounts al código HTTP que corresponde.
@@ -94,7 +99,7 @@ func (a *API) failAccounts(w http.ResponseWriter, err error) {
 	case accounts.KindQuota:
 		fail(w, http.StatusPaymentRequired, "quota_exceeded", ae.Msg) // un cupo del plan no se libera esperando: sin Retry-After
 	default:
-		fail(w, http.StatusBadRequest, "invalid_request", ae.Msg)
+		failField(w, http.StatusBadRequest, "invalid_request", ae.Msg, err)
 	}
 }
 
@@ -148,7 +153,8 @@ func (a *API) projectCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		found = found || n == jig
 	}
 	if !found {
-		fail(w, http.StatusBadRequest, "invalid_request", "Ese proyecto de jig no existe en jigd.")
+		failDetails(w, http.StatusBadRequest, "invalid_request", "Ese proyecto de jig no existe en jigd.",
+			campoerr.Dato{Field: "jig_project", Expected: "un proyecto que exista en jigd"})
 		return
 	}
 	slug := in.Slug
@@ -199,6 +205,17 @@ func (a *API) projectPatch(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		p = out
+		wikiRO, discussionsRO := p.WikiReadOnly, p.DiscussionsReadOnly
+		if v := in.Sections.WikiReadOnly; v != nil {
+			wikiRO = *v
+		}
+		if v := in.Sections.DiscussionsReadOnly; v != nil {
+			discussionsRO = *v
+		}
+		if p, err = a.d.Accounts.SetProjectReadOnly(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, p, wikiRO, discussionsRO); err != nil {
+			a.failAccounts(w, err)
+			return
+		}
 		if in.Name == nil && in.Description == nil {
 			ok(w, a.projectView(r.Context(), c, org, p, true))
 			return
@@ -234,9 +251,18 @@ func (a *API) projectAccess(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los accesos.")
 		return
 	}
+	custom, err := a.d.Q.ListProjectCustomRoles(r.Context(), p.ID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los accesos.")
+		return
+	}
+	named := map[uuid.UUID]string{}
+	for _, x := range custom {
+		named[x.AccessID] = x.Name
+	}
 	out := []accessJSON{}
 	for _, row := range rows {
-		j := accessJSON{Role: row.Role, GrantedAt: row.CreatedAt.Time}
+		j := accessJSON{Role: row.Role, GrantedAt: row.CreatedAt.Time, CustomRole: named[row.ID]}
 		if row.ExpiresAt.Valid {
 			at := row.ExpiresAt.Time.UTC()
 			j.ExpiresAt = &at

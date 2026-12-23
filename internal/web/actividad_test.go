@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -173,4 +174,32 @@ func TestResumenSemanalDeSeguidos(t *testing.T) {
 	}
 	// Se ve en Para mirar, con su enlace a Actividad.
 	expect(t, e.get(t, "/para-mirar"), 200, "Esta semana, de lo que sigues", "Ver en Actividad")
+}
+
+// El anuncio de una organización seguida sale en Actividad; una discusión corriente, no, y sin leer el proyecto tampoco.
+func TestActividadDeAnunciosDeOrganizacion(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ana := e.cookie
+	p := proyectoJig(t, e)
+	e.sql(t, `UPDATE projects SET visibility = 'internal' WHERE id = $1`, p)
+	for _, d := range [][2]string{{"anuncios", "Novedad de la casa"}, {"general", "Charla corriente"}} {
+		if w := e.post(t, "/equipo/jig/discusiones", url.Values{"categoria": {d[0]}, "titulo": {d[1]}, "texto": {"Texto."}}, nil); w.Code != http.StatusSeeOther {
+			t.Fatalf("abrir: %d %s", w.Code, body(w))
+		}
+	}
+	e.sql(t, `INSERT INTO org_discussions (org_id, project_id) SELECT org_id, id FROM projects WHERE id = $1`, p)
+	luis := e.addUser(t, "luis", "reader", false)
+	e.sql(t, `INSERT INTO follows (follower_id, followee_org_id) SELECT $1, org_id FROM projects WHERE id = $2`, luis.ID, p)
+	e.sessionFor(t, luis.ID)
+	b := expect(t, e.get(t, "/actividad"), http.StatusOK, "Novedad de la casa")
+	if strings.Contains(b, "Charla corriente") {
+		t.Error("una discusión corriente sale en Actividad")
+	}
+	e.sql(t, `UPDATE projects SET visibility = 'private' WHERE id = $1`, p)
+	e.sql(t, `DELETE FROM org_members WHERE user_id = $1`, luis.ID)
+	if b := e.get(t, "/actividad").Body.String(); strings.Contains(b, "Novedad de la casa") {
+		t.Error("sin leer el proyecto ve su anuncio")
+	}
+	e.cookie = ana
 }

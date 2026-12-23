@@ -44,7 +44,9 @@ func (s *Server) Automations() *automations.Service { return s.automations }
 
 // autoForm es lo escrito en el formulario de una regla nueva.
 type autoForm struct {
-	Kind     string // asignar | mover | archivar | avisar
+	Kind     string // asignar | mover | etiquetar | archivar | avisar
+	When     string // disparador de asignar, mover y etiquetar; vacío: al etiquetar
+	AddLabel string // etiquetar: la etiqueta que pone
 	Label    string
 	Assignee string
 	Days     string
@@ -54,15 +56,38 @@ type autoForm struct {
 
 func autoFormFrom(v url.Values) autoForm {
 	return autoForm{Kind: v.Get("nueva"), Label: v.Get("etiqueta"), Assignee: strings.TrimSpace(v.Get("asignar")),
-		Days: strings.TrimSpace(v.Get("dias")), Board: v.Get("tablero"), Column: v.Get("columna")}
+		Days: strings.TrimSpace(v.Get("dias")), Board: v.Get("tablero"), Column: v.Get("columna"),
+		When: v.Get("cuando"), AddLabel: v.Get("poner")}
+}
+
+// autoWhens son los disparadores que se eligen en el formulario de asignar, mover y etiquetar.
+var autoWhens = []struct{ Key, Text string }{
+	{automations.TriggerLabeled, "Le ponen una etiqueta"},
+	{automations.TriggerOpened, "Se abre"},
+	{automations.TriggerFixed, "Entra un cambio que lo arregla"},
+	{automations.TriggerClosed, "Se cierra"},
+}
+
+func (f autoForm) trigger() string {
+	if f.When == "" {
+		return automations.TriggerLabeled
+	}
+	return f.When
+}
+
+// picksWhen dice si esa clase de regla deja elegir el disparador.
+func (f autoForm) picksWhen() bool {
+	return f.Kind == "asignar" || f.Kind == "mover" || f.Kind == "etiquetar"
 }
 
 func (f autoForm) input() automations.Input {
 	switch f.Kind {
 	case "asignar":
-		return automations.Input{Trigger: automations.TriggerLabeled, Action: automations.ActionAssign, Label: f.Label, Assignee: f.Assignee}
+		return automations.Input{Trigger: f.trigger(), Action: automations.ActionAssign, Label: f.Label, Assignee: f.Assignee}
+	case "etiquetar":
+		return automations.Input{Trigger: f.trigger(), Action: automations.ActionLabel, Label: f.Label, AddLabel: f.AddLabel}
 	case "mover":
-		in := automations.Input{Trigger: automations.TriggerLabeled, Action: automations.ActionMove, Label: f.Label}
+		in := automations.Input{Trigger: f.trigger(), Action: automations.ActionMove, Label: f.Label}
 		if parts := strings.Split(f.Column, "|"); len(parts) == 3 {
 			in.Board, _ = strconv.Atoi(parts[0])
 			in.Field, in.Option = parts[1], parts[2]
@@ -78,10 +103,11 @@ func (f autoForm) input() automations.Input {
 	return automations.Input{}
 }
 
-// autoKinds son las cuatro clases de regla, en el orden en que se ofrecen.
+// autoKinds son las clases de regla, en el orden en que se ofrecen.
 var autoKinds = []struct{ Key, Title, Text string }{
-	{"asignar", "Asignar al etiquetar", "Cuando a un issue le ponen una etiqueta, asignarlo a una persona o un agente."},
-	{"mover", "Mover en el tablero al etiquetar", "Cuando a un issue le ponen una etiqueta, ponerlo en una columna."},
+	{"asignar", "Asignar", "Cuando un issue se abre, se etiqueta, se arregla o se cierra, asignarlo a una persona o un agente."},
+	{"mover", "Mover en el tablero", "Cuando un issue se abre, se etiqueta, se arregla o se cierra, ponerlo en una columna."},
+	{"etiquetar", "Etiquetar", "Cuando un issue se abre, se etiqueta, se arregla o se cierra, ponerle una etiqueta."},
 	{"archivar", "Archivar al cerrar", "Cuando se cierra un issue, sacarlo de las vistas de un tablero."},
 	{"avisar", "Avisar de lo parado", "Cuando un issue lleva días sin actividad, avisar a sus asignados."},
 }
@@ -182,8 +208,16 @@ func autoPreviewText(p automations.Preview) string {
 			return "Hoy coincide 1 issue abierto con esa etiqueta. La regla no lo toca:" + desde
 		}
 		return "Hoy coinciden " + n + " " + issues + " abiertos con esa etiqueta. La regla no los toca:" + desde
+	case automations.TriggerOpened:
+		return "Abiertos en los últimos 30 días: " + n + " " + issues + ". La regla solo cuenta los que se abran desde que la guardes."
+	case automations.TriggerFixed:
+		return "Arreglados en los últimos 30 días: " + n + " " + issues + ". La regla solo cuenta los arreglos que entren desde que la guardes."
 	case automations.TriggerClosed:
-		return "Cerrados en los últimos 30 días y todavía en ese tablero: " + n + " " + issues + ". La regla solo cuenta los cierres desde que la guardes."
+		where := ""
+		if p.Rule.Action == automations.ActionArchive {
+			where = " y todavía en ese tablero"
+		}
+		return "Cerrados en los últimos 30 días" + where + ": " + n + " " + issues + ". La regla solo cuenta los cierres desde que la guardes."
 	}
 	cuales := "también de estos"
 	switch p.Total {
@@ -245,7 +279,7 @@ func (s *Server) automationsFill(ctx context.Context, vm *AutomationsVM, actor a
 	vm.CanBoards = s.boardAccess().CanEdit(ctx, actor, ref.Org.ID)
 
 	switch vm.Form.Kind {
-	case "asignar", "mover":
+	case "asignar", "mover", "etiquetar":
 		list, err := s.labels.Effective(ctx, cp)
 		if err != nil {
 			return err

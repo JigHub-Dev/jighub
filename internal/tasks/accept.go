@@ -28,13 +28,17 @@ func (s *Secrets) CanAdmin(ctx context.Context, actor authz.Actor, p store.Proje
 	return person(actor) && s.az.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
 }
 
-// CanRun dice si puede ejecutar o repetir la tarea: una persona que puede entrar cambios y, si la tarea usa secretos, que
-// además administre.
+// CanRun dice si puede ejecutar o repetir la tarea: quien puede entrar cambios y, si la tarea usa secretos, una persona con
+// su sesión que además administre. Con un token (un agente, `jh`, la API) hace falta además que la definición esté aceptada
+// (Runs.request): eso no lo mira aquí.
+//
+// Con secretos nunca vale un token: la aceptación no cubre los guiones que la orden llama, y quien entra cambios podría
+// cambiarlos y lanzarla para leer los secretos.
 func (s *Secrets) CanRun(ctx context.Context, actor authz.Actor, p store.Project, d Definition) bool {
 	if d.HasSecrets() {
 		return s.CanAdmin(ctx, actor, p)
 	}
-	return person(actor) && s.az.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
+	return !actor.IsAnonymous() && s.az.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
 }
 
 // Acceptance es la definición de una tarea que alguien que administra aceptó.
@@ -103,7 +107,7 @@ func (s *Secrets) Accept(ctx context.Context, actor authz.Actor, p store.Project
 		if err := q.UpsertTaskAccept(ctx, store.UpsertTaskAcceptParams{ProjectID: p.ID, Task: d.Name, Fingerprint: fp, AcceptedTx: int64(tx), AcceptedBy: &by}); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, event(p, actor, audit.TaskAccepted, "task", d.Name, ip, map[string]any{"tx": tx, "fingerprint": fp, "secrets": d.Secrets}))
+		return audit.Write(ctx, q, event(p, actor, audit.TaskAccepted, "task", d.Name, ip, map[string]any{"tx": tx, "fingerprint": fp, "secrets": d.Secrets, "paths": d.Paths}))
 	})
 }
 

@@ -8,7 +8,7 @@ import (
 
 // AdminRequestBackup pide un respaldo: aquí se decide el permiso y se deja el evento; `ask` deja el pedido.
 func (s *Service) AdminRequestBackup(ctx context.Context, c Caller, ask func() error) error {
-	if err := s.mustAdmin(ctx, c, "respaldos"); err != nil {
+	if err := s.mustAdminWithToken(ctx, c, "respaldos"); err != nil {
 		return err
 	}
 	err := ask()

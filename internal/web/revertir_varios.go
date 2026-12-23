@@ -60,8 +60,8 @@ type VariosStep struct {
 	Remove        string // la vista previa sin este
 }
 
-// VariosVM es la página de elegir, ver y confirmar.
-type VariosVM struct {
+// RevertManyVM es la página de elegir, ver y confirmar.
+type RevertManyVM struct {
 	Page
 	Project, Action, CancelHref string
 	Text                        string // lo escrito: lo elegido que no está en la lista
@@ -108,17 +108,17 @@ func (s *Server) revertManySteps(ctx context.Context, ref ProjectRef, b revert.B
 	return out
 }
 
-func (s *Server) revertManyPage(ctx context.Context, ref ProjectRef, u store.User) (VariosVM, error) {
+func (s *Server) revertManyPage(ctx context.Context, ref ProjectRef, u store.User) (RevertManyVM, error) {
 	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Revertir varios cambios",
 		Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, Crumb{Label: "Revertir varios"})
 	if err != nil {
-		return VariosVM{}, err
+		return RevertManyVM{}, err
 	}
-	return VariosVM{Page: pg, Project: ref.Base(), Action: ref.Base() + "/revertir-varios", CancelHref: ref.Base() + "/tronco", Key: rand.Text()}, nil
+	return RevertManyVM{Page: pg, Project: ref.Base(), Action: ref.Base() + "/revertir-varios", CancelHref: ref.Base() + "/tronco", Key: rand.Text()}, nil
 }
 
 // revertManyRecentList llena la lista para marcar; lo elegido que no está en ella va al campo de texto.
-func (s *Server) revertManyRecentList(ctx context.Context, ref ProjectRef, vm *VariosVM, chosen []uint64) error {
+func (s *Server) revertManyRecentList(ctx context.Context, ref ProjectRef, vm *RevertManyVM, chosen []uint64) error {
 	log, err := s.jd.Log(ctx, ref.Project.JigdProject, 0, 0, revertManyRecent)
 	if err != nil {
 		return err

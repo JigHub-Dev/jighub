@@ -176,3 +176,40 @@ SELECT u.id FROM users u WHERE u.kind <> 'agent' AND u.disabled_at IS NULL AND (
 SELECT * FROM sanctions
 WHERE project_id = $1 AND user_id = $2 AND lifted_at IS NULL AND level IN ('limite', 'bloqueo') AND (expires_at IS NULL OR expires_at > now())
 ORDER BY (expires_at IS NULL) DESC, expires_at DESC LIMIT 1;
+
+-- ---- en bloque: lo de una cuenta (y sus agentes) en un proyecto ----
+
+-- name: ListCommentsOfAccounts :many
+-- Lo que se ve: comentarios y descripciones ya enviados, sin borrar y sin ocultar. Las descripciones de sus issues entran aunque la
+-- fila no lleve el id de quien las escribió.
+SELECT c.id FROM conv_comments c
+WHERE c.project_id = @project_id AND c.created_at >= @since AND c.deleted_at IS NULL AND c.pending_by IS NULL
+  AND (c.author_id = ANY(@ids::uuid[])
+    OR (c.author_id IS NULL AND c.author_kind = 'agent' AND c.author_name = ANY(@agents::text[]))
+    OR (c.role = 'description' AND c.subject_kind = 'issue' AND EXISTS (SELECT 1 FROM issues i
+        WHERE i.project_id = c.project_id AND i.number::text = c.subject_key AND i.author_id = ANY(@ids::uuid[]))))
+  AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = c.id AND m.kind = 'hidden')
+ORDER BY c.created_at DESC
+LIMIT @max_rows;
+
+-- name: ListHiddenCommentsOfAccounts :many
+SELECT c.id FROM conv_moderation m JOIN conv_comments c ON c.id = m.comment_id
+WHERE m.project_id = @project_id AND m.kind = 'hidden' AND m.reason = @reason AND c.created_at >= @since
+  AND (c.author_id = ANY(@ids::uuid[])
+    OR (c.author_id IS NULL AND c.author_kind = 'agent' AND c.author_name = ANY(@agents::text[]))
+    OR (c.role = 'description' AND c.subject_kind = 'issue' AND EXISTS (SELECT 1 FROM issues i
+        WHERE i.project_id = c.project_id AND i.number::text = c.subject_key AND i.author_id = ANY(@ids::uuid[]))))
+ORDER BY c.created_at DESC
+LIMIT @max_rows;
+
+-- name: ListIssuesOfAccounts :many
+SELECT number, state, locked FROM issues
+WHERE project_id = @project_id AND created_at >= @since AND author_id = ANY(@ids::uuid[])
+ORDER BY number DESC
+LIMIT @max_rows;
+
+-- name: ListDiscussionNumbersOfAccounts :many
+SELECT number FROM discussions
+WHERE project_id = @project_id AND created_at >= @since AND author_id = ANY(@ids::uuid[]) AND hidden = @hidden
+ORDER BY number DESC
+LIMIT @max_rows;

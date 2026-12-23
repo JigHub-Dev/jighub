@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
@@ -97,8 +95,7 @@ func newRLSEnv(t *testing.T) *rlsEnv {
 	jig := &jigFalso{}
 	aq := store.New(app)
 	svc := &onboarding.Service{Pool: app, Q: aq, Authz: authz.New(aq), JD: jig, Cloud: true, WorkDir: t.TempDir(), Quota: quota.New(app, true),
-		Policy:  onboarding.Policy{AllowHTTP: true, AllowPrivate: true},
-		Enqueue: func(context.Context, pgx.Tx, uuid.UUID) error { return nil }}
+		Policy: onboarding.Policy{AllowHTTP: true, AllowPrivate: true}}
 	return &rlsEnv{admin: admin, q: q, svc: svc, jig: jig, org: org, c: accounts.Caller{Actor: authz.ActorOf(u), IP: "203.0.113.7"},
 		ctx: rls.Maintenance(ctx, "prueba")}
 }
@@ -206,24 +203,15 @@ func TestAtaqueRecrearUnNombreQueOtraOrganizacionConserva(t *testing.T) {
 	}
 }
 
-// Una importación en curso ocupa plaza y nombre, así que no puede fallar por cuota después de que jig la escriba.
-func TestImportacionEnCursoOcupaPlaza(t *testing.T) {
+// Lo que una versión anterior dejó a medias de una importación ya no lo sigue nadie: ni ocupa plaza ni guarda el nombre.
+func TestUnaImportacionPendienteDeAntesNoOcupaPlaza(t *testing.T) {
 	e := newRLSEnv(t)
 	e.limit(t, 1)
-	start := func(name string) error {
-		_, err := e.svc.StartImport(e.ctx, e.c, onboarding.ImportRequest{Org: e.org, URL: "http://127.0.0.1:1/x.git", Name: name, Visibility: "private"})
-		return err
-	}
-	if err := start("uno"); err != nil {
+	if _, err := e.admin.Exec(context.Background(), `INSERT INTO project_imports (org_id, source_url, slug, name, visibility, jigd_project, state)
+		VALUES ($1, 'https://git.example.com/x.git', 'uno', 'uno', 'private', 'acme-uno', 'importing')`, e.org.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := start("dos"); accounts.KindOf(err) != accounts.KindQuota {
-		t.Errorf("la segunda no cabe: %v", err)
-	}
-	if _, err := e.create("tres"); accounts.KindOf(err) != accounts.KindQuota {
-		t.Errorf("crear tampoco cabe: %v", err)
-	}
-	if e.jig.writes != 0 {
-		t.Error("no se escribe en jig")
+	if _, err := e.create("uno"); err != nil {
+		t.Fatalf("la importación pendiente sigue ocupando: %v", err)
 	}
 }

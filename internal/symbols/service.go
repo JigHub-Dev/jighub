@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/ajeno"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
@@ -76,6 +77,7 @@ func (s *Service) IndexContent(ctx context.Context, p store.Project, path string
 		if len(words) > maxWordsPerFile {
 			words, skip = words[:maxWordsPerFile], SkipCut
 		}
+		words = append(words, importKeys(lang, data)...) // con las palabras: las sirve el mismo índice
 	}
 	type def struct {
 		Ord   int    `json:"ord"`
@@ -214,6 +216,7 @@ type Def struct {
 	Col   int
 	Scope string
 	Sig   string
+	Match string // por el tipo del valor: MatchSure, MatchPossible o ""
 }
 
 // Defs devuelve dónde se define un nombre en @tx.
@@ -378,6 +381,11 @@ func (s *Service) Occurrences(ctx context.Context, p store.Project, f RefFile, w
 // OccurrencesIn es la parte pura de Occurrences: busca la palabra en un texto. Lo que devuelve y lo que usa de paso no crece
 // con el número de apariciones.
 func OccurrencesIn(lang string, data []byte, word string) Uses {
+	out, _ := ajeno.Analizar(context.Background(), "symbols.occurrences", len(data), ajeno.Tope, ajeno.Plazo, func() (Uses, error) { return occurrencesInHere(lang, data, word), nil })
+	return out
+}
+
+func occurrencesInHere(lang string, data []byte, word string) Uses {
 	var u Uses
 	text := normalize(data)
 	eachIdent(lang, text, func(name string, line, col int) {

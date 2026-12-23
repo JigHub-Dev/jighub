@@ -4,8 +4,10 @@ package web_test
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"testing"
 
 	"jighub/internal/store"
@@ -95,5 +97,61 @@ func TestDispositivoRunnerSinMarcarNada(t *testing.T) {
 	expect(t, e.cpost(t, "/dispositivo/aprobar", url.Values{"user_code": {user}, "nombre": {"mini"}}), 200, "No se registró: falta marcar", `value="mini"`)
 	if n := e.cuenta(t, `SELECT count(*) FROM runners`); n != 0 {
 		t.Fatal("registró un runner sin proyectos")
+	}
+}
+
+// marcados son los permisos que la pantalla trae marcados.
+func marcados(body string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`name="permiso" value="([^"]+)"\s+checked`).FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// Con proyectos, nada más que esto viene marcado: ni administrar, ni invitar, ni nada de organizaciones.
+func TestAprobarNoPremarcaDeMas(t *testing.T) {
+	e := newDeviceEnv(t)
+	for i, c := range []struct {
+		cliente string
+		quiero  []string
+	}{{"jig", []string{"project.land"}}, {"jighub-terminal", []string{"project.comment", "project.propose"}}} {
+		m := nuevaMaquina(t, fmt.Sprintf("203.0.113.%d", 80+i))
+		_, user := e.begin(t, m, c.cliente)
+		b := expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "equipo/jig")
+		if got := marcados(b); !slices.Equal(got, c.quiero) {
+			t.Errorf("%s: vienen marcados %v, quería %v", c.cliente, got, c.quiero)
+		}
+		if marcado(b, "alcance", "todo") {
+			t.Errorf("%s: «Todos» viene marcado", c.cliente)
+		}
+	}
+}
+
+// Sin rol en ningún proyecto: nada de «Todos», nada para «jh», y un proyecto público ajeno no sale marcado.
+func TestAprobarSinProyectosPropios(t *testing.T) {
+	e := newDeviceEnv(t)
+	ajeno, err := e.q.CreateProject(context.Background(), store.CreateProjectParams{OrgID: e.acme.ID, Slug: "abierto", Name: "abierto", JigdProject: "abierto", Visibility: "public"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nueva, err := e.q.CreateUser(context.Background(), store.CreateUserParams{Handle: "nueva", DisplayName: "nueva"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sessionFor(t, nueva.ID)
+	for i, c := range []struct {
+		cliente string
+		quiero  []string
+	}{{"jig", []string{"project.land"}}, {"jighub-terminal", nil}} {
+		m := nuevaMaquina(t, fmt.Sprintf("203.0.113.%d", 90+i))
+		_, user := e.begin(t, m, c.cliente)
+		b := expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "abierto")
+		if got := marcados(b); !slices.Equal(got, c.quiero) {
+			t.Errorf("%s: vienen marcados %v, quería %v", c.cliente, got, c.quiero)
+		}
+		if marcado(b, "alcance", "todo") || marcado(b, "proyecto", ajeno.ID.String()) {
+			t.Errorf("%s: viene marcado el alcance o un proyecto ajeno", c.cliente)
+		}
 	}
 }

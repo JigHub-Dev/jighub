@@ -11,7 +11,6 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
-	"jighub/internal/tokens"
 )
 
 const orgHooks = "/api/v1/orgs/acme/webhooks"
@@ -94,15 +93,36 @@ func TestWebhooksDeOrganizacionSoloDuenas(t *testing.T) {
 	}
 }
 
-// org.webhooks solo lo lleva el token personal que la persona crea para sí.
-func TestOrgWebhooksNoVaEnUnTokenDeAgente(t *testing.T) {
+// Un agente maneja los webhooks de la organización solo con la marca, contribuyendo en ella y con su responsable dueño.
+func TestOrgWebhooksConTokenDeAgente(t *testing.T) {
 	f := setup(t)
-	_, _, err := f.tok.Create(context.Background(), f.caller(f.ana), tokens.CreateInput{Owner: f.bot, Name: "bot", Permissions: []authz.Action{authz.OrgWebhooks}})
-	if err == nil {
-		t.Fatal("un agente no lleva org.webhooks")
+	f.withTools(t)
+	ctx := context.Background()
+	if authz.IsTokenGrantable(authz.OrgWebhooks) || !authz.IsTokenMarked(authz.OrgWebhooks) {
+		t.Fatal("org.webhooks no puede salir a aplicaciones OAuth")
 	}
-	if authz.IsTokenGrantable(authz.OrgWebhooks) || !authz.IsPersonalOnly(authz.OrgWebhooks) {
-		t.Fatal("org.webhooks no puede salir a aplicaciones ni a MCP")
+	f.ownerToken(t, authz.ProjectRead)
+	if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.bot.ID, Role: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	// Para crear tiene que ver todos los proyectos (webhooks_org_agentes_test.go).
+	if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: f.priv.ID, UserID: &f.bot.ID, Role: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"name":"x","url":"https://ejemplo.com/x"}`
+	sin := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectSettings)
+	if code, _, _ := f.send("POST", orgHooks, sin, body); code != 403 {
+		t.Fatalf("sin la marca: %d", code)
+	}
+	bot := f.token(t, f.bot, f.ana, authz.OrgWebhooks)
+	if code, obj, _ := f.send("POST", orgHooks, bot, body); code != 201 {
+		t.Fatalf("con la marca: %d %v", code, obj)
+	}
+	if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.ana.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := f.send("GET", orgHooks, bot, ""); code != 403 {
+		t.Fatalf("con el responsable sin ser dueño: %d", code)
 	}
 }
 

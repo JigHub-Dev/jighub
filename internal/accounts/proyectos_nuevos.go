@@ -5,10 +5,12 @@ package accounts
 // base al crear la fila del proyecto.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +18,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/labels"
+	"jighub/internal/politica"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 )
@@ -30,6 +33,17 @@ type NewProjectDefaults struct {
 
 // optionalSections son las secciones que se pueden apagar, en el orden en que se guardan y se listan.
 var optionalSections = []secciones.Section{secciones.Issues, secciones.Wiki, secciones.Discussions}
+
+// optionalSectionKeys son optionalSections como se piden en la API.
+func optionalSectionKeys() []string {
+	keys := make([]string, len(optionalSections))
+	for i, x := range optionalSections {
+		if keys[i] = string(x); x == secciones.Discussions {
+			keys[i] = "discussions"
+		}
+	}
+	return keys
+}
 
 // NewProjectDefaultsOfOrg lee los ajustes; sin fila, ninguno.
 func NewProjectDefaultsOfOrg(ctx context.Context, q store.Querier, org uuid.UUID) (NewProjectDefaults, error) {
@@ -64,22 +78,29 @@ func DefaultVisibility(ctx context.Context, q store.Querier, org store.Organizat
 	if err != nil {
 		return "", err
 	}
+	most, err := politica.MaxVisibility(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	instance := politica.Limits{MaxVisibility: most}
 	for _, v := range []string{authz.VisPublic, authz.VisInternal} {
-		if visibilityRank(v) <= visibilityRank(d.Visibility) && CheckOrgAllows(org, v) == nil && VisibilityAllowed(rules, v) {
+		if visibilityRank(v) <= visibilityRank(d.Visibility) && CheckOrgAllows(org, v) == nil && VisibilityAllowed(rules, v) && instance.Allows(v) {
 			return v, nil
 		}
 	}
 	return authz.VisPrivate, nil
 }
 
-// SetNewProjectDefaults guarda los ajustes. Solo dueños, con su sesión. No cambia ningún proyecto que ya exista.
+// SetNewProjectDefaults guarda los ajustes. Solo dueños con su sesión, o con org.defaults (ajustes_org_credencial.go), que
+// no puede proponer una visibilidad más abierta que la que haya. No cambia ningún proyecto que ya exista.
 func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store.Organization, in NewProjectDefaults) error {
 	res := authz.OrgRes(org.ID)
-	if err := s.must(ctx, c, authz.OrgSettings, res, &org.ID, "org", org.Slug); err != nil {
+	act, err := orgDefaultsAct(c, org.ID)
+	if err != nil {
 		return err
 	}
-	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Estos ajustes se cambian con tu sesión en la web, no con un token.")
+	if err := s.must(ctx, c, act, res, &org.ID, "org", org.Slug); err != nil {
+		return err
 	}
 	if in.Visibility != "" {
 		if err := checkVisibility(in.Visibility); err != nil {
@@ -89,7 +110,7 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 	// Se vuelven a validar aquí: quien llama puede no haber pasado por ParseSet.
 	set, err := labels.ParseSet(labels.FormatSet(in.Labels))
 	if err != nil {
-		return invalid("Etiquetas, %s.", err.Error())
+		return atField(invalid("Etiquetas, %s.", err.Error()), badNewLabels)
 	}
 	raw, err := json.Marshal(set)
 	if err != nil {
@@ -97,7 +118,7 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 	}
 	for _, x := range in.SectionsOff {
 		if !slices.Contains(optionalSections, x) {
-			return invalid("No existe la sección «%s».", x)
+			return atField(invalid("No existe la sección «%s»: se apagan %s.", x, strings.Join(optionalSectionKeys(), ", ")), badNewSections)
 		}
 	}
 	var off []secciones.Section // en orden y sin repetir
@@ -106,7 +127,7 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 			off = append(off, x)
 		}
 	}
-	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
+	can := s.allowed(c, act, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
 		if _, err := q.LockOrgForQuota(ctx, org.ID); err != nil { // nadie cambia las reglas ni la organización mientras tanto
 			return err
@@ -126,6 +147,10 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 		before, err := NewProjectDefaultsOfOrg(ctx, q, org.ID)
 		if err != nil {
 			return err
+		}
+		open := func(v string) int { return visibilityRank(cmp.Or(v, authz.VisPrivate)) }
+		if c.Actor.Token != nil && open(in.Visibility) > open(before.Visibility) {
+			return forbidden("Proponer una visibilidad más abierta se hace con tu sesión en la web.")
 		}
 		by := c.Actor.ID
 		if _, err := q.UpsertOrgNewProjectSettings(ctx, store.UpsertOrgNewProjectSettingsParams{OrgID: org.ID, Visibility: in.Visibility, Labels: raw, UpdatedBy: &by,

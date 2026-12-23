@@ -236,7 +236,7 @@ templ orgSecurityPage(vm OrgSecurityVM) {
 						@ui.Pill("neutro", "Apagada")
 					}
 				</h2>
-				<p class="mut">Quien sea miembro y no tenga una passkey ni la verificación en dos pasos no abre los proyectos de la organización, ni en la web ni con la API (un token no cuenta como segundo factor). A los agentes se les exige a su responsable. Nadie queda expulsado: al activar un factor, vuelve a entrar.</p>
+				<p class="mut">Quien sea miembro o colaborador externo y no tenga una passkey ni la verificación en dos pasos no abre los proyectos de la organización, ni en la web ni con la API (un token no cuenta como segundo factor). A los agentes se les exige a su responsable. Nadie queda expulsado: al activar un factor, vuelve a entrar.</p>
 				if !vm.Report.Required && !vm.Report.CallerOK {
 					@ui.Flash("aviso", "Para encender la política tienes que cumplirla tú primero: activa la verificación en dos pasos o registra una passkey.")
 				}
@@ -244,12 +244,12 @@ templ orgSecurityPage(vm OrgSecurityVM) {
 					if vm.Report.Required {
 						<input type="hidden" name="exigir" value="no"/>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar la política", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar la política", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Miembros y colaboradores externos podrán abrir los proyectos sin passkey ni dos pasos. ¿Apagar la política?"}})
 						</div>
 					} else {
 						<input type="hidden" name="exigir" value="si"/>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Exigir a todos los miembros", Icon: "shield-check", Type: "submit", Disabled: !vm.Report.CallerOK})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Exigir a miembros y externos", Icon: "shield-check", Type: "submit", Disabled: !vm.Report.CallerOK, Attrs: templ.Attributes{"hx-confirm": "Quien no tenga passkey o verificación en dos pasos dejará de abrir los proyectos. ¿Exigirlo?"}})
 						</div>
 					}
 				}
@@ -257,6 +257,9 @@ templ orgSecurityPage(vm OrgSecurityVM) {
 			if vm.Report.Required || vm.Org.RequireSso {
 				@orgAgentTokens(vm)
 			}
+			<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/tokens") }>Tokens y sesiones que alcanzan la organización</a></p>
+			@memberDomainSection(vm)
+			@accessPolicySections(vm)
 			<section class="seccion" aria-labelledby="sso-t">
 				<h2 id="sso-t">Inicio de sesión único</h2>
 				<p class="mut">Que las personas entren con el proveedor de identidad de la empresa (OIDC), con dominios verificados y alta al primer acceso.</p>
@@ -264,9 +267,10 @@ templ orgSecurityPage(vm OrgSecurityVM) {
 			</section>
 			<section class="seccion" aria-labelledby="cumplimiento-t">
 				<h2 id="cumplimiento-t">Quién cumple</h2>
+				<p class="mut"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/resumen") }>Resumen de seguridad</a>: segundo paso, accesos amplios y agentes sin responsable.</p>
 				<p class="mut">
 					if vm.Report.Missing == 0 {
-						Todas las personas de la organización tienen una passkey o la verificación en dos pasos.
+						Todos los miembros y colaboradores externos que se pueden comprobar tienen una passkey o la verificación en dos pasos.
 					} else {
 						{ itoaN(vm.Report.Missing) } { pluralPersonas(vm.Report.Missing) } sin passkey ni verificación en dos pasos.
 						if vm.Report.Required {
@@ -297,6 +301,28 @@ templ orgSecurityPage(vm OrgSecurityVM) {
 								if m.Unknown {
 									<small class="mut">Sin confirmar: la sumaron sin invitación</small>
 								} else if !m.Complies() {
+									@ui.Pill("aviso", "Falta")
+								}
+							</div>
+						</li>
+					}
+					for _, m := range vm.Report.Outside {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.Avatar(m.User.Handle)
+								<div>
+									<b>{ m.User.DisplayName }</b>
+									<small><span class="mono">{ "@" + m.User.Handle }</span> · Colaborador externo</small>
+								</div>
+							</div>
+							<div class="fila-datos">
+								if m.HasPasskey {
+									@ui.PillIcon("ok", "key-round", "Passkey")
+								}
+								if m.HasTOTP {
+									@ui.PillIcon("ok", "shield-check", "Dos pasos")
+								}
+								if !m.Complies() {
 									@ui.Pill("aviso", "Falta")
 								}
 							</div>

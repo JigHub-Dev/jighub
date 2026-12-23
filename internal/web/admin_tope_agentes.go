@@ -13,7 +13,7 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /admin/cuentas/{handle}/agentes", s.adminOnly(s.adminAgentLimit))
-		g.HandleFunc("POST /admin/cuentas/{handle}/agentes", s.adminOnly(s.fresh(s.adminAgentLimitSet)))
+		g.HandleFunc("POST /admin/cuentas/{handle}/agentes", s.adminOnly(s.adminAgentLimitSet))
 	})
 }
 

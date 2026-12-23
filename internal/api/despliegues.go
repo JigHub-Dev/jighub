@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -14,14 +15,16 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/deployments"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // API de entornos y despliegues: /api/v1/projects/{org}/{project}/{environments,deployments} (docs/diseno/despliegues.md).
 // Todo pide token y pertenecer al proyecto o a su organización, aunque el proyecto sea público. Apuntar y mover un despliegue
-// pide `project.deploy`; el visto bueno, una persona con `project.approve`. Las reglas están en internal/deployments.
+// pide `project.deploy`; el visto bueno no se da por aquí, solo en la web. Las reglas están en internal/deployments.
 
 // DeploymentTools son los servicios de la API de despliegues; se conectan con SetDeployments porque nacen después que la API.
 type DeploymentTools struct {
@@ -35,14 +38,21 @@ type DeploymentTools struct {
 func (a *API) SetDeployments(t DeploymentTools) {
 	a.dep = t
 	b := "/api/v1/projects/{org}/{project}"
+	a.handle("GET /api/v1/orgs/{org}/environments", a.need(a.orgEnvironments)) // despliegues_org.go
 	a.handle("GET "+b+"/environments", a.need(a.envList))
+	a.handle("GET "+b+"/environments/{name}/check", a.need(a.envCheck)) // despliegues_comprobar.go
 	a.handle("GET "+b+"/environments/{name}/pending", a.need(a.envPending))
+	a.registerDeploymentStats() // despliegues_metricas.go
+	a.handle("POST "+b+"/environments/{name}/lock", a.need(a.envLock))
+	a.handle("POST "+b+"/environments/{name}/rollback", a.need(a.envRollback))
+	a.handle("POST "+b+"/environments/{name}/unlock", a.need(a.envUnlock))
 	a.handle("GET "+b+"/deployments", a.need(a.depList))
+	a.handle("GET "+b+"/deployments/approvals", a.need(a.depDecisions))
 	a.handle("POST "+b+"/deployments", a.need(a.depCreate))
 	a.handle("GET "+b+"/deployments/{id}", a.need(a.depGet))
 	a.handle("POST "+b+"/deployments/{id}/status", a.need(a.depStatus))
-	a.handle("POST "+b+"/deployments/{id}/approve", a.need(a.depApprove))
-	a.handle("POST "+b+"/deployments/{id}/reject", a.need(a.depReject))
+	a.handle("POST "+b+"/deployments/{id}/approve", a.need(a.depDecide))
+	a.handle("POST "+b+"/deployments/{id}/reject", a.need(a.depDecide))
 }
 
 type deploymentEventJSON struct {
@@ -72,29 +82,124 @@ type deploymentJSON struct {
 	FinishedAt  time.Time             `json:"finished_at,omitzero"`
 	URL         string                `json:"url"`
 	Events      []deploymentEventJSON `json:"events,omitempty"`
+	// Automatic: lo pidió jighub solo; no lo aprueba quien escribió lo que entra. NoApprover: por qué no queda quien lo apruebe.
+	Automatic  bool   `json:"automatic,omitempty"`
+	NoApprover string `json:"no_approver,omitempty"`
+	// Retires: es anterior a lo puesto, así que lo decide una persona y retiraría esto.
+	Retires *retiresJSON `json:"retires,omitempty"`
+	// NotBefore es el final de la espera programada; Waiting dice por qué todavía no puede empezar (espera, ventana o
+	// congelación) y ReadyAt cuándo se espera que pueda.
+	NotBefore time.Time `json:"not_before,omitzero"`
+	Waiting   string    `json:"waiting,omitempty"`
+	ReadyAt   time.Time `json:"ready_at,omitzero"`
+	SkippedBy string    `json:"skipped_by,omitempty"`
+	// Approvals y ApprovalsRequired: los vistos buenos dados y los que hacen falta.
+	Approvals         int `json:"approvals,omitempty"`
+	ApprovalsRequired int `json:"approvals_required,omitempty"`
+	// Approvers y ExpiresAt solo van en un pedido sin decidir: quiénes pueden dar el visto bueno, si el entorno los elige, y
+	// cuándo caduca, si caduca.
+	Approvers []string  `json:"approvers,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+}
+
+type retiresJSON struct {
+	CurrentTx uint64   `json:"current_tx"` // lo puesto hoy en el entorno
+	Total     int64    `json:"total"`
+	Changes   []string `json:"changes"` // «@N motivo», los primeros
+}
+
+// withHold añade por qué todavía no puede empezar. Si no se puede saber, va sin ello: al empezar se vuelve a mirar.
+func (a *API) withHold(ctx context.Context, p store.Project, d deployments.Deployment, j deploymentJSON) deploymentJSON {
+	h, err := a.dep.Deployments.HoldOf(ctx, p, d)
+	if err != nil || h == nil {
+		return j
+	}
+	j.Waiting, j.ReadyAt = h.Reason, h.Until
+	return j
+}
+
+// withNoApprover dice si no queda nadie que pueda dar el visto bueno. Si no se puede saber, va sin ello.
+func (a *API) withNoApprover(ctx context.Context, p store.Project, d deployments.Deployment, j deploymentJSON) deploymentJSON {
+	if why, err := a.dep.Deployments.NoApprover(ctx, p, d); err == nil {
+		j.NoApprover = why
+	}
+	return j
+}
+
+// withDecision añade a un pedido sin decidir quién puede decidirlo y hasta cuándo. Si no se puede saber, va sin ello.
+func (a *API) withDecision(ctx context.Context, p store.Project, d deployments.Deployment, j deploymentJSON) deploymentJSON {
+	if d.State != deployments.StateRequested {
+		return j
+	}
+	env, err := a.dep.Deployments.Environment(ctx, p, d.Environment)
+	if err != nil || env.ID != d.EnvironmentID() {
+		return j
+	}
+	j.Approvers = env.Approvers
+	if env.ExpireHours > 0 {
+		j.ExpiresAt = d.CreatedAt.Add(time.Duration(env.ExpireHours) * time.Hour).UTC()
+	}
+	return j
+}
+
+// withRetires añade lo que el despliegue pendiente retiraría. Si no se puede saber, va sin ello.
+func (a *API) withRetires(ctx context.Context, p store.Project, d deployments.Deployment, j deploymentJSON) deploymentJSON {
+	r, err := a.dep.Deployments.Retreat(ctx, p, d)
+	if err != nil || r == nil {
+		return j
+	}
+	j.Retires = &retiresJSON{CurrentTx: r.CurrentTx, Total: r.Total, Changes: []string{}}
+	for _, c := range r.Changes[:min(len(r.Changes), 20)] {
+		j.Retires.Changes = append(j.Retires.Changes, fmt.Sprintf("@%d %s", c.Tx, c.Motive))
+	}
+	return j
 }
 
 type environmentJSON struct {
-	Name          string           `json:"name"`
-	URL           string           `json:"url,omitempty"`
-	Order         int              `json:"order"`
-	Protected     bool             `json:"protected"`
-	NeedsApproval bool             `json:"needs_approval"`
-	PeopleOnly    bool             `json:"people_only"`
-	VerifiedOnly  bool             `json:"verified_only"`
-	Deployers     []string         `json:"deployers,omitempty"`
-	Current       *deploymentJSON  `json:"current,omitempty"`
-	BehindTip     int64            `json:"behind_tip"`
-	Previous      string           `json:"previous,omitempty"`
-	BehindPrev    int64            `json:"behind_previous"`
-	AheadPrev     int64            `json:"ahead_of_previous"`
-	Open          []deploymentJSON `json:"open,omitempty"`
+	Name          string            `json:"name"`
+	URL           string            `json:"url,omitempty"`
+	Order         int               `json:"order"`
+	Protected     bool              `json:"protected"`
+	NeedsApproval bool              `json:"needs_approval"`
+	NoAuthors     bool              `json:"authors_cannot_approve"` // quien escribió lo que entra no da el visto bueno
+	PeopleOnly    bool              `json:"people_only"`
+	VerifiedOnly  bool              `json:"verified_only"`
+	WaitMinutes   int               `json:"wait_minutes,omitempty"`
+	PreviousMin   int               `json:"previous_minutes,omitempty"` // lo mínimo en el entorno anterior antes de empezar
+	AutoRollback  bool              `json:"auto_rollback,omitempty"`    // pide solo volver atrás si el despliegue o sus checks fallan
+	Window        string            `json:"window,omitempty"`           // «lunes, martes de 09:00 a 17:00 (America/Bogota)»
+	RespectFreeze bool              `json:"respects_freeze"`
+	Approvals     int               `json:"approvals_required"`
+	ExpireHours   int               `json:"expire_hours,omitempty"`
+	OneAtATime    bool              `json:"one_at_a_time"`
+	NeedsPrevious bool              `json:"requires_previous"`
+	ReleasedOnly  bool              `json:"released_only"`
+	AutoRequest   string            `json:"auto_request,omitempty"` // verde | version | anterior
+	Approvers     []string          `json:"approvers,omitempty"`    // personas y equipos elegidos para el visto bueno
+	Deployers     []string          `json:"deployers,omitempty"`
+	Variables     map[string]string `json:"variables,omitempty"` // sin secretos
+	PublicBadge   bool              `json:"public_badge"`
+	RunTimeout    int               `json:"run_timeout_minutes,omitempty"`
+	Locked        bool              `json:"locked"`
+	LockedBy      string            `json:"locked_by,omitempty"`
+	LockReason    string            `json:"lock_reason,omitempty"`
+	Current       *deploymentJSON   `json:"current,omitempty"`
+	BehindTip     int64             `json:"behind_tip"`
+	Previous      string            `json:"previous,omitempty"`
+	BehindPrev    int64             `json:"behind_previous"`
+	AheadPrev     int64             `json:"ahead_of_previous"`
+	Open          []deploymentJSON  `json:"open,omitempty"`
+	// LastFailed: el último intento falló (no cambia Current). RollbackTx: el @N al que pediría volver «rollback».
+	LastFailed *deploymentJSON `json:"last_failed,omitempty"`
+	RollbackTx uint64          `json:"rollback_tx,omitempty"`
 }
 
 func depView(base string, d deployments.Deployment) deploymentJSON {
 	return deploymentJSON{ID: d.ID.String(), Environment: d.Environment, Tx: d.Tx, State: d.State, Rollback: d.Rollback, LogURL: d.LogURL,
 		Note: d.Note, OutcomeNote: d.OutcomeNote, RequestedBy: d.RequestedBy, Agent: d.Agent, Token: d.Token, DecidedBy: d.DecidedBy,
-		CreatedAt: d.CreatedAt, DecidedAt: d.DecidedAt, StartedAt: d.StartedAt, FinishedAt: d.FinishedAt, URL: base + "/entornos/" + d.Environment}
+		CreatedAt: d.CreatedAt, DecidedAt: d.DecidedAt, StartedAt: d.StartedAt, FinishedAt: d.FinishedAt, URL: base + "/entornos/" + d.Environment,
+		NotBefore: d.NotBefore, SkippedBy: d.SkippedBy, Approvals: d.Approvals, ApprovalsRequired: d.Required,
+		Automatic: d.Automatic()}
 }
 
 // depProject resuelve el proyecto y exige pertenecer a él.
@@ -137,9 +242,9 @@ func (a *API) failDep(w http.ResponseWriter, r *http.Request, c caller, p store.
 		status = http.StatusNotFound
 	case deployments.KindRate:
 		status = http.StatusTooManyRequests
-		w.Header().Set("Retry-After", "3600")
+		tope.SetRetryAfter(w.Header(), e.Retry)
 	}
-	fail(w, status, e.Code, e.Msg)
+	failField(w, status, e.Code, e.Msg, err)
 }
 
 // depID es el identificador de la ruta.
@@ -171,10 +276,23 @@ func (a *API) envList(w http.ResponseWriter, r *http.Request, c caller) {
 	base := a.base(org, p)
 	out := make([]environmentJSON, 0, len(envs))
 	for _, e := range envs {
-		j := environmentJSON{Name: e.Name, URL: e.URL, Order: e.Position, Protected: e.Protected(), NeedsApproval: e.NeedsApproval, PeopleOnly: e.PeopleOnly, VerifiedOnly: e.VerifiedOnly,
-			BehindTip: e.Behind, Previous: e.Previous, BehindPrev: e.BehindPrev, AheadPrev: e.AheadPrev}
-		for _, d := range e.Deployers {
-			j.Deployers = append(j.Deployers, d.Handle)
+		j := environmentJSON{Name: e.Name, URL: e.URL, Order: e.Position, Protected: e.Protected(), NeedsApproval: e.NeedsApproval, NoAuthors: e.AuthorsExcluded, PeopleOnly: e.PeopleOnly, VerifiedOnly: e.VerifiedOnly,
+			BehindTip: e.Behind, Previous: e.Previous, BehindPrev: e.BehindPrev, AheadPrev: e.AheadPrev,
+			WaitMinutes: e.WaitMinutes, PreviousMin: e.PreviousMinutes, AutoRollback: e.AutoRollback, RespectFreeze: e.RespectsFreeze, ExpireHours: e.ExpireHours, OneAtATime: e.OneAtATime,
+			NeedsPrevious: e.RequiresPrevious, ReleasedOnly: e.ReleasedOnly, Approvers: e.Approvers, AutoRequest: e.AutoRequest,
+			Variables: e.Variables, PublicBadge: e.PublicBadge, RunTimeout: e.RunTimeoutMinutes,
+			Locked: e.Locked(), LockedBy: e.LockedBy, LockReason: e.LockReason}
+		if e.NeedsApproval {
+			j.Approvals = e.Required()
+		}
+		if e.Window != nil {
+			j.Window = e.Window.String()
+		}
+		j.Deployers = e.DeployerNames()
+		j.RollbackTx = e.RevertTx
+		if e.Failed != nil {
+			last := depView(base, *e.Failed)
+			j.LastFailed = &last
 		}
 		if e.Current != nil {
 			cur := depView(base, *e.Current)
@@ -183,7 +301,7 @@ func (a *API) envList(w http.ResponseWriter, r *http.Request, c caller) {
 			j.BehindTip = int64(tip)
 		}
 		for _, d := range e.Open {
-			j.Open = append(j.Open, depView(base, d))
+			j.Open = append(j.Open, a.withHold(r.Context(), p, d, depView(base, d)))
 		}
 		out = append(out, j)
 	}
@@ -226,6 +344,19 @@ func shipChanges(list []deployments.Change) []shipChangeJSON {
 	return out
 }
 
+// shipHeading encabeza el texto para pegar. done: se cuenta un despliegue que terminó bien.
+func shipHeading(done, back bool) string {
+	switch {
+	case back && done:
+		return "Qué se retiró al volver atrás en"
+	case back:
+		return "Qué se retiraría al volver atrás en"
+	case done:
+		return "Qué subió a"
+	}
+	return "Qué sale en"
+}
+
 // envPending es lo que sale al subir un entorno: por omisión, de lo que tiene a la punta.
 func (a *API) envPending(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, good := a.depProject(w, r, c)
@@ -263,18 +394,49 @@ func (a *API) envPending(w http.ResponseWriter, r *http.Request, c caller) {
 		from = envs[i].Current.Tx
 	}
 	to := tip
+	// Lo que subió con un despliegue ya apuntado: de lo que había antes a su @N.
+	past := r.URL.Query().Get("deployment")
+	back, done := false, false
+	if past != "" {
+		id, err := uuid.Parse(past)
+		if err != nil {
+			fail(w, http.StatusNotFound, "not_found", "No hay ningún despliegue con ese identificador.")
+			return
+		}
+		d, err := a.dep.Deployments.Get(ctx, p, id)
+		if err != nil {
+			a.failDep(w, r, c, p, authz.ProjectRead, err)
+			return
+		}
+		if d.EnvironmentID() != envs[i].ID {
+			fail(w, http.StatusNotFound, "not_found", "Ese despliegue no es de este entorno.")
+			return
+		}
+		if from, err = a.dep.Deployments.Before(ctx, p, d); err != nil {
+			a.failDep(w, r, c, p, authz.ProjectRead, err)
+			return
+		}
+		to, done = d.Tx, d.State == deployments.StateOK
+		if from > to { // una vuelta atrás: se cuenta lo que retiró
+			from, to, back = to, from, true
+		}
+	}
 	for key, dst := range map[string]*uint64{"from": &from, "to": &to} {
+		if past != "" {
+			break
+		}
 		if raw := r.URL.Query().Get(key); raw != "" {
 			n, err := strconv.ParseUint(strings.TrimPrefix(raw, "@"), 10, 63)
-			if err != nil || n > tip {
-				fail(w, http.StatusUnprocessableEntity, "invalid_request", "`from` y `to` son @N del tronco principal, hasta la punta.")
+			if err != nil || n > tip && !a.landExists(ctx, p, n) { // la punta guardada va unos segundos detrás
+				failDetails(w, http.StatusUnprocessableEntity, "invalid_request", "`from` y `to` son @N del tronco principal, hasta la punta.",
+					campoerr.Dato{Field: key, Expected: "un @N del tronco principal, hasta la punta"})
 				return
 			}
 			*dst = n
 		}
 	}
 	if from > to {
-		fail(w, http.StatusUnprocessableEntity, "invalid_request", "`from` no puede ser posterior a `to`.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid_request", "`from` no puede ser posterior a `to`.", campoerr.Dato{Field: "from", Expected: "no posterior a to"})
 		return
 	}
 	sum, err := a.rel.Rels.Summarize(ctx, p, cp, from, to)
@@ -289,7 +451,7 @@ func (a *API) envPending(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := shipmentJSON{Environment: name, FromTx: sh.From, ToTx: sh.To, Changes: sh.Summary, Issues: []shipIssueJSON{},
 		Dropped: shipChanges(sh.Dropped), Removed: shipChanges(sh.Removed), Restored: shipChanges(sh.Restored),
-		Text: sh.Text("Qué sale en " + name + " (" + org.Slug + "/" + p.Slug + ")")}
+		Text: sh.Text(shipHeading(done, back) + " " + name + " (" + org.Slug + "/" + p.Slug + ")")}
 	for _, is := range sh.Issues {
 		out.Issues = append(out.Issues, shipIssueJSON{Number: is.Number, Title: is.Title, Tx: is.Tx, Closed: is.Closed})
 	}
@@ -342,7 +504,8 @@ func (a *API) depList(w http.ResponseWriter, r *http.Request, c caller) {
 
 // depDetail añade los eventos.
 func (a *API) depDetail(ctx context.Context, base string, p store.Project, d deployments.Deployment) deploymentJSON {
-	j := depView(base, d)
+	j := a.withNoApprover(ctx, p, d, a.withHold(ctx, p, d, a.withRetires(ctx, p, d, depView(base, d))))
+	j = a.withDecision(ctx, p, d, j)
 	events, err := a.dep.Deployments.Events(ctx, p, d.ID)
 	if err != nil {
 		return j
@@ -372,9 +535,37 @@ func (a *API) depGet(w http.ResponseWriter, r *http.Request, c caller) {
 
 type deploymentIn struct {
 	Environment string `json:"environment"`
-	Tx          uint64 `json:"tx"`
-	LogURL      string `json:"log_url,omitempty"`
-	Note        string `json:"note,omitempty"`
+	Tx          uint64 `json:"tx,omitempty"`
+	// Release es la etiqueta de una versión (o «latest»), en vez de tx.
+	Release string `json:"release,omitempty"`
+	LogURL  string `json:"log_url,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// releaseTx pone en in.Tx el @N de la versión pedida por su nombre.
+func (a *API) releaseTx(w http.ResponseWriter, r *http.Request, c caller, p store.Project, in *deploymentIn) bool {
+	if in.Release == "" {
+		return true
+	}
+	if in.Tx != 0 {
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Di tx o release, no los dos.", campoerr.Dato{Field: "release", Expected: "vacío cuando va tx"})
+		return false
+	}
+	if a.rel.Rels == nil {
+		fail(w, http.StatusServiceUnavailable, "unavailable", "Las versiones no están disponibles.")
+		return false
+	}
+	rel, good := a.relNamed(w, r, c, p, in.Release)
+	if !good {
+		return false
+	}
+	tx, err := rel.DeployTx()
+	if err != nil {
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", err.Error(), campoerr.Dato{Field: "release", Expected: "una versión publicada que se pueda desplegar, o latest"})
+		return false
+	}
+	in.Tx = tx
+	return true
 }
 
 func (a *API) depCreate(w http.ResponseWriter, r *http.Request, c caller) {
@@ -383,7 +574,7 @@ func (a *API) depCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	var in deploymentIn
-	if !decodeBody(w, r, &in) {
+	if !decodeBody(w, r, &in) || a.halted(w, r, c, p) || !a.releaseTx(w, r, c, p, &in) {
 		return
 	}
 	// El índice del tronco puede ir detrás de la punta, y la punta que se guarda unos segundos también: se mira el @N pedido, para
@@ -394,8 +585,9 @@ func (a *API) depCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failDep(w, r, c, p, authz.ProjectDeploy, err)
 		return
 	}
+	a.depAudit(r.Context(), c, p, audit.DeploymentRequested, d)
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(depView(a.base(org, p), d))
+	_ = json.NewEncoder(w).Encode(a.withDecision(r.Context(), p, d, a.withHold(r.Context(), p, d, a.withRetires(r.Context(), p, d, depView(a.base(org, p), d)))))
 }
 
 type deploymentStatusIn struct {
@@ -422,38 +614,16 @@ func (a *API) depStatus(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failDep(w, r, c, p, authz.ProjectDeploy, err)
 		return
 	}
+	a.depAudit(r.Context(), c, p, audit.DeploymentStatus, d)
 	ok(w, depView(a.base(org, p), d))
 }
 
-type deploymentDecisionIn struct {
-	Note string `json:"note,omitempty"`
-}
-
-func (a *API) depDecide(w http.ResponseWriter, r *http.Request, c caller, approve bool) {
-	org, p, good := a.depProject(w, r, c)
+// depDecide contesta a quien intente dar o negar el visto bueno por la API: se hace en la web. El intento queda en la
+// auditoría como cualquier otro que se niega.
+func (a *API) depDecide(w http.ResponseWriter, r *http.Request, c caller) {
+	_, p, good := a.depProject(w, r, c)
 	if !good {
 		return
 	}
-	id, good := depID(w, r)
-	if !good {
-		return
-	}
-	var in deploymentDecisionIn
-	if r.ContentLength != 0 && !decodeBody(w, r, &in) {
-		return
-	}
-	d, err := a.dep.Deployments.Decide(r.Context(), p, a.depWho(c), id, approve, in.Note)
-	if err != nil {
-		a.failDep(w, r, c, p, authz.ProjectApprove, err)
-		return
-	}
-	ok(w, depView(a.base(org, p), d))
-}
-
-func (a *API) depApprove(w http.ResponseWriter, r *http.Request, c caller) {
-	a.depDecide(w, r, c, true)
-}
-
-func (a *API) depReject(w http.ResponseWriter, r *http.Request, c caller) {
-	a.depDecide(w, r, c, false)
+	a.failDep(w, r, c, p, authz.ProjectApprove, deployments.ErrApproveOnWeb)
 }

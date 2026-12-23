@@ -103,6 +103,35 @@ func CommentBody(o Origin, c Comment) (string, error) {
 	return head + "\n\n" + Clip(strings.TrimSpace(body), max(0, conv.MaxBody-len(head)-len(foot)-2)) + foot, nil
 }
 
+// labelColumns son las etiquetas con las que GitHub, GitLab y Gitea suelen decir en qué va un issue (las listas de sus
+// tableros), sin el prefijo de grupo.
+var labelColumns = map[string]string{
+	"doing": "doing", "in progress": "doing", "in-progress": "doing", "wip": "doing", "en curso": "doing", "en progreso": "doing",
+	"in development": "doing",
+	"review":         "review", "in review": "review", "in-review": "review", "needs review": "review", "ready for review": "review",
+	"code review": "review", "para revisar": "review",
+}
+
+// labelColumn es la columna del tablero que dicen las etiquetas («workflow::doing», «status: in review»); con las dos gana
+// la revisión. Vacía si ninguna lo dice: el issue entra en «por hacer». Las etiquetas se traen igual.
+func labelColumn(labels []issues.ImportLabel) (column string) {
+	for _, l := range labels {
+		name := strings.ToLower(strings.TrimSpace(l.Name))
+		for _, group := range []string{"workflow::", "status::", "state::", "status:", "status/", "state/", "s:"} {
+			if rest, ok := strings.CutPrefix(name, group); ok {
+				name = strings.TrimSpace(rest)
+				break
+			}
+		}
+		if c := labelColumns[name]; c == "review" {
+			return c
+		} else if c != "" {
+			column = c
+		}
+	}
+	return column
+}
+
 // ToInput convierte un issue de origen (con sus comentarios ya leídos) en lo que guarda issues.Service.Import.
 func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string, by string) (issues.ImportInput, error) {
 	body, err := IssueBody(o, i, unmatched)
@@ -112,7 +141,8 @@ func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string,
 	in := issues.ImportInput{
 		Source: o.Source, SourceNumber: i.Number, SourceUpdated: i.UpdatedAt, Title: i.Title,
 		Body: body, Open: i.Open, CreatedAt: i.CreatedAt, ClosedAt: i.ClosedAt,
-		Assignees: matched, By: by, Author: o.AuthorName(i.Author), Labels: i.Labels, Milestone: i.Milestone, Type: i.Type,
+		Assignees: matched, By: by, Author: o.AuthorName(i.Author), Labels: i.Labels, Milestone: i.Milestone, Type: i.Type, Due: i.Due,
+		Estimate: i.Estimate, Locked: i.Locked, LockReason: i.LockReason, Column: labelColumn(i.Labels),
 	}
 	if !in.Open {
 		in.Reason = i.Reason

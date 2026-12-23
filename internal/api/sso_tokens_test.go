@@ -180,7 +180,9 @@ func TestAgentesYSSO(t *testing.T) {
 	org := f.token(t, ci, f.ana, authz.ProjectRead)
 	mine := f.token(t, f.bot, f.ana, authz.ProjectRead)
 	f.requireSSO(t)
-	// El de la organización lo gobierna ella; el personal actúa por ana y necesita su autorización.
-	f.status(t, ssoPrivate, org, 200, "")
+	// El de la organización lo gobierna ella: lo emitido antes de exigirlo se corta, lo de después entra. El personal actúa por
+	// ana y necesita su autorización.
+	f.status(t, ssoPrivate, org, 403, "agent_access_closed")
+	f.status(t, ssoPrivate, f.token(t, ci, f.ana, authz.ProjectRead), 200, "")
 	f.status(t, ssoPrivate, mine, 403, "sso_required")
 }

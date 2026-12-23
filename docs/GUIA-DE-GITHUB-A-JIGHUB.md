@@ -33,29 +33,21 @@ jighub no es GitHub con otro nombre. El motor, jig, funciona distinto: un solo t
 
 - **No hay pull request antes de unir.** Un `land` entra al tronco en cuanto compila y pasa el `check`. La revisión es posterior. Lo único que espera antes de entrar son las zonas protegidas, y solo si el proyecto las declara.
 - **«Unir primero, probar después».** Las pruebas largas no frenan a nadie: las corre el servidor sobre el tronco. Si algo falla, el servidor busca al culpable y revierte su cambio; la reversión queda en la historia con su motivo. Un cambio revertido vuelve a tu carpeta con `jig reapply @N`.
-- **Sin fusiones ni grafo.** No hay merge commits ni historia con dos padres. Al importar, las fusiones de git se aplanan en un solo cambio.
+- **Sin fusiones ni grafo.** No hay merge commits ni historia con dos padres. Al subir tu repositorio, las fusiones de git se aplanan en un solo cambio.
 - **Sin ramas.** Para trabajo largo y aislado, lo habitual es dividirlo en cambios pequeños que entran seguido. Cuando eso no basta (mantener una versión anterior, por ejemplo), hay troncos adicionales con nombre, que se crean y se cierran en la pantalla Troncos; ver [Troncos, marcadores y versiones](/ayuda/versiones).
 - **No se reescribe la historia.** No hay `amend`, ni `push --force`, ni rebase interactivo. Un error se corrige con otro cambio.
-- **Sin wiki, Pages, Packages ni Dependabot.** La documentación vive en el propio proyecto (los `.md` de `docs/` se ven con formato en el visor de código). Para automatizar algo al entrar un cambio, usa webhooks.
+- **Sin flujos de trabajo en YAML.** La [wiki](/ayuda/wiki), los [paquetes](/ayuda/paquetes) y los [avisos de dependencias](/ayuda/dependencias) sí están. Para automatizar algo al entrar un cambio, usa webhooks.
 - **CODEOWNERS solo sugiere revisores.** No protege rutas: las zonas protegidas se declaran de nuevo en `jig.toml` (abajo).
 
-## Traer el código con Importar
+## Traer el código
 
-En [`/importar`](/importar) pegas la dirección https del repositorio (GitHub, GitLab o cualquier servidor git) y eliges la organización, el nombre y la visibilidad. Por omisión trae toda la historia: un `@N` por cada confirmación de la rama, con su autor y su mensaje como motivo.
+El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. En [Nuevo proyecto](/nuevo) deja marcada **Voy a subir un repositorio que ya tengo**; al crearlo salen las órdenes. Entra un cambio por confirmación de la rama en la que estás, con el autor y el mensaje de git; las fusiones se aplanan.
 
-- **Repositorios privados.** Crea en GitHub un token que solo pueda leer el contenido de ese repositorio y pégalo en «Token de acceso». jighub lo guarda cifrado, lo usa solo para clonar, lo borra al terminar (y en todo caso a las 24 horas) y nunca lo vuelve a mostrar. Revócalo en GitHub cuando acabe la importación.
-- **Fusiones.** Se sigue el primer padre de la rama. Un PR fusionado con merge commit entra como un solo cambio; las confirmaciones de su rama no aparecen una a una. Si el repositorio usa «squash» o «rebase» al fusionar, la historia ya es lineal y entra completa.
-- **Submódulos.** jig no los guarda: se omiten y la importación avisa de cuáles. Importa cada uno como proyecto aparte si lo necesitas.
-- **Git LFS.** Se trae lo que git guarda en el árbol: los archivos grandes llegan como su archivo puntero, no como el contenido.
-- **Carpetas vacías y permisos finos.** Git no guarda carpetas vacías; jig solo conserva los modos 644 y 755.
-- **Autores.** jig guarda el nombre de cada confirmación. jighub reconoce a cada autor por su correo verificado, también después: quien verifique su correo más tarde queda reconocido.
-- **Si falla a medias**, la importación se puede reanudar donde se quedó.
+**Nombres de carril.** Si el proyecto ya trae historia hecha con jig, un dueño de la organización vincula después, en [Ajustes, Autoría](/ajustes/autoria), cada nombre de carril con su cuenta: marca los nombres, elige la cuenta y vincula. La historia es anterior a las cuentas y el nombre por sí solo no prueba nada: sin el vínculo no se ve «agente de @…» y quien responde por el agente no puede retirar lo que una zona protegida le retenga.
 
-**Nombres de carril.** Si el proyecto ya trae historia hecha con jig, un dueño de la organización vincula después, en [Ajustes, Autoría](/ajustes/autoria), cada nombre de carril con su cuenta: marca los nombres, elige la cuenta y vincula. La historia es anterior a las cuentas y el nombre por sí solo no prueba nada: sin el vínculo no se ve «agente de @…» y quien responde por el agente no puede retirar lo que una zona protegida le retenga. Lo que venía de git no necesita esto: se reconoce por el correo.
+La pantalla «Primeros pasos» del proyecto te da los comandos exactos y, si falta, un `jig.toml` sugerido según el lenguaje.
 
-Después de importar, la pantalla «Primeros pasos» del proyecto te da los comandos exactos y, si falta, un `jig.toml` sugerido según el lenguaje.
-
-**Issues.** Se importan aparte, desde `/{org}/{proyecto}/issues/importar` (lo hace un mantenedor; pide `dueño/repo` y un token si es privado): trae comentarios, etiquetas e hitos, y se puede repetir sin duplicar lo ya traído. Los pull requests no se importan como issues.
+**Lo demás** (issues, versiones, pull requests cerrados) se trae después, con la «Migración asistida» de más abajo. Si solo quieres los issues, también hay `/{org}/{proyecto}/issues/importar`.
 
 ## Seguir usando git mientras tanto
 
@@ -82,7 +74,7 @@ git push origin main
 ## Migrar un equipo con agentes, paso a paso
 
 1. **Una persona prepara la máquina.** Instala `jig` y `jigd` y comprueba que `jigd` está en marcha con `jig health`.
-2. **Importa el proyecto** desde [`/importar`](/importar), con toda la historia, y abre su «Primeros pasos».
+2. **Sube el proyecto**: en [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo**, súbelo con su historia y abre su «Primeros pasos».
 3. **Crea la organización y los roles.** Quien lidera es mantenedor o dueño; quien entra cambios, contribuidor; el resto, lector. Ver [Permisos, roles y visibilidad](/ayuda/permisos).
 4. **Da de alta a los agentes.** En [Ajustes, Agentes](/ajustes/agentes) crea una cuenta por agente: siempre cuelga de un responsable. El nombre de la cuenta es el valor de `JIG_AGENT` con el que ese agente entra cambios, y así sus cambios cuentan para él. Ver [Agentes y responsables](/ayuda/agentes).
 5. **Instala el kit de agentes** una vez por máquina (lo hace una persona, no un agente):
@@ -145,17 +137,48 @@ Todos están en la CLI de jig (`jig help` los lista). Los que preguntan por el h
 
 ## Migración asistida
 
-Si el origen es GitHub, usa [Migrar desde GitHub](/migrar/github) (también enlazado desde [`/importar`](/importar)). Una sola pantalla trae, en este orden:
+Si el origen es GitHub, usa [Migrar desde GitHub](/migrar/github) (también enlazado desde [Nuevo proyecto](/nuevo)). Va a un proyecto que ya existe. Sube antes el código, para que las versiones y los pull requests cuelguen de su `@N`. Una sola pantalla trae, en este orden:
 
-1. El código con toda su historia (un `@N` por confirmación).
-2. Las etiquetas y los hitos.
-3. Los issues, con sus comentarios, etiquetas e hito.
-4. Las versiones (releases), ligadas al `@N` de su etiqueta.
-5. Los pull requests cerrados. Uno unido cuelga del `@N` donde entró su código, con su descripción y su conversación; uno cerrado sin unir (o cuyo commit no se encuentra en el tronco) queda como issue cerrado con la etiqueta «pull request».
+1. Las etiquetas y los hitos.
+2. Los issues, con sus comentarios, etiquetas e hito.
+3. Las versiones (releases), ligadas al `@N` de su etiqueta.
+4. Los pull requests cerrados. Uno unido cuelga del `@N` donde entró su código, con su descripción y su conversación; uno cerrado sin unir (o cuyo commit no se encuentra en el tronco) queda como issue cerrado con la etiqueta «pull request».
 
 Hace falta una dirección `organizacion/repositorio` y, para repositorios privados o para no toparse con el límite de la API, un token de GitHub con permiso de lectura (se guarda cifrado y se borra al terminar). Si se interrumpe, se reanuda desde donde quedó; repetirla no duplica nada.
 
 Si vienes de GitLab, usa [Migrar desde GitLab](/migrar/gitlab): trae lo mismo, con los merge requests (`!N`) en lugar de los pull requests. Sirve para `gitlab.com` y para una instalación propia (su dirección https en «Servidor de GitLab»). El proyecto se escribe como `grupo/proyecto` o `grupo/subgrupo/proyecto`, y el token, de solo lectura, con permiso `read_api`. Quedan fuera los issues confidenciales y las aprobaciones de los merge requests.
+
+### Qué token crear
+
+Sin token solo se ven los repositorios públicos, y el origen frena las peticiones. El token se pega en el formulario de la web: `jh migrar` y el MCP no llevan tokens. Con lo mínimo basta:
+
+| Origen | Qué token | Permisos |
+|---|---|---|
+| GitHub | De permisos finos (Settings, Developer settings), solo para ese repositorio | Read-only en Issues, Pull requests, Contents (versiones y sus archivos) y Discussions. Metadata viene solo. Para el estado de cada issue en Projects, además Projects de la organización |
+| GitHub | Si prefieres uno clásico | `repo` (ojo: también puede escribir) y `read:project` para Projects |
+| GitLab | De acceso personal o del proyecto (con rol Reporter o más) | `read_api` |
+| Gitea o Forgejo | De solo lectura | Repositorios, issues, organizaciones y usuarios |
+| Bitbucket Cloud | API token de Atlassian o token de acceso | Leer repositorios y pull requests |
+
+Si al token le falta un permiso, la migración se para y lo dice; añádelo y pulsa **Reanudar** con el token: lo ya traído no se repite. Cuando termine, revoca el token en el origen.
+
+### Qué no se trae
+
+- **Pull requests abiertos** (y merge requests abiertos): solo llegan los cerrados. Únelos o ciérralos antes, o vuelve a proponerlos aquí.
+- **Otras ramas y las etiquetas sin versión.** Sube la rama principal; las versiones sí marcan su `@N`.
+- **El contenido de Git LFS y de los submódulos.** `jh subir` dice cómo traer cada uno.
+- **Lo que configura el repositorio:** flujos de Actions (los archivos llegan, pero no se ejecutan), secretos y variables, protección de ramas, webhooks, claves de despliegue y aplicaciones.
+- **Personas:** miembros, equipos y permisos. Invítalas antes de migrar: un responsable de issue solo se asigna si aquí hay una cuenta con el mismo nombre de usuario y acceso al proyecto; si no, queda anotado en el texto.
+- **Tableros de Projects:** de cada issue abierto, la columna, la fecha límite y la estimación; los demás campos quedan escritos al pie de la descripción. Las vistas y automatizaciones del tablero no vienen.
+- **La wiki de GitHub** va aparte: es otro repositorio. Clónala con `git clone https://github.com/dueño/repo.wiki.git` y súbela con `jh pagina importar org/proyecto repo.wiki`.
+
+### Antes de borrar el repositorio viejo
+
+1. Comprueba que la migración terminó y lee sus notas, en «Lo que quedó sin enlazar».
+2. Mira en la misma página «Lo que sigue apuntando al origen» (o `jh migracion ver org/proyecto ultima`): son las direcciones que dejan de abrir al borrar.
+3. Ese informe no mira el código. Búscalo tú: `jh buscar "github.com/dueño/repo" --proyecto org/proyecto`.
+4. Guarda una copia entera, con todas sus ramas y etiquetas: `git clone --mirror https://github.com/dueño/repo.git`.
+5. Mejor archiva el repositorio viejo en lugar de borrarlo: deja de admitir cambios y sus direcciones siguen abriendo.
 
 ## Por dónde seguir
 

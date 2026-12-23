@@ -19,6 +19,15 @@ JOIN users u ON u.id = a.author_id
 LEFT JOIN users r ON r.id = u.responsible_user_id AND u.kind = 'agent'
 WHERE a.project_id = $1 AND a.tx = ANY(sqlc.arg(txs)::bigint[]) AND NOT coalesce(r.profile_hidden, u.profile_hidden);
 
+-- Como StatsCuentas para otro tronco, que no está en el índice: solo lo que jighub anotó al pasar el cambio por él.
+-- name: StatsCuentasDeTronco :many
+SELECT a.tx, (CASE WHEN u.kind = 'agent' THEN coalesce(r.handle, '') ELSE u.handle END)::text AS cuenta
+FROM change_authorship a
+JOIN users u ON u.id = a.author_id
+LEFT JOIN users r ON r.id = u.responsible_user_id AND u.kind = 'agent'
+WHERE a.project_id = $1 AND a.trunk = sqlc.arg(trunk) AND a.tx = ANY(sqlc.arg(txs)::bigint[])
+  AND NOT coalesce(r.profile_hidden, u.profile_hidden);
+
 -- name: StatsPrimeraCorrida :one
 SELECT run_ms FROM verify_runs WHERE project_id = $1 ORDER BY run_ms LIMIT 1;
 
@@ -48,5 +57,10 @@ INSERT INTO land_clashes (project_id, seq, at_ms, agent, paths) VALUES ($1, $2, 
 -- name: TrimLandClashes :exec
 DELETE FROM land_clashes WHERE project_id = $1 AND at_ms < sqlc.arg(antes_ms)::bigint;
 
--- name: LastLandClashSeq :one
-SELECT coalesce(max(seq), 0)::bigint AS seq FROM land_clashes WHERE project_id = $1;
+-- name: DiaryCursor :one
+-- Hasta dónde se leyó el diario de jig de ese proyecto (internal/live/sincheck.go).
+SELECT seq FROM land_diary_cursor WHERE project_id = $1;
+
+-- name: SaveDiaryCursor :exec
+INSERT INTO land_diary_cursor (project_id, seq) VALUES (sqlc.arg(project_id), sqlc.arg(seq))
+ON CONFLICT (project_id) DO UPDATE SET seq = EXCLUDED.seq;

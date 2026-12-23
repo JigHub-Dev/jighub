@@ -39,11 +39,16 @@ const maxMarcadoresDichos = 10
 
 // noMarker responde el 404 de un marcador que no existe (o de `@verde` cuando todavía no hay verde).
 func (s *Server) noMarker(w http.ResponseWriter, r *http.Request, name string, names []string) {
+	head, detail := marcadorAusente(name, names)
+	s.fail(w, r, http.StatusNotFound, head, detail)
+}
+
+// marcadorAusente es lo que se dice de un marcador que no existe.
+func marcadorAusente(name string, names []string) (head, detail string) {
 	if trunks.Reservados[name] {
-		s.fail(w, r, http.StatusNotFound, "@"+name+" todavía no apunta a ningún cambio", "Lo pone el servidor cuando las pruebas pasan. Mira la punta o elige un @N.")
-		return
+		return "@" + name + " todavía no apunta a ningún cambio", "Lo pone el servidor cuando las pruebas pasan. Mira la punta o elige un @N."
 	}
-	detail := "Este tronco no tiene marcadores. Se crean en «Troncos y marcadores»."
+	detail = "Este tronco no tiene marcadores. Se crean en «Troncos y marcadores»."
 	if n := len(names); n > 0 {
 		rest := ""
 		if n > maxMarcadoresDichos {
@@ -51,7 +56,7 @@ func (s *Server) noMarker(w http.ResponseWriter, r *http.Request, name string, n
 		}
 		detail = "Los que hay: " + strings.Join(names, ", ") + rest + ". Un marcador borrado no vuelve a usar su nombre."
 	}
-	s.fail(w, r, http.StatusNotFound, "No hay un marcador @"+name, detail)
+	return "No hay un marcador @" + name, detail
 }
 
 // markerSegment lee un primer segmento `@marcador` de una ruta de Código. `@35` no lo es: un nombre empieza con letra.

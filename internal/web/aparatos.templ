@@ -1,0 +1,61 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// devicesSection lista, por cuenta, las máquinas, aplicaciones y tokens (y, de un agente, también sus navegadores).
+templ devicesSection(groups []DeviceGroup) {
+	<section class="seccion" aria-labelledby="aparatos-t">
+		<div class="sesiones-cab">
+			<div>
+				<h2 id="aparatos-t">Máquinas, aplicaciones y tokens</h2>
+				<p class="mut">Lo demás que puede actuar sin volver a entrar, tuyo y de tus agentes. Los ejecutores están en <a href="/ajustes/maquinas#runners">Máquinas</a>.</p>
+			</div>
+		</div>
+		if len(groups) == 0 {
+			<p class="mut sesiones-nota">No hay nada más abierto.</p>
+		}
+		for _, g := range groups {
+			if !g.Own {
+				<h3>Agente { "@" + g.Handle }</h3>
+				<form method="post" action="/ajustes/sesiones/aparatos/cerrar-cuenta">
+					<input type="hidden" name="cuenta" value={ g.Handle }/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar todo lo de @" + g.Handle, Small: true, Type: "submit"})
+				</form>
+			}
+			<ul class="filas sesiones" role="list">
+				for _, x := range g.Items {
+					<li class="fila" id={ "aparato-" + x.ID.String() }>
+						<div class="fila-id">
+							@ui.Icon("monitor")
+							<div>
+								<b>{ x.Name }</b>
+								<small>{ deviceDetail(x) }</small>
+								<small>
+									Desde @ui.TimeEl(x.Created)
+									if x.LastUsed.IsZero() {
+										· sin usar
+									} else {
+										· último uso @ui.TimeEl(x.LastUsed)
+									}
+									if !x.Expires.IsZero() {
+										· vence @ui.TimeEl(x.Expires)
+									}
+								</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if x.Current {
+								@ui.PillIcon("accion", "", "Esta sesión")
+							}
+						</div>
+						<div class="fila-acciones">
+							<form method="post" action={ templ.SafeURL(deviceItemPath(x)) }>
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cerrar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Cerrar " + x.Name + " de @" + x.Handle}})
+							</form>
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}

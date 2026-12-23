@@ -255,6 +255,17 @@ func (s *Server) suggestPeople(ctx context.Context, ref ProjectRef, me store.Use
 			continue
 		}
 		sg := Suggestion{V: "@" + u.Handle, K: c.note}
+		if visible && !u.DisabledAt.Valid {
+			// Quien está bloqueado ya se saltó arriba. El estado avisa antes de mencionar a quien no está.
+			if st, err := s.com.StatusOf(ctx, u.ID); err != nil {
+				return nil, err
+			} else if short := st.Short(); short != "" {
+				if sg.K != "" {
+					sg.K += " · "
+				}
+				sg.K += short
+			}
+		}
 		if visible && u.DisplayName != u.Handle {
 			sg.D = u.DisplayName
 		}

@@ -54,6 +54,8 @@ type BulkChange struct {
 	Do    string
 	Field string // con BulkField: id o nombre del campo
 	Value string // valor del campo, columna, nombre de la etiqueta, título del hito o persona o agente
+	// DryRun dice qué pasaría sin escribir nada (lote_simulacro.go).
+	DryRun bool
 }
 
 // BulkFailure es un ítem que no se pudo cambiar y por qué.
@@ -75,6 +77,7 @@ type BulkOutcome struct {
 	Same   int // ya estaban así
 	Failed []BulkFailure
 	Issues []BulkIssue // los issues cambiados, para avisar a las páginas abiertas
+	Closes []string    // con DryRun y un valor de campo que cierra: los issues que se cerrarían
 }
 
 // BulkEdit aplica el cambio a los ítems. Quien llama ya comprobó que actor puede cambiar el tablero. Un fallo en un ítem no
@@ -113,7 +116,11 @@ func (s *Service) BulkEdit(ctx context.Context, b Board, acc Access, actor authz
 		return out, ErrBulkAction
 	}
 	// Solo lo que quien pide ve en el tablero: ni ocultos, ni archivados, ni de proyectos con los issues apagados.
-	d, err := s.Load(ctx, b, acc.Readable(ctx, actor))
+	load := s.Load
+	if c.DryRun {
+		load = s.loadAsIs
+	}
+	d, err := load(ctx, b, acc.Readable(ctx, actor))
 	if err != nil {
 		return out, err
 	}
@@ -124,7 +131,7 @@ func (s *Service) BulkEdit(ctx context.Context, b Board, acc Access, actor authz
 		}
 	}
 	if c.Do == BulkField {
-		return s.bulkField(ctx, b, d, items, c, who)
+		return s.bulkField(ctx, b, acc, actor, d, items, c, who)
 	}
 	org, err := s.q.GetOrg(ctx, b.OrgID)
 	if err != nil {
@@ -149,15 +156,16 @@ func (s *Service) BulkEdit(ctx context.Context, b Board, acc Access, actor authz
 		}
 		s.bulkProject(ctx, acc, actor, who, org, p, byProject[pid], c, &out)
 	}
-	if out.Done > 0 {
+	if out.Done > 0 && !c.DryRun {
 		s.touch(ctx, b)
 	}
 	return out, nil
 }
 
 // bulkField pone el mismo valor de un campo propio en cada ítem (borradores incluidos).
-func (s *Service) bulkField(ctx context.Context, b Board, d *Data, items []Item, c BulkChange, who conv.Actor) (BulkOutcome, error) {
+func (s *Service) bulkField(ctx context.Context, b Board, acc Access, actor authz.Actor, d *Data, items []Item, c BulkChange, who conv.Actor) (BulkOutcome, error) {
 	var out BulkOutcome
+	var arrived []Arrival
 	f, found := d.FieldByName(c.Field)
 	if id, err := uuid.Parse(c.Field); err == nil {
 		f, found = d.Field(id)
@@ -165,15 +173,34 @@ func (s *Service) bulkField(ctx context.Context, b Board, d *Data, items []Item,
 	if !found {
 		return out, ErrField
 	}
+	closes := uuid.Nil // la opción pedida, si cierra
+	for _, o := range f.Options {
+		if o.ClosesIssue && (o.ID.String() == c.Value || strings.EqualFold(o.Name, c.Value)) {
+			closes = o.ID
+		}
+	}
+	set, closing := s.SetValue, s.CloseArrived
+	if c.DryRun {
+		dry := *s
+		dry.q = noWrites{s.q}
+		set, closing = dry.SetValue, s.planArrived
+	}
 	for _, it := range items {
 		if _, has := it.Values[f.ID]; !has && c.Value == "" {
 			out.Same++
 			continue
 		}
-		err := s.SetValue(ctx, b, it.ID, f.ID, c.Value, who.Name)
+		arrival, arrives := Arrival{}, false
+		if closes != uuid.Nil {
+			arrival, arrives = arrivalIn(d.Items, it.ID, f.ID, closes)
+		}
+		err := set(ctx, b, it.ID, f.ID, c.Value, who.Name)
 		switch {
 		case err == nil:
 			out.Done++
+			if arrives {
+				arrived = append(arrived, arrival)
+			}
 		case errors.Is(err, ErrItem):
 			out.Failed = append(out.Failed, bulkFail(it, "ya no está en el tablero"))
 		case out.Done == 0 && bulkBadValue(err): // el valor no sirve para el campo: se dice una vez y no se toca nada
@@ -182,8 +209,32 @@ func (s *Service) bulkField(ctx context.Context, b Board, d *Data, items []Item,
 			out.Failed = append(out.Failed, bulkFail(it, bulkWhy(err)))
 		}
 	}
-	if out.Done > 0 {
+	if out.Done > 0 && !c.DryRun {
 		s.touch(ctx, b)
+	}
+	closed, err := closing(ctx, b, acc, actor, who, arrived)
+	if err != nil {
+		return out, err
+	}
+	out.Issues = append(out.Issues, closed.Issues...)
+	stuck := "se movió pero sigue abierto: "
+	if c.DryRun {
+		stuck = "se movería pero seguiría abierto: "
+		failed := map[uuid.UUID]bool{}
+		for _, f := range closed.Failed {
+			failed[f.ID] = true
+		}
+		for _, a := range arrived {
+			for _, it := range items {
+				if it.ID == a.Item && !failed[it.ID] {
+					out.Closes = append(out.Closes, it.Ref())
+				}
+			}
+		}
+	}
+	for _, f := range closed.Failed {
+		f.Why = stuck + f.Why
+		out.Failed = append(out.Failed, f)
 	}
 	return out, nil
 }
@@ -269,7 +320,12 @@ func (s *Service) bulkProject(ctx context.Context, acc Access, actor authz.Actor
 	if len(numbers) == 0 {
 		return
 	}
-	res := s.issues.Bulk(ctx, cp, numbers, who, a)
+	var res issues.BulkResult
+	if c.DryRun {
+		res = s.issues.PlanBulk(ctx, cp, numbers, a)
+	} else {
+		res = s.issues.Bulk(ctx, cp, numbers, who, a)
+	}
 	for _, n := range res.Done {
 		out.Done++
 		out.Issues = append(out.Issues, BulkIssue{ProjectID: p.ID, Number: n})

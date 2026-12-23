@@ -68,6 +68,7 @@
 .cab-op .cifra { margin-left: auto }
 .cab-cuenta-boton { position: relative; padding: 0 var(--e1) }
 .cab-cuenta-cifra { position: absolute; top: -2px; right: -4px; padding: 2px 4px; border-radius: var(--r-pildora); background: var(--aviso-fondo); color: var(--aviso-texto) }
+.cab-cuenta-punto { position: absolute; top: 0; right: -2px; width: 8px; height: 8px; border-radius: var(--r-pildora); background: var(--accion) }
 .conm-cuerpo { left: 0; right: auto }
 .conm-cuerpo .entrada { width: 100%; margin-bottom: var(--e1) }
 .conm-lista ul { list-style: none; margin: 0; padding: 0 }

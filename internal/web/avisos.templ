@@ -9,7 +9,7 @@ templ avisosPage(vm AvisosVM) {
 				<div>
 					<h1>Avisos</h1>
 					<p>Te avisamos solo de lo que necesita a una persona. Los lands de los agentes no llegan uno por uno: se juntan en un resumen por tarea, y solo si lo pides.</p>
-					<p>Lo que sigues o silenciaste, uno por uno, está en <a href="/avisos/suscripciones">Mis suscripciones</a>.</p>
+					<p>Lo que sigues o silenciaste, uno por uno, está en <a href="/avisos/suscripciones">Mis suscripciones</a>. Las rutas, funciones y líneas, en <a href="/avisos/vigilados">Lo que sigues en el código</a>.</p>
 				</div>
 			</header>
 			@settingsTabs("avisos")
@@ -43,6 +43,9 @@ templ avisosPage(vm AvisosVM) {
 					}
 					@ui.TextInput(ui.FieldProps{ID: "email", Name: "email", Label: "Dirección", Value: vm.Email, Autocomplete: "email", Optional: true, Hint: "Una dirección nueva no rige hasta que la confirmes desde ella, y la anterior recibe un aviso. Vacía, los avisos van a la dirección verificada de tu cuenta."})
 					<p class="mut">Un acceso nuevo, una passkey o un token nuevos y otros avisos de seguridad se envían siempre, a la dirección verificada de tu cuenta.</p>
+					if vm.MailOn {
+						<p class="mut">El resumen por correo de lo de tus agentes y tus proyectos (nunca, cada día o cada semana) se elige en <a href="/hoy#correo">Hoy</a>.</p>
+					}
 				</fieldset>
 				<fieldset>
 					<legend>Lo que va dirigido a ti</legend>
@@ -62,10 +65,20 @@ templ avisosPage(vm AvisosVM) {
 							<option value="dia" selected?={ vm.Digest == "dia" }>Cada día</option>
 						</select>
 					</label>
-					<p class="mut">Con «Avisar enseguida», cada tipo marcado llega también por correo. Desmarcado, ese tipo solo aparece en Para mirar.</p>
+					<p class="mut">Con «Avisar enseguida», cada tipo marcado llega también por correo. Desmarcado, ese tipo solo aparece en Para mirar. Los topes y el presupuesto llegan por correo aunque no avises enseguida, mientras estén marcados su casilla y «Me responden».</p>
 					for _, k := range vm.MailKinds {
 						<label class="marca-fila"><input type="checkbox" name={ "correo_" + k.Kind } checked?={ k.On }/> <span>{ k.Label }</span></label>
 					}
+				</fieldset>
+				<fieldset>
+					<legend>Cola de agentes</legend>
+					<label class="marca-fila"><input type="checkbox" name="cola_nueva" checked?={ vm.QueueNew }/> <span>Avisarme cuando haya trabajo nuevo</span></label>
+					<p class="mut">De los proyectos donde respondes por algún agente. Un solo aviso por proyecto en Para mirar y en los resúmenes, por muchos issues que entren.</p>
+				</fieldset>
+				<fieldset>
+					<legend>Lo que usan tus proyectos</legend>
+					<label class="marca-fila"><input type="checkbox" name="afectados" checked?={ vm.Affected }/> <span>Avisarme si una propuesta de otro proyecto cambia algo que usa uno que mantengo</span></label>
+					<p class="mut">Un aviso por propuesta y proyecto, en Para mirar y en los resúmenes. También se calla con «Silencio» en el proyecto.</p>
 				</fieldset>
 				<fieldset>
 					<legend>Proyectos</legend>
@@ -86,7 +99,7 @@ templ avisosPage(vm AvisosVM) {
 					for _, a := range vm.Muted {
 						<label class="marca-fila"><input type="checkbox" name="desilenciar" value={ a }/> <span>Dejar de silenciar a <b>{ a }</b></span></label>
 					}
-					@ui.TextInput(ui.FieldProps{ID: "silenciar", Name: "silenciar", Label: "Silenciar a un agente", Optional: true, Hint: "El nombre tal como sale en el tronco. No afecta a menciones ni aprobaciones."})
+					@ui.TextInput(ui.FieldProps{ID: "silenciar", Name: "silenciar", Label: "Silenciar a un agente o a su responsable", Optional: true, Hint: "El nombre tal como sale en el tronco, o el de la persona para callar a todos sus agentes. No afecta a menciones ni aprobaciones."})
 				</fieldset>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})

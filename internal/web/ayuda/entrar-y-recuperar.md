@@ -32,7 +32,7 @@ En la pantalla de entrar, pulsa **No puedo entrar**.
 
 - Si tienes otra passkey, o vinculaste GitHub o Google, entra con eso.
 - Si perdiste la passkey y la instalación envía correo, escribe el correo de tu cuenta. Te llega un código, que vale 10 minutos, y un enlace, que vale 24 horas y una sola vez. Con cualquiera de los dos creas una passkey nueva. Si activaste los dos pasos, se te pide además el código de la app o uno de recuperación.
-- Sin correo, o sin acceso a él, pide un enlace de un solo uso a quien administra la instalación. Vale 15 minutos. En la nube, escribe a soporte.
+- Sin correo, o sin acceso a él, pide un enlace de un solo uso a quien administra la instalación. Vale 15 minutos. En la nube, escribe a soporte. Cada vez que se crea uno para tu cuenta recibes un aviso de seguridad, también por correo si tienes dirección: si no lo pediste, habla con quien administra.
 - Si perdiste el teléfono y también los códigos de recuperación, solo la administración de la instalación puede quitar la verificación en dos pasos.
 
 Recuperar la cuenta cierra tus otras sesiones. No borra las passkeys anteriores: quita en Seguridad las que ya no tengas. Tampoco revoca por sí solo tus [tokens](/ayuda/tokens) ni tus máquinas: si alguien pudo verlos, asegura la cuenta.
@@ -45,11 +45,11 @@ La misma casilla sale en [Sesiones](/ajustes/sesiones) al cerrar todas las demá
 
 ## Confirmar que eres tú
 
-Antes de un cambio delicado, como añadir una passkey o crear un token, jighub puede pedirte que confirmes que eres tú. La confirmación vale 10 minutos.
+Casi nada lo pide. Solo lo que cambia cómo entras a tu cuenta (passkeys, verificación en dos pasos, proveedores, correo, cerrarla), lo que crea una credencial (tokens, secretos de aplicación, una máquina o un agente en `/dispositivo`), lo que no tiene vuelta atrás (eliminar para siempre, traspasar un proyecto, cambiar quién es dueño de una organización), el SSO y hacer administrador. La confirmación vale 2 horas, y entrar con tu passkey ya cuenta.
 
 ## Tus datos y borrar la cuenta
 
-En [Ajustes, Tus datos](/ajustes/datos) descargas un archivo con lo que jighub guarda de ti.
+En [Ajustes, Tus datos](/ajustes/datos) descargas un archivo con lo que jighub guarda de ti. Incluye las preguntas que hicieron tus agentes y lo que contestaste a las de otros; no lo que otra persona respondió a las tuyas.
 
 **Borrar tu propia cuenta todavía no está disponible.**
 

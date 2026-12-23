@@ -21,7 +21,7 @@ func init() { Reserved["estado-del-servicio"] = true }
 
 // SetStatusPage publica o retira la página de estado.
 func (s *Service) SetStatusPage(ctx context.Context, c Caller, public bool) error {
-	if err := s.mustAdmin(ctx, c, "estado del servicio"); err != nil {
+	if err := s.mustAdminWithToken(ctx, c, "estado del servicio"); err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -48,7 +48,7 @@ func incidentText(body string) (string, error) {
 
 // OpenIncident abre un incidente con su primer texto. part vacía: no es de una parte concreta.
 func (s *Service) OpenIncident(ctx context.Context, c Caller, title, part, body string) error {
-	if err := s.mustAdmin(ctx, c, "abrir un incidente"); err != nil {
+	if err := s.mustAdminWithToken(ctx, c, "abrir un incidente"); err != nil {
 		return err
 	}
 	title = estado.CleanTitle(title)
@@ -89,7 +89,7 @@ func (s *Service) OpenIncident(ctx context.Context, c Caller, title, part, body 
 
 // NoteIncident añade un texto a un incidente abierto y, con closing, lo cierra. Al cerrar sin texto queda «Resuelto.».
 func (s *Service) NoteIncident(ctx context.Context, c Caller, id uuid.UUID, body string, closing bool) error {
-	if err := s.mustAdmin(ctx, c, "actualizar un incidente"); err != nil {
+	if err := s.mustAdminWithToken(ctx, c, "actualizar un incidente"); err != nil {
 		return err
 	}
 	if closing && estado.CleanBody(body) == "" {

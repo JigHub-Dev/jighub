@@ -64,8 +64,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *;
 SELECT * FROM conv_events WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 ORDER BY id;
 
 -- name: InsertRef :exec
-INSERT INTO conv_refs (project_id, source_kind, source_key, comment_id, target_project_id, target_kind, target_key)
-VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING;
+INSERT INTO conv_refs (project_id, source_kind, source_key, comment_id, target_project_id, target_kind, target_key, target_org_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT p.org_id FROM projects p WHERE p.id = $5)) ON CONFLICT DO NOTHING;
 
 -- name: DeleteRefsOfComment :exec
 DELETE FROM conv_refs WHERE comment_id = $1;
@@ -74,20 +74,41 @@ DELETE FROM conv_refs WHERE comment_id = $1;
 DELETE FROM conv_refs WHERE project_id = $1 AND source_kind = $2 AND source_key = $3 AND comment_id IS NULL;
 
 -- name: ListRefsTo :many
-SELECT r.id, r.project_id, r.source_kind, r.source_key, r.comment_id, r.created_at, p.slug AS source_slug, p.name AS source_name
+SELECT r.id, r.project_id, r.source_kind, r.source_key, r.comment_id, r.created_at, p.slug AS source_slug, p.name AS source_name,
+    p.org_id AS source_org_id, o.slug AS source_org
 FROM conv_refs r
 JOIN projects p ON p.id = r.project_id
+JOIN organizations o ON o.id = p.org_id
 LEFT JOIN conv_comments c ON c.id = r.comment_id
 WHERE r.target_project_id = $1 AND r.target_kind = $2 AND r.target_key = $3 AND (c.id IS NULL OR (c.deleted_at IS NULL AND c.pending_by IS NULL))
+  AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = r.comment_id AND h.kind = 'hidden')
+  AND NOT (r.source_kind = 'discussion' AND EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = r.project_id AND d.number::text = r.source_key AND d.hidden))
+  AND jighub_asunto_abierto(r.project_id, r.source_kind) -- lo de una sección apagada no cita
 ORDER BY r.created_at, r.id;
 
+-- name: ListRefSourceProjects :many
+-- Desde qué proyectos se cita a un sujeto: quien pagina deja solo los que quien mira puede leer, antes de contar nada.
+SELECT DISTINCT project_id, org_id FROM conv_refs WHERE target_project_id = $1 AND target_kind = $2 AND target_key = $3;
+
+-- name: ListForeignRefTargetsOfComment :many
+-- A qué de otros proyectos apuntaba ya un texto: al editarlo se conserva aunque quien edita no lo lea.
+SELECT target_project_id, target_kind, target_key FROM conv_refs WHERE comment_id = $1 AND target_project_id <> project_id;
+
+-- name: CountRecentForeignRefs :one
+-- Citas de un proyecto a otro en la última hora: en total y a un sujeto (topes contra ensuciar el issue de otros).
+SELECT count(*)::bigint AS total,
+    (count(*) FILTER (WHERE target_kind = sqlc.arg(target_kind)::text AND target_key = sqlc.arg(target_key)::text))::bigint AS subject
+FROM conv_refs
+WHERE target_project_id = sqlc.arg(target_project_id)::uuid AND project_id = sqlc.arg(project_id)::uuid AND created_at > now() - interval '1 hour';
+
 -- name: InsertNotice :exec
--- Menciones, respuestas, revisiones y avisos a quien sigue salen además por correo (ListPendingNoticeMail).
+-- Menciones, respuestas (y la aceptada), revisiones, anuncios y avisos a quien sigue salen además por correo (ListPendingNoticeMail).
 INSERT INTO conv_notices (recipient_user_id, recipient_agent, project_id, kind, subject_kind, subject_key, comment_id, from_name, excerpt, mail_pending, stranger, mail_capped)
 VALUES (sqlc.narg(recipient_user_id)::uuid, sqlc.narg(recipient_agent)::text, sqlc.arg(project_id)::uuid, sqlc.arg(kind)::text,
     sqlc.arg(subject_kind)::text, sqlc.arg(subject_key)::text, sqlc.narg(comment_id)::uuid, sqlc.arg(from_name)::text, sqlc.arg(excerpt)::text,
     sqlc.arg(kind)::text IN ('mention', 'reply', 'review', 'review_ok', 'purge_request', 'purge_confirm',
-        'follow_comment', 'follow_version', 'follow_merged', 'follow_closed', 'follow_approved', 'follow_changes') AND NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean, sqlc.arg(quiet)::boolean);
+        'follow_comment', 'follow_version', 'follow_merged', 'follow_closed', 'follow_approved', 'follow_changes',
+        'answer_accepted', 'announcement') AND NOT sqlc.arg(quiet)::boolean, sqlc.arg(stranger)::boolean, sqlc.arg(quiet)::boolean);
 
 -- El extracto de un comentario borrado, oculto, de una discusión oculta o editado después del aviso no se pinta: se comprueba al leer.
 -- name: ListNoticesForUser :many
@@ -231,3 +252,9 @@ DELETE FROM conv_events WHERE id = $1;
 -- name: GetDescription :one
 -- La fila de la descripción, para quien no necesita el resto de la conversación.
 SELECT * FROM conv_comments WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND role = 'description';
+
+-- name: CountSameCommentsOfAccount :one
+-- Antispam (accounts.TextLimit.Repeated): cuántas veces escribió ese mismo texto la cuenta, contando lo de sus agentes.
+SELECT count(*) FROM conv_comments c
+WHERE c.body = @body AND c.created_at > @since
+  AND c.author_id IN (SELECT u.id FROM users u WHERE u.id = @account::uuid OR u.responsible_user_id = @account::uuid OR u.responsible_org_id = @account::uuid);

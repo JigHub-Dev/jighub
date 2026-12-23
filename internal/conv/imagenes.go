@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -24,8 +25,13 @@ const (
 	MaxImagesPerHour = 60
 )
 
-// issueSubject es el tipo de sujeto de los issues, los únicos que llevan imágenes.
-const issueSubject = "issue"
+// issueSubject es el tipo de sujeto de los issues, los únicos en los que se suben imágenes; landSubject, el de un cambio, y
+// discussionSubject, el de una discusión (en estos dos solo hay lo que copia una migración o llega con un traslado).
+const (
+	issueSubject      = "issue"
+	landSubject       = "land"
+	discussionSubject = "discussion"
+)
 
 type tooManyImages struct{}
 
@@ -38,7 +44,7 @@ var (
 	// ErrImages: más de MaxImagesPerComment.
 	ErrImages error = tooManyImages{}
 	// ErrImageRate: ya subió MaxImagesPerHour en la última hora.
-	ErrImageRate = errors.New("ya subiste demasiadas imágenes en la última hora: espera un rato")
+	ErrImageRate = errors.New("ya subiste " + strconv.Itoa(MaxImagesPerHour) + " imágenes en la última hora, que es el tope: espera unos 10 minutos")
 )
 
 var imageRef = regexp.MustCompile(`-/imagen/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
@@ -118,34 +124,60 @@ func AddIssueImage(ctx context.Context, q store.Querier, project, uploader uuid.
 // leer el texto del comentario que la publicó (ReadsText); si ya no está en el texto y solo queda en el historial, quien
 // puede leer las versiones; sin publicar, solo quien la subió. Para los demás no existe.
 func (s *Service) IssueImage(ctx context.Context, project, id uuid.UUID, v Viewer) (mime string, data []byte, err error) {
-	img, err := s.q.GetIssueImage(ctx, store.GetIssueImageParams{ProjectID: project, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, ErrNotFound
-	}
+	img, err := s.asset(ctx, project, id, v)
 	if err != nil {
 		return "", nil, err
 	}
+	if img.FileName != nil { // un archivo nunca se entrega como imagen (archivos.go)
+		return "", nil, ErrNotFound
+	}
+	return img.Mime, img.Data, nil
+}
+
+// asset es la fila de una imagen o de un archivo, si v la puede ver.
+func (s *Service) asset(ctx context.Context, project, id uuid.UUID, v Viewer) (none store.GetIssueImageRow, err error) {
+	img, err := s.q.GetIssueImage(ctx, store.GetIssueImageParams{ProjectID: project, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, ErrNotFound
+	}
+	if err != nil {
+		return none, err
+	}
 	if img.CommentID == nil {
-		if v.UserID == nil || *v.UserID != img.UploaderID {
-			return "", nil, ErrNotFound
+		if v.SinIssues || v.UserID == nil || *v.UserID != img.UploaderID {
+			return none, ErrNotFound
 		}
-		return img.Mime, img.Data, nil
+		return img, nil
 	}
 	c, err := s.Comment(ctx, *img.CommentID)
 	if err != nil {
-		return "", nil, err
+		return none, err
 	}
-	if c.ProjectID != project || c.SubjectKind != issueSubject || c.PurgedAt.Valid {
-		return "", nil, ErrNotFound
+	// Los de un cambio y los de una discusión son los que copia una migración (internal/migrate); cada uno se va con su sección.
+	if c.ProjectID != project || c.PurgedAt.Valid {
+		return none, ErrNotFound
+	}
+	switch c.SubjectKind {
+	case landSubject:
+	case issueSubject:
+		if v.SinIssues {
+			return none, ErrNotFound
+		}
+	case discussionSubject:
+		if err := s.readsDiscussion(ctx, project, c.SubjectKey, v); err != nil {
+			return none, err
+		}
+	default:
+		return none, ErrNotFound
 	}
 	hidden, err := s.IsHidden(ctx, c.ID)
 	if err != nil {
-		return "", nil, err
+		return none, err
 	}
 	if !ReadsText(c, hidden, v) {
-		return "", nil, ErrNotFound
+		return none, ErrNotFound
 	}
-	if !strings.Contains(c.Body, IssueImagePath(id)) {
+	if !strings.Contains(c.Body, IssueImagePath(id)) && !strings.Contains(c.Body, IssueFilePath(id)) {
 		writer := c.AuthorID
 		if c.Role == "description" {
 			if by := s.creator(ctx, project, c.SubjectKind, c.SubjectKey); by != nil {
@@ -153,10 +185,34 @@ func (s *Service) IssueImage(ctx context.Context, project, id uuid.UUID, v Viewe
 			}
 		}
 		if !ReadsVersions(c, hidden, v, writer) && !s.readsAsResponsible(ctx, c, hidden, v, writer) {
-			return "", nil, ErrNotFound
+			return none, ErrNotFound
 		}
 	}
-	return img.Mime, img.Data, nil
+	return img, nil
+}
+
+// readsDiscussion da ErrNotFound si de la discusión number no se entrega nada: no está, la sección está apagada o está oculta
+// y quien mira no modera.
+func (s *Service) readsDiscussion(ctx context.Context, project uuid.UUID, number string, v Viewer) error {
+	n, err := strconv.ParseInt(number, 10, 32)
+	if err != nil {
+		return ErrNotFound
+	}
+	p, err := s.q.ProjectByID(ctx, project)
+	if err != nil {
+		return err
+	}
+	d, err := s.q.GetDiscussion(ctx, store.GetDiscussionParams{ProjectID: project, Number: int32(n)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !p.DiscussionsOn || d.Hidden && !v.Moderator {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // DropImages borra para siempre las imágenes de un comentario: lo usa quien modera (la capa web comprueba que lo sea). Cada

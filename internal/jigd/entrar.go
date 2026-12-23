@@ -188,6 +188,8 @@ type GraftInput struct {
 	Motive string
 	Agent  string
 	Squash bool
+	// Again repite un injerto que jig ya tiene anotado en el destino (`jig graft --again`).
+	Again bool
 	// Author es el autor real del cambio (autoría delegada, igual que en `land`): pide `act_as`.
 	Author string
 	// Notes son las notas largas de la ficha, como en `land`.
@@ -203,6 +205,9 @@ func (in GraftInput) args() map[string]any {
 	}
 	if in.Squash {
 		args["squash"] = true
+	}
+	if in.Again {
+		args["again"] = true
 	}
 	if in.Author != "" {
 		args["author"] = in.Author

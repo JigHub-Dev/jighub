@@ -32,21 +32,8 @@ type fakeGitHub struct {
 	labels, milestones, tags, releases, pulls, issues []map[string]any
 	comments, reviews, lineComments                   map[int][]map[string]any
 
-	// account son los repositorios que lista la organización «acme» (cuenta_test.go).
-	account []map[string]any
-
 	visibility string           // la del repositorio; vacío no la dice (cuenta como privado)
 	graphql    http.HandlerFunc // /graphql (discusiones_test.go)
-}
-
-// accountRepo es el repositorio de la lista que se pide por su ruta de la API.
-func (f *fakeGitHub) accountRepo(path string) map[string]any {
-	for _, r := range f.account {
-		if path == "/repos/"+r["full_name"].(string) {
-			return r
-		}
-	}
-	return nil
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -126,10 +113,6 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/graphql" && f.graphql != nil:
 		f.graphql(w, r)
-	case r.URL.Path == "/orgs/acme/repos":
-		f.page(w, r, f.account)
-	case f.accountRepo(r.URL.Path) != nil:
-		_ = json.NewEncoder(w).Encode(f.accountRepo(r.URL.Path))
 	case r.URL.Path == "/repos/acme/privado":
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
@@ -305,7 +288,7 @@ func (f *fakeGitHub) seed() {
 		{"id": 401, "body": "Yo también lo veo", "html_url": "https://github.com/acme/app/issues/4#issuecomment-401", "user": ghUserObj("otra"), "created_at": ts(6, 9)},
 	}
 	f.reviews[1] = []map[string]any{
-		{"id": 201, "body": "", "state": "APPROVED", "user": ghUserObj("revisora"), "submitted_at": ts(5, 11)}, // sin texto: no se guarda
+		{"id": 201, "body": "", "state": "COMMENTED", "user": ghUserObj("revisora"), "submitted_at": ts(5, 11)}, // sin texto ni veredicto: no se guarda
 		{"id": 202, "body": "Pido un cambio en el nombre", "state": "CHANGES_REQUESTED", "html_url": "https://github.com/acme/app/pull/1#pullrequestreview-202", "user": ghUserObj("revisora"), "submitted_at": ts(5, 14)},
 	}
 	f.lineComments[1] = []map[string]any{

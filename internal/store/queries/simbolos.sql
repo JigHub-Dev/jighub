@@ -132,3 +132,17 @@ WHERE f.project_id = @project_id AND f.tx <= @tx AND f.words @> ARRAY[@word::tex
   AND NOT EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = f.project_id AND t.path = f.path AND t.tx > f.tx AND t.tx <= @tx)
 ORDER BY f.path
 LIMIT @lim::int;
+
+-- name: PruneSymbolVersions :execrows
+-- Retira, hasta @lim, versiones que ya no son la vigente (su ruta tiene un toque posterior) indexadas hace más de una semana,
+-- con sus definiciones: se rehacen desde jig al pedir ese @N.
+WITH viejas AS (
+    SELECT f.path, f.tx FROM symbol_file f
+    WHERE f.project_id = @project_id AND f.indexed_at < now() - interval '7 days'
+      AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = f.project_id AND t.path = f.path AND t.tx > f.tx)
+    LIMIT @lim::int
+), defs AS (
+    DELETE FROM symbol_def d USING viejas o WHERE d.project_id = @project_id AND d.path = o.path AND d.tx = o.tx
+    RETURNING 1
+)
+DELETE FROM symbol_file x USING viejas y WHERE x.project_id = @project_id AND x.path = y.path AND x.tx = y.tx;

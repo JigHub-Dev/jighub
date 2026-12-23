@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"jighub/internal/audit"
+	"jighub/internal/averia"
 	"jighub/internal/llevar"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -18,6 +19,8 @@ type graftIn struct {
 	Trunk  string `json:"trunk"`
 	Motive string `json:"motive,omitempty"`
 	DryRun bool   `json:"dry_run,omitempty"`
+	// Again repite lo que entró en el destino y allí se deshizo (`jig graft --again`).
+	Again bool `json:"again,omitempty"`
 }
 
 type graftOut struct {
@@ -33,6 +36,9 @@ type graftOut struct {
 	Approval        string `json:"approval,omitempty"`
 	// Lo que sigue solo va en un ensayo.
 	BornFrom  uint64      `json:"born_from,omitempty"`
+	BornTrunk string      `json:"born_trunk,omitempty"`
+	CameFrom  bool        `json:"came_from,omitempty"`
+	Undone    bool        `json:"undone,omitempty"`
 	Nothing   bool        `json:"nothing_to_graft,omitempty"`
 	Clean     bool        `json:"clean"`
 	Conflicts []propClash `json:"conflicts,omitempty"`
@@ -53,9 +59,14 @@ type graftTargetJSON struct {
 	Purpose  string             `json:"purpose"`
 	Tip      uint64             `json:"tip"`
 	Versions []graftVersionJSON `json:"versions"`
-	// As es el @K de este tronco con el que ya llegó el cambio; BornFrom, el @N de principal del que nació si ya lo incluía.
-	As       uint64 `json:"as,omitempty"`
-	BornFrom uint64 `json:"born_from,omitempty"`
+	// As es el @K de este tronco con el que ya llegó el cambio, directo o en cadena; BornFrom, el @N del que nació si ya lo incluía,
+	// y BornTrunk, el tronco de ese @N si no es principal. CameFrom: llegó a principal desde este tronco. Undone: entró como As y
+	// allí se deshizo.
+	As        uint64 `json:"as,omitempty"`
+	BornFrom  uint64 `json:"born_from,omitempty"`
+	BornTrunk string `json:"born_trunk,omitempty"`
+	CameFrom  bool   `json:"came_from,omitempty"`
+	Undone    bool   `json:"undone,omitempty"`
 }
 
 type graftTargetsOut struct {
@@ -104,7 +115,7 @@ func (a *API) graftList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := graftTargetsOut{Source: tx, RevertedBy: ov.Change.RevertedBy, Targets: make([]graftTargetJSON, 0, len(ov.Targets)), Without: graftVersionsJSON(ov.Without)}
 	for _, t := range ov.Targets {
-		out.Targets = append(out.Targets, graftTargetJSON{Trunk: t.Trunk, Purpose: t.Purpose, Tip: t.Tip, Versions: graftVersionsJSON(t.Versions), As: t.As, BornFrom: t.BornFrom})
+		out.Targets = append(out.Targets, graftTargetJSON{Trunk: t.Trunk, Purpose: t.Purpose, Tip: t.Tip, Versions: graftVersionsJSON(t.Versions), As: t.As, BornFrom: t.BornFrom, BornTrunk: t.BornTrunk, CameFrom: t.CameFrom, Undone: t.Undone})
 	}
 	ok(w, out)
 }
@@ -138,6 +149,7 @@ func (a *API) changeGraft(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	svc := a.carrier()
+	svc.Again = in.Again
 	out := graftOut{Source: tx, Trunk: trunk, DryRun: in.DryRun, Clean: true}
 	if in.DryRun {
 		ov, err := svc.Targets(ctx, p, tx, false)
@@ -155,7 +167,8 @@ func (a *API) changeGraft(w http.ResponseWriter, r *http.Request, c caller) {
 			a.failGraft(w, p, tx, trunk, err)
 			return
 		}
-		out.Tx, out.Already, out.BornFrom, out.Nothing = pre.As, pre.As > 0 || pre.Pending != "", pre.BornFrom, pre.Nothing || pre.BornFrom > 0
+		out.Tx, out.Already, out.BornFrom, out.Nothing = pre.As, pre.As > 0 || pre.Pending != "", pre.BornFrom, pre.Nothing || pre.BornFrom > 0 || pre.CameFrom
+		out.BornTrunk, out.CameFrom, out.Undone = pre.BornTrunk, pre.CameFrom, pre.Undone
 		out.PendingApproval, out.Approval = pre.Pending != "", pre.Pending
 		out.Clean, out.Conflicts, out.Zones = len(pre.Clashes) == 0, clashesJSON(pre.Clashes), pre.Zones
 		if !out.Clean {
@@ -178,17 +191,24 @@ func (a *API) changeGraft(w http.ResponseWriter, r *http.Request, c caller) {
 	if !a.canEnter(w, r, c, p) {
 		return
 	}
+	averia.KeyProtects(w) // la clave va a jig
 	done, err := svc.Apply(ctx, c.actor, p, tx, trunk, u, motive, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		a.failGraft(w, p, tx, trunk, err)
 		return
 	}
 	out.Tx, out.Already, out.PendingApproval, out.Approval = done.Tx, done.Already, done.Pending, done.Approval
+	if done.Pending {
+		out.Zones, out.Next = a.heldNext(ctx, c, p, trunk, done.Approval)
+	}
 	if done.Tx > 0 { // la numeración es la del tronco de destino: se abre como comparación
 		out.URL = ui.TrunkChangeHref(a.base(org, p), trunk, done.Tx)
 	}
 	if !done.Already {
 		detail := map[string]any{"source": tx, "trunk": trunk, "origen": "api", "proyecto": p.Slug}
+		if in.Again {
+			detail["repetido"] = true
+		}
 		if done.Pending {
 			detail["pending"], detail["approval"] = true, done.Approval
 		} else {

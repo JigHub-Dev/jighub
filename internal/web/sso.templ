@@ -12,6 +12,7 @@ templ ssoFindPage(vm SSOFindVM) {
 	@authLayout(vm.Title) {
 		<h1>Entrar con inicio de sesión único</h1>
 		<p class="mut">Escribe tu correo de trabajo. Buscamos la organización que verificó tu dominio y te llevamos al proveedor de identidad de tu empresa.</p>
+		@ui.SignInNotice()
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
 		}
@@ -100,6 +101,7 @@ templ ssoSettingsPage(vm SSOSettingsVM) {
 		<div class="pagina">
 			@orgHeader(vm.OrgVM, "Inicio de sesión único", "Que las personas entren con el proveedor de identidad de tu empresa.")
 			<p class="sso-vuelta"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>Seguridad</a> · Inicio de sesión único ({ ssoProtoLabel(vm.Protocol) })</p>
+			@ssoExpiryNotices(vm.State.Expiries)
 			@ssoDomains(vm)
 			if vm.State.Connection == nil {
 				@ssoProtocolChoice(vm)
@@ -116,7 +118,11 @@ templ ssoSettingsPage(vm SSOSettingsVM) {
 				@ssoEntryLink(vm)
 				@ssoActivation(vm)
 				@ssoRequired(vm)
+				@ssoGroupRules(vm)
 				@ssoPeople(vm)
+			}
+			if len(vm.State.Failures) > 0 {
+				@ssoFailureList(vm.State.Failures)
 			}
 		</div>
 	}
@@ -238,6 +244,7 @@ templ ssoConnection(vm SSOSettingsVM) {
 			@ui.Field(ui.FieldProps{ID: "sso-secret", Label: "Client secret", Optional: vm.Form.HasSecret, Hint: ssoSecretHint(vm.Form)}) {
 				<input class="entrada" type="password" id="sso-secret" name="client_secret" autocomplete="new-password" aria-describedby="sso-secret-ayuda" required?={ !vm.Form.HasSecret }/>
 			}
+			@ui.TextInput(ui.FieldProps{ID: "sso-secret-caduca", Name: "secreto_caduca", Type: "date", Label: "El secreto caduca el", Value: vm.Form.SecretExpires, Optional: true, Hint: "Si tu proveedor le puso fecha, escríbela: te avisamos 30 días antes."})
 			@ssoPolicyFields(vm, ssoPolicyOIDC(vm.Form))
 			<div class="form-acciones">
 				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar conexión", Type: "submit"})
@@ -423,4 +430,42 @@ templ ssoEnterButton(org store.Organization, variant string) {
 	<form method="post" action={ templ.SafeURL(ssoPath(org) + "/entrar") } hx-boost="false" class="en-linea">
 		@ui.Button(ui.ButtonProps{Variant: variant, Label: "Entrar con inicio de sesión único", Icon: "log-in", Type: "submit"})
 	</form>
+}
+
+templ ssoExpiryNotices(list []accounts.SSOExpiry) {
+	for _, e := range list {
+		if e.Expired {
+			@ui.Flash("peligro", e.Text())
+		} else if e.Soon {
+			@ui.Flash("aviso", e.Text())
+		}
+	}
+}
+
+templ ssoFailureList(list []accounts.SSOFailure) {
+	<section class="seccion" aria-labelledby="sso-fallos-t">
+		<h2 id="sso-fallos-t">Entradas rechazadas</h2>
+		<p class="mut">Las últimas de los 30 días, con el motivo completo. La persona ve uno más corto.</p>
+		<ul class="filas" role="list">
+			for _, f := range list {
+				<li class="fila">
+					<div class="fila-id">
+						<div>
+							<b>{ f.Where() }</b>
+							<small>{ f.Reason }</small>
+							if f.Hint() != "" {
+								<small>{ f.Hint() }</small>
+							}
+						</div>
+					</div>
+					<div class="fila-datos">
+						<span>{ fechaHora(f.At) }</span>
+						if f.IP != "" {
+							<span class="mono">{ f.IP }</span>
+						}
+					</div>
+				</li>
+			}
+		</ul>
+	</section>
 }

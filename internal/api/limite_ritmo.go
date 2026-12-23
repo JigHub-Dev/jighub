@@ -38,10 +38,10 @@ func (a *API) count(key string, limit int, over string) rate {
 // spend gasta una petición del cupo de pr. payer es contra quién cuenta y org dice si es una organización.
 func (a *API) spend(pr tokens.Principal, payer uuid.UUID, org bool) rate {
 	if !org {
-		return a.count(rateKey(payer), a.d.TokenPerMinute,
+		return a.count(rateKey(payer), a.tokenLimit(),
 			"Pasaste el límite de %d peticiones por minuto, que comparten tus tokens y los de tus agentes. Es el mismo para todas las cuentas: no se sube a una sola.")
 	}
-	limit := a.orgAgentsPerMinute
+	limit := a.orgAgentsLimit()
 	if limit <= 0 {
 		return rate{ok: true}
 	}

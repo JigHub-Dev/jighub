@@ -10,7 +10,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Relaciones de un issue transferido. Los sub-issues y las dependencias solo existen dentro de un proyecto, así que al
+// Relaciones de un issue transferido. Los sub-issues y las dependencias de un proyecto solo existen dentro de él, así que al
 // transferir un issue se sueltan y quedan anotadas en la línea de tiempo de los dos lados. Una relación vuelve a valer en el
 // destino cuando el otro issue también está allí: porque se transfirió antes (entonces se soltó, y su evento la recuerda) o
 // porque alguien la anotó sobre un original ya transferido. Así, transferir de uno en uno un árbol entero lo reconstruye.
@@ -66,7 +66,8 @@ func (s *Service) moveRelations(ctx context.Context, from conv.Project, number i
 			lost = append(lost, l)
 		}
 	}
-	return lost, nil
+	// Las que tenía con issues de otros proyectos siguen con él (cross.go).
+	return lost, s.moveCross(ctx, from, number, to, newNumber, actor)
 }
 
 // releasedBefore son las relaciones que el issue perdió porque el otro se transfirió.
@@ -163,6 +164,13 @@ func (s *Service) relink(ctx context.Context, from, to conv.Project, number int,
 		}
 		if rel.Parent != nil {
 			return false, nil
+		}
+		i, err := s.Get(ctx, to, child)
+		if err != nil {
+			return false, err
+		}
+		if outside, err := s.q.HasCrossParent(ctx, i.ID); err != nil || outside {
+			return false, err
 		}
 	}
 	switch l.Rel {

@@ -46,7 +46,7 @@ INSERT INTO security_mails (user_id, address, subject, body, href) VALUES ($1, $
 -- name: ListPendingSecurityMails :many
 SELECT m.id, m.address, m.subject, m.body, m.href, u.handle, u.display_name FROM security_mails m
 JOIN users u ON u.id = m.user_id
-WHERE m.sent_at IS NULL AND m.created_at > now() - interval '7 days'
+WHERE m.sent_at IS NULL AND m.created_at > now() - interval '7 days' AND u.quarantined_at IS NULL
 ORDER BY m.id
 LIMIT $1;
 
@@ -82,3 +82,7 @@ LIMIT $1;
 -- name: CloseAppRequestNotices :exec
 -- La solicitud ya se aprobó o descartó: su aviso deja de esperar a nadie.
 UPDATE notifications SET state = 'hecha', done_at = now() WHERE kind = 'solicitud-app' AND subject = $1 AND state <> 'hecha';
+
+-- name: GetEmailConfirmationWindow :one
+-- Desde cuándo cuenta el tope de peticiones de UpsertEmailConfirmation: un día después vuelve a caber.
+SELECT window_start FROM email_confirmations WHERE user_id = $1;

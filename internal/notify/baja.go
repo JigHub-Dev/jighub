@@ -29,7 +29,7 @@ const (
 	// CatFollow son las novedades de algo que la persona sigue (`follow_*` de la conversación): con interruptor propio, para que
 	// darse de baja de ellas no apague lo que le dicen a ella.
 	CatFollow = "seguimiento"
-	// CatToday es el correo diario de «Hoy»: apagado hasta que se enciende en esa página.
+	// CatToday es el correo de «Hoy», diario o semanal: apagado hasta que se enciende.
 	CatToday = "hoy"
 	CatAll   = "todos" // solo existe en los enlaces de baja
 )
@@ -47,7 +47,7 @@ var categoryLabels = map[string]string{
 	CatFollow:  "novedades de lo que sigues",
 	CatProject: "avisos de operación de tus proyectos",
 	CatDigest:  "resúmenes",
-	CatToday:   "resumen diario de Hoy",
+	CatToday:   "resumen de Hoy",
 	CatAll:     "todos los avisos",
 }
 

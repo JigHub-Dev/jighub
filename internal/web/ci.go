@@ -192,8 +192,8 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 		}
 		vm.Events = append(vm.Events, row)
 	}
-	for _, a := range citrust.Grantable {
-		vm.Perms = append(vm.Perms, CIPermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: a == authz.ProjectRead || a == authz.ProjectChecks})
+	for _, a := range citrust.Offered {
+		vm.Perms = append(vm.Perms, CIPermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: a == authz.ProjectRead})
 	}
 	project := ""
 	if t.Project != nil {

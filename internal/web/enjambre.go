@@ -2,19 +2,27 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
+	"jighub/internal/authz"
+	"jighub/internal/autoria"
+	"jighub/internal/claves"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
+	"jighub/internal/prevision"
 	"jighub/internal/store"
+	"jighub/internal/vistazo"
 )
 
-// stalledAfter es el tiempo sin foto tras el cual una carpeta se marca como parada.
-const stalledAfter = 30 * time.Minute
-
-// childStalledAfter es lo mismo para un subagente: vive minutos, no horas, así que se avisa antes.
-const childStalledAfter = 10 * time.Minute
+// Los mismos plazos de parada que el vistazo (internal/vistazo), que usan la API y /mcp.
+const (
+	stalledAfter      = vistazo.StalledAfter
+	childStalledAfter = vistazo.ChildStalledAfter
+)
 
 // SwarmCard es una carpeta ocupada: quién, en qué, desde cuándo y qué lleva.
 type SwarmCard struct {
@@ -47,6 +55,24 @@ type SwarmCard struct {
 	Children    []SwarmCard // subagentes directos, con los suyos dentro
 	Subs        int         // subagentes en todo el árbol de esta carpeta
 	SubsStalled int         // de ellos, los que llevan mucho parados
+	// Said es lo que su agente dice de sí (docs/diseno/AVANCE-DE-AGENTES.md). Su palabra: no cambia si está parado.
+	Said *issues.AgentLine
+}
+
+// saysStuck dice si ella o un subagente suyo dice estar atascado.
+func (c SwarmCard) saysStuck() bool {
+	return c.Said != nil && c.Said.Stuck || slices.ContainsFunc(c.Children, SwarmCard.saysStuck)
+}
+
+// stuckFirst compara poniendo delante a quien dice estar atascado.
+func stuckFirst(a, b SwarmCard) int {
+	switch x, y := a.saysStuck(), b.saysStuck(); {
+	case x == y:
+		return 0
+	case x:
+		return -1
+	}
+	return 1
 }
 
 // LandRef es un land reciente de un agente, con su estado respecto al verde.
@@ -69,6 +95,8 @@ type AgentRecent struct {
 type SwarmVM struct {
 	Page
 	Outsider  bool
+	Halt      swarmHaltVM // parada del enjambre (parada.go); la ve también quien no es miembro, sin el motivo
+	CanHalt   bool
 	Busy      int
 	Free      int
 	Cards     []SwarmCard // sesiones raíz; los subagentes van anidados en `Children`
@@ -78,10 +106,19 @@ type SwarmVM struct {
 	Queue     jigd.Queue
 	HasQueue  bool
 	Recent    []AgentRecent
+	Facts     []FactVM  // lo hecho fuera del código (hechos.go); solo en la página entera
 	Done      []SubDone // subagentes que ya terminaron
 	Approvals jigd.ApprovalCounts
-	Window    int // cuántos @N recientes cubre el historial por agente
-	Fragment  string
+	Vista     vistazo.View // lo atascado y lo que espera a una persona (vistazo.go); va arriba
+	// Forecast es a qué hora se acabaría el trabajo o el presupuesto (prevision.go); solo para miembros.
+	Forecast *prevision.Forecast
+	// SaidElsewhere es lo que dicen de sí los agentes sin carpeta ocupada.
+	SaidElsewhere []issues.AgentLine
+	// Intents son los avisos vivos de «voy a tocar» de todo el proyecto. Texto ajeno: la nota llega sin claves.
+	Intents       []autoria.Intent
+	IntentsUnread bool
+	Window        int // cuántos @N recientes cubre el historial por agente
+	Fragment      string
 }
 
 const swarmWindow = 80
@@ -108,6 +145,9 @@ func (s *Server) swarm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 	vm, ok := s.swarmVM(w, r, ref, u)
 	if !ok {
 		return
+	}
+	if !vm.Outsider {
+		vm.Facts = s.projectFacts(r.Context(), ref.Project)
 	}
 	s.render(w, r, http.StatusOK, swarmPage(vm))
 }
@@ -136,11 +176,15 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 			vm.Free++
 		}
 	}
+	vm.Halt, vm.CanHalt = s.swarmHaltState(ctx, ref.Project), u != nil && s.can(ctx, u, authz.ProjectSettings, ref)
 	if vm.Outsider {
 		// Un anónimo solo ve cuántos agentes trabajan y el verde (COMUNIDAD §3 y decisión 7): las carpetas enseñan tareas y
 		// rutas sin terminar.
 		return vm, true
 	}
+	vm.Vista = s.swarmVista(ctx, ref, u, st.Folders)
+	vm.Intents, vm.IntentsUnread = s.swarmIntents(ctx, ref.Project)
+	vm.Forecast = s.swarmForecast(ctx, ref)
 	raw := s.loadSwarmRaw(ctx, ref.Project)
 	vm.Hot, vm.Concerns, vm.Approvals = raw.Board.HotZones, raw.Board.Concerns, raw.Board.Approvals
 	vm.Queue, vm.HasQueue = s.loadQueue(ctx, ref.Project)
@@ -173,6 +217,8 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	}
 	s.titleMotives(ctx, ref.Project.ID, motives...)
 	busy := map[string]bool{}
+	said, loose := vistazo.ByFolder(st.Folders, vm.Vista.Said)
+	vm.SaidElsewhere = loose
 	var cards []SwarmCard
 	for _, f := range st.Folders {
 		if f.State != "busy" || f.Agent == nil {
@@ -215,6 +261,9 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		if f.Reported() {
 			c.presence(f.Presence, raw.Board.NowMs)
 		}
+		if x, has := said[f.Folder]; has {
+			c.Said = &x
+		}
 		c.Recent = byAgent[c.Agent]
 		busy[c.Agent] = true
 		cards = append(cards, c)
@@ -225,6 +274,19 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		vm.Recent = append(vm.Recent, AgentRecent{Agent: a, Busy: busy[a], Lands: counts[a], Last: byAgent[a]})
 	}
 	return vm, true
+}
+
+// swarmIntents son los avisos de «voy a tocar» que aún no vencieron; unread dice que no se pudieron leer. Solo para miembros.
+func (s *Server) swarmIntents(ctx context.Context, p store.Project) (live []autoria.Intent, unread bool) {
+	live, err := autoria.LiveIntents(ctx, s.pool, p.ID, time.Now())
+	if err != nil {
+		slog.WarnContext(ctx, "web: avisos de intención del enjambre", "proyecto", p.Slug, "error", err)
+		return nil, true
+	}
+	for i := range live {
+		live[i].Note = claves.Redact(live[i].Note)
+	}
+	return live, false
 }
 
 // presence pone el estado según la presencia de P16; `nowMs` es la hora del servidor, para no depender del reloj local.
@@ -313,6 +375,7 @@ func swarmTree(cards []SwarmCard) ([]SwarmCard, int) {
 		if len(c.Children) > 0 && active > 0 {
 			c.Stalled = false
 		}
+		slices.SortStableFunc(c.Children, stuckFirst)
 		return c
 	}
 	var out []SwarmCard
@@ -329,6 +392,7 @@ func swarmTree(cards []SwarmCard) ([]SwarmCard, int) {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].lastSign().After(out[j].lastSign()) })
+	slices.SortStableFunc(out, stuckFirst) // quien dice estar atascado, arriba
 	return out, subagents
 }
 

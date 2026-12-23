@@ -40,6 +40,10 @@ INSERT INTO organizations (slug, name, private) VALUES ($1, $2, $3) RETURNING *;
 SELECT o.id, o.slug, o.name, o.created_at, m.role
 FROM organizations o JOIN org_members m ON m.org_id = o.id WHERE m.user_id = $1 ORDER BY o.name;
 
+-- name: ListMemberOrgs :many
+-- Las organizaciones de una cuenta, enteras (con rls.Maintenance: es lo suyo en varias).
+SELECT o.* FROM organizations o JOIN org_members m ON m.org_id = o.id WHERE m.user_id = $1 ORDER BY o.name;
+
 -- name: ListAllOrgs :many
 SELECT * FROM organizations ORDER BY name;
 
@@ -120,8 +124,8 @@ DELETE FROM team_members WHERE org_id = $1 AND user_id = $2;
 -- ---- invitaciones ----
 
 -- name: CreateInvitation :one
-INSERT INTO org_invitations (org_id, role, note, token_hash, created_by, expires_at, project_id, crea_cuentas, access_expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, sqlc.narg(project_id), sqlc.arg(crea_cuentas), sqlc.narg(access_expires_at)) RETURNING *;
+INSERT INTO org_invitations (org_id, role, note, token_hash, created_by, expires_at, project_id, crea_cuentas, access_expires_at, max_uses)
+VALUES ($1, $2, $3, $4, $5, $6, sqlc.narg(project_id), sqlc.arg(crea_cuentas), sqlc.narg(access_expires_at), sqlc.arg(max_uses)) RETURNING *;
 
 -- El enlace pendiente de un secreto, en una organización que no está cerrada. Si quien lo creó aún puede dar ese rol y si la
 -- cuenta que lo mira puede usarlo lo decide accounts.FindLink.
@@ -136,11 +140,27 @@ WHERE i.token_hash = ANY(sqlc.arg(hashes)::bytea[]) AND i.used_at IS NULL AND i.
 UPDATE org_invitations SET claimed_by = sqlc.arg(user_id)::uuid
 WHERE id = $1 AND claimed_by IS NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now();
 
+-- used_at se pone al gastar el último uso: hasta entonces el enlace sigue pendiente.
 -- name: UseInvitation :execrows
-UPDATE org_invitations SET used_at = now(), used_by = sqlc.arg(used_by)::uuid
+UPDATE org_invitations SET uses = uses + 1, used_at = CASE WHEN uses + 1 >= max_uses THEN now() END, used_by = sqlc.arg(used_by)::uuid
 WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
     AND (access_expires_at IS NULL OR access_expires_at > now())
     AND (claimed_by IS NULL OR claimed_by = sqlc.arg(used_by)::uuid);
+
+-- name: AddInvitationUse :execrows
+INSERT INTO org_invitation_uses (invitation_id, user_id, org_id) VALUES (sqlc.arg(invitation_id), sqlc.arg(user_id), sqlc.arg(org_id))
+ON CONFLICT DO NOTHING;
+
+-- name: ListInvitationJoiners :many
+SELECT u.handle FROM org_invitation_uses x JOIN users u ON u.id = x.user_id WHERE x.invitation_id = $1 ORDER BY x.used_at, u.handle;
+
+-- Los enlaces de la organización (project_id nulo) o de un proyecto, también los gastados y anulados: se ve quién entró.
+-- name: ListLinksWithUses :many
+SELECT i.id, i.role, i.note, i.created_at, i.expires_at, i.access_expires_at, i.revoked_at, i.used_at, i.max_uses, i.uses, coalesce(c.handle, '')::text AS created_handle,
+    ARRAY(SELECT u.handle FROM org_invitation_uses x JOIN users u ON u.id = x.user_id WHERE x.invitation_id = i.id ORDER BY x.used_at, u.handle)::text[] AS joined
+FROM org_invitations i LEFT JOIN users c ON c.id = i.created_by
+WHERE i.org_id = sqlc.arg(org_id) AND i.project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid
+ORDER BY i.created_at DESC LIMIT 200;
 
 -- Los enlaces pendientes de la organización (project_id nulo) o de uno de sus proyectos.
 -- name: ListInvitations :many
@@ -193,6 +213,14 @@ SELECT * FROM teams WHERE org_id = $1 AND slug = $2;
 
 -- name: GetTeam :one
 SELECT * FROM teams WHERE id = $1;
+
+-- name: UpdateTeam :exec
+-- El nombre visible y la descripción; el nombre corto no cambia, que es por el que se le menciona.
+UPDATE teams SET name = sqlc.arg(name), description = sqlc.arg(description) WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id);
+
+-- name: ListTeamIDsOfMember :many
+-- Los equipos en los que alguien está directamente, en una organización.
+SELECT tm.team_id FROM team_members tm WHERE tm.org_id = sqlc.arg(org_id) AND tm.user_id = sqlc.arg(user_id);
 
 -- name: ListTeams :many
 SELECT t.id, t.org_id, t.slug, t.name, t.description, t.created_at, t.parent_team_id,
@@ -381,8 +409,8 @@ DELETE FROM webauthn_credentials WHERE credential_id = $1 AND user_id = $2;
 -- ---- tokens de grano fino ----
 
 -- name: CreateToken :one
-INSERT INTO api_tokens (user_id, name, prefix, token_hash, permissions, project_ids, created_by, expires_at, rotated_from)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
+INSERT INTO api_tokens (user_id, name, prefix, token_hash, permissions, project_ids, created_by, expires_at, rotated_from, deploy_environments)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;
 
 -- name: GetTokenByHash :one
 SELECT t.*, u.handle AS owner_handle, u.kind AS owner_kind, u.disabled_at AS owner_disabled_at, u.is_instance_admin AS owner_admin
@@ -419,6 +447,12 @@ INSERT INTO signing_keys (kid, alg, public_key, private_wrapped) VALUES ($1, $2,
 -- name: RetireSigningKeys :exec
 UPDATE signing_keys AS v SET retire_at = now(), drop_at = $2 WHERE v.retire_at IS NULL AND v.kid <> $1
     -- Solo las anteriores: dos procesos rotando a la vez nunca se retiran la clave el uno al otro.
+    AND v.created_at <= (SELECT n.created_at FROM signing_keys n WHERE n.kid = $1);
+
+-- name: DropOtherSigningKeys :exec
+-- Clave comprometida: nada anterior sigue publicado, tampoco lo ya retirado.
+UPDATE signing_keys AS v SET retire_at = COALESCE(v.retire_at, now()), drop_at = now()
+WHERE v.kid <> $1 AND (v.drop_at IS NULL OR v.drop_at > now())
     AND v.created_at <= (SELECT n.created_at FROM signing_keys n WHERE n.kid = $1);
 
 -- ---- auditoría (solo escritura) ----

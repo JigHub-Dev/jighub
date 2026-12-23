@@ -30,8 +30,8 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST "+announceDismissPath, s.dismissAnnouncement)
 		g.HandleFunc("GET "+announceAdminPath, s.adminOnly(s.adminAnnouncement))
-		g.HandleFunc("POST "+announceAdminPath, s.adminOnly(s.fresh(s.publishAnnouncement)))
-		g.HandleFunc("POST "+announceAdminPath+"/quitar", s.adminOnly(s.fresh(s.withdrawAnnouncement)))
+		g.HandleFunc("POST "+announceAdminPath, s.adminOnly(s.publishAnnouncement))
+		g.HandleFunc("POST "+announceAdminPath+"/quitar", s.adminOnly(s.withdrawAnnouncement))
 	})
 }
 

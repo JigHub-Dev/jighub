@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/db"
+	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -28,11 +29,16 @@ type standing struct {
 }
 
 func (a *Authorizer) standing(ctx context.Context, actor Actor) (standing, error) {
-	if actor.IsAnonymous() || actor.Kind != "agent" {
+	if actor.IsAnonymous() {
+		// En modo privado (internal/politica) sin cuenta no se puede nada, tampoco leer lo público.
+		private, err := politica.PrivateMode(ctx, a.q)
+		return standing{ok: !private && err == nil}, err
+	}
+	if actor.Kind != "agent" {
 		return standing{ok: true}, nil
 	}
 	u, found, err := a.account(ctx, actor.ID)
-	if err != nil || !found || u.DisabledAt.Valid {
+	if err != nil || !found || u.DisabledAt.Valid || u.PausedAt.Valid { // en pausa no puede nada y conserva sus credenciales
 		return standing{}, err
 	}
 	switch {
@@ -51,6 +57,17 @@ func (a *Authorizer) standing(ctx context.Context, actor Actor) (standing, error
 		return standing{ok: ok}, err
 	}
 	return standing{}, nil
+}
+
+// whyUnusable es el motivo que se le dice a quien actúa con una cuenta que Usable rechaza.
+func (a *Authorizer) whyUnusable(ctx context.Context, actor Actor) string {
+	if actor.IsAnonymous() {
+		return "esta instalación es privada: hay que entrar"
+	}
+	if u, found, err := a.account(ctx, actor.ID); err == nil && found && u.PausedAt.Valid {
+		return "el agente está en pausa"
+	}
+	return "quien responde por este agente ya no tiene acceso"
 }
 
 func (a *Authorizer) account(ctx context.Context, id uuid.UUID) (store.User, bool, error) {

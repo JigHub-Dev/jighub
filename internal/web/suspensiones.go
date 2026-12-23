@@ -11,7 +11,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Suspender cuentas desde /moderacion (internal/accounts/suspension.go). Pide «confirma que eres tú».
+// Suspender cuentas desde /moderacion (internal/accounts/suspension.go).
 
 // SuspensionRow es una cuenta suspendida.
 type SuspensionRow struct {
@@ -23,8 +23,8 @@ func init() {
 	auditLabels[audit.UserSuspended] = "Suspendió una cuenta"
 	auditLabels[audit.UserUnsuspended] = "Levantó una suspensión"
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("POST /moderacion/suspender", s.adminOnly(s.fresh(s.suspendPost)))
-		g.HandleFunc("POST /moderacion/suspensiones/{handle}/levantar", s.adminOnly(s.fresh(s.unsuspendPost)))
+		g.HandleFunc("POST /moderacion/suspender", s.adminOnly(s.suspendPost))
+		g.HandleFunc("POST /moderacion/suspensiones/{handle}/levantar", s.adminOnly(s.unsuspendPost))
 	})
 }
 

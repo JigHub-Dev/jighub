@@ -28,7 +28,8 @@ templ activityPageT(vm ActivityVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Actividad</h1>
-					<p>Lo que hicieron las cuentas y organizaciones que sigues y los proyectos que observas, de los últimos { itoaC(vm.Window) } días. Un renglón por tarea, no uno por land, y solo lo que puedes ver.</p>
+					<p>Lo que hicieron las cuentas y organizaciones que sigues y los proyectos que observas, de los últimos { itoaC(vm.Window) } días. Un renglón por tarea, no uno por land, y solo lo que puedes ver. En los proyectos de los que eres miembro sale también lo hecho fuera del código, como cambiar quién lo ve, archivarlo o encender su sitio.</p>
+					@screenHelp("actividad")
 				</div>
 			</header>
 			if vm.NFollow == 0 && vm.NWatch == 0 {
@@ -49,7 +50,7 @@ templ activityPageT(vm ActivityVM) {
 						</select>
 					</label>
 					<label class="campo-fila">
-						<span>Quién entró el land</span>
+						<span>Quién lo hizo</span>
 						<select name="tipo">
 							<option value="">Personas y agentes</option>
 							<option value="persona" selected?={ vm.Kind == "persona" }>Solo personas</option>
@@ -92,7 +93,7 @@ templ activityPageT(vm ActivityVM) {
 func activityEmptyHelp(vm ActivityVM) string {
 	switch {
 	case vm.Filtered && vm.Who == "":
-		return "Nadie de ese tipo entró lands en los últimos 60 días en lo que sigues u observas. Quita los filtros para ver el resto."
+		return "Nadie de ese tipo hizo nada en los últimos 60 días en lo que sigues u observas. Quita los filtros para ver el resto."
 	case vm.Filtered:
 		return "Esa cuenta no hizo nada en los últimos 60 días en proyectos que puedas ver. Quita los filtros para ver el resto."
 	case vm.Source == "observados":
@@ -159,6 +160,18 @@ templ activityRow(it ActivityItemVM) {
 					@viaTag(it.Via)
 					@ui.TimeEl(it.At)
 				</div>
+			case "anuncio":
+				<div class="fila-id">
+					@ui.Icon("messages-square")
+					<div>
+						<b>Anuncio: <a href={ templ.SafeURL(it.Href) }>{ it.Title }</a></b>
+						<small class="mono">{ it.Project }</small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
 			case "destaco":
 				<div class="fila-id">
 					@ui.Icon("star")
@@ -170,6 +183,19 @@ templ activityRow(it ActivityItemVM) {
 					</div>
 				</div>
 				<div class="fila-datos">
+					@viaTag(it.Via)
+					@ui.TimeEl(it.At)
+				</div>
+			case "hecho":
+				<div class="fila-id">
+					@ui.Icon("activity")
+					<div>
+						<b>{ it.Fact.Title }</b>
+						<small><a href={ templ.SafeURL(it.Href) }>{ it.Project }</a></small>
+					</div>
+				</div>
+				<div class="fila-datos">
+					@factWho(it.Fact)
 					@viaTag(it.Via)
 					@ui.TimeEl(it.At)
 				</div>

@@ -20,7 +20,7 @@ FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --shell /usr/sbin/nologin jig \
- && mkdir -p /data /importaciones && chown jig:jig /data /importaciones
+ && mkdir -p /data && chown jig:jig /data
 COPY --from=build /out/jig /out/jigd /usr/local/bin/
 COPY --from=deploy entrypoint.sh /usr/local/bin/jigd-entrypoint
 RUN chmod 0755 /usr/local/bin/jigd-entrypoint

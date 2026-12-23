@@ -4,12 +4,14 @@
 package symbols
 
 import (
+	"context"
 	"path"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"jighub/internal/ajeno"
 	"jighub/internal/claves"
 )
 
@@ -82,6 +84,7 @@ const (
 	C          = "c"
 	Cpp        = "cpp"
 	Java       = "java"
+	CSharp     = "csharp"
 	Ruby       = "ruby"
 	PHP        = "php"
 	Shell      = "shell"
@@ -91,7 +94,7 @@ const (
 )
 
 // Langs lista los lenguajes en orden alfabético de su nombre visible.
-var Langs = []string{C, Cpp, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Shell, Swift, Templ, TypeScript}
+var Langs = []string{C, CSharp, Cpp, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Shell, Swift, Templ, TypeScript}
 
 var byExt = map[string]string{
 	".go": Go, ".py": Python, ".pyi": Python,
@@ -99,7 +102,7 @@ var byExt = map[string]string{
 	".ts": TypeScript, ".tsx": TypeScript, ".mts": TypeScript, ".cts": TypeScript,
 	".rs": Rust, ".c": C, ".h": C,
 	".cc": Cpp, ".cpp": Cpp, ".cxx": Cpp, ".hpp": Cpp, ".hh": Cpp, ".hxx": Cpp,
-	".java": Java, ".rb": Ruby, ".php": PHP,
+	".java": Java, ".cs": CSharp, ".rb": Ruby, ".php": PHP,
 	".sh": Shell, ".bash": Shell, ".zsh": Shell,
 	".kt": Kotlin, ".kts": Kotlin, ".swift": Swift, ".templ": Templ,
 }
@@ -122,6 +125,8 @@ func LangLabel(l string) string {
 	switch l {
 	case Cpp:
 		return "C++"
+	case CSharp:
+		return "C#"
 	case PHP:
 		return "PHP"
 	case JavaScript:
@@ -184,6 +189,11 @@ func minified(src []byte) bool {
 
 // Extract devuelve las definiciones de un archivo del lenguaje dado, ordenadas por posición.
 func Extract(lang string, src []byte) []Symbol {
+	out, _ := ajeno.Analizar(context.Background(), "symbols.extract", len(src), ajeno.Tope, ajeno.Plazo, func() ([]Symbol, error) { return extractHere(lang, src), nil })
+	return out
+}
+
+func extractHere(lang string, src []byte) []Symbol {
 	text := strings.ReplaceAll(string(src), "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	var out []Symbol

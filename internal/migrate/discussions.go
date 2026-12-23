@@ -18,12 +18,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/md"
-	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -102,14 +102,24 @@ const (
 )
 
 var (
-	errDiscussionsOff  = errors.New("las discusiones del proyecto están apagadas")
+	errDiscussionsOff  = errors.New("las discusiones del proyecto están apagadas o en solo lectura")
 	errDiscussionsSeen = errors.New("el proyecto es más visible que el origen")
 )
 
 const (
-	discussionsOffText  = "No se trajeron: este proyecto tiene las discusiones apagadas (se encienden en Ajustes, Secciones; después repite la migración)"
+	discussionsOffText  = "No se trajeron: este proyecto tiene las discusiones apagadas o en solo lectura (se cambia en Ajustes, Secciones; después repite la migración)"
 	discussionsSeenText = "No se trajeron: el repositorio de origen es más reservado que este proyecto y sus discusiones quedarían más visibles que allí"
 )
+
+func visibilityRank(v string) int {
+	switch v {
+	case authz.VisPublic:
+		return 2
+	case authz.VisInternal:
+		return 1
+	}
+	return 0 // privado, y también lo que no se conozca
+}
 
 // wouldExpose dice si en el proyecto se vería más que en el origen.
 func wouldExpose(project, origin string) bool {
@@ -323,6 +333,7 @@ func (r *runner) discussionCategory(ctx context.Context, q *store.Queries, c Dis
 }
 
 type discussionResult struct {
+	number  int // en jighub; 0 si ya no está
 	created bool
 	added   int    // comentarios nuevos
 	note    string // algo que decir de dónde entró
@@ -341,7 +352,7 @@ func (r *runner) writeDiscussion(ctx context.Context, d Discussion, t Discussion
 		if err != nil {
 			return err
 		}
-		if !p.DiscussionsOn {
+		if !p.DiscussionsOn || p.DiscussionsReadOnly {
 			return errDiscussionsOff
 		}
 		if wouldExpose(p.Visibility, origin) {
@@ -398,6 +409,7 @@ func (r *runner) writeDiscussion(ctx context.Context, d Discussion, t Discussion
 		if err != nil {
 			return err
 		}
+		res.number = int(local)
 		have := map[string]*uuid.UUID{} // los ya traídos; nil si aquí se eliminó
 		for _, row := range rows {
 			have[row.SourceCommentID] = row.CommentID
@@ -467,16 +479,9 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 	if err != nil {
 		return err
 	}
-	if !proj.DiscussionsOn {
-		// En un proyecto nuevo que nació sin ellas por los ajustes de la organización se traen igual: se encienden con la primera.
-		_, born, err := r.bornOff(ctx, secciones.Discussions)
-		if err != nil {
-			return err
-		}
-		if !born {
-			pr.detail = discussionsOffText
-			return nil
-		}
+	if !proj.DiscussionsOn || proj.DiscussionsReadOnly {
+		pr.detail = discussionsOffText
+		return nil
 	}
 	if !src.Authenticated() { // sin token la pieza se omite y lo dice (skipWithoutToken)
 		return &PermanentError{Code: CodeAuth, Msg: r.label() + " solo entrega las discusiones con un token."}
@@ -510,6 +515,9 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 		if err == nil {
 			// Ya hecha por esta misma migración (tras una espera o un reinicio): se cuenta sin volver a pedirla.
 			if known.MigrationID == r.m.ID {
+				if known.Number != nil { // una interrupción pudo dejar sus archivos sin copiar
+					r.discussionAssets(ctx, d, int(*known.Number))
+				}
 				if known.CreatedMigration == r.m.ID {
 					pr.created++
 				} else {
@@ -528,12 +536,6 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 			return overLimit("una migración trae como mucho %d comentarios de discusiones (vuelve a migrar para seguir)", maxDiscussionComments)
 		}
 		ref := "#" + itoa(d.Number)
-		// Solo antes de la primera: si ya había entrado alguna y están apagadas, las apagó una persona y eso manda.
-		if pr.created+pr.existing == 0 {
-			if err := r.openSection(ctx, pr, secciones.Discussions); err != nil {
-				return err
-			}
-		}
 		res, omitted, cut, err := r.bringDiscussion(ctx, src, d, origin)
 		if err != nil {
 			var we *WaitError
@@ -600,6 +602,9 @@ func (r *runner) bringDiscussion(ctx context.Context, src DiscussionSource, d Di
 		return res, 0, nil, err
 	}
 	res, err = r.writeDiscussion(ctx, d, t, origin, body, texts)
+	if err == nil && res.number > 0 {
+		r.discussionAssets(ctx, d, res.number)
+	}
 	if cutBody {
 		cut = append(cut, "El texto de la discusión se recortó.")
 	}

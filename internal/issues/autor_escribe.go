@@ -61,6 +61,12 @@ func (s *Service) ReopenAs(ctx context.Context, p conv.Project, number int, acto
 			return err
 		}
 		wasDuplicateOf = fromRow(before).DuplicateOf
+		// Reabrir lo propio desde fuera también ocupa sitio en el tope de abiertos del proyecto.
+		if !triage && before.State == "closed" {
+			if err := s.conv.CheckOpenIn(ctx, q, actor, p.ID, conv.WriteIssue); err != nil {
+				return err
+			}
+		}
 		row, err = q.ReopenIssue(ctx, store.ReopenIssueParams{ProjectID: p.ID, Number: int32(number)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrState

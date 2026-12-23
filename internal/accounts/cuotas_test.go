@@ -16,7 +16,7 @@ import (
 	"jighub/internal/store"
 )
 
-// cloud enciende las cuotas: la organización de la prueba usa el plan Gratis (5 personas, 3 proyectos, 3 agentes).
+// cloud enciende las cuotas: la organización de la prueba usa el plan Gratis (5 personas, 10 proyectos, 3 agentes).
 func (e *env) cloud(t *testing.T) {
 	t.Helper()
 	e.svc.Quota = quota.New(e.pool, true)
@@ -127,13 +127,14 @@ func TestCuotaDeProyectos(t *testing.T) {
 	e := newEnv(t) // un proyecto
 	e.cloud(t)
 	ctx := context.Background()
-	for _, slug := range []string{"dos", "tres"} {
+	for i := 2; i <= 10; i++ {
+		slug := fmt.Sprintf("n%d", i)
 		if _, err := e.svc.CreateProject(ctx, e.alta(e.maint), e.org, slug, slug, "", slug, authz.VisPrivate); err != nil {
 			t.Fatalf("%s cabe: %v", slug, err)
 		}
 	}
-	_, err := e.svc.CreateProject(ctx, e.alta(e.maint), e.org, "cuatro", "cuatro", "", "cuatro", authz.VisPrivate)
-	e.wantQuota(t, err, "projects", "cuarto proyecto")
+	_, err := e.svc.CreateProject(ctx, e.alta(e.maint), e.org, "once", "once", "", "once", authz.VisPrivate)
+	e.wantQuota(t, err, "projects", "undécimo proyecto")
 	// En Empresa los proyectos son ilimitados.
 	if _, err := e.pool.Exec(ctx, "UPDATE org_subscriptions SET plan_key = 'empresa' WHERE org_id = $1", e.org.ID); err != nil {
 		t.Fatal(err)
@@ -202,8 +203,11 @@ func TestCuotaConcurrente(t *testing.T) {
 	e := newEnv(t)
 	e.cloud(t)
 	ctx := context.Background()
-	if _, err := e.svc.CreateProject(ctx, e.alta(e.maint), e.org, "dos", "dos", "", "dos", authz.VisPrivate); err != nil {
-		t.Fatal(err)
+	for i := 2; i <= 9; i++ {
+		slug := fmt.Sprintf("n%d", i)
+		if _, err := e.svc.CreateProject(ctx, e.alta(e.maint), e.org, slug, slug, "", slug, authz.VisPrivate); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
@@ -225,7 +229,7 @@ func TestCuotaConcurrente(t *testing.T) {
 			t.Errorf("error inesperado: %v", err)
 		}
 	}
-	if n, _ := e.q.CountOrgProjects(ctx, e.org.ID); ok != 1 || n != 3 {
-		t.Errorf("entraron %d y hay %d proyectos: debía entrar uno y quedar 3", ok, n)
+	if n, _ := e.q.CountOrgProjects(ctx, e.org.ID); ok != 1 || n != 10 {
+		t.Errorf("entraron %d y hay %d proyectos: debía entrar uno y quedar 10", ok, n)
 	}
 }

@@ -70,6 +70,25 @@ templ consentPage(vm ConsentVM) {
 							</li>
 						}
 					</ul>
+					if len(vm.Extras) > 0 {
+						<fieldset class="opciones consent-lista">
+							<legend>Además puedes dejarle (nada viene marcado)</legend>
+							<div class="opciones-lista">
+								for _, sc := range vm.Extras {
+									<label class="opcion">
+										<input type="checkbox" name="extra" value={ sc.Scope } checked?={ vm.Marked[sc.Scope] }/>
+										<span>
+											{ sc.Label }
+											if sc.Risk {
+												@ui.PillIcon("aviso", "triangle-alert", "Cambia cosas")
+											}
+										</span>
+									</label>
+								}
+							</div>
+						</fieldset>
+						<p class="campo-ayuda">En las organizaciones que aprueban sus aplicaciones, vale solo lo de la lista de arriba.</p>
+					}
 					<p class="mut">Nunca podrá más que tú: si pierdes un permiso en un proyecto, la aplicación lo pierde con él.</p>
 				</section>
 				<section class="seccion" aria-labelledby="consent-alcance-t">
@@ -85,6 +104,9 @@ templ consentPage(vm ConsentVM) {
 							<span>Solo lo que marque aquí</span>
 						</label>
 					</fieldset>
+					if vm.First {
+						<p class="campo-ayuda">«Todo» no viene marcado porque todavía no tienes proyectos: alcanza también los de organizaciones que te den después. Elígelo si es lo que quieres.</p>
+					}
 					if len(vm.Blocked) > 0 {
 						<p class="campo-ayuda aviso-bloque">En { joinList(vm.Blocked) } no tendrá acceso hasta que un dueño la apruebe: esa organización exige aprobar las aplicaciones de terceros.</p>
 					}
@@ -375,7 +397,7 @@ templ oauthAppPage(vm OAuthAppVM) {
 						<dd>
 							<span class="mono">{ vm.App.SecretHint }…</span>
 							<form class="oauth-en-linea" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.App.ID.String() + "/secreto") } hx-boost="false">
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar el secreto", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Rotar el secreto? El actual deja de valer al instante y la aplicación fallará hasta que uses el nuevo."}})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar el secreto", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Rotar el secreto? El actual sigue valiendo 24 horas para que cambies la aplicación. Si se filtró, rota dos veces."}})
 							</form>
 						</dd>
 					}
@@ -456,7 +478,7 @@ templ orgAppRequests(vm OrgAppsVM) {
 					<div class="fila-acciones">
 						<form method="post" action={ templ.SafeURL(vm.Base + "/aprobar") } hx-boost="false">
 							<input type="hidden" name="cliente" value={ q.ClientID }/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Aprobar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Aprobar " + q.Name}})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Aprobar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La aplicación podrá pedir acceso a los miembros. ¿Aprobarla?", "aria-label": "Aprobar " + q.Name}})
 						</form>
 						<form method="post" action={ templ.SafeURL(vm.Base + "/solicitudes/" + q.AppID.String() + "/descartar") } hx-boost="false">
 							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Descartar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Descartar la solicitud de " + q.Name}})

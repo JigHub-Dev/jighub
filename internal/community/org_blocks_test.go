@@ -237,3 +237,48 @@ func TestElVetoQuitaLosRolesYNoDejaDarOtros(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOrgInteractionLimitAppliesToEveryProject(t *testing.T) {
+	e := newEnv(t)
+	e.maintainAccess()
+	other, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: "docs", Name: "docs", JigdProject: "docs", Visibility: "public"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetOrgLimit(e.ctx, e.org.ID, e.bot, community.LimitMembersOnly, "24h", 0, ""); err == nil {
+		t.Error("un agente no pone límites")
+	}
+	if _, err := e.svc.SetOrgLimit(e.ctx, e.org.ID, e.ana, community.LimitMembersOnly, "2d", 0, ""); !errors.Is(err, community.ErrBadInput) {
+		t.Errorf("plazo que no está en la lista: %v", err)
+	}
+	if _, err := e.svc.SetOrgLimit(e.ctx, e.org.ID, e.ana, community.LimitMembersOnly, "24h", 0, "oleada"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []store.Project{e.proj, other} {
+		err := e.svc.Gate(e.ctx, p, e.beto, community.ActComment)
+		if community.GateCode(err) != community.CodeInteractionLimited || !strings.Contains(err.Error(), "organización") {
+			t.Fatalf("el límite de la organización alcanza a %s: %v", p.Slug, err)
+		}
+		if err := e.svc.Gate(e.ctx, p, e.ana, community.ActComment); err != nil {
+			t.Errorf("quien tiene rol queda fuera del límite: %v", err)
+		}
+	}
+	limits, err := e.svc.ActiveLimits(e.ctx, other)
+	if err != nil || len(limits) != 1 || limits[0].Scope != "org" {
+		t.Fatalf("límites vigentes: %v %v", limits, err)
+	}
+	can, why, err := e.svc.MayParticipate(e.ctx, e.proj, e.beto, false)
+	if err != nil || can[community.ActComment] || can[community.ActPropose] || len(why) == 0 {
+		t.Fatalf("lo que puede beto: %v %v %v", can, why, err)
+	}
+	if had, err := e.svc.LiftOrgLimit(e.ctx, e.org.ID, e.ana); err != nil || !had {
+		t.Fatalf("quitar: %v %v", had, err)
+	}
+	if err := e.svc.Gate(e.ctx, e.proj, e.beto, community.ActComment); err != nil {
+		t.Errorf("sin límite vuelve a participar: %v", err)
+	}
+	hist, err := e.svc.OrgLimitHistory(e.ctx, e.org.ID, 5)
+	if err != nil || len(hist) != 1 || hist[0].LiftedAt == nil || hist[0].By != "ana" {
+		t.Errorf("historial: %v %v", hist, err)
+	}
+}

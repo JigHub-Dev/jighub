@@ -20,6 +20,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
@@ -104,7 +105,7 @@ func (s *Service) SaveNoteRules(ctx context.Context, p store.Project, by authz.A
 func CleanNoteRules(in NoteRules) (NoteRules, error) {
 	out := NoteRules{Sections: []NoteSection{}, Exclude: []string{}}
 	if len(in.Sections) > MaxNoteSections {
-		return out, fail("Las notas admiten hasta %d secciones.", MaxNoteSections)
+		return out, bad(campoerr.Dato{Field: "sections", Max: MaxNoteSections}, "Las notas admiten hasta %d secciones.", MaxNoteSections)
 	}
 	names := func(in []string, limit int, where string) ([]string, error) {
 		list := []string{}
@@ -115,13 +116,13 @@ func CleanNoteRules(in NoteRules) (NoteRules, error) {
 				continue
 			}
 			if !labels.ValidName(n) {
-				return nil, fail("«%s» no es un nombre de etiqueta: hasta 50 caracteres, sin comillas ni comas.", clipRunes(n, 60))
+				return nil, bad(campoerr.Dato{Field: "labels", Expected: "nombres de etiqueta sin comillas ni comas", Max: 50}, "«%s» no es un nombre de etiqueta: hasta 50 caracteres, sin comillas ni comas.", clipRunes(n, 60))
 			}
 			seen[strings.ToLower(n)] = true
 			list = append(list, n)
 		}
 		if len(list) > limit {
-			return nil, fail("%s admite hasta %d etiquetas.", where, limit)
+			return nil, bad(campoerr.Dato{Field: "labels", Max: limit}, "%s admite hasta %d etiquetas.", where, limit)
 		}
 		return list, nil
 	}
@@ -140,13 +141,13 @@ func CleanNoteRules(in NoteRules) (NoteRules, error) {
 		case title == "" && len(list) == 0:
 			continue
 		case utf8.RuneCountInString(title) > MaxSectionTitle:
-			return out, fail("El título de una sección admite hasta %d caracteres.", MaxSectionTitle)
+			return out, bad(campoerr.Dato{Field: "sections[].title", Max: MaxSectionTitle}, "El título de una sección admite hasta %d caracteres.", MaxSectionTitle)
 		case len(list) == 0:
-			return out, fail("La sección «%s» no tiene ninguna etiqueta.", title)
+			return out, bad(campoerr.Dato{Field: "sections[].labels", Min: 1}, "La sección «%s» no tiene ninguna etiqueta.", title)
 		case strings.EqualFold(title, noteOther):
-			return out, fail("«%s» ya es la sección de lo que no encaja en las demás: usa otro título.", noteOther)
+			return out, bad(campoerr.Dato{Field: "sections[].title", Expected: "otro título"}, "«%s» ya es la sección de lo que no encaja en las demás: usa otro título.", noteOther)
 		case titles[strings.ToLower(title)]:
-			return out, fail("La sección «%s» está repetida.", title)
+			return out, bad(campoerr.Dato{Field: "sections[].title", Expected: "un título sin repetir"}, "La sección «%s» está repetida.", title)
 		}
 		titles[strings.ToLower(title)] = true
 		out.Sections = append(out.Sections, NoteSection{Title: title, Labels: list})

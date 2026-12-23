@@ -14,6 +14,7 @@ templ propGlobalView(vm PropGlobalVM) {
 				<div>
 					<h1>Propuestas</h1>
 					<p>De todos tus proyectos: las que puedes revisar y unir, y las que propusiste tú o tus agentes.</p>
+					<p><a href="/por-revisar">Me toca revisar: todo lo que espera por ti, por orden</a></p>
 				</div>
 			</header>
 			@ui.Tabs([]ui.TabItem{
@@ -42,7 +43,7 @@ templ propGlobalView(vm PropGlobalVM) {
 				} else {
 					<ul class="prop-lista" role="list">
 						for _, it := range vm.Items {
-							@propGlobalRow(vm.Projects[it.Project], it.Proposal, vm.Asked[proposals.ProposalRef{Project: it.Project, Number: it.Proposal.Number}], vm.Auto[it.Proposal.ID], vm.Marks[it.Proposal.ID])
+							@propGlobalRow(vm.Projects[it.Project], it.Proposal, vm.Asked[proposals.ProposalRef{Project: it.Project, Number: it.Proposal.Number}], vm.Auto[it.Proposal.ID], vm.Marks[it.Proposal.ID], vm.Refs[it.Proposal.ID])
 						}
 					</ul>
 					if vm.Pages > 1 {
@@ -62,7 +63,7 @@ templ propGlobalView(vm PropGlobalVM) {
 	}
 }
 
-templ propGlobalRow(ref ProjectRef, p proposals.Proposal, asked, auto bool, mark proposals.ListMark) {
+templ propGlobalRow(ref ProjectRef, p proposals.Proposal, asked, auto bool, mark proposals.ListMark, titleRefs templ.Component) {
 	<li class="prop-fila">
 		<div class="prop-estado">
 			@propStateIcon(p.Visible())
@@ -84,6 +85,9 @@ templ propGlobalRow(ref ProjectRef, p proposals.Proposal, asked, auto bool, mark
 			<p class="prop-meta">
 				<a href={ templ.SafeURL(ref.Base()) }>{ ui.FullName(ref.Org.Slug, ref.Project.Slug) }</a>
 				<span class="mono">{ propN(p.Number) }</span>
+				if titleRefs != nil {
+					@titleRefs
+				}
 				<span>
 					por
 					if p.Author.Kind == "agent" {

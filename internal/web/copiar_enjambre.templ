@@ -1,0 +1,93 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// ---------- Ajustes → Copiar ajustes del enjambre ----------
+
+templ swarmCopyView(vm SwarmCopyVM) {
+	@ui.Shell(shellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
+					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.PS)
+			if vm.Problem != "" {
+				@ui.Flash("peligro", vm.Problem)
+			}
+			if vm.Report != nil {
+				@swarmCopyReport(vm)
+			}
+			<section class="seccion" aria-labelledby="ce-t">
+				<h2 id="ce-t">Copiar los ajustes del enjambre de otro proyecto</h2>
+				<p class="mut">Primero se enseña qué cambiaría aquí. Lo que no elijas se queda como está. No se copian secretos, máquinas, cuentas, permisos ni ningún otro ajuste.</p>
+				if len(vm.Sources) == 0 {
+					<p>No eres miembro de otro proyecto de esta organización del que copiar.</p>
+				} else {
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") } hx-boost="false">
+						<div class="campo">
+							<label for="ce-origen">Proyecto de origen</label>
+							<select class="entrada" id="ce-origen" name="origen" required>
+								<option value="">Elige uno</option>
+								for _, o := range vm.Sources {
+									<option value={ o.Value } selected?={ o.Checked }>{ o.Label }</option>
+								}
+							</select>
+						</div>
+						<fieldset class="opciones">
+							<legend>Qué copiar</legend>
+							for _, k := range vm.Kinds {
+								<label class="opcion">
+									<input type="checkbox" name="que" value={ k.Value } checked?={ k.Checked }/>
+									<span>{ k.Label }</span>
+								</label>
+							}
+						</fieldset>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver qué cambia", Type: "submit"})
+						</div>
+					</form>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ swarmCopyReport(vm SwarmCopyVM) {
+	<section class="seccion" aria-labelledby="ce-r">
+		if vm.Report.Applied {
+			<h2 id="ce-r">Resultado de copiar desde { vm.Report.Source }</h2>
+		} else {
+			<h2 id="ce-r">Vista previa desde { vm.Report.Source }: todavía no se ha cambiado nada</h2>
+		}
+		for _, x := range vm.Report.Results {
+			if x.Error != "" {
+				<p>No se tocó. { x.Error }</p>
+			} else {
+				if len(x.Changes) == 0 && len(x.Failed) == 0 {
+					<p class="mut">Nada que cambiar: ya está como en el origen.</p>
+				}
+				if vm.Report.Applied {
+					@copySettingsLines("Cambiado", x.Changes)
+				} else {
+					@copySettingsLines("Se cambiaría (ahora → nuevo)", x.Changes)
+				}
+				@copySettingsLines("No salió", x.Failed)
+			}
+		}
+		if !vm.Report.Applied && vm.Report.Changed() > 0 {
+			<form class="form-acciones" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") } hx-boost="false">
+				<input type="hidden" name="aplicar" value="si"/>
+				<input type="hidden" name="origen" value={ vm.Report.Source }/>
+				for _, k := range vm.Kinds {
+					if k.Checked {
+						<input type="hidden" name="que" value={ k.Value }/>
+					}
+				}
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aplicar", Type: "submit"})
+			</form>
+		}
+	</section>
+}

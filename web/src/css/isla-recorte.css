@@ -1,0 +1,8 @@
+/* Recortar la foto. Solo clases que crea la isla recorte: viaja con ella (web/build.mjs), no en app.css. Lo que también pinta el
+   servidor se queda en app.css. */
+.recorte-panel { display: grid; gap: var(--e2); max-width: 17.5rem }
+.recorte-panel[hidden] { display: none }
+.recorte-lienzo { display: block; width: 100%; aspect-ratio: 1; height: auto; border-radius: 50%; border: 1px solid var(--borde-fuerte); cursor: grab; touch-action: none }
+.recorte-lienzo:active { cursor: grabbing }
+.recorte-zoom { display: flex; align-items: center; gap: var(--e3); font-size: var(--t-pequeno) }
+.recorte-zoom input { flex: 1; min-width: 0; accent-color: var(--accion) }

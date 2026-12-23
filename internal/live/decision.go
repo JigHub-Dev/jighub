@@ -87,7 +87,7 @@ func (w *Watcher) decisionEvent(ctx context.Context, p store.Project, h approval
 	ev := notify.Event{
 		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindDecision, Tx: tx, Actor: a.Agent, Task: a.Task, Subject: subject,
 		Title: title, Body: clip(a.Motive, 300), Href: href,
-		Data:     map[string]any{"human": human, "estado": a.State, "decidio": DecidedBy(a)},
+		Data:     map[string]any{"human": human, "estado": a.State, "decidio": DecidedBy(a), "retirada": approvals.Withdrawn(a)},
 		Key:      fmt.Sprintf("decision:%s:%s:%d", p.ID, subject, a.CreatedMs),
 		Resolves: notify.KindApproval,
 	}

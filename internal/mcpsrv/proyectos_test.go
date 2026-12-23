@@ -26,6 +26,12 @@ func TestCrearProyectoDaLaOrdenDeSubida(t *testing.T) {
 	if !strings.Contains(out, orden) {
 		t.Errorf("sin la orden exacta: %s", out)
 	}
+	// Y cómo llega lo demás de un proyecto que viene de otra forja.
+	for _, want := range []string{"jh subir . --dueno acme --nombre tienda", "import_issues", "migrate_project"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("falta %q: %s", want, out)
+		}
+	}
 	if _, err := s.createProject(ctx, createProjectInput{Org: "acme/otra", Name: "x"}); err == nil {
 		t.Error("org con barra")
 	}

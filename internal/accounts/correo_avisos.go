@@ -23,6 +23,9 @@ import (
 // EmailConfirmationTTL es lo que vale el enlace para confirmar una dirección.
 const EmailConfirmationTTL = 24 * time.Hour
 
+// emailChangesPerDay es el tope que aplica UpsertEmailConfirmation (avisos_robo.sql).
+const emailChangesPerDay = 3
+
 // NoticeEmailResult dice qué pasó con una dirección nueva.
 type NoticeEmailResult int
 
@@ -94,7 +97,11 @@ func (s *Service) ChangeNoticeEmail(ctx context.Context, c Caller, email string,
 			return err
 		}
 		if n == 0 {
-			return invalid("Pediste cambiar la dirección demasiadas veces hoy. Vuelve a probar mañana.")
+			since, err := q.GetEmailConfirmationWindow(ctx, u.ID)
+			if err != nil {
+				return err
+			}
+			return dayLimit(since.Time, s.now(), "Llegaste al máximo de %d cambios de dirección en 24 horas.", emailChangesPerDay)
 		}
 		// La dirección nueva recibe el enlace; la anterior y la de la cuenta, el aviso.
 		ev := audit.Event{Action: audit.AccountEmailChangeRequested, IP: c.IP, Detail: map[string]any{"nueva": notify.MaskEmail(email)}}.By(c.Actor)

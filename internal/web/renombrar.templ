@@ -30,6 +30,8 @@ templ orgRenamePage(vm OrgRenameVM) {
 					@renameForm("/orgs/"+vm.Org.Slug+"/nombre", vm.Org.Slug, "Nombre corto nuevo", "De 2 a 39 letras minúsculas, números o guiones.", "Cambiar el nombre")
 				</section>
 			}
+			<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/margen-de-borrado") }>Margen obligatorio al borrar proyectos</a></p>
+			<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/borrar") }>Borrar la organización</a></p>
 		</div>
 	}
 }

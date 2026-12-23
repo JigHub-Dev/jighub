@@ -9,6 +9,10 @@ Un proyecto publica **paquetes** y otros los instalan. Hay dos formatos: npm y a
 
 Los de un proyecto están en **Tronco, Paquetes**. Los de toda la organización, en su pestaña **Paquetes**.
 
+## Las órdenes de tu instalación
+
+`jh paquete como organizacion/proyecto` escribe lo que hay que copiar para publicar e instalar, con la dirección de esta instalación, y dice si tu token puede publicar. Por MCP, `list_packages` con `how=true`. `jh paquete ver` y `get_package` dan además la orden para instalar la última versión.
+
 ## El token
 
 Crea un token en tus ajustes, en Tokens. Para instalar basta **Instalar paquetes**; para publicar hace falta **Publicar y retirar paquetes**. Un token que solo lee nunca publica, y el de land tampoco. Guárdalo en la variable `JIGHUB_TOKEN`, no en un archivo del proyecto.
@@ -56,9 +60,13 @@ curl -f -X PUT -H "Authorization: Bearer $JIGHUB_TOKEN" --data-binary @app.tar.g
 
 Cada versión lleva un archivo. Con la cabecera `X-Checksum-Sha256` jighub comprueba que llegó entero.
 
+Para llevarte los de un proyecto: `jh paquete bajar organizacion/proyecto --en carpeta` baja el archivo de cada versión vigente, comprueba su SHA-256 y los deja en `formato/nombre/versión/`. Repetirla solo baja lo que falta. Con `--paquete nombre`, solo ese; con `--version 1.2.0` (o una etiqueta, como `latest`), solo esa.
+
 ## Versiones
 
 Una versión publicada **no se sobrescribe**. Quien mantiene el proyecto puede **retirarla**: se borra el archivo y queda la marca de que ese número ya se usó, para siempre. También puede pedir que se conserven solo las últimas; las que tienen etiqueta no se tocan.
+
+**Lo que quita un agente no se borra: va a la papelera del proyecto.** La versión deja de ofrecerse (`latest` pasa a otra y npm la marca como desaconsejada), pero quien la nombra por su número o su etiqueta la sigue bajando, y el número sigue gastado. Se restaura con `jh quitado` (o la API y MCP); eliminarla para siempre es de una persona. Si es un agente quien baja el número de versiones a conservar, lo que sobra también va allí. Con el número que fijó una persona, publicar borra lo que sobra, así que un agente no puede quitar ni mover una etiqueta si con eso una versión quedaría para borrar.
 
 Con npm: `npm unpublish @organizacion/mi-paquete@1.0.0`. Para archivos: `DELETE` sobre la dirección sin el nombre del archivo.
 

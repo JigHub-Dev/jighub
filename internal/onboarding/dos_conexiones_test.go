@@ -46,6 +46,8 @@ func TestCincoSitiosConDosConexionesYSoloAdministracion(t *testing.T) {
 	}
 	const n = 8 // por debajo del tope de intentos de código por cuenta
 	origin := project("origen")
+	// Al aprobar una máquina, quien administra la instalación solo ofrece los proyectos suyos.
+	must(e.q.SetProjectUserRole(e.ctx, store.SetProjectUserRoleParams{OrgID: e.org.ID, ProjectID: origin.ID, UserID: &admin.ID, Role: string(authz.RoleMaintainer), CreatedBy: &admin.ID}))
 	var assignable []store.Project
 	for i := range n {
 		assignable = append(assignable, project(fmt.Sprintf("probar-%d", i)))
@@ -72,7 +74,7 @@ func TestCincoSitiosConDosConexionesYSoloAdministracion(t *testing.T) {
 	oa.Runners = rn
 	com := community.New(two, joined)
 	on := &onboarding.Service{Pool: two, Q: joined, Authz: az, JD: e.svc.JD, Policy: e.svc.Policy, WorkDir: e.svc.WorkDir,
-		MasterKey: e.svc.MasterKey, MaxRepoBytes: e.svc.MaxRepoBytes, Enqueue: e.svc.Enqueue}
+		MasterKey: e.svc.MasterKey, MaxRepoBytes: e.svc.MaxRepoBytes}
 	who := e.caller(admin)
 
 	// Con la fila de la organización tomada desde fuera, las dos conexiones acaban esperándola dentro de su transacción; al

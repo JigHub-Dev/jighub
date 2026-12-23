@@ -67,7 +67,7 @@ func (s *Service) Explain(ctx context.Context, org, viewer uuid.UUID, need int64
 	if heavy := s.heaviest(ctx, ov, viewer); heavy != "" {
 		msg += " Lo que más pesa: " + heavy + "."
 	}
-	return msg + " Para hacer sitio, borra adjuntos de versiones, retira versiones de paquetes o borra la copia de tus propuestas cerradas o unidas en Ajustes → Espacio. Si borras un proyecto, la copia que se guarda de él sigue " +
+	return msg + " Para hacer sitio, borra adjuntos de versiones, retira versiones de paquetes, borra ejecuciones de tareas antiguas en los ajustes del proyecto o borra la copia de tus propuestas cerradas o unidas en Ajustes → Espacio. Si borras un proyecto, la copia que se guarda de él sigue " +
 		"contando hasta que caduca. Quitar archivos del código no libera nada: el historial los conserva. " + UploadsRule + " La administración de la instalación puede subir el tope."
 }
 
@@ -87,7 +87,8 @@ func (s *Service) visibleUploads(ctx context.Context, ov Overview, viewer uuid.U
 	return n
 }
 
-// heaviest enumera los proyectos que más pesan (código, historial y adjuntos) y cuenta aparte los que viewer no puede ver.
+// heaviest enumera los proyectos que más pesan (código, historial, adjuntos, paquetes y ejecuciones) y cuenta aparte los que
+// viewer no puede ver.
 func (s *Service) heaviest(ctx context.Context, ov Overview, viewer uuid.UUID) string {
 	size := map[uuid.UUID]int64{}
 	for _, p := range ov.Projects {
@@ -98,6 +99,9 @@ func (s *Service) heaviest(ctx context.Context, ov Overview, viewer uuid.UUID) s
 	}
 	for _, k := range ov.Packages {
 		size[k.ProjectID] += k.Bytes
+	}
+	for _, r := range ov.Runs {
+		size[r.ProjectID] += r.Bytes
 	}
 	projects := slices.Clone(ov.Projects)
 	slices.SortStableFunc(projects, func(a, b Project) int { return cmp.Compare(size[b.ID], size[a.ID]) })

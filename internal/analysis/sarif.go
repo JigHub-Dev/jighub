@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/ajeno"
+	"jighub/internal/claves"
 )
 
 // Lectura de SARIF 2.1.0 en flujo: el documento no se carga entero en memoria; de cada resultado y cada regla se guarda solo lo
@@ -209,7 +212,12 @@ func (p *sarifParser) decode(v any) error {
 }
 
 // ParseSARIF lee un SARIF 2.1.0. strip es el principio de las rutas que sobra.
-func ParseSARIF(r io.Reader, strip string) ([]Tool, error) {
+func ParseSARIF(r io.Reader, strip string) (out []Tool, err error) {
+	defer ajeno.Red("sarif", func(error) { out, err = nil, badReport("no se pudo analizar el informe") })
+	return parseSARIFHere(r, strip)
+}
+
+func parseSARIFHere(r io.Reader, strip string) ([]Tool, error) {
 	dec := json.NewDecoder(&guard{limited: limited{r: r}})
 	p := &sarifParser{dec: dec, strip: strip, byName: map[string]*Tool{}, seen: map[string]int{}}
 	version := ""
@@ -453,8 +461,22 @@ func (p *sarifParser) run() error {
 		p.byName[name] = t
 	}
 	t.Omitted += omitted
+	// Cada regla por su identificador, la primera que salga: buscarla en la lista por cada resultado son miles de millones de
+	// comparaciones con las extensiones llenas.
+	byID := map[string]*rule{}
+	index := func(rules []rule) {
+		for i := range rules {
+			if _, ok := byID[rules[i].id]; !ok {
+				byID[rules[i].id] = &rules[i]
+			}
+		}
+	}
+	index(driver.rules)
+	for _, c := range extensions {
+		index(c.rules)
+	}
 	for _, r := range results {
-		out, unplaced := p.resolve(name, r, driver, extensions, artifacts)
+		out, unplaced := p.resolve(name, r, driver, extensions, byID, artifacts)
 		if unplaced {
 			t.Unplaced++
 		}
@@ -549,7 +571,17 @@ func severityOf(score float64) (string, int16) {
 
 var levelRank = map[string]int16{"error": 1, "warning": 2, "note": 3, "none": 4}
 
-func (p *sarifParser) resolve(tool string, r raw, driver component, extensions []component, artifacts []string) (Result, bool) {
+// fill pone los argumentos en los huecos «{0}», «{1}»… de una sola pasada: lo que trae un argumento no se vuelve a mirar, o
+// unos argumentos que nombran al siguiente multiplican el mensaje hasta agotar la memoria.
+func fill(message string, args []string) string {
+	pairs := make([]string, 0, 2*len(args))
+	for i, a := range args {
+		pairs = append(pairs, "{"+strconv.Itoa(i)+"}", a)
+	}
+	return strings.NewReplacer(pairs...).Replace(message)
+}
+
+func (p *sarifParser) resolve(tool string, r raw, driver component, extensions []component, byID map[string]*rule, artifacts []string) (Result, bool) {
 	found := rule{}
 	comp := driver
 	if r.extension >= 0 && r.extension < len(extensions) {
@@ -557,24 +589,15 @@ func (p *sarifParser) resolve(tool string, r raw, driver component, extensions [
 	}
 	if r.ruleIndex >= 0 && r.ruleIndex < len(comp.rules) && (r.ruleID == "" || comp.rules[r.ruleIndex].id == r.ruleID) {
 		found = comp.rules[r.ruleIndex]
-	} else if r.ruleID != "" {
-		for _, c := range append([]component{driver}, extensions...) {
-			if i := slices.IndexFunc(c.rules, func(x rule) bool { return x.id == r.ruleID }); i >= 0 {
-				found = c.rules[i]
-				break
-			}
-		}
+	} else if x := byID[r.ruleID]; x != nil && r.ruleID != "" {
+		found = *x
 	}
 	out := Result{RuleID: r.ruleID, RuleName: found.name, Help: found.help, HelpURL: found.url, Message: r.message}
 	if out.RuleID == "" {
 		out.RuleID = found.id
 	}
 	if out.Message == "" {
-		out.Message = found.messages[r.messageID]
-		for i, a := range r.args {
-			out.Message = strings.ReplaceAll(out.Message, "{"+strconv.Itoa(i)+"}", a)
-		}
-		out.Message = block(out.Message, MaxMessage)
+		out.Message = block(fill(found.messages[r.messageID], r.args), MaxMessage)
 	}
 	for _, text := range []string{found.short, out.RuleID, "(sin mensaje)"} {
 		if out.Message == "" {
@@ -625,5 +648,16 @@ func (p *sarifParser) resolve(tool string, r raw, driver component, extensions [
 	}
 	sum := sha256.Sum256([]byte(key + "\x00" + extra))
 	out.Fingerprint = hex.EncodeToString(sum[:])
+	// La huella va con el texto tal cual; lo que se guarda y se enseña, con las claves tapadas: un escáner de secretos las
+	// cita en el mensaje, y de ahí saldrían a la web, la API, MCP y jh.
+	out.Message, out.Help = sinClaves(out.Message), sinClaves(out.Help)
 	return out, unplaced
+}
+
+// sinClaves tapa en un texto de un informe lo que las reglas reconocen como clave; con más de las que se miran, todo.
+func sinClaves(s string) string {
+	if masked, ok := claves.RedactFile(s); ok {
+		return masked
+	}
+	return claves.Mask
 }

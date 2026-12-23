@@ -1,0 +1,45 @@
+package community
+
+// La imagen de una organización. Quién la ve o la cambia lo decide quien llama.
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/avatar"
+)
+
+// SetOrgImage guarda la imagen ya recodificada; nil la quita.
+func (s *Service) SetOrgImage(ctx context.Context, orgID uuid.UUID, p *avatar.Photo) error {
+	if p == nil {
+		_, err := s.pool.Exec(ctx, `DELETE FROM org_images WHERE org_id = $1`, orgID)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO org_images (org_id, hash, content_type, large, small) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (org_id) DO UPDATE SET hash = excluded.hash, content_type = excluded.content_type,
+			large = excluded.large, small = excluded.small, updated_at = now()`, orgID, p.Hash, p.ContentType, p.Large, p.Small)
+	return err
+}
+
+// OrgImageHash es la marca de la imagen puesta; vacía si no hay.
+func (s *Service) OrgImageHash(ctx context.Context, orgID uuid.UUID) (string, error) {
+	var hash string
+	err := s.pool.QueryRow(ctx, `SELECT hash FROM org_images WHERE org_id = $1`, orgID).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return hash, err
+}
+
+// OrgImage son los bytes de la imagen grande y su tipo; data es nil si no hay.
+func (s *Service) OrgImage(ctx context.Context, orgID uuid.UUID) (hash, contentType string, data []byte, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT hash, content_type, large FROM org_images WHERE org_id = $1`, orgID).Scan(&hash, &contentType, &data)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil, nil
+	}
+	return hash, contentType, data, err
+}

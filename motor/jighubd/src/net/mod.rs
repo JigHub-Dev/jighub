@@ -2,7 +2,7 @@
 //! cuotas, los avisos y el diario de acceso. Los oyentes, la validación de tokens y las rutas de los runners son de
 //! `jig-net`; aquí va lo que se monta a su lado.
 //!
-//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig @294: cada archivo dice qué cambia. No
+//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 303: cada archivo dice qué cambia. No
 //! vinieron las pruebas de integración de jig (usan piezas privadas del motor).
 
 mod all_events;
@@ -30,6 +30,7 @@ pub(crate) use config::{load_delegates, load_delete_backups, load_trust_own_org_
 
 use crate::server::Server;
 use crate::util::Result;
+use config::Topes as _;
 
 /// Lee la configuración de red (`<home>/jigd.toml`, o `explicit`). `None`: la red está apagada.
 pub(crate) fn load_net_config(home: &Path, explicit: Option<&Path>) -> Result<Option<NetConfig>> {
@@ -47,9 +48,15 @@ pub(crate) fn start(
     auth.remember_at_most(cfg.max_dpop_proofs);
     let copies = cfg.limits.copies;
     server.set_copy_caps(copies.total, copies.per_identity, copies.wait);
+    // Lo que `health` dice de la red. Como en el motor, el primer valor se queda.
+    server.set_dpop_clock(auth.clock_notice());
     auth.check_keys(http::wall_clock_ms())
         .map_err(|e| JigError::invalid(format!("configuración de red inválida: {e}")))?;
     let access = audit::Access::open(home)?;
+    // Los topes de disco los aplica el motor, y `health` mira con ellos las excepciones.
+    server.set_net_limits(cfg.limits.clone());
+    let issuers = cfg.issuers.iter().map(|i| (i.name.clone(), i.iss.clone()));
+    server.set_net_issuers(issuers.collect());
     let auth = Arc::new(auth);
     // Cada flujo abierto y cada petición esperan en un hilo bloqueante: con menos hilos que plazas, los flujos
     // dejarían las peticiones en cola detrás de ellos.

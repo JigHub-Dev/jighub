@@ -93,7 +93,8 @@ func TestEspaciosLimiteDeOrganizacionesGratis(t *testing.T) {
 	}
 }
 
-// Lo primero que ve un amigo en la nube: crear o importar un proyecto en su espacio, sin comandos que no puede ejecutar.
+// Lo primero que ve un amigo en la nube: crear un proyecto en su espacio, sin comandos que no puede ejecutar. Traer de git solo
+// se ofrece con jig abierto por red, y aquí no lo está.
 func TestEspaciosPrimerosPasosEnLaNube(t *testing.T) {
 	e := newCloudEnv(t)
 	e.withOnboarding(t)
@@ -111,8 +112,8 @@ func TestEspaciosPrimerosPasosEnLaNube(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sessionFor(t, luz.ID)
-	b := expect(t, e.get(t, "/bienvenida"), 200, "Tu primer proyecto", "Crea un proyecto o trae uno de git", `href="/nuevo"`, `href="/importar"`, "desde la web")
-	if strings.Contains(b, "jig land") || strings.Contains(b, "Conectar jig") || strings.Contains(b, "Crea tu organización") {
+	b := expect(t, e.get(t, "/bienvenida"), 200, "Tu primer proyecto", "Crea un proyecto", `href="/nuevo"`, "desde la web", "Conecta un agente", `href="/ajustes/conectar"`)
+	if strings.Contains(b, "jig land") || strings.Contains(b, "Conectar jig") || strings.Contains(b, "Crea tu organización") || strings.Contains(b, "Traer de git") {
 		t.Errorf("en la nube no se piden comandos ni otra organización")
 	}
 	expect(t, e.get(t, "/nuevo"), 200, `value="luz"`)
@@ -121,7 +122,7 @@ func TestEspaciosPrimerosPasosEnLaNube(t *testing.T) {
 	if !strings.Contains(loc, "/luz/web") {
 		t.Fatalf("crear en el espacio propio: %d %q %.400s", w.Code, loc, w.Body.String())
 	}
-	b = expect(t, e.get(t, loc), 200, "Qué puedes hacer ahora", "Anota un issue")
+	b = expect(t, e.get(t, loc), 200, "Qué puedes hacer ahora", "Anota un issue", `href="/ajustes/conectar"`)
 	if strings.Contains(b, "jig start") || strings.Contains(b, "git clone") {
 		t.Errorf("la página del proyecto nuevo promete trabajar desde otra máquina")
 	}

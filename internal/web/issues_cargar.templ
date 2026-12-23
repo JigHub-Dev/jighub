@@ -48,6 +48,7 @@ templ issueLoadView(vm IssueLoadVM) {
 						<li>Las menciones y las referencias que aquí no apuntan a lo mismo quedan como texto.</li>
 						if issueImagesOn(ctx) {
 							<li>Las imágenes del archivo se comprueban y recodifican como al subirlas, y cuentan en tu espacio. Una que un texto nombre y el archivo no traiga se queda sin enseñar.</li>
+							<li>Los archivos adjuntos entran tal cual, solo se descargan y cuentan en tu espacio.</li>
 						} else {
 							<li>Aquí las imágenes en issues están apagadas: las del archivo no entran.</li>
 						}
@@ -135,7 +136,7 @@ templ issueLoadList(vm IssueLoadVM) {
 						{ " " + plural(x.Images, "imagen", "imágenes") + "." }
 					}
 					if (x.State == "checked" || x.State == "done") && x.ImagesLost > 0 {
-						{ " " + plural(x.ImagesLost, "imagen de los textos no llega", "imágenes de los textos no llegan") + "." }
+						{ " " + plural(x.ImagesLost, "imagen o archivo de los textos no llega", "imágenes o archivos de los textos no llegan") + "." }
 					}
 				</p>
 				if x.State == "checked" {

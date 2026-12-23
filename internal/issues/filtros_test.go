@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 )
@@ -45,7 +46,7 @@ func TestFiltrosGuardadosPermisosYTopes(t *testing.T) {
 	if _, err := e.svc.UpdateFilter(ctx, e.cp, bot, mio.ID, issues.FilterChange{Name: &nuevo}); !errors.Is(err, issues.ErrFilter) {
 		t.Errorf("cambia el de otra persona: %v", err)
 	}
-	if err := e.svc.DeleteFilter(ctx, e.cp, bot, mio.ID); !errors.Is(err, issues.ErrFilter) {
+	if err := e.svc.DeleteFilter(ctx, e.cp, bot, authz.Actor{ID: bot.ID, Kind: "agent", Handle: bot.Name}, mio.ID); !errors.Is(err, issues.ErrFilter) {
 		t.Errorf("borra el de otra persona: %v", err)
 	}
 	if err := e.svc.SetFilterAlert(ctx, e.cp, bot, mio.ID, true); !errors.Is(err, issues.ErrFilter) {
@@ -55,7 +56,7 @@ func TestFiltrosGuardadosPermisosYTopes(t *testing.T) {
 	if _, err := e.svc.UpdateFilter(ctx, e.cp, bot, comun.ID, issues.FilterChange{Name: &nuevo}); !errors.Is(err, issues.ErrFilterTriage) {
 		t.Errorf("cambia el compartido sin triaje: %v", err)
 	}
-	if err := e.svc.DeleteFilter(ctx, e.cp, bot, comun.ID); !errors.Is(err, issues.ErrFilterTriage) {
+	if err := e.svc.DeleteFilter(ctx, e.cp, bot, authz.Actor{ID: bot.ID, Kind: "agent", Handle: bot.Name}, comun.ID); !errors.Is(err, issues.ErrFilterTriage) {
 		t.Errorf("borra el compartido sin triaje: %v", err)
 	}
 	if err := e.svc.SetFilterAlert(ctx, e.cp, bot, comun.ID, true); err != nil {
@@ -109,11 +110,11 @@ func TestMatchingDelFiltro(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	found, over, err := issues.Matching(ctx, e.q, e.cp, issues.ParseQuery("is:open"), 10)
+	found, over, err := issues.Matching(ctx, e.q, e.ana.ID, e.cp, issues.ParseQuery("is:open"), 10)
 	if err != nil || over || len(found) != 3 || found[0].Number != 1 || found[0].AuthorID == nil || *found[0].AuthorID != e.ana.ID {
 		t.Fatalf("coincidencias: %+v %v %v", found, over, err)
 	}
-	if found, over, err = issues.Matching(ctx, e.q, e.cp, issues.ParseQuery("is:open"), 2); err != nil || !over || found != nil {
+	if found, over, err = issues.Matching(ctx, e.q, e.ana.ID, e.cp, issues.ParseQuery("is:open"), 2); err != nil || !over || found != nil {
 		t.Fatalf("pasado el tope: %+v %v %v", found, over, err)
 	}
 }

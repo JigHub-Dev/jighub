@@ -18,6 +18,9 @@ const OrgWebhookNotice = "account.org_webhook.changed"
 // demás dueñas deciden si se quedan.
 const OrgWebhookReview = "account.org_webhook.review"
 
+// WebhookRedelivered: un agente reenvió una entrega de un webhook de organización.
+const WebhookRedelivered = "webhook.delivery.redelivered"
+
 // TellOrgOwners escribe una línea de aviso de seguridad por cada persona dueña activa de la organización, menos skip.
 func TellOrgOwners(ctx context.Context, q store.Querier, org, skip uuid.UUID, action string, detail map[string]any) error {
 	o, err := q.GetOrg(ctx, org)

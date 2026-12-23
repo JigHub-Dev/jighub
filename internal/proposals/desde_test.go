@@ -82,6 +82,17 @@ func TestCompareVersions(t *testing.T) {
 		t.Fatalf("nuevo.txt: %+v (%d archivos)", f, len(got))
 	}
 
+	// Por celdas se piden las dos versiones de un archivo: juntadas aquí, o como se guardó.
+	for path, want := range map[string][2]string{"README.md": {"# app\nuno\n", "# app\ndos\n"}, "nuevo.txt": {"", "hola\n"}} {
+		sides, mixed, found, err := svc.CompareFileSides(ctx, p, pr, 1, path, 1<<20)
+		if err != nil || !found || mixed || sides.Why != "" || string(sides.Before) != want[0] || string(sides.After) != want[1] {
+			t.Fatalf("%s: %+v %v %v %v", path, sides, mixed, found, err)
+		}
+	}
+	if _, _, found, err := svc.CompareFileSides(ctx, p, pr, 1, "main.go", 1<<20); found || err != nil {
+		t.Fatalf("lo que ninguna versión toca no sale: %v %v", found, err)
+	}
+
 	// La versión 3 quita el archivo nuevo: entre la 2 y la 3 solo cambia eso.
 	if pr, err = svc.AddRevision(ctx, p, ana, pr.Number, files("dos")); err != nil {
 		t.Fatal(err)

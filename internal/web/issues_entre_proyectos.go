@@ -56,7 +56,19 @@ func (s *Server) withReadable(r *http.Request, u *store.User) *http.Request {
 		known[id] = ok
 		return ok
 	}
-	return r.WithContext(conv.WithReadable(r.Context(), f))
+	return s.withMember(r.WithContext(conv.WithReadable(r.Context(), f)), u)
+}
+
+// withMember pone en el contexto de qué proyectos es miembro quien mira (conv.WithMember): sin eso, `cola:` no encuentra nada.
+func (s *Server) withMember(r *http.Request, u *store.User) *http.Request {
+	actor := actorOf(u)
+	if a, ok := ctxActor(r.Context()); ok { // petición con token: vale su alcance
+		actor = a
+	}
+	return r.WithContext(conv.WithMember(r.Context(), func(ctx context.Context, id uuid.UUID) bool {
+		p, err := s.q.ProjectByID(ctx, id)
+		return err == nil && s.authz.Member(ctx, actor, authz.ProjectRes(p))
+	}))
 }
 
 // landBase es la ruta del proyecto de un land o de un issue: el de la página si `slug` está vacío, o el de otro proyecto de la

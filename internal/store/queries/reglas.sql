@@ -51,7 +51,12 @@ SELECT o.org_id AS rule_id, o.max_token_days, o.tokens_since, o.tokens_cut_at, o
 WHERE o.org_id = sqlc.arg(org_id) AND o.max_token_days IS NOT NULL
 UNION ALL
 SELECT r.project_id AS rule_id, r.max_token_days, r.tokens_since, r.tokens_cut_at, r.tokens_cut_days FROM project_rules r
-WHERE r.project_id = ANY (sqlc.arg(projects)::uuid[]) AND r.max_token_days IS NOT NULL;
+WHERE r.project_id = ANY (sqlc.arg(projects)::uuid[]) AND r.max_token_days IS NOT NULL
+UNION ALL
+-- El de toda la instalación (internal/politica): cae sobre la organización entera.
+SELECT sqlc.arg(org_id)::uuid, d.value::int, s.value::timestamptz, NULL::timestamptz, NULL::int FROM instance_settings d
+LEFT JOIN instance_settings s ON s.key = 'tope_dias_token_desde'
+WHERE d.key = 'tope_dias_token';
 
 -- El tope más corto de las organizaciones y proyectos nombrados (0 = sin tope), para emitir y rotar.
 -- name: MinTokenDays :one
@@ -61,6 +66,8 @@ SELECT coalesce(min(d.days), 0)::int AS days FROM (
        OR o.org_id IN (SELECT p.org_id FROM projects p WHERE p.id = ANY (sqlc.arg(projects)::uuid[]))
     UNION ALL
     SELECT r.max_token_days AS days FROM project_rules r WHERE r.project_id = ANY (sqlc.arg(projects)::uuid[])
+    UNION ALL
+    SELECT value::int FROM instance_settings WHERE key = 'tope_dias_token'
 ) d;
 
 -- ---------- lo que hoy no cumple: se lista y no se toca ----------
@@ -72,16 +79,15 @@ WHERE p.org_id = $1
     > CASE o.max_visibility WHEN 'public' THEN 2 WHEN 'internal' THEN 1 ELSE 0 END
 ORDER BY p.slug LIMIT 100;
 
--- Lo que la revisión exigida detiene: los espejos entrantes y «traer del original» de los derivados. held dice si la regla ya
--- rige sobre ese proyecto; si no, es lo que se pararía al encenderla.
+-- Lo que la revisión exigida detiene: «traer del original» de los derivados. held dice si la regla ya rige sobre ese proyecto;
+-- si no, es lo que se pararía al encenderla.
 -- name: ListStoppedByReview :many
-SELECT p.slug, p.name, (m.project_id IS NOT NULL)::boolean AS mirror, (p.origin_project_id IS NOT NULL)::boolean AS derived,
+SELECT p.slug, p.name,
        (coalesce(o.require_review, false) OR coalesce(r.require_review, false))::boolean AS held
 FROM projects p
-LEFT JOIN project_mirrors m ON m.project_id = p.id
 LEFT JOIN org_rules o ON o.org_id = p.org_id
 LEFT JOIN project_rules r ON r.project_id = p.id
-WHERE p.org_id = sqlc.arg(org_id) AND p.archived_at IS NULL AND (m.project_id IS NOT NULL OR p.origin_project_id IS NOT NULL)
+WHERE p.org_id = sqlc.arg(org_id) AND p.archived_at IS NULL AND p.origin_project_id IS NOT NULL
   AND (sqlc.narg(project_id)::uuid IS NULL OR p.id = sqlc.narg(project_id))
 ORDER BY p.slug LIMIT 100;
 

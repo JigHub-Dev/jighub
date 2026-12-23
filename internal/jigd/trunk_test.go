@@ -56,7 +56,7 @@ func TestExplicitTrunkArgumentWins(t *testing.T) {
 func TestTrunksDecodesRows(t *testing.T) {
 	old := false
 	c := fakeJigd(t, func(op string, args map[string]any) (any, *Error) {
-		if op != "trunks" || args["project"] != "jig" || len(args) != 1 {
+		if op != "trunks" || args["project"] != "jig" || args["name"] != Principal || len(args) != 2 {
 			return nil, &Error{Code: "InvalidArgument", Message: "inesperado"}
 		}
 		row := map[string]any{"name": "propuesta/3", "state": "abierto", "purpose": "arregla X", "origin": map[string]any{"trunk": "principal", "tx": 50},
@@ -66,7 +66,9 @@ func TestTrunksDecodesRows(t *testing.T) {
 			row["pending_graft"] = map[string]any{"to": "principal", "ranges": []any{map[string]any{"from": 3, "to": 4}}, "count": 2}
 			row["grafted_changes"] = []any{map[string]any{"trunk": "principal", "tx": 71, "from": 2, "to": 2, "exact": true, "squash": false}}
 		}
-		return map[string]any{"project": "jig", "open": 2, "max": 8, "trunks": []any{
+		// Lo injertado desde `principal` no va en su fila: jig lo da arriba, con el detalle del tronco pedido.
+		grafts := []any{map[string]any{"trunk": "propuesta/3", "tx": 2, "from": 66, "to": 66, "exact": true, "squash": false}}
+		return map[string]any{"project": "jig", "open": 2, "max": 8, "grafted_to": grafts, "trunks": []any{
 			map[string]any{"name": "principal", "state": "abierto", "tip": 70, "green": 60, "incident": nil, "keep": true, "idle_close_ms": nil, "closes_at_ms": nil},
 			row,
 		}}, nil
@@ -78,6 +80,9 @@ func TestTrunksDecodesRows(t *testing.T) {
 	}
 	if res.Open != 2 || res.Max != 8 || len(res.Trunks) != 2 || res.Trunks[0].Name != Principal {
 		t.Fatalf("lista: %+v", res)
+	}
+	if g := res.Trunks[0].GraftedChanges; len(g) != 1 || g[0].Trunk != "propuesta/3" || g[0].Tx != 2 || g[0].From != 66 {
+		t.Fatalf("injertos de principal: %+v", g)
 	}
 	tr := res.Trunks[1]
 	if tr.Incident == nil || *tr.Incident != 7 || tr.Green != nil || tr.Origin == nil || tr.Origin.Tx != 50 || tr.CreatedBy != "ana" || tr.BusyFolders != 1 || tr.IsClosed() {

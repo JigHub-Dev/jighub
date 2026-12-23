@@ -28,7 +28,7 @@ templ galleryPage(vm GalleryVM) {
 					value={ vm.Text }
 					placeholder="Buscar proyectos"
 					autocomplete="off"
-					maxlength="80"
+					maxlength="200"
 					hx-get="/"
 					hx-trigger="input changed delay:200ms, search"
 					hx-target="#hallazgos"
@@ -46,7 +46,13 @@ templ galleryPage(vm GalleryVM) {
 					@galleryResults(vm)
 				} else {
 					@galleryFilters(vm)
-					if len(vm.Cards) == 0 && vm.Topic != "" {
+					@savedSearchBar(vm.Saved)
+					if vm.Sort == community.SortWeek {
+						<p class="gal-que">Proyectos con cambios en verde en los últimos 7 días, ordenados por cuánta gente distinta hay detrás. Cuántos cambios fueron no cuenta.</p>
+					}
+					if len(vm.Cards) == 0 && vm.Sort == community.SortWeek {
+						@ui.EmptyState("Nada verificado esta semana", "Aquí sale un proyecto cuando algo suyo de los últimos 7 días queda en verde.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver en movimiento", Href: galleryHref(vm.Topic, community.SortMoving, 1)}))
+					} else if len(vm.Cards) == 0 && vm.Topic != "" {
 						@ui.EmptyState("Ningún proyecto con el tema "+vm.Topic, "Prueba con otro tema.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos", Href: vm.All}))
 					} else if len(vm.Cards) == 0 {
 						@ui.EmptyState("Todavía no hay proyectos aquí", "Un proyecto aparece cuando quien lo mantiene lo pide en la pestaña Presentación de sus ajustes.", nil)
@@ -74,6 +80,7 @@ templ galleryFilters(vm GalleryVM) {
 				}
 			</nav>
 		}
+		<a href="/temas">Todos los temas</a>
 		if vm.Topic != "" {
 			<a href={ templ.SafeURL("/temas.atom?tema=" + vm.Topic) } hx-boost="false" aria-label={ "Feed Atom del tema " + vm.Topic }>Feed Atom</a>
 		}
@@ -127,6 +134,12 @@ templ galleryCard(c community.GalleryCard, cover string, i int) {
 
 templ galleryData(c community.GalleryCard, withTopic bool) {
 	<p class="gal-datos">
+		if c.Week != nil {
+			<b>{ weekWhy(*c.Week) }</b>
+		}
+		if c.HelpWanted > 0 {
+			<a href={ templ.SafeURL("/" + c.Org + "/" + c.Slug + "/contribuir") } title={ helpWantedTitle(c.HelpWanted) }>Busca ayuda</a>
+		}
 		if withTopic && len(c.Topics) > 0 {
 			<b>{ c.Topics[0] }</b>
 		}
@@ -163,6 +176,12 @@ templ galleryResults(vm GalleryVM) {
 				}
 			</ul>
 		}
+		<p class="gal-que">
+			Filtra con <span class="mono">lenguaje:go</span>, <span class="mono">licencia:MIT</span>, <span class="mono">is:busca-ayuda</span>,
+			<span class="mono">is:verde</span> o <span class="mono">actividad:30</span>.
+		</p>
+		@screenHelp("filtros-explorar")
+		@savedSearchBar(vm.Saved)
 		if len(vm.People) > 0 {
 			<h2 class="gal-cuenta">Personas</h2>
 			@peopleList(vm.People, "")

@@ -92,6 +92,7 @@ func (m *Mailer) enEspera(ctx context.Context, class Class, to string) error {
 // pasajeros. Si el servidor acepta una suprimida (un código de acceso o una confirmación pedida), deja de estarlo.
 func (m *Mailer) transmit(ctx context.Context, class Class, to, subject, body, unsubscribe, hilo string) error {
 	err := m.Transport(to, subject, body, unsubscribe, hilo)
+	m.anotarSalida(err)
 	mark, cancel := anotar(ctx)
 	defer cancel()
 	address := strings.ToLower(to)

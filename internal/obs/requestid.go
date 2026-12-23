@@ -75,6 +75,7 @@ func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
 	if id := RequestID(ctx); id != "" {
 		clean.AddAttrs(slog.String("request_id", id))
 	}
+	recent.anota(clean.Level, clean.Message, clean.Time)
 	return h.Handler.Handle(ctx, clean)
 }
 

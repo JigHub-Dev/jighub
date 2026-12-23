@@ -58,6 +58,60 @@ func FollowDigestText(lands, tasks int, lines []FollowLine) (title, body string)
 	return title, strings.TrimRight(b.String(), "\n")
 }
 
+// FollowNews es algo de lo que se sigue que no es trabajo: un proyecto nuevo o un anuncio. De un anuncio no viaja el
+// título: el aviso queda guardado y la discusión se puede ocultar después.
+type FollowNews struct {
+	Project      string // «Organización / proyecto»
+	Announcement bool   // false: proyecto nuevo
+	Topic        string // el tema seguido por el que sale un proyecto nuevo; vacío: de una organización seguida
+}
+
+// FollowDigestWithNews añade al resumen lo que no es trabajo. title y body son los de FollowDigestText, o vacíos si en la
+// semana no hubo trabajo. Sin novedades devuelve lo que recibe.
+func FollowDigestWithNews(title, body string, news []FollowNews) (string, string) {
+	if len(news) == 0 {
+		return title, body
+	}
+	projects, announcements := 0, 0
+	var b strings.Builder
+	b.WriteString(body)
+	for i, n := range news {
+		if n.Announcement {
+			announcements++
+		} else {
+			projects++
+		}
+		if i >= FollowDigestMaxLines {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		switch {
+		case n.Announcement:
+			b.WriteString("• Anuncio nuevo en " + n.Project)
+		case n.Topic != "":
+			b.WriteString("• Proyecto nuevo del tema " + n.Topic + ": " + n.Project)
+		default:
+			b.WriteString("• Proyecto nuevo: " + n.Project)
+		}
+	}
+	if rest := len(news) - FollowDigestMaxLines; rest > 0 {
+		b.WriteString("\ny " + plural(rest, "novedad más", "novedades más") + ".")
+	}
+	if title == "" {
+		var parts []string
+		if projects > 0 {
+			parts = append(parts, plural(projects, "proyecto nuevo", "proyectos nuevos"))
+		}
+		if announcements > 0 {
+			parts = append(parts, plural(announcements, "anuncio", "anuncios"))
+		}
+		title = "Esta semana, de lo que sigues: " + strings.Join(parts, " y ")
+	}
+	return title, b.String()
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one

@@ -150,6 +150,15 @@ func renderFenced(w util.BufWriter, src []byte, n ast.Node, entering bool) (ast.
 		}
 	}
 	if !entering {
+		if _, done := n.AttributeString(attrPlanDone); done {
+			return ast.WalkContinue, nil
+		}
+	}
+	if entering && writePlan(w, n, lang, codeText(n, src)) {
+		n.SetAttributeString(attrPlanDone, true)
+		return ast.WalkSkipChildren, nil
+	}
+	if !entering {
 		_, _ = w.WriteString("</code></pre>\n")
 		if lang == "mermaid" {
 			_, _ = w.WriteString("</figure>\n")

@@ -1,0 +1,88 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ orgPeriodView(vm OrgPeriodVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Resumen de " + vm.Org.Name }</h1>
+					if vm.Problem == "" {
+						<p>{ orgPeriodSpan(vm.Data) }</p>
+					}
+				</div>
+				<nav class="rango" aria-label="Periodo">
+					for _, d := range periodRanges {
+						<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen?dias=" + strconv.Itoa(d)) } { actualRango(d == vm.Days)... }>{ strconv.Itoa(d) } días</a>
+					}
+				</nav>
+			</header>
+			<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen") } aria-label="Elegir fechas">
+				<label>Desde <input type="date" name="desde" value={ vm.Since } required/></label>
+				<label>Hasta <input type="date" name="hasta" value={ vm.Until }/></label>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver esas fechas", Type: "submit", Small: true})
+			</form>
+			if vm.Problem != "" {
+				@ui.Flash("aviso", vm.Problem)
+			} else {
+				@orgPeriodBody(vm)
+			}
+		</div>
+	}
+}
+
+templ orgPeriodBody(vm OrgPeriodVM) {
+	<section class="seccion" aria-labelledby="ro-p">
+		<h2 id="ro-p">Proyectos con movimiento <span class="mut">{ strconv.Itoa(vm.Data.Active) } de { strconv.Itoa(vm.Data.Visible) }</span></h2>
+		<p class="mut">{ orgPeriodTotals(vm.Data.Totals) }</p>
+		if len(vm.Data.Projects) == 0 {
+			<p>En este periodo no se movió nada.</p>
+		} else {
+			<ul class="filas" role="list">
+				for _, p := range vm.Data.Projects {
+					<li class="fila">
+						<div class="fila-id">
+							<div>
+								<b><a href={ templ.SafeURL("/" + p.Project + "/comunidad/periodo" + vm.query()) }>{ p.Project }</a></b>
+								<small>{ orgPeriodLine(p.Counts) }</small>
+							</div>
+						</div>
+					</li>
+				}
+			</ul>
+			if vm.Data.Active > len(vm.Data.Projects) {
+				<p class="mut">{ "Se enseñan los " + strconv.Itoa(len(vm.Data.Projects)) + " con más movimiento; los totales los cuentan todos." }</p>
+			}
+		}
+	</section>
+	@responseHealthSection(vm.Data.Responses, "/orgs/"+vm.Org.Slug+"/resumen", vm.Days, vm.Since, vm.Until)
+	if len(vm.Data.Releases) > 0 {
+		<section class="seccion" aria-labelledby="ro-v">
+			<h2 id="ro-v">Versiones publicadas</h2>
+			<ul class="filas" role="list">
+				for _, v := range vm.Data.Releases {
+					<li class="fila">
+						<div class="fila-id">
+							@ui.Icon("tag")
+							<div>
+								<b><a href={ templ.SafeURL("/" + v.Project + "/versiones/" + v.Tag) }>{ v.Project } { v.Tag }</a></b>
+								<small>{ v.Title }</small>
+							</div>
+						</div>
+						<div class="fila-datos">
+							if v.Prerelease {
+								@ui.Pill("neutro", "Preliminar")
+							}
+							@ui.TimeEl(v.At)
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}

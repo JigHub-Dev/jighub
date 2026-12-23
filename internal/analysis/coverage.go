@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/ajeno"
 )
 
 // Lectura de cobertura, línea a línea: el perfil de Go (`go test -coverprofile`) y lcov (los XML, en coverage_xml.go). Se guarda
@@ -167,9 +169,14 @@ func (p *coverParser) goLine(text string) error {
 }
 
 // ParseCoverage lee un informe en ese formato (go o lcov). strip es el principio de las rutas que sobra.
-func ParseCoverage(r io.Reader, format, strip string) (Coverage, error) {
+func ParseCoverage(r io.Reader, format, strip string) (out Coverage, err error) {
+	defer ajeno.Red("cobertura", func(error) { out, err = Coverage{}, badReport("no se pudo analizar el informe") })
+	return parseCoverageHere(r, format, strip)
+}
+
+func parseCoverageHere(r io.Reader, format, strip string) (Coverage, error) {
 	if format != FormatGo && format != FormatLCOV {
-		return Coverage{}, badReport("formato de cobertura desconocido: usa go, lcov, cobertura o jacoco")
+		return Coverage{}, badReport("formato de cobertura desconocido: usa go, lcov, cobertura, jacoco o clover")
 	}
 	p := &coverParser{strip: strip, lcov: format == FormatLCOV, files: map[string]*acc{}, bad: map[string]bool{}}
 	sc := bufio.NewScanner(&limited{r: r})
@@ -254,7 +261,12 @@ func (p *coverParser) result() Coverage {
 }
 
 // GoModule es la ruta del módulo de un go.mod: el perfil de Go nombra los archivos con ella delante.
-func GoModule(gomod []byte) string {
+func GoModule(gomod []byte) (out string) {
+	defer ajeno.Red("cobertura", func(error) { out = "" })
+	return goModuleHere(gomod)
+}
+
+func goModuleHere(gomod []byte) string {
 	for l := range strings.Lines(string(gomod)) {
 		fields := strings.Fields(l)
 		if len(fields) >= 2 && fields[0] == "module" {

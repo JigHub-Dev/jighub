@@ -62,14 +62,20 @@ UPDATE issues SET updated_at = now() WHERE project_id = $1 AND number = $2;
 -- Primero se filtra, se ordena y se corta (la subconsulta); las cifras de cada fila se calculan solo para la página. Cuántos hay
 -- en total lo dice CountIssuesFiltered: contar aquí obligaba a leer y ordenar todos. Sin `sort`, el orden por defecto sale de
 -- issues_recent_idx e issues_default_idx cuando hay un solo proyecto. El ORDER BY de fuera repite el de dentro.
+-- `etiqueta:`, `comenta:` y los comentarios de `participa:` miran issue por issue a propósito: así la lista para a las 30 filas.
+-- Con un IN sin correlación lee el conjunto entero antes de la primera y, con un filtro muy común, tarda hasta 40 veces más.
 -- name: ListIssues :many
 SELECT i.*, m.title AS milestone_title,
        (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
           AND c.role = 'comment' AND c.thread_id IS NULL AND c.deleted_at IS NULL)::bigint AS comment_count,
        COALESCE((SELECT pp.number FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id), 0)::integer AS parent_number,
-       (SELECT count(*) FROM issue_parents ip WHERE ip.parent_id = i.id)::integer AS sub_total,
-       (SELECT count(*) FROM issue_parents ip JOIN issues cc ON cc.id = ip.child_id WHERE ip.parent_id = i.id AND cc.state = 'closed')::integer AS sub_closed,
-       (SELECT count(*) FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open')::integer AS open_blockers
+       -- `cross_readable` son los otros proyectos que quien lista puede leer: de los demás no se cuenta nada.
+       ((SELECT count(*) FROM issue_parents ip WHERE ip.parent_id = i.id)
+        + (SELECT count(*) FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[])))::integer AS sub_total,
+       ((SELECT count(*) FROM issue_parents ip JOIN issues cc ON cc.id = ip.child_id WHERE ip.parent_id = i.id AND cc.state = 'closed')
+        + (SELECT count(*) FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.state = 'closed' AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[])))::integer AS sub_closed,
+       ((SELECT count(*) FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open')
+        + (SELECT count(*) FROM issue_cross_links cx JOIN issues cb ON cb.id = cx.from_id WHERE cx.kind = 'blocks' AND cx.to_id = i.id AND cb.state = 'open' AND cb.project_id = ANY(sqlc.arg(cross_readable)::uuid[])))::integer AS open_blockers
 FROM (
   SELECT i.*
   FROM issues i
@@ -122,9 +128,19 @@ FROM (
                     AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
          OR i.number::text = ltrim(sqlc.arg(text), '#'))
     AND (sqlc.arg(parent)::integer = 0 OR EXISTS (SELECT 1 FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id AND pp.number = sqlc.arg(parent)))
-    AND (sqlc.arg(children)::text = '' OR ((sqlc.arg(children) = '*') = EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)))
-    AND (sqlc.arg(no_parent)::boolean = false OR NOT EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id))
-    AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open'))))
+    AND (sqlc.arg(children)::text = '' OR (sqlc.arg(children) <> 'hechos' AND (sqlc.arg(children) = '*') = (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)
+            OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))
+        OR (sqlc.arg(children) = 'hechos' AND (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)
+                OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[])))
+            AND NOT EXISTS (SELECT 1 FROM issue_parents ip JOIN issues cc ON cc.id = ip.child_id WHERE ip.parent_id = i.id AND cc.state = 'open')
+            AND NOT EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[]) AND kc.state = 'open')))
+    AND (sqlc.arg(no_parent)::boolean = false OR NOT (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id)
+        OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kp ON kp.id = kx.from_id WHERE kx.kind = 'parent' AND kx.to_id = i.id AND kp.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))
+    AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND (EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open') OR EXISTS (SELECT 1 FROM issue_cross_links cx JOIN issues cb ON cb.id = cx.from_id WHERE cx.kind = 'blocks' AND cx.to_id = i.id AND cb.state = 'open' AND cb.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))))
+    -- `cola:`: solo en los proyectos de `queue_projects` (aquellos de los que quien busca es miembro).
+    AND (sqlc.arg(queued)::text = '' OR (i.project_id = ANY(sqlc.arg(queue_projects)::uuid[])
+         AND (sqlc.arg(queued)::text = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_queue iq WHERE iq.issue_id = i.id))))
+    AND (sqlc.arg(blocks)::text = '' OR ((sqlc.arg(blocks) = 'si') = (i.state = 'open' AND (EXISTS (SELECT 1 FROM issue_blocks z JOIN issues zz ON zz.id = z.blocked_id WHERE z.blocker_id = i.id AND zz.state = 'open') OR EXISTS (SELECT 1 FROM issue_cross_links cz JOIN issues cd ON cd.id = cz.to_id WHERE cz.kind = 'blocks' AND cz.from_id = i.id AND cd.state = 'open' AND cd.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))))
     -- Varios valores, negaciones y fechas (docs/diseno/CALIFICADORES-DE-BUSQUEDA.md). Las listas llegan vacías, no nulas, y en
     -- minúsculas salvo any_labels (cada elemento, nombres separados por coma: basta una de ellas).
     AND (cardinality(sqlc.arg(any_labels)::text[]) = 0 OR NOT EXISTS (
@@ -143,14 +159,39 @@ FROM (
     AND (sqlc.narg(updated_to)::timestamptz IS NULL OR i.updated_at < sqlc.narg(updated_to)::timestamptz)
     AND (sqlc.narg(closed_from)::timestamptz IS NULL OR i.closed_at >= sqlc.narg(closed_from)::timestamptz)
     AND (sqlc.narg(closed_to)::timestamptz IS NULL OR i.closed_at < sqlc.narg(closed_to)::timestamptz)
+    -- Triaje: `sin:respuesta` es que nadie más que quien lo abrió ha comentado; `respuesta:del-autor`, que otro contestó y quien
+    -- lo abrió volvió a escribir. Cuentan los comentarios a la vista.
+    AND (sqlc.arg(response)::text <> 'ninguna' OR NOT EXISTS (
+          SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+          AND c.role = 'comment' AND c.author_kind <> 'system' AND c.deleted_at IS NULL AND c.pending_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+            AND (c.author_kind <> i.author_kind OR lower(c.author_name) <> lower(i.author_name))))
+    AND (sqlc.arg(response)::text <> 'del-autor' OR COALESCE((
+          SELECT max(c.created_at) FILTER (WHERE c.author_kind = i.author_kind AND lower(c.author_name) = lower(i.author_name))
+               > max(c.created_at) FILTER (WHERE c.author_kind <> i.author_kind OR lower(c.author_name) <> lower(i.author_name))
+          FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+          AND c.role = 'comment' AND c.author_kind <> 'system' AND c.deleted_at IS NULL AND c.pending_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')), false))
     AND (sqlc.arg(only_numbers)::integer[] IS NULL OR i.number = ANY(sqlc.arg(only_numbers)::integer[]))
     AND (sqlc.arg(pinned_only)::boolean = false OR i.pinned_at IS NOT NULL)
+    AND (sqlc.arg(accepted_only)::boolean = false OR i.accepted) -- `is:aceptado`
+    -- Estimaciones (estimaciones.go): solo cuentan en los proyectos que las tienen encendidas.
+    AND (sqlc.narg(estimate_min)::integer IS NULL OR (i.estimate >= sqlc.narg(estimate_min)::integer AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id)))
+    AND (sqlc.narg(estimate_max)::integer IS NULL OR (i.estimate <= sqlc.narg(estimate_max)::integer AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id)))
+    AND (sqlc.arg(estimated)::text = '' OR (sqlc.arg(estimated) = '*') = (i.estimate IS NOT NULL AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id)))
+    -- Fecha límite (fecha_limite.go): `due_to` queda fuera del intervalo; vencido es abierto y pasado el día (UTC).
+    AND (sqlc.arg(dated)::text = '' OR (sqlc.arg(dated) = '*') = (i.due_on IS NOT NULL))
+    AND (sqlc.narg(due_from)::date IS NULL OR i.due_on >= sqlc.narg(due_from)::date)
+    AND (sqlc.narg(due_to)::date IS NULL OR i.due_on < sqlc.narg(due_to)::date)
+    AND (sqlc.arg(overdue)::boolean = false OR (i.state = 'open' AND i.due_on IS NOT NULL AND i.due_on < (now() AT TIME ZONE 'UTC')::date))
   ORDER BY
     (NOT sqlc.arg(pinned_first)::boolean OR i.pinned_at IS NULL),
     CASE WHEN sqlc.arg(pinned_first)::boolean THEN i.pinned_at END DESC,
     CASE WHEN sqlc.arg(sort)::text = 'antiguos' THEN i.created_at END ASC,
     CASE WHEN sqlc.arg(sort)::text = 'actualizados' THEN i.updated_at END DESC,
     CASE WHEN sqlc.arg(sort)::text = 'comentados' THEN (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text) AND c.deleted_at IS NULL) END DESC,
+    CASE WHEN sqlc.arg(sort)::text = 'estimacion' AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id) THEN i.estimate END DESC NULLS LAST,
+    CASE WHEN sqlc.arg(sort)::text = 'vence' THEN i.due_on END ASC NULLS LAST,
     i.created_at DESC, i.id -- el último desempata: sin él, dos páginas pueden repetir o saltarse issues
   LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows)
 ) i
@@ -161,6 +202,8 @@ ORDER BY
   CASE WHEN sqlc.arg(sort)::text = 'antiguos' THEN i.created_at END ASC,
   CASE WHEN sqlc.arg(sort)::text = 'actualizados' THEN i.updated_at END DESC,
   CASE WHEN sqlc.arg(sort)::text = 'comentados' THEN (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text) AND c.deleted_at IS NULL) END DESC,
+  CASE WHEN sqlc.arg(sort)::text = 'estimacion' AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id) THEN i.estimate END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort)::text = 'vence' THEN i.due_on END ASC NULLS LAST,
   i.created_at DESC, i.id;
 
 -- Cuántos cumplen la búsqueda de ListIssues, por estado. Los filtros son los mismos, sin el de estado, el orden ni la página:
@@ -214,9 +257,18 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
                   AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
        OR i.number::text = ltrim(sqlc.arg(text), '#'))
   AND (sqlc.arg(parent)::integer = 0 OR EXISTS (SELECT 1 FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id AND pp.number = sqlc.arg(parent)))
-  AND (sqlc.arg(children)::text = '' OR ((sqlc.arg(children) = '*') = EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)))
-  AND (sqlc.arg(no_parent)::boolean = false OR NOT EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id))
-  AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open'))))
+  AND (sqlc.arg(children)::text = '' OR (sqlc.arg(children) <> 'hechos' AND (sqlc.arg(children) = '*') = (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)
+          OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))
+      OR (sqlc.arg(children) = 'hechos' AND (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)
+              OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[])))
+          AND NOT EXISTS (SELECT 1 FROM issue_parents ip JOIN issues cc ON cc.id = ip.child_id WHERE ip.parent_id = i.id AND cc.state = 'open')
+          AND NOT EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[]) AND kc.state = 'open')))
+  AND (sqlc.arg(no_parent)::boolean = false OR NOT (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.child_id = i.id)
+      OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kp ON kp.id = kx.from_id WHERE kx.kind = 'parent' AND kx.to_id = i.id AND kp.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))
+  AND (sqlc.arg(blocked)::text = '' OR ((sqlc.arg(blocked) = 'si') = (i.state = 'open' AND (EXISTS (SELECT 1 FROM issue_blocks x JOIN issues bb ON bb.id = x.blocker_id WHERE x.blocked_id = i.id AND bb.state = 'open') OR EXISTS (SELECT 1 FROM issue_cross_links cx JOIN issues cb ON cb.id = cx.from_id WHERE cx.kind = 'blocks' AND cx.to_id = i.id AND cb.state = 'open' AND cb.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))))
+  AND (sqlc.arg(queued)::text = '' OR (i.project_id = ANY(sqlc.arg(queue_projects)::uuid[])
+       AND (sqlc.arg(queued)::text = 'si') = (i.state = 'open' AND EXISTS (SELECT 1 FROM issue_queue iq WHERE iq.issue_id = i.id))))
+  AND (sqlc.arg(blocks)::text = '' OR ((sqlc.arg(blocks) = 'si') = (i.state = 'open' AND (EXISTS (SELECT 1 FROM issue_blocks z JOIN issues zz ON zz.id = z.blocked_id WHERE z.blocker_id = i.id AND zz.state = 'open') OR EXISTS (SELECT 1 FROM issue_cross_links cz JOIN issues cd ON cd.id = cz.to_id WHERE cz.kind = 'blocks' AND cz.from_id = i.id AND cd.state = 'open' AND cd.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))))
   -- Varios valores, negaciones y fechas (docs/diseno/CALIFICADORES-DE-BUSQUEDA.md). Las listas llegan vacías, no nulas, y en
   -- minúsculas salvo any_labels (cada elemento, nombres separados por coma: basta una de ellas).
   AND (cardinality(sqlc.arg(any_labels)::text[]) = 0 OR NOT EXISTS (
@@ -235,8 +287,31 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
   AND (sqlc.narg(updated_to)::timestamptz IS NULL OR i.updated_at < sqlc.narg(updated_to)::timestamptz)
   AND (sqlc.narg(closed_from)::timestamptz IS NULL OR i.closed_at >= sqlc.narg(closed_from)::timestamptz)
   AND (sqlc.narg(closed_to)::timestamptz IS NULL OR i.closed_at < sqlc.narg(closed_to)::timestamptz)
+  -- Triaje: `sin:respuesta` es que nadie más que quien lo abrió ha comentado; `respuesta:del-autor`, que otro contestó y quien
+  -- lo abrió volvió a escribir. Cuentan los comentarios a la vista.
+  AND (sqlc.arg(response)::text <> 'ninguna' OR NOT EXISTS (
+        SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+        AND c.role = 'comment' AND c.author_kind <> 'system' AND c.deleted_at IS NULL AND c.pending_by IS NULL
+        AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+          AND (c.author_kind <> i.author_kind OR lower(c.author_name) <> lower(i.author_name))))
+  AND (sqlc.arg(response)::text <> 'del-autor' OR COALESCE((
+        SELECT max(c.created_at) FILTER (WHERE c.author_kind = i.author_kind AND lower(c.author_name) = lower(i.author_name))
+             > max(c.created_at) FILTER (WHERE c.author_kind <> i.author_kind OR lower(c.author_name) <> lower(i.author_name))
+        FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
+        AND c.role = 'comment' AND c.author_kind <> 'system' AND c.deleted_at IS NULL AND c.pending_by IS NULL
+        AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')), false))
   AND (sqlc.arg(only_numbers)::integer[] IS NULL OR i.number = ANY(sqlc.arg(only_numbers)::integer[]))
   AND (sqlc.arg(pinned_only)::boolean = false OR i.pinned_at IS NOT NULL)
+  AND (sqlc.arg(accepted_only)::boolean = false OR i.accepted)
+  -- Estimación (internal/issues/estimaciones.go): como en ListIssues, solo en los proyectos que estiman.
+  AND (sqlc.narg(estimate_min)::integer IS NULL OR (i.estimate >= sqlc.narg(estimate_min)::integer AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id)))
+  AND (sqlc.narg(estimate_max)::integer IS NULL OR (i.estimate <= sqlc.narg(estimate_max)::integer AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id)))
+  AND (sqlc.arg(estimated)::text = '' OR (sqlc.arg(estimated) = '*') = (i.estimate IS NOT NULL AND EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = i.project_id)))
+  -- Fecha límite, como en ListIssues.
+  AND (sqlc.arg(dated)::text = '' OR (sqlc.arg(dated) = '*') = (i.due_on IS NOT NULL))
+  AND (sqlc.narg(due_from)::date IS NULL OR i.due_on >= sqlc.narg(due_from)::date)
+  AND (sqlc.narg(due_to)::date IS NULL OR i.due_on < sqlc.narg(due_to)::date)
+  AND (sqlc.arg(overdue)::boolean = false OR (i.state = 'open' AND i.due_on IS NOT NULL AND i.due_on < (now() AT TIME ZONE 'UTC')::date))
 GROUP BY i.state;
 
 -- name: CountIssues :many
@@ -282,7 +357,10 @@ SELECT * FROM milestones WHERE project_id = $1 AND lower(title) = lower($2);
 -- name: ListMilestones :many
 SELECT m.*,
   (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'open')::bigint AS open_count,
-  (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'closed')::bigint AS closed_count
+  (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'closed')::bigint AS closed_count,
+  (SELECT COALESCE(sum(i.estimate), 0) FROM issues i WHERE i.milestone_id = m.id)::bigint AS estimate_total,
+  (SELECT COALESCE(sum(i.estimate), 0) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'closed')::bigint AS estimate_done,
+  (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'open' AND i.estimate IS NULL)::bigint AS unestimated_open
 FROM milestones m WHERE m.project_id = $1 ORDER BY (m.state = 'closed'), m.due_on NULLS LAST, m.created_at;
 
 -- ---- enlace con los lands de jig ----
@@ -319,6 +397,28 @@ SELECT * FROM issue_land_links WHERE project_id = $1 AND rel = 'fixes' AND state
     AND issue_project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off)
 ORDER BY tx, issue_number;
 
+-- Los revertidos cuya reversión tiene a su vez una: pueden haber vuelto a quedar puestos (issues/repuesto.go). Los cerrados a mano
+-- no: los cierra quien los cerró.
+-- name: RevertedFixLinks :many
+SELECT l.* FROM issue_land_links l WHERE l.project_id = $1 AND l.rel = 'fixes' AND l.state = 'reverted' AND l.close_when <> 'a_mano'
+    AND l.issue_project_id NOT IN (SELECT x.id FROM projects x WHERE x.issues_off)
+    AND EXISTS (SELECT 1 FROM trunk_index r JOIN trunk_index rr ON rr.project_id = r.project_id AND rr.kind = 'revert' AND rr.of_tx = r.tx
+        WHERE r.project_id = l.project_id AND r.kind = 'revert' AND r.of_tx = l.tx)
+ORDER BY l.tx, l.issue_number;
+
+-- Otros `fixes` del issue que entraron después de `after_tx` y ya les tocó, por donde está hoy y por donde estaba.
+-- name: LaterFixLinks :many
+SELECT * FROM issue_land_links WHERE project_id = sqlc.arg(project_id) AND rel = 'fixes' AND state IN ('closed', 'skipped')
+    AND tx > sqlc.arg(after_tx)::bigint
+    AND ((issue_project_id = sqlc.arg(issue_project_id) AND issue_number = sqlc.arg(issue_number))
+        OR (issue_project_id = sqlc.arg(moved_project_id) AND issue_number = sqlc.arg(moved_number)))
+ORDER BY tx;
+
+-- El cierre pasa a ser del cambio que repuso el arreglo. Sigue cerrado, así que la cola no olvida lo que tenía.
+-- name: MoveIssueClosedBy :exec
+UPDATE issues SET closed_by_tx = sqlc.arg(tx)::bigint, closed_by_project_id = sqlc.narg(land_project_id), updated_at = now()
+WHERE project_id = sqlc.arg(project_id) AND number = sqlc.arg(number) AND state = 'closed';
+
 -- Un `fixes` de quien no puede cerrar ese issue se queda como mención.
 -- name: DemoteFixLink :exec
 UPDATE issue_land_links SET rel = 'refs', not_closed = $5 WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $4 AND rel = 'fixes';
@@ -334,14 +434,18 @@ WHERE project_id = $1 AND issue_project_id = $2 AND issue_number = $3 AND tx = $
 
 -- name: ListIssueLandLinks :many
 SELECT l.*, lp.slug AS land_project_slug, t.agent, t.motive, t.task, t.kind AS land_kind, t.landed_at,
-       COALESCE((SELECT r.tx FROM trunk_index r WHERE r.project_id = l.project_id AND r.kind = 'revert' AND r.of_tx = l.tx ORDER BY r.tx LIMIT 1), 0)::bigint AS reverted_by
+       COALESCE(LEAST((SELECT min(r.tx) FROM trunk_index r WHERE r.project_id = l.project_id AND r.kind = 'revert' AND r.of_tx = l.tx),
+                      (SELECT min(u.tx) FROM proposal_undos u WHERE u.project_id = l.project_id AND u.of_tx = l.tx)), 0)::bigint AS reverted_by
 FROM issue_land_links l
 JOIN projects lp ON lp.id = l.project_id
 LEFT JOIN trunk_index t ON t.project_id = l.project_id AND t.tx = l.tx
 WHERE l.issue_project_id = $1 AND l.issue_number = $2 ORDER BY t.landed_at DESC NULLS LAST, l.tx DESC;
 
 -- name: RevertsOf :many
-SELECT tx, of_tx FROM trunk_index WHERE project_id = $1 AND kind = 'revert' AND of_tx = ANY($2::bigint[]);
+-- Las reversiones de jig y las propuestas «Deshacer #N» unidas, que para los issues valen lo mismo.
+SELECT t.tx, t.of_tx FROM trunk_index t WHERE t.project_id = $1 AND t.kind = 'revert' AND t.of_tx = ANY($2::bigint[])
+UNION ALL
+SELECT u.tx, u.of_tx FROM proposal_undos u WHERE u.project_id = $1 AND u.of_tx = ANY($2::bigint[]);
 
 -- name: TrunkRange :many
 SELECT * FROM trunk_index WHERE project_id = $1 AND tx > $2 AND tx <= $3 ORDER BY tx LIMIT $4;
@@ -363,9 +467,12 @@ ORDER BY created_at, user_id;
 
 -- name: AssignableUsers :many
 SELECT u.id, u.handle, u.display_name, u.kind FROM users u
-WHERE u.disabled_at IS NULL AND (
-    EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = $1 AND m.user_id = u.id)
-    OR (u.kind = 'agent' AND (u.responsible_org_id = $1 OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = $1 AND m.user_id = u.responsible_user_id))))
+WHERE u.disabled_at IS NULL
+  -- Se parte de los identificadores de la organización (índices) y no de todas las cuentas del sitio.
+  AND u.id IN (
+    SELECT m.user_id FROM org_members m WHERE m.org_id = $1
+    UNION ALL SELECT a.id FROM users a WHERE a.responsible_org_id = $1 AND a.kind = 'agent'
+    UNION ALL SELECT a.id FROM org_members m JOIN users a ON a.responsible_user_id = m.user_id AND a.kind = 'agent' WHERE m.org_id = $1)
 ORDER BY u.kind, u.handle;
 
 -- name: KnownAgentNames :many

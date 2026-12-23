@@ -27,11 +27,30 @@ templ textSearchPage(vm TextVM) {
 					<h1>Buscar</h1>
 					<p>
 						Texto exacto y expresiones regulares en el código de { vm.Proj.Project.Name } en
-						<span class="mono">{ at(vm.Tx) }</span>{ textTipNote(vm) }.
+						<span class="mono">{ vm.point(vm.Tx) }</span>{ textTipNote(vm) }.
+						if vm.Trunk == "" {
+							<a href={ templ.SafeURL(vm.Base + "/por-hacer") }>TODO y FIXME del código</a>
+							if vm.User != nil {
+								<a href={ templ.SafeURL(vm.Base + "/reemplazar") }>Buscar y reemplazar</a>
+							}
+						} else {
+							<a href={ templ.SafeURL(vm.Base + "/por-hacer?tronco=" + escQuery(vm.Trunk)) }>TODO y FIXME del tronco</a>
+						}
 					</p>
 				</div>
 			</header>
-			@soloPrincipalAviso(vm.Otro, "La búsqueda", vm.Base, vm.Tx)
+			if vm.Trunk != "" {
+				<aside class="tronco-aviso" aria-label={ "Buscando en el tronco " + vm.Trunk }>
+					@ui.Icon("tronco")
+					<div class="tronco-aviso-cuerpo">
+						<p><strong>Buscando en el tronco { vm.Trunk }</strong></p>
+						<p>
+							Las definiciones, <code>agente:</code> y las búsquedas guardadas son de principal.
+							<a href={ templ.SafeURL(vm.principalURL()) }>Buscar en principal</a>
+						</p>
+					</div>
+				</aside>
+			}
 			@searchTabs(vm.Base, vm.Q, "texto")
 			@textForm(vm)
 			@textBody(vm)
@@ -43,12 +62,15 @@ func textTipNote(vm TextVM) string {
 	if vm.Tx == vm.Tip {
 		return " (la punta)"
 	}
-	return " (la punta es " + at(vm.Tip) + ")"
+	return " (la punta es " + vm.point(vm.Tip) + ")"
 }
 
 templ textForm(vm TextVM) {
 	<form class="busq-form" action={ templ.SafeURL(vm.Base + "/buscar") } method="get" role="search" data-busqueda>
 		<input type="hidden" name="modo" value="texto"/>
+		if vm.Trunk != "" {
+			<input type="hidden" name="tronco" value={ vm.Trunk }/>
+		}
 		<div class={ "buscador", "buscador-grande", templ.KV("buscador-error", vm.State == "error") }>
 			<label class="sr" for="buscar-q">Texto o expresión regular</label>
 			@ui.Icon("search")
@@ -78,7 +100,7 @@ templ textForm(vm TextVM) {
 				<span>En</span>
 				<input class="entrada ref-campo mono" name="en" value={ vm.En } size="6" placeholder={ at(vm.Tip) } autocomplete="off" spellcheck="false" aria-describedby="busq-en-ayuda"/>
 			</label>
-			<span id="busq-en-ayuda" class="sr">Número de cambio del tronco donde buscar. Vacío busca en la punta.</span>
+			<span id="busq-en-ayuda" class="sr">Número de cambio del tronco donde buscar, o un marcador como verde. Vacío busca en la punta.</span>
 		</div>
 		<details class="busq-ayuda">
 			<summary>Sintaxis, filtros y ejemplos</summary>
@@ -91,7 +113,8 @@ templ textForm(vm TextVM) {
 					<dt>Filtros</dt>
 					<dd>
 						<code>ruta:src/web</code> <code>ruta:*.go</code> <code>ruta:src/**/*.ts</code> <code>-ruta:vendor</code>
-						<code>lenguaje:go</code> <code>agente:ana</code>. Sin <code>ruta:</code>, el código generado y las dependencias quedan fuera.
+						<code>archivo:server.go</code>
+						<code>lenguaje:go</code> <code>-lenguaje:markdown</code> <code>agente:ana</code> <code>-agente:robot</code>. Sin <code>ruta:</code>, el código generado y las dependencias quedan fuera.
 					</dd>
 					<dt>Teclado</dt>
 					<dd><kbd>/</kbd> enfoca el buscador; <kbd>⌘K</kbd> abre la paleta.</dd>
@@ -121,6 +144,12 @@ templ textBody(vm TextVM) {
 			aria-busy="true"
 		}
 	>
+		if len(vm.Defs) > 0 {
+			@textDefList(vm.Defs)
+		}
+		if len(vm.Named) > 0 {
+			@textNamedList(vm)
+		}
 		switch vm.State {
 			case "vacio":
 				@ui.EmptyState("Busca texto exacto en el código", "Escribe una palabra, una frase entre comillas o una expresión regular. Se busca línea por línea en todos los archivos de texto del proyecto.", nil)
@@ -138,11 +167,11 @@ templ textBody(vm TextVM) {
 				<div class="busq-indexando" role="status">
 					@ui.Icon("loader")
 					<div>
-						<p class="busq-error-t">Indexando { at(vm.Tx) }…</p>
+						<p class="busq-error-t">Indexando { vm.point(vm.Tx) }…</p>
 						<p class="mut">
 							{ textIndexed(vm) } Se está leyendo el contenido de los archivos de este punto del tronco; lo que no cambió de un cambio a otro se reutiliza. La página se actualiza sola.
 						</p>
-						<progress max={ strconv.Itoa(max(vm.Prog.Unique, 1)) } value={ strconv.Itoa(vm.Prog.Unique - vm.Prog.Missing) }></progress>
+						<progress aria-label="Archivos leídos para el índice" max={ strconv.Itoa(max(vm.Prog.Unique, 1)) } value={ strconv.Itoa(vm.Prog.Unique - vm.Prog.Missing) }></progress>
 					</div>
 				</div>
 			case "parcial":
@@ -152,6 +181,7 @@ templ textBody(vm TextVM) {
 				@ui.EmptyState("No hay coincidencias", textNoneHelp(vm), textNoneAction(vm))
 			case "resultados":
 				@textSummary(vm)
+				@textFacets(vm.Facets)
 				<ul class="res-codigo busq-lista">
 					for _, f := range vm.Files {
 						@textFile(f)
@@ -176,6 +206,44 @@ templ textBody(vm TextVM) {
 	</div>
 }
 
+// textFacets son las sugerencias para acotar, contadas sobre lo hallado.
+templ textFacets(facets []Facet) {
+	for _, g := range facets {
+		<p class="busq-nota" aria-label={ "Acotar por " + strings.ToLower(g.Label) }>
+			<span class="mut">{ g.Label }:</span>
+			for _, it := range g.Items {
+				<a href={ templ.SafeURL(it.Href) }>{ it.Text }</a>
+				<span class="mut">{ it.Files } </span>
+			}
+		</p>
+	}
+}
+
+// textDefList son las definiciones de lo buscado.
+templ textDefList(defs []DefHit) {
+	<section class="busq-resumen" aria-label="Se define en">
+		<p><strong>Se define en</strong></p>
+		for _, d := range defs {
+			<p class="busq-nota"><span class="mut">{ d.Kind }</span> <a class="mono" href={ templ.SafeURL(d.Href) }>{ d.At }</a></p>
+		}
+	</section>
+}
+
+// textNamedList son los archivos que se llaman como lo buscado, encima de las coincidencias.
+templ textNamedList(vm TextVM) {
+	<section class="busq-resumen" aria-label="Archivos que se llaman así">
+		<p>
+			<strong>Archivos que se llaman así</strong>
+			if vm.NamedTotal > len(vm.Named) {
+				<span class="mut">{ strconv.Itoa(len(vm.Named)) } de { milesEs(vm.NamedTotal) }: acótalo con <code>ruta:</code></span>
+			}
+		</p>
+		for _, f := range vm.Named {
+			<p class="busq-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a></p>
+		}
+	</section>
+}
+
 // textPollAgain contesta a un sondeo de «indexando» de una visita que no consiguió turno: vuelve a preguntar más tarde.
 templ textPollAgain(url string) {
 	<div id="busq-res" class="busq-res" hx-get={ url } hx-trigger="load delay:4000ms" hx-target="this" hx-swap="outerHTML" hx-push-url="false" aria-busy="true">
@@ -197,7 +265,7 @@ func textIndexed(vm TextVM) string {
 func textNoneHelp(vm TextVM) string {
 	switch {
 	case vm.Considered == 0:
-		return "Los filtros no dejan ningún archivo en " + at(vm.Tx) + ". Revisa ruta:, -ruta:, lenguaje: o agente:."
+		return "Los filtros no dejan ningún archivo en " + vm.point(vm.Tx) + ". Revisa ruta:, -ruta:, lenguaje: o agente:."
 	case !vm.Case && vm.Word:
 		return "Prueba sin «palabra completa» o con otra forma de escribirlo."
 	case vm.Case:
@@ -208,7 +276,7 @@ func textNoneHelp(vm TextVM) string {
 
 templ textNoneAction(vm TextVM) {
 	<a class="btn btn-pequeno" href={ templ.SafeURL(vm.MeaningURL) }>Buscar por significado</a>
-	if !vm.Regex {
+	if !vm.Regex && vm.Trunk == "" {
 		<a class="btn btn-pequeno" href={ templ.SafeURL(vm.Base + "/quien-puso?q=" + escQuery(strings.Trim(vm.Q, `"`))) }>¿Se quitó? Buscar quién</a>
 	}
 }
@@ -217,8 +285,17 @@ templ textSummary(vm TextVM) {
 	<div class="busq-resumen" role="status">
 		<p>
 			<strong>{ textHeadline(vm) }</strong>
-			<span class="mut">en <span class="mono">{ at(vm.Tx) }</span>, entre { plural(vm.Considered, "archivo", "archivos") } · { textElapsed(vm.Elapsed) }</span>
+			<span class="mut">en <span class="mono">{ vm.point(vm.Tx) }</span>, entre { plural(vm.Considered, "archivo", "archivos") } · { textElapsed(vm.Elapsed) }</span>
 		</p>
+		<p class="busq-nota">
+			<a href={ templ.SafeURL(vm.permaURL()) }>Enlace permanente a esta búsqueda</a>
+			if vm.User != nil {
+				· <a href={ templ.SafeURL(vm.csvURL()) } download>Descargar CSV</a>
+			}
+		</p>
+		if vm.User != nil && vm.En == "" {
+			@textSave(vm)
+		}
 		if vm.ParseHint {
 			<p class="busq-nota">
 				Parece una expresión regular, pero se busca como texto.
@@ -234,7 +311,13 @@ templ textSummary(vm TextVM) {
 			</p>
 		}
 		if vm.Behind > 0 {
-			<p class="busq-nota busq-parcial">No se pudo comprobar <code>agente:</code> en { plural(vm.Behind, "archivo", "archivos") }: la historia del tronco aún no está indexada del todo. Vuelve a buscar en unos segundos.</p>
+			<p class="busq-nota busq-parcial">No se pudo comprobar <code>agente:</code> en { plural(vm.Behind, "archivo", "archivos") }:
+				if vm.Trunk != "" {
+					su último cambio queda más atrás de lo que se lee de este tronco.
+				} else {
+					la historia del tronco aún no está indexada del todo. Vuelve a buscar en unos segundos.
+				}
+			</p>
 		}
 		if vm.Broken > 0 {
 			<p class="busq-nota busq-parcial">No se pudo buscar en { plural(vm.Broken, "archivo", "archivos") } por un fallo del servidor: el resultado está incompleto. Vuelve a buscar.</p>
@@ -284,6 +367,9 @@ templ textFile(f TextFileVM) {
 			<a class="res-ruta mono" href={ templ.SafeURL(f.Href) }><span class="busq-dir">{ f.Dir }</span>{ f.Name }</a>
 			<span class="res-meta mut">
 				{ plural(f.Matches, "línea", "líneas") }{ textCapped(f) }
+				if f.OnlyURL != "" && (f.Short || f.Capped) {
+					· <a href={ templ.SafeURL(f.OnlyURL) }>Buscar solo en este archivo</a>
+				}
 				if f.Last != nil {
 					· { ui.NombreVisible(f.Last.Agent) }
 				}
@@ -327,4 +413,21 @@ func hitLabel(n int, hit bool) string {
 		return "Línea " + strconv.Itoa(n) + ", coincidencia"
 	}
 	return "Línea " + strconv.Itoa(n)
+}
+
+// textSave guarda la búsqueda, ceñida a este proyecto, para que avise de lo nuevo (busquedas_guardadas.go).
+templ textSave(vm TextVM) {
+	<form method="post" action="/ajustes/busquedas">
+		<input type="hidden" name="q" value={ vm.savedQuery() }/>
+		if vm.Regex {
+			<input type="hidden" name="re" value="1"/>
+		}
+		if vm.Case {
+			<input type="hidden" name="may" value="1"/>
+		}
+		if vm.Word {
+			<input type="hidden" name="pal" value="1"/>
+		}
+		<button type="submit" class="btn btn-pequeno">Avisarme si aparece algo nuevo aquí</button>
+	</form>
 }

@@ -72,7 +72,7 @@ templ issueExportList(vm IssueExportVM) {
 							{ " " + plural(x.Images, "imagen", "imágenes") + "." }
 						}
 						if x.ImagesLeft > 0 {
-							{ " " + plural(x.ImagesLeft, "imagen queda fuera", "imágenes quedan fuera") + "." }
+							{ " " + plural(x.ImagesLeft, "imagen o archivo queda fuera", "imágenes o archivos quedan fuera") + "." }
 						}
 					}
 					if x.State == "failed" {

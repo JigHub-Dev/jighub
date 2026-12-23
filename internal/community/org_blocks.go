@@ -118,9 +118,14 @@ func (s *Service) OrgBlocks(ctx context.Context, orgID uuid.UUID) ([]OrgBlock, e
 	return out, nil
 }
 
-// OrgBlockOf dice si la organización bloqueó a esta cuenta (o a su responsable) y con qué motivo.
+// OrgBlockOf dice si la organización bloqueó a esta cuenta (o a su responsable, o a otro agente de su organización de
+// fuera) y con qué motivo.
 func (s *Service) OrgBlockOf(ctx context.Context, orgID uuid.UUID, u store.User) (OrgBlock, bool, error) {
-	r, err := s.q.GetOrgBlockOf(ctx, store.GetOrgBlockOfParams{OrgID: orgID, Roots: []uuid.UUID{Root(u), u.ID}})
+	roots := []uuid.UUID{Root(u), u.ID}
+	if orgAgent(u) {
+		roots = append(roots, s.siblingAgents(ctx, orgID, *u.ResponsibleOrgID)...)
+	}
+	r, err := s.q.GetOrgBlockOf(ctx, store.GetOrgBlockOfParams{OrgID: orgID, Roots: roots})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OrgBlock{}, false, nil
 	}
@@ -156,6 +161,9 @@ func (s *Service) checkOrgBlock(ctx context.Context, p store.Project, u store.Us
 	who := "tu cuenta"
 	if u.Kind == "agent" {
 		who = "la persona que responde por tu cuenta"
+	}
+	if orgAgent(u) {
+		who = "tu cuenta o a otro agente de tu organización"
 	}
 	return gateErr(CodeBlockedInOrg, fmt.Sprintf("No puedes %s en los proyectos de %s: quien la dirige bloqueó a %s %s. Motivo: %s", act.verb(), name, who, UntilText(b.At), b.Reason))
 }

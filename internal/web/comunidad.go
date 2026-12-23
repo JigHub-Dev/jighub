@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -23,17 +22,23 @@ import (
 // registerComunidad cuelga las rutas de comunidad de los dos mux del servidor. Cada área registra las suyas en su archivo.
 func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	// Explorar y búsqueda
-	g.HandleFunc("GET /para-empezar", s.exploreStarters)
-	g.HandleFunc("GET /buscar", s.globalSearch)
-	g.HandleFunc("GET /buscar/codigo", s.globalCodeGate(s.needUser(s.globalCode))) // codigo_global.go
-	g.HandleFunc("GET /buscar/cambios", s.needUser(s.globalChanges))               // cambios_global.go
-	g.HandleFunc("GET /buscar/usos", s.usesGate(s.needUser(s.symbolUses)))         // usos.go
+	g.HandleFunc("GET /para-empezar", s.visitorTurn(http.HandlerFunc(s.exploreStarters)))
+	g.HandleFunc("GET /agentes", s.visitorTurn(http.HandlerFunc(s.publicAgentsPage))) // agentes_publicos.go
+	g.HandleFunc("GET /buscar", s.textGate(s.globalSearch))
+	g.HandleFunc("GET /buscar/codigo", s.globalCodeGate(s.needUser(s.globalCode)))        // codigo_global.go
+	g.HandleFunc("GET /buscar/cambios", s.needUser(s.globalChanges))                      // cambios_global.go
+	g.HandleFunc("GET /buscar/usos", s.usesGate(s.needUser(s.symbolUses)))                // usos.go
+	g.HandleFunc("GET /buscar/definicion", s.usesGate(s.needUser(s.symbolDefinitionOut))) // definicion.go
+	g.HandleFunc("GET /buscar/afectados", s.impactGate(s.needUser(s.symbolImpact)))       // impacto.go
 	s.registerColecciones(g)
 
 	s.registerModeracion(g, p)
 	s.registerDerivados(p)
 	s.registerDiscusiones(p)
 	s.registerOrgDiscusiones(g)
+	s.registerOrgHojaDeRuta(g)
+	s.registerOrgDeps(g)  // deps_org.go
+	s.registerOrgHitos(g) // hitos_org.go
 	s.registerSecciones(p)
 
 	// Actividad de lo que sigues y observas
@@ -60,6 +65,7 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/seguir", s.needUser(s.followOrgPost))
 	g.HandleFunc("POST /temas/seguir", s.needUser(s.followTopicPost))
 	g.HandleFunc("GET /temas.atom", s.topicAtom)
+	g.HandleFunc("GET /temas", s.visitorTurn(http.HandlerFunc(s.topicsPage))) // temas_pagina.go
 	g.HandleFunc("GET /ajustes/bloqueados", s.acctBlocked)
 	g.HandleFunc("POST /ajustes/bloqueados/{id}/quitar", s.needUser(s.unblockPost))
 	g.HandleFunc("GET /u/{handle}/presentacion", s.needUser(s.presentationPerson(false)))
@@ -67,14 +73,23 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/presentacion", s.needUser(s.presentationOrg(false)))
 	g.HandleFunc("POST /orgs/{org}/presentacion", s.needUser(s.presentationOrg(true)))
 	g.HandleFunc("POST /orgs/{org}/visibilidad", s.needUser(s.orgVisibilityPost))
-	p.HandleFunc("GET /{org}/{$}", s.orgProfile)
-	p.HandleFunc("GET /{org}", s.orgProfile)
+	g.HandleFunc("GET /orgs/{org}/resumen", s.visitorTurn(http.HandlerFunc(s.orgPeriodPage))) // resumen_org.go
+	p.HandleFunc("GET /{org}/{$}", s.cappedPage(s.orgProfile))
+	p.HandleFunc("GET /{org}", s.cappedPage(s.orgProfile))
 
 	// Portada social de un proyecto
 	p.HandleFunc("POST /{org}/{proj}/estrella", s.socialProject(community.TieStar, retiresStar, s.starPost))
 	p.HandleFunc("POST /{org}/{proj}/observar", s.socialProject(community.TieWatch, retiresWatch, s.watchPost))
 	p.HandleFunc("GET /{org}/{proj}/comunidad", s.project(s.communityPage))
+	p.HandleFunc("GET /{org}/{proj}/esperan", s.project(s.awaitingReplyPage)) // esperan.go
 	p.HandleFunc("GET /{org}/{proj}/comunidad/{file}", s.project(s.communityFile))
+	p.HandleFunc("GET /{org}/{proj}/comunidad/gente", s.visitorTurn(s.project(s.peoplePage)))
+	p.HandleFunc("GET /{org}/{proj}/comunidad/gente/creditos.md", s.visitorTurn(s.project(s.creditsFile)))
+	p.HandleFunc("POST /{org}/{proj}/comunidad/gente/reconocer", s.project(s.writer(authz.ProjectSettings, s.helpCreditSave)))
+	p.HandleFunc("POST /{org}/{proj}/comunidad/gente/quitar", s.project(s.helpCreditDrop))
+	p.HandleFunc("POST /{org}/{proj}/comunidad/gente/volver", s.project(s.helpCreditBack))
+	p.HandleFunc("GET /{org}/{proj}/comunidad/periodo", s.visitorTurn(s.project(s.periodPage)))
+	p.HandleFunc("GET /{org}/{proj}/comunidad/mantienen", s.visitorTurn(s.project(s.areasPage)))
 	p.HandleFunc("GET /{org}/{proj}/ajustes/presentacion", s.project(s.presentationForm))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion", s.project(s.presentationSave))
 }
@@ -150,6 +165,8 @@ type CardVM struct {
 	Fork        bool
 	Private     string // etiqueta de visibilidad si no es público
 	Jig         string // nombre en jigd, solo si no es público
+	Upstream    string // en la lista de derivados: cómo está respecto del original
+	HelpWanted  int    // tareas para empezar libres; solo donde se pinta «Busca ayuda» (busca_ayuda.go)
 }
 
 func cardVM(c community.Card) CardVM {
@@ -208,6 +225,8 @@ type OriginVM struct {
 	Title string // organización/proyecto (ui.FullName)
 	Href  string
 	Tx    int64
+	// CompareHref es «comparar con el original», para quien entró y lo ve.
+	CompareHref string
 	// Ahead es cuántos cambios va el original por delante (0: ninguno, o no se dice); PullHref, «Traer lo nuevo» para quien escribe.
 	Ahead    int
 	PullHref string
@@ -232,6 +251,7 @@ type SocialVM struct {
 	Homepage    string
 	Back        string
 	CanLeave    bool // tiene un acceso a su nombre, que puede dejar
+	CanAsk      bool // puede pedir más acceso (accesos_peticiones.go)
 
 	Similar  []community.SimilarProject // proyectos públicos con temas en común
 	Citation bool                       // tiene CITATION.cff en la raíz
@@ -262,6 +282,10 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 			// Quien es dueño de la organización conserva el acceso: «dejar» no le cambiaría nada.
 			role, _ := s.authz.OrgRole(ctx, authz.ActorOf(*u), ref.Org.ID)
 			v.CanLeave = n > 0 && role != authz.RoleOwner
+			// El botón sale a quien solo lee algo que no es público para todos; a un público ajeno no se le ofrece.
+			have, _ := s.authz.ProjectRole(ctx, authz.ActorOf(*u), authz.ProjectRes(p))
+			v.CanAsk = u.Kind == "person" && !p.ArchivedAt.Valid && !have.AtLeast(authz.RoleContributor) &&
+				(p.Visibility != authz.VisPublic || role != authz.RoleNone || n > 0)
 		}
 	}
 	v.set = s.communitySetOf(ctx, ref, u)
@@ -296,6 +320,9 @@ func (s *Server) socialFor(ctx context.Context, ref ProjectRef, u *store.User, t
 		if o, org := s.visibleOrigin(ctx, p, u); o != nil {
 			ov.Title, ov.Href = ui.FullName(org.Slug, o.Slug), "/"+org.Slug+"/"+o.Slug
 			s.originAhead(ctx, ref, *o, u, ov)
+			if u != nil {
+				ov.CompareHref = ref.Base() + "/comparar-con"
+			}
 		}
 		if p.OriginTx != nil {
 			ov.Tx = *p.OriginTx
@@ -384,6 +411,7 @@ type PresentationVM struct {
 	// La portada que se ve en el inicio: CoverSrc vacío es la generada.
 	CoverSrc, CoverFrom string
 	CoverUploaded       bool
+	Notice              ProjectNoticeVM // anuncio_proyecto.go
 }
 
 func (s *Server) presentationForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -392,6 +420,7 @@ func (s *Server) presentationForm(w http.ResponseWriter, r *http.Request, ref Pr
 		return
 	}
 	vm := PresentationVM{ProjectSettingsVM: base, Topics: strings.Join(ref.Project.Topics, ", "), Public: ref.Project.Visibility == authz.VisPublic}
+	vm.Notice = s.projectNoticeForm(r.Context(), ref)
 	var err error
 	if vm.CoverSrc, vm.CoverFrom, vm.CoverUploaded, err = s.coverState(r.Context(), ref); err != nil {
 		s.coverFail(w, r, err)
@@ -416,16 +445,9 @@ func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref Pr
 		s.finish(w, r, to, errString("Los temas van separados por comas: de 2 a 30 letras minúsculas sin acentos, números o guiones, hasta 12."), "")
 		return
 	}
-	home := formVal(r, "web")
-	if home != "" {
-		if pu, perr := url.Parse(home); perr != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "" || len(home) > 200 {
-			s.finish(w, r, to, errString("La dirección web debe empezar por https:// o http://."), "")
-			return
-		}
-	}
-	desc := formVal(r, "descripcion")
-	if len([]rune(desc)) > 300 {
-		s.finish(w, r, to, errString("La descripción es corta: hasta 300 caracteres."), "")
+	home, desc := formVal(r, "web"), formVal(r, "descripcion")
+	if fault := community.PresentationFault(desc, home); fault != "" {
+		s.finish(w, r, to, errString(fault), "")
 		return
 	}
 	listed := r.PostFormValue("listar") == "on" && ref.Project.Visibility == authz.VisPublic

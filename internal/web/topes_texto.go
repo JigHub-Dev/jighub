@@ -62,6 +62,10 @@ func (s *Server) unread(w http.ResponseWriter, r *http.Request, err error) {
 
 // overLimit responde a una escritura que los topes de texto negaron o que no se pudo leer, y dice si lo hizo.
 func (s *Server) overLimit(w http.ResponseWriter, r *http.Request, err error) bool {
+	if conv.IsHeld(err) { // primeras.go
+		s.answerHeld(w, r, err)
+		return true
+	}
 	if errors.Is(err, md.ErrUnavailable) {
 		s.unread(w, r, err)
 		return true
@@ -74,6 +78,9 @@ func (s *Server) overLimit(w http.ResponseWriter, r *http.Request, err error) bo
 	tope.SetRetryAfter(w.Header(), e.Retry)
 	if e.Kind == accounts.KindConflict {
 		title = "No cabe más texto en este proyecto"
+		if e.Reason == accounts.ReasonOpenCap || e.Reason == accounts.ReasonOrgOpenCap {
+			title = "Llegaste al tope de abiertos"
+		}
 	}
 	if wantsJSON(r) {
 		s.writeJSON(w, status, map[string]string{"error": e.Msg})

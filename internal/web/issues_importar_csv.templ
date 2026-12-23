@@ -83,6 +83,11 @@ templ issueCSVPreview(vm IssueCSVPreviewVM) {
 				@csvColumn("Fecha de creación", "f", vm.File.Header, vm.Map.Date)
 				@csvColumns("Fecha de cierre (vale la primera con dato)", "z", vm.File.Header, vm.Map.Closed)
 				@csvColumns("Asignados", "g", vm.File.Header, vm.Map.Assignees)
+				@csvColumns("Estimación (puntos o talla; vale la primera con dato)", "e", vm.File.Header, vm.Map.Estimates)
+				@csvColumns("Fecha límite (vale la primera con dato)", "u", vm.File.Header, vm.Map.Dues)
+				@csvColumns("Padre (el identificador de otra fila)", "p", vm.File.Header, vm.Map.Parents)
+				@csvColumns("Bloqueado por (identificadores de otras filas)", "q", vm.File.Header, vm.Map.Blockers)
+				@csvColumns("Bloquea a (identificadores de otras filas)", "k", vm.File.Header, vm.Map.Blocks)
 				@csvColumns("Comentarios (una columna por comentario)", "c", vm.File.Header, vm.Map.Comments)
 				@csvColumn("Autor en el origen", "a", vm.File.Header, vm.Map.Author)
 				@csvColumn("Identificador en el origen", "i", vm.File.Header, vm.Map.ID)
@@ -109,6 +114,9 @@ templ issueCSVSummary(vm IssueCSVPreviewVM) {
 			Se importarán { nstr(vm.Preview.Ready) } issues, { nstr(vm.Preview.Closed) } de ellos cerrados.
 			if vm.Preview.Comments > 0 {
 				Comentarios: { nstr(vm.Preview.Comments) }.
+			}
+			if vm.Preview.Relations > 0 {
+				Relaciones entre filas (padre y bloqueos): { nstr(vm.Preview.Relations) }.
 			}
 			if len(vm.Preview.Failed) > 0 {
 				{ nstr(len(vm.Preview.Failed)) } filas no entrarán.
@@ -149,7 +157,7 @@ templ issueCSVSummary(vm IssueCSVPreviewVM) {
 		}
 		if vm.Preview.NotesTotal > 0 {
 			<div class="imp-errores">
-				<h2>Comentarios que no entrarán</h2>
+				<h2>Lo que no entrará de filas que sí entran</h2>
 				<ul>
 					for _, x := range vm.Preview.Notes {
 						<li>Fila { nstr(x.Row) }, { x.Reason }</li>
@@ -195,6 +203,12 @@ templ issueCSVSummary(vm IssueCSVPreviewVM) {
 					if x.Assignees != "" {
 						· asignado en el origen: { x.Assignees }
 					}
+					if x.Estimate != "" {
+						· estimación: { x.Estimate }
+					}
+					if x.Due != "" {
+						· vence: { x.Due }
+					}
 					if x.Comments > 0 {
 						· comentarios: { nstr(x.Comments) }
 					}
@@ -224,6 +238,11 @@ templ issueCSVSummary(vm IssueCSVPreviewVM) {
 				@csvHidden("l", vm.Map.Labels)
 				@csvHidden("z", vm.Map.Closed)
 				@csvHidden("g", vm.Map.Assignees)
+				@csvHidden("e", vm.Map.Estimates)
+				@csvHidden("u", vm.Map.Dues)
+				@csvHidden("p", vm.Map.Parents)
+				@csvHidden("q", vm.Map.Blockers)
+				@csvHidden("k", vm.Map.Blocks)
 				@csvHidden("c", vm.Map.Comments)
 				if len(vm.People) > 0 {
 					<fieldset class="campo">

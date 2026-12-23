@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,6 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/migrate"
-	"jighub/internal/onboarding"
 	"jighub/internal/releases"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -31,34 +31,9 @@ import (
 )
 
 // Estas pruebas necesitan PostgreSQL (JIGHUB_TEST_DATABASE_URL, scripts/jig/env.sh). No necesitan jigd ni git: GitHub es un servidor
-// falso (fake_test.go), el espejo de jigd es fakeMirror y la importación del código es fakeCode.
+// falso (fake_test.go) y el espejo de jigd es fakeMirror.
 
 const source = "github.com/acme/app"
-
-// fakeCode es la importación del código (internal/onboarding): crea la fila de la importación y deja que la prueba la termine a mano.
-type fakeCode struct {
-	e        *env
-	started  []onboarding.ImportRequest
-	resumed  []uuid.UUID
-	canceled []uuid.UUID
-}
-
-func (c *fakeCode) StartImport(ctx context.Context, caller accounts.Caller, in onboarding.ImportRequest) (store.ProjectImport, error) {
-	c.started = append(c.started, in)
-	by := caller.Actor.ID
-	return c.e.q.CreateImport(ctx, store.CreateImportParams{ID: uuid.New(), OrgID: in.Org.ID, RequestedBy: &by, SourceUrl: in.URL, Branch: in.Branch, History: true,
-		Slug: in.Name, Name: in.Name, Description: in.Description, Visibility: in.Visibility, JigdProject: in.Org.Slug + "-" + in.Name})
-}
-
-func (c *fakeCode) Resume(_ context.Context, _ accounts.Caller, id uuid.UUID, _ string) (store.ProjectImport, error) {
-	c.resumed = append(c.resumed, id)
-	return store.ProjectImport{ID: id}, nil
-}
-
-func (c *fakeCode) Cancel(_ context.Context, _ accounts.Caller, id uuid.UUID) error {
-	c.canceled = append(c.canceled, id)
-	return nil
-}
 
 type env struct {
 	t       *testing.T
@@ -68,7 +43,6 @@ type env struct {
 	svc     *migrate.Service
 	gh      *fakeGitHub
 	mirror  *fakeMirror
-	code    *fakeCode
 	org     store.Organization
 	admin   store.User
 	lector  store.User
@@ -115,8 +89,7 @@ func newEnv(t *testing.T) *env {
 	e.gh.seed()
 	// El tronco de jig tiene 6 cambios; solo el @5 tiene el SHA del pull request #1.
 	e.mirror = &fakeMirror{tip: 6, shas: map[uint64]string{5: shaPull1}}
-	e.code = &fakeCode{e: e}
-	e.svc = &migrate.Service{Pool: pool, Q: q, Authz: authz.New(q), Code: e.code, Labels: lab, Issues: iss, Releases: releases.New(q, nil, trunks.New(q, &fakeMarks{}), lab, t.TempDir()),
+	e.svc = &migrate.Service{Pool: pool, Q: q, Authz: authz.New(q), Labels: lab, Issues: iss, Releases: releases.New(q, nil, trunks.New(q, &fakeMarks{}), lab, t.TempDir()),
 		IssueMgr: issueimport.NewManager(iss), Mirror: e.mirror, MasterKey: bytes.Repeat([]byte{7}, 32), Bases: map[string]string{"github": e.gh.url()},
 		Enqueue: func(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 			e.enqueue = append(e.enqueue, id)
@@ -147,18 +120,13 @@ func (e *env) caller(u store.User) accounts.Caller {
 	return accounts.Caller{Actor: authz.ActorOf(u), IP: "203.0.113.7"}
 }
 
-// existing pide migrar a un proyecto que ya existe, con todas las piezas menos el código.
+// existing pide migrar a un proyecto que ya existe, con las piezas que se digan (sin decir, todas menos las discusiones).
 func (e *env) existing(pieces ...string) migrate.StartRequest {
 	if len(pieces) == 0 {
 		pieces = []string{migrate.PieceLabels, migrate.PieceMilestones, migrate.PieceIssues, migrate.PieceReleases, migrate.PiecePulls}
 	}
 	p := e.proj
-	return migrate.StartRequest{Provider: "github", Repo: "acme/app", Org: e.org, Target: migrate.TargetExisting, Project: &p, Pieces: pieces, IncludeClosed: true}
-}
-
-// fresh pide migrar a un proyecto nuevo.
-func (e *env) fresh(name string, pieces ...string) migrate.StartRequest {
-	return migrate.StartRequest{Provider: "github", Repo: "acme/app", Org: e.org, Target: migrate.TargetNew, Name: name, Visibility: "private", Pieces: pieces, IncludeClosed: true}
+	return migrate.StartRequest{Provider: "github", Repo: "acme/app", Org: e.org, Project: &p, Pieces: pieces, IncludeClosed: true}
 }
 
 func (e *env) start(req migrate.StartRequest) store.Migration {
@@ -281,10 +249,9 @@ func TestStartRechazaLoQueNoSePuedeHacer(t *testing.T) {
 	}{
 		"sin piezas":                 {func(r *migrate.StartRequest) { r.Pieces = nil }, admin, accounts.KindInvalid},
 		"pieza que no existe":        {func(r *migrate.StartRequest) { r.Pieces = []string{"paquetes"} }, admin, accounts.KindInvalid},
-		"solo el código en uno vivo": {func(r *migrate.StartRequest) { r.Pieces = []string{migrate.PieceCode} }, admin, accounts.KindInvalid},
+		"el código ya no se trae":    {func(r *migrate.StartRequest) { r.Pieces = []string{"code"} }, admin, accounts.KindInvalid},
 		"token con espacios":         {func(r *migrate.StartRequest) { r.Token = "dos palabras" }, admin, accounts.KindInvalid},
 		"repositorio mal escrito":    {func(r *migrate.StartRequest) { r.Repo = "no es un repo" }, admin, accounts.KindInvalid},
-		"destino sin elegir":         {func(r *migrate.StartRequest) { r.Target = "" }, admin, accounts.KindInvalid},
 		"sin proyecto de destino":    {func(r *migrate.StartRequest) { r.Project = nil }, admin, accounts.KindInvalid},
 		"proyecto de otra org":       {func(r *migrate.StartRequest) { p := *r.Project; p.OrgID = uuid.New(); r.Project = &p }, admin, accounts.KindInvalid},
 		"repositorio que no existe":  {func(r *migrate.StartRequest) { r.Repo = "acme/privado" }, admin, accounts.KindInvalid},
@@ -300,16 +267,8 @@ func TestStartRechazaLoQueNoSePuedeHacer(t *testing.T) {
 			t.Errorf("%s: error = %v, quería tipo %v", name, err, tc.kind)
 		}
 	}
-	// Un proyecto nuevo pide poder crear proyectos en la organización.
-	_, err := e.svc.Start(ctx, lector, e.fresh("nuevo", migrate.PieceLabels))
-	wantKind(t, err, accounts.KindForbidden)
-	// Un nombre que jig no admite se dice antes de encolar nada.
-	_, err = e.svc.Start(ctx, admin, e.fresh("Con Espacios", migrate.PieceLabels))
-	if err == nil {
-		t.Error("un nombre de proyecto con espacios debe fallar")
-	}
-	if n := e.count("SELECT count(*) FROM migrations"); n != 0 || len(e.enqueue) != 0 || len(e.code.started) != 0 {
-		t.Errorf("nada de lo rechazado debe quedar: %d migraciones, %d en cola, %d importaciones", n, len(e.enqueue), len(e.code.started))
+	if n := e.count("SELECT count(*) FROM migrations"); n != 0 || len(e.enqueue) != 0 {
+		t.Errorf("nada de lo rechazado debe quedar: %d migraciones, %d en cola", n, len(e.enqueue))
 	}
 	// El repositorio que no existe se dice con las palabras de GitHub, sin dejar rastro.
 	req := e.existing(migrate.PieceLabels)
@@ -421,7 +380,10 @@ func TestMigraTodoEnUnProyectoQueYaExiste(t *testing.T) {
 		t.Errorf("pull requests del @5 = %+v, %v", of, err)
 	}
 	desc, err := e.q.EnsureDescription(e.ctx, store.EnsureDescriptionParams{ProjectID: e.proj.ID, SubjectKind: "land", SubjectKey: "5"})
-	if err != nil || !strings.Contains(desc.Body, "**Agrega el login**") || !strings.Contains(desc.Body, `\#4`) || desc.AuthorName != "github:octo-cat" {
+	// El «#4» del origen es un issue que también entró: enlaza con su número de aquí.
+	four, ferr := e.q.GetIssueImport(e.ctx, store.GetIssueImportParams{ProjectID: e.proj.ID, Source: source, SourceNumber: 4})
+	if err != nil || ferr != nil || !strings.Contains(desc.Body, "**Agrega el login**") || strings.Contains(desc.Body, `\#4`) ||
+		!strings.Contains(desc.Body, "#"+strconv.Itoa(int(four.IssueNumber))) || desc.AuthorName != "github:octo-cat" {
 		t.Errorf("descripción del @5 = %q de %q (%v)", desc.Body, desc.AuthorName, err)
 	}
 	got, err := e.q.ListPullImportedComments(e.ctx, store.ListPullImportedCommentsParams{ProjectID: e.proj.ID, Source: source, SourceNumber: 1})
@@ -525,8 +487,9 @@ func TestPullRequestUnidoConDescripcionPreviaLaDejaComoComentario(t *testing.T) 
 func TestLimiteDePeticionesEsperaYSigueDondeSeQuedo(t *testing.T) {
 	e := newEnv(t)
 	m := e.start(e.existing(migrate.PieceLabels, migrate.PieceMilestones, migrate.PieceIssues))
-	// Tres peticiones alcanzan para las etiquetas (dos páginas) y los hitos (una); los issues se topan con el límite.
-	e.gh.setBudget(3)
+	// Cuatro peticiones alcanzan para la ficha del repositorio (una), las etiquetas (dos páginas) y los hitos (una); los
+	// issues se topan con el límite.
+	e.gh.setBudget(4)
 	wait := e.run(m.ID)
 	if wait < 30*time.Minute || wait > 38*time.Minute {
 		t.Fatalf("debe esperar a que GitHub libere el límite (en unos 37 minutos), pidió %v", wait)
@@ -678,103 +641,17 @@ func TestSweepBorraLosTokensVencidos(t *testing.T) {
 	}
 }
 
-// ---- proyecto nuevo: el código lo trae la importación ----
-
-func TestProyectoNuevoEsperaALaImportacionDelCodigo(t *testing.T) {
-	e := newEnv(t)
-	e.gh.token = "tok-codigo"
-	req := e.fresh("nuevo", migrate.PieceLabels)
-	req.Token = "tok-codigo"
-	req.Description = "Lo que venía de GitHub"
-	req.Branch = "main"
-	m := e.start(req)
-	if strings.Join(m.Pieces, ",") != "code,labels" || m.ImportID == nil || m.ProjectID != nil || m.Slug != "nuevo" {
-		t.Fatalf("ficha = %+v", m)
-	}
-	if len(e.code.started) != 1 {
-		t.Fatalf("importaciones pedidas: %d", len(e.code.started))
-	}
-	in := e.code.started[0]
-	if in.URL != "https://github.com/acme/app.git" || !in.History || in.Token != "tok-codigo" || in.Name != "nuevo" || in.Branch != "main" || in.Visibility != "private" || in.Org.ID != e.org.ID {
-		t.Errorf("pedido de importación = %+v", in)
-	}
-
-	// Mientras el código no esté, la migración espera y vuelve a mirar en unos segundos.
-	wait := e.run(m.ID)
-	if wait < time.Second || wait > 10*time.Second {
-		t.Fatalf("espera mientras importa el código: %v", wait)
-	}
-	if s := e.get(m.ID); s.State != migrate.StRunning || s.ProjectID != nil {
-		t.Errorf("migración = %s, proyecto %v", s.State, s.ProjectID)
-	}
-	if s := e.step(m.ID, "labels"); s.State != migrate.StepPending {
-		t.Errorf("las demás piezas esperan al código: %s", s.State)
-	}
-
-	// La importación termina y crea el proyecto: la migración lo adopta y sigue con lo demás.
-	p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: "nuevo", Name: "nuevo", JigdProject: "equipo-nuevo", Visibility: "private"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.q.FinishImport(e.ctx, store.FinishImportParams{ID: *m.ImportID, State: onboarding.StDone, Detail: "Lista", ProjectID: &p.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if wait := e.run(m.ID); wait != 0 {
-		t.Fatalf("segunda vuelta: %v", wait)
-	}
-	d := e.get(m.ID)
-	if d.State != migrate.StDone || d.ProjectID == nil || *d.ProjectID != p.ID {
-		t.Fatalf("migración = %s (%s), proyecto %v", d.State, d.Error, d.ProjectID)
-	}
-	if s := e.step(m.ID, "code"); s.State != migrate.StepDone {
-		t.Errorf("código = %+v", s)
-	}
-	if s := e.step(m.ID, "labels"); s.State != migrate.StepDone || s.Total != 3 {
-		t.Errorf("etiquetas = %+v", s)
-	}
-}
-
-func TestSiLaImportacionDelCodigoFallaSeReanudaDondeSeQuedo(t *testing.T) {
-	e := newEnv(t)
-	m := e.start(e.fresh("fallido", migrate.PieceLabels))
-	if _, err := e.q.FinishImport(e.ctx, store.FinishImportParams{ID: *m.ImportID, State: onboarding.StFailed, ErrorCode: "git", Detail: "Falló"}); err != nil {
-		t.Fatal(err)
-	}
-	e.run(m.ID)
-	f := e.get(m.ID)
-	if f.State != migrate.StFailed || f.ErrorCode != "codigo" || !strings.Contains(f.Error, "Reanuda") {
-		t.Fatalf("migración = estado %s, código %q, error %q", f.State, f.ErrorCode, f.Error)
-	}
-	if _, err := e.svc.Resume(e.ctx, e.caller(e.admin), m.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	if len(e.code.resumed) != 1 || e.code.resumed[0] != *m.ImportID {
-		t.Errorf("debe reanudar también la importación del código: %v", e.code.resumed)
-	}
-	if e.get(m.ID).State != migrate.StQueued || len(e.enqueue) != 2 {
-		t.Errorf("tras reanudar: estado %s, en cola %v", e.get(m.ID).State, e.enqueue)
-	}
-}
-
-func TestCancelarUnaMigracionNuevaCancelaLaImportacion(t *testing.T) {
-	e := newEnv(t)
-	m := e.start(e.fresh("cancelado", migrate.PieceLabels))
-	if err := e.svc.Cancel(e.ctx, e.caller(e.admin), m.ID); err != nil {
-		t.Fatal(err)
-	}
-	if len(e.code.canceled) != 1 || e.code.canceled[0] != *m.ImportID {
-		t.Errorf("importaciones canceladas = %v", e.code.canceled)
-	}
-	if e.get(m.ID).State != migrate.StCanceled {
-		t.Errorf("estado = %s", e.get(m.ID).State)
-	}
-}
-
 // Cada persona lleva una migración a la vez: otra, aunque sea a otro destino, espera.
 func TestUnaMigracionPorPersona(t *testing.T) {
 	e := newEnv(t)
 	first := e.start(e.existing(migrate.PieceLabels))
-	_, err := e.svc.Start(e.ctx, e.caller(e.admin), e.fresh("otro", migrate.PieceCode))
+	p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: "otro", Name: "otro", JigdProject: "equipo-otro", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := e.existing(migrate.PieceLabels)
+	other.Project = &p
+	_, err = e.svc.Start(e.ctx, e.caller(e.admin), other)
 	wantKind(t, err, accounts.KindConflict)
 	if err == nil || !strings.Contains(err.Error(), "Ya tienes una migración") {
 		t.Fatalf("la segunda de la misma persona: %v", err)
@@ -783,7 +660,7 @@ func TestUnaMigracionPorPersona(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.run(first.ID)
-	e.start(e.fresh("otro", migrate.PieceCode))
+	e.start(other)
 	// Reanudar tampoco se salta el turno: con otra viva, la que falló espera.
 	if _, err := e.q.RequeueMigration(e.ctx, store.RequeueMigrationParams{ID: first.ID}); err == nil {
 		t.Fatal("la cancelada no se vuelve a encolar")

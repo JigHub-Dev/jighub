@@ -175,7 +175,7 @@ templ ciBody(vm CIVM) {
 							<span>{ p.Label }<small class="mono">{ p.Action }</small></span>
 						</label>
 					}
-					<p class="mut ci-nota">Aprobar zonas protegidas y ajustar el proyecto no se pueden dar a un trabajo de CI.</p>
+					<p class="mut ci-nota">Aprobar zonas protegidas y ajustar el proyecto no se pueden dar a un trabajo de CI. Comentar, reportar estados y apuntar despliegues tampoco se ofrecen: este token no sirve para eso. Para eso guarda en la CI un token del agente.</p>
 				</fieldset>
 				@ui.Field(ui.FieldProps{ID: "ci-seg", Label: "Cuánto dura el token", Hint: "Hasta " + strconv.Itoa(vm.TTLMax/60) + " minutos: es lo que jigd admite."}) {
 					<select class="entrada entrada-corta" id="ci-seg" name="segundos">

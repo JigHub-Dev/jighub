@@ -111,6 +111,16 @@ func TestGenerateNotesNoFiltraNada(t *testing.T) {
 	if _, err := svc.GenerateNotes(ctx, p, releases.NotesRequest{Tip: 6, Tx: 1, Since: "v1"}); !releases.IsUserError(err) {
 		t.Fatalf("desde la misma: %v", err)
 	}
+	// Quien entra algo por primera vez se dice aparte; quien ya había entrado antes de la versión anterior, no.
+	if err := q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: p.ID, Tx: 7, Parent: 6, Kind: "land", Agent: "nueva", Motive: "primer arreglo", Folder: "f", LandedAt: pgtype.Timestamptz{Valid: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = svc.GenerateNotes(ctx, p, releases.NotesRequest{Tip: 7, Since: "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Markdown, "Gracias a quien contribuye por primera vez: ana, nueva\n") {
+		t.Errorf("falta quien entra por primera vez:\n%s", got.Markdown)
+	}
 }
 
 func TestAppendNotes(t *testing.T) {

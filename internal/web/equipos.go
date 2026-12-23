@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -201,6 +202,16 @@ func teamDeleteWarning(vm *TeamVM) string {
 	return msg + " ¿Borrarlo?"
 }
 
+func (s *Server) orgTeamEdit(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	name, desc := formVal(r, "nombre"), formVal(r, "descripcion")
+	err := s.accounts.EditTeam(r.Context(), c, org, t.ID, &name, &desc)
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "Equipo guardado.")
+}
+
 func (s *Server) orgTeamParent(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, _, t, ok := s.loadTeam(w, r, c)
 	if !ok || !s.formOrFail(w, r) {
@@ -227,4 +238,15 @@ func (s *Server) orgTeamParent(w http.ResponseWriter, r *http.Request, u store.U
 		msg += s.tokensInherit(r.Context(), nil, ids...)
 	}
 	s.finish(w, r, to, err, msg)
+}
+
+// orgTeamReviewRule guarda el reparto de revisiones del equipo (accounts.SetTeamReviewRule decide quién puede).
+func (s *Server) orgTeamReviewRule(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
+	org, _, t, ok := s.loadTeam(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	count, _ := strconv.Atoi(formVal(r, "cuantos"))
+	err := s.accounts.SetTeamReviewRule(r.Context(), c, org, t.ID, formVal(r, "reparto"), count)
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "Reparto de revisiones guardado.")
 }

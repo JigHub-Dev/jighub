@@ -1,0 +1,55 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// savedLaterButton guarda o quita una discusión (field «discusion») o una página de la wiki (field «pagina»).
+templ savedLaterButton(projectBase, field, value string, saved bool) {
+	<form method="post" action={ templ.SafeURL(projectBase + "/para-despues") }>
+		<input type="hidden" name={ field } value={ value }/>
+		if saved {
+			<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="quitar" aria-pressed="true">
+				@ui.Icon("bookmark")
+				<span>Quitar de «Para después»</span>
+			</button>
+			<a href="/avisos/para-despues">Ver la lista</a>
+		} else {
+			<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="guardar">
+				@ui.Icon("bookmark")
+				<span>Guardar para después</span>
+			</button>
+		}
+	</form>
+}
+
+templ savedLaterView(vm savedLaterVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Para después</h1>
+					<p>Las discusiones y páginas de la wiki que guardaste, lo último primero. Solo las ves tú. <a href="/ayuda/para-mirar#para-despues">Cómo funciona</a>.</p>
+				</div>
+			</header>
+			if len(vm.Rows) == 0 {
+				<p class="mut">No tienes nada guardado. En una discusión o en una página de la wiki, usa «Guardar para después».</p>
+			} else {
+				<ul>
+					for _, row := range vm.Rows {
+						<li class="seccion">
+							<a href={ templ.SafeURL(row.Href) }>{ row.Title }</a>
+							<p class="mut">
+								<span>{ row.What } en { row.Project }, guardada </span>
+								@ui.TimeEl(row.At)
+							</p>
+							<form method="post" action={ templ.SafeURL(row.Action) }>
+								<input type="hidden" name={ row.Field } value={ row.Value }/>
+								<input type="hidden" name="volver" value="lista"/>
+								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="quitar" aria-label={ "Quitar " + row.Title }>Quitar</button>
+							</form>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

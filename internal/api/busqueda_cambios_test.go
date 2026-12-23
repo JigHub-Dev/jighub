@@ -67,6 +67,27 @@ func TestBusquedaDeCambiosAPI(t *testing.T) {
 	if code, raw, obj = search(only, "cache"); code != 200 || obj["searched"].(float64) != 1 || strings.Contains(raw, "zzoculta") {
 		t.Fatalf("token de un proyecto: %d %s", code, raw)
 	}
+	// ruta: deja los que tocaron esa carpeta; con el índice de rutas atrasado lo dice.
+	for tx, path := range map[int64]string{1: "src/a.go", 2: "docs/x.md"} {
+		if _, err := f.pool.Exec(ctx, `INSERT INTO path_touch (project_id, path, tx, op) VALUES ($1, $2, $3, 'modify')`, f.pub.ID, path, tx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.q.SetTouchTip(ctx, store.SetTouchTipParams{ProjectID: f.pub.ID, TouchTip: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw, obj = search(ana, "ruta:src proyecto:acme/abierto"); code != 200 || obj["matches"].(float64) != 1 || !strings.Contains(raw, "Añade") {
+		t.Fatalf("ruta: %d %s", code, raw)
+	}
+	if code, raw, obj = search(ana, "ruta:sr proyecto:acme/abierto"); code != 200 || obj["matches"].(float64) != 0 {
+		t.Fatalf("ruta a medias: %d %s", code, raw)
+	}
+	if code, raw, _ = search(ana, "cache ruta:src"); code != 200 || !strings.Contains(raw, "sus rutas todavía no se han leído") {
+		t.Fatalf("sin índice de rutas: %d %s", code, raw)
+	}
+	if code, raw, _ = search(ana, "ruta:*.go"); code != 422 {
+		t.Fatalf("comodín: %d %s", code, raw)
+	}
 	// Exclusiones, filtros solos y sin tildes.
 	for query, want := range map[string]float64{
 		"caché -wip proyecto:acme/abierto":         1,

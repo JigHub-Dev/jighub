@@ -54,6 +54,13 @@ type Issue struct {
 	// Type es el nombre del tipo de issue tal como lo dice el origen; vacío si no tiene.
 	Type      string
 	Assignees []string
+	// Due es la fecha límite, AAAA-MM-DD; vacía si no tiene.
+	Due string
+	// Estimate es la estimación en puntos (el peso de GitLab); nil, sin estimar.
+	Estimate *int32
+	// Locked dice que en el origen la conversación está bloqueada; LockReason es uno de issues.LockReasons.
+	Locked     bool
+	LockReason string
 	// Comments es cuántos comentarios de personas dice el origen que tiene.
 	Comments  int
 	CreatedAt time.Time
@@ -63,6 +70,8 @@ type Issue struct {
 	Reactions Reactions
 	// Skipped marca lo que no se importa: un pull request de GitHub, un issue confidencial de GitLab.
 	Skipped bool
+	// rel es lo que el listado dice para pedir sus relaciones (relaciones.go).
+	rel linkHint
 	// csv es la fila de un archivo CSV (csv.go); nil en los demás orígenes.
 	csv *csvRow
 }

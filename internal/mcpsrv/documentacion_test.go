@@ -16,7 +16,7 @@ import (
 func TestDocsNombranTodasLasHerramientas(t *testing.T) {
 	ctx := context.Background()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "jighub", Version: "test"}, nil)
-	register(srv, &session{d: Deps{IssueImages: true, API: http.NotFoundHandler(),
+	register(srv, &session{d: Deps{IssueImages: true, Sites: true, API: http.NotFoundHandler(),
 		Internal: func(ctx context.Context, _ tokens.Principal, _ string) context.Context { return ctx }}, req: ctx})
 	ct, st := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(ctx, st, nil); err != nil {

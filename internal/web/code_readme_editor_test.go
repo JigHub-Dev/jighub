@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const rdPreview = "/equipo/jig/vista-previa-readme"
+const rdPreview = "/equipo/jig/vista-previa-archivo"
 
 func rdForm(ruta, contenido string) url.Values {
 	return url.Values{"base": {"2"}, "ruta": {ruta}, "contenido": {contenido}}
@@ -34,7 +34,7 @@ func TestReadmeVistaPreviaSaneaYResuelveEnlaces(t *testing.T) {
 
 func TestReadmeVistaPreviaExigeSesionOrigenRutaYTope(t *testing.T) {
 	e, _ := newEdEnv(t)
-	expect(t, e.postForm(t, rdPreview, rdForm("a.go", "# x")), 422, "archivos .md")
+	expect(t, e.postForm(t, rdPreview, rdForm("a.go", "# x")), 422, "La vista previa es para Markdown")
 	expect(t, e.postForm(t, rdPreview, rdForm("../README.md", "# x")), 422)
 	expect(t, e.postForm(t, rdPreview, rdForm("README.md", strings.Repeat("a", 512<<10+1))), 413, "512 KiB")
 	if w := e.post(t, rdPreview, rdForm("README.md", "# x"), map[string]string{"origin": "https://evil.example"}); w.Code != http.StatusForbidden {

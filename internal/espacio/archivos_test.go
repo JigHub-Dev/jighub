@@ -59,8 +59,8 @@ func TestLaNotaDeUnaVersionCuenta(t *testing.T) {
 	}
 }
 
-// Portadas, logos y clones de espejos cuentan, y se liberan al borrar el proyecto.
-func TestPortadasLogosYEspejosCuentan(t *testing.T) {
+// Portadas y logos cuentan, y la portada se libera al borrar el proyecto.
+func TestPortadasYLogosCuentan(t *testing.T) {
 	e := newEnv(t, 8)
 	ana := e.person("ana")
 	org := e.org("ana", "gratis", ana)
@@ -68,16 +68,14 @@ func TestPortadasLogosYEspejosCuentan(t *testing.T) {
 	e.exec(`INSERT INTO project_covers (project_id, mime, data, version) VALUES ($1, 'image/jpeg', convert_to(repeat('a', $2::int), 'UTF8'), 'v')`, p.ID, mb)
 	e.exec(`INSERT INTO oauth_apps (client_id, name, owner_user_id, confidential, redirect_uris, scopes, logo)
 		VALUES ('c1', 'app', $1, false, '{https://a.test/r}', '{read}', convert_to(repeat('a', $2::int), 'UTF8'))`, ana.ID, mb)
-	e.exec(`INSERT INTO project_mirrors (org_id, project_id, url, branch, interval_secs, clone_bytes) VALUES ($1, $2, 'https://a.test/r.git', 'main', 900, $3)`,
-		org.ID, p.ID, int64(2*mb))
 
 	st := e.balance(espacio.Person(ana.ID))
-	if st.Other.Covers != mb || st.Other.Logos != mb || st.Other.Mirrors != 2*mb || st.Used() != 4*mb {
+	if st.Other.Covers != mb || st.Other.Logos != mb || st.Used() != 2*mb {
 		t.Fatalf("no cuentan: %+v (%d)", st.Other, st.Used())
 	}
 	e.exec(`DELETE FROM projects WHERE id = $1`, p.ID)
 	if st := e.balance(espacio.Person(ana.ID)); st.Used() != mb {
-		t.Errorf("borrar el proyecto libera su portada y su espejo: queda %d", st.Used())
+		t.Errorf("borrar el proyecto libera su portada: queda %d", st.Used())
 	}
 }
 

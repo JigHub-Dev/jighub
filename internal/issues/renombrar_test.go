@@ -90,7 +90,7 @@ func TestRenombrarFiltrosConElNombreDeAntes(t *testing.T) {
 			t.Errorf("%q: %d (%v), se esperaban %d", query, len(got), err, want)
 		}
 	}
-	found, _, err := issues.Matching(ctx, e.q, e.cp, issues.ParseQuery("autor:ana asignado:beto"), 10)
+	found, _, err := issues.Matching(ctx, e.q, e.ana.ID, e.cp, issues.ParseQuery("autor:ana asignado:beto"), 10)
 	if err != nil || len(found) != 1 {
 		t.Errorf("búsqueda guardada: %+v %v", found, err)
 	}

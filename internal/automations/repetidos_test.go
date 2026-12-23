@@ -14,7 +14,7 @@ import (
 	"jighub/internal/store"
 )
 
-var weekly = automations.RecurringInput{Title: "revisar dependencias", Body: "lista", Every: "week", Weekday: 1, Hour: 9}
+var weekly = automations.RecurringInput{Title: "revisar dependencias", Body: "lista", Every: "week", Weekdays: []int{1}, Hour: 9}
 
 func (e env) recur(t *testing.T, actor authz.Actor, in automations.RecurringInput) automations.Recurring {
 	t.Helper()
@@ -69,14 +69,68 @@ func TestFechasSiguientes(t *testing.T) {
 		{"week", 1, 0, 9, "2026-12-21 08:59", "2026-12-21 09:00"}, // lunes, antes de la hora
 		{"week", 1, 0, 9, "2026-12-21 09:00", "2026-12-28 09:00"}, // justo la hora: la siguiente
 		{"week", 0, 0, 0, "2026-12-22 12:00", "2026-12-27 00:00"},
+		{"day", 0, 0, 3, "2026-12-31 02:59", "2026-12-31 03:00"},
+		{"day", 0, 0, 3, "2026-12-31 03:00", "2027-01-01 03:00"},
 		{"month", 0, 31, 7, "2027-01-31 07:00", "2027-02-28 07:00"},
 		{"month", 0, 31, 7, "2027-02-28 07:00", "2027-03-31 07:00"},
 		{"month", 0, 30, 7, "2028-02-01 00:00", "2028-02-29 07:00"},
 		{"month", 0, 15, 7, "2026-12-20 00:00", "2027-01-15 07:00"},
 	} {
-		if got := automations.NextDate(c.every, c.weekday, c.day, c.hour, at(c.after)); !got.Equal(at(c.want)) {
+		if got := automations.NextDate(c.every, []int{c.weekday}, 1, c.day, c.hour, time.Time{}, at(c.after)); !got.Equal(at(c.want)) {
 			t.Errorf("%s %d/%d %d tras %s: %s, se esperaba %s", c.every, c.weekday, c.day, c.hour, c.after, got, c.want)
 		}
+	}
+}
+
+// Varios días y cada dos semanas: las semanas que tocan las marca la fecha anterior.
+func TestFechasConVariosDiasYCadaDosSemanas(t *testing.T) {
+	at := func(s string) time.Time {
+		if s == "" {
+			return time.Time{}
+		}
+		v, err := time.Parse("2006-01-02 15:04", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, c := range []struct {
+		weeks             int
+		prev, after, want string
+	}{
+		{1, "", "2026-12-21 09:00", "2026-12-24 09:00"}, // del lunes al jueves
+		{1, "", "2026-12-24 09:00", "2026-12-28 09:00"},
+		{2, "", "2026-12-25 12:00", "2026-12-28 09:00"}, // sin anterior, la primera que llegue
+		{2, "2026-12-21 09:00", "2026-12-21 09:00", "2026-12-24 09:00"},
+		{2, "2026-12-24 09:00", "2026-12-24 09:00", "2027-01-04 09:00"},
+		{2, "2026-12-24 09:00", "2027-02-02 00:00", "2027-02-04 09:00"}, // tras un parón, sigue en sus semanas
+	} {
+		if got := automations.NextDate("week", []int{1, 4}, c.weeks, 0, 9, at(c.prev), at(c.after)); !got.Equal(at(c.want)) {
+			t.Errorf("cada %d tras %s (anterior %q): %s, se esperaba %s", c.weeks, c.after, c.prev, got, c.want)
+		}
+	}
+}
+
+func TestEditarUnRepetidoSinBorrarlo(t *testing.T) {
+	e := setup(t)
+	r := e.recur(t, authz.ActorOf(e.ana), weekly)
+	ctx := context.Background()
+	got, err := e.svc.EditRecurring(ctx, authz.ActorOf(e.ana), e.cp, r.ID, func(in *automations.RecurringInput) {
+		in.Title, in.Weekdays, in.EveryWeeks = "otra cosa", []int{4, 1, 4}, 2
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != r.ID || got.Title != "otra cosa" || got.Body != r.Body || got.Schedule() != "cada dos semanas, lunes y jueves a las 09:00 UTC" {
+		t.Fatalf("editada: %q %q %q", got.Title, got.Body, got.Schedule())
+	}
+	// Sin tocar el horario, la próxima fecha no se mueve.
+	same, err := e.svc.EditRecurring(ctx, authz.ActorOf(e.ana), e.cp, r.ID, func(in *automations.RecurringInput) { in.Body = "la lista nueva" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !same.NextAt.Equal(got.NextAt) || same.Body != "la lista nueva" {
+		t.Fatalf("próxima %s, antes %s", same.NextAt, got.NextAt)
 	}
 }
 
@@ -114,9 +168,61 @@ func TestRepetidoCreaUnoSinRafagaYConSuAutora(t *testing.T) {
 	}
 }
 
+func TestRepetidoNoDuplicaMientrasElAnteriorSigaAbierto(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	ana := authz.ActorOf(e.ana)
+	r := e.recur(t, ana, weekly)
+	if !r.SkipIfOpen {
+		t.Fatal("una nueva nace sin duplicar")
+	}
+	e.due(t)
+	if got := e.tick(t); got != 1 {
+		t.Fatalf("primera: %d", got)
+	}
+	e.due(t)
+	if got := e.tick(t); got != 0 || e.issues(t) != 1 {
+		t.Fatalf("duplicó: %d", got)
+	}
+	load := func() automations.Recurring {
+		list, err := e.svc.ListRecurring(ctx, ana, e.cp)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("lista: %v %v", list, err)
+		}
+		return list[0]
+	}
+	got := load()
+	if got.SkippedAt == nil || got.SkippedNumber != got.LastNumber || !got.NextAt.After(time.Now()) || got.SkipNote() == "" {
+		t.Fatalf("salto sin anotar: %+v", got)
+	}
+	// Cerrado el anterior, la siguiente fecha abre otro y la nota se va.
+	e.exec(t, `UPDATE issues SET state = 'closed', close_reason = 'resolved' WHERE project_id = $1`, e.p.ID)
+	e.due(t)
+	if n := e.tick(t); n != 1 || e.issues(t) != 2 {
+		t.Fatalf("cerrado el anterior: %d", n)
+	}
+	if got := load(); got.SkippedAt != nil || got.SkipNote() != "" {
+		t.Fatalf("la nota sigue: %+v", got)
+	}
+	// Sin la opción (como las que ya existían) abre uno en cada fecha.
+	if changed, err := e.svc.SetRecurringSkipIfOpen(ctx, ana, e.cp, r.ID, false); err != nil || !changed {
+		t.Fatalf("quitar: %v %v", changed, err)
+	}
+	e.due(t)
+	if n := e.tick(t); n != 1 || e.issues(t) != 3 {
+		t.Fatalf("sin la opción: %d", n)
+	}
+	if _, err := e.svc.SetRecurringSkipIfOpen(ctx, authz.ActorOf(e.beto), e.cp, r.ID, true); !errors.Is(err, automations.ErrForbidden) {
+		t.Fatalf("sin rol: %v", err)
+	}
+}
+
 func TestRepetidoDosPasadasALaVezCreanUno(t *testing.T) {
 	e := setup(t)
-	e.recur(t, authz.ActorOf(e.ana), weekly)
+	always := false
+	in := weekly
+	in.SkipIfOpen = &always
+	e.recur(t, authz.ActorOf(e.ana), in)
 	for range 5 {
 		before := e.issues(t)
 		e.due(t)
@@ -346,5 +452,28 @@ func TestRepetidoAsignaAQuienCambioDeNombre(t *testing.T) {
 	}
 	if n := e.count(t, `SELECT count(*) FROM issue_assignees WHERE name = 'ana'`); n != 1 {
 		t.Fatalf("la plantilla escribe el nombre de antes y no se asignó: %d", n)
+	}
+}
+
+// Una plantilla que está y no se pudo leer no apaga el repetido: se vuelve a intentar.
+func TestRepetidoNoSeApagaSiNoPudoLeerLaPlantilla(t *testing.T) {
+	e := setup(t)
+	whole := issues.Catalog{BlankEnabled: true, Templates: []issues.Template{{Slug: "ronda", Name: "Ronda", Kind: "issue"}}}
+	catalog := whole
+	e.svc.Catalog = func(context.Context, store.Project) (issues.Catalog, error) { return catalog, nil }
+	in := weekly
+	in.Template, in.Body = "ronda", ""
+	e.recur(t, authz.ActorOf(e.ana), in)
+	catalog = issues.Catalog{BlankEnabled: true, Unread: []string{"ronda"}}
+	e.due(t)
+	if got := e.tick(t); got != 0 {
+		t.Fatalf("creó sin la plantilla: %d", got)
+	}
+	if n := e.count(t, `SELECT count(*) FROM recurring_issues WHERE enabled`); n != 1 {
+		t.Fatal("se apagó por no poder leerla")
+	}
+	catalog = whole
+	if got := e.tick(t); got != 1 {
+		t.Fatalf("al poder leerla: %d", got)
 	}
 }

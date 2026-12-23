@@ -60,8 +60,17 @@ func TestReleaseAssetsAPI(t *testing.T) {
 	if code, out := f.sendFile("POST", asset+"?replace=true", short, bin, "dos y más"); code != 201 {
 		t.Fatalf("reemplazar: %d %s", code, out)
 	}
-	if code, o, _, _ := f.get(base+"/releases/v1.0", short); code != 200 || len(o["assets"].([]any)) != 1 {
+	code, o, _, _ := f.get(base+"/releases/v1.0", short)
+	if code != 200 || len(o["assets"].([]any)) != 1 {
 		t.Fatalf("la versión lista su adjunto: %d %v", code, o)
+	}
+	// De qué @N es, quién lo subió, cuándo, y dónde están las sumas de todo.
+	a0 := o["assets"].([]any)[0].(map[string]any)
+	if a0["tx"] != float64(4) || a0["uploaded_by"] == nil || a0["built_at"] == nil || len(a0["sha256"].(string)) != 64 {
+		t.Fatalf("datos del adjunto: %v", a0)
+	}
+	if sums, _ := o["sha256sums_url"].(string); !strings.HasSuffix(sums, "/versiones/v1.0/descargar/SHA256SUMS") {
+		t.Fatalf("sumas: %v", o["sha256sums_url"])
 	}
 	// Los adjuntos de un borrador no se ven sin poder hacer land.
 	if code, out := f.sendFile("DELETE", asset, reader, "", ""); code != 403 {

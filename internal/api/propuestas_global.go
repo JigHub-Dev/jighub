@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
@@ -32,13 +33,13 @@ func (a *API) propSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	switch ver {
 	case "pedidas", "revisar", "mias", "todas":
 	default:
-		fail(w, http.StatusUnprocessableEntity, "invalid_query", "`ver` es pedidas, revisar, mias o todas.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid_query", "`ver` es pedidas, revisar, mias o todas.", campoerr.Dato{Field: "ver", Allowed: []string{"pedidas", "revisar", "mias", "todas"}})
 		return
 	}
 	switch state {
 	case proposals.StateOpen, proposals.StateMerged, proposals.StateClosed:
 	default:
-		fail(w, http.StatusUnprocessableEntity, "invalid_query", "`state` es open, merged o closed.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid_query", "`state` es open, merged o closed.", campoerr.Dato{Field: "state", Allowed: []string{"open", "merged", "closed"}})
 		return
 	}
 	if ver != "todas" && c.actor.IsAnonymous() {
@@ -106,6 +107,15 @@ func (a *API) propSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		j := a.propView(a.projectBase(x.org.Slug, x.p.Slug), it.Proposal)
 		j.AutoMergePending = waiting[it.ID]
 		out = append(out, globalPropJSON{propJSON: j, Org: x.org.Slug, Project: x.p.Slug})
+	}
+	byProject := map[uuid.UUID][]proposals.Proposal{}
+	views := map[uuid.UUID]*propJSON{}
+	for i, it := range items {
+		byProject[it.Project] = append(byProject[it.Project], it.Proposal)
+		views[it.ID] = &out[i].propJSON
+	}
+	for id, list := range byProject {
+		a.propMarks(ctx, byID[id].p, list, views)
 	}
 	// Una página pasada del final no sabe cuántas hay.
 	if len(items) == 0 && skip > 0 {

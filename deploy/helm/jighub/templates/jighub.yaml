@@ -6,7 +6,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   serviceName: {{ .Release.Name }}
-  replicas: 1
+  replicas: {{ ternary 0 1 .Values.restore.enabled }}   # 0 mientras se restaura (templates/restore.yaml)
   selector:
     matchLabels: { app: {{ .Release.Name }} }
   template:
@@ -39,8 +39,20 @@ spec:
             {{- with .Values.signupBlockedDomains }}
             - { name: JIGHUB_SIGNUP_BLOCKED_DOMAINS, value: {{ . | quote }} }
             {{- end }}
+            {{- if has (toString .Values.traffic) (list "false" "off") }}
+            - { name: JIGHUB_TRAFFIC, value: "off" }
+            {{- end }}
             {{- with .Values.updateCheckUrl }}
             - { name: JIGHUB_UPDATE_CHECK_URL, value: {{ . | quote }} }
+            {{- end }}
+            {{- if .Values.jh }}
+            - { name: JIGHUB_JH, value: "true" }
+            {{- end }}
+            {{- if .Values.push }}
+            - { name: JIGHUB_PUSH, value: "true" }
+            {{- end }}
+            {{- if .Values.regex }}
+            - { name: JIGHUB_REGEX, value: "true" }
             {{- end }}
             {{- if .Values.issueImages }}
             - { name: JIGHUB_ISSUE_IMAGES, value: "true" }
@@ -49,6 +61,9 @@ spec:
             - { name: JIGHUB_DB_MAX_CONNS, value: {{ .Values.dbMaxConns | default 24 | int64 | quote }} }
             - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
             - { name: JIGHUB_IMPORT_MAX_MB, value: {{ .Values.import.maxMB | int64 | quote }} }
+            {{- with .Values.maxFiles }}
+            - { name: JIGHUB_MAX_FILES, value: {{ . | int64 | quote }} }
+            {{- end }}
             {{- with .Values.landMaxMB }}
             - { name: JIGHUB_LAND_MAX_MB, value: {{ . | int64 | quote }} }
             {{- end }}
@@ -65,6 +80,15 @@ spec:
             {{- end }}
             {{- if .Values.backup.enabled }}
             - { name: JIGHUB_BACKUP_STATUS_DIR, value: /backup-status }
+            - { name: JIGHUB_BACKUP_REQUEST_FILE, value: /data/pedir-respaldo }
+            {{- end }}
+            {{- /* Lo que el chart ya pone: repetirlo en jighubEnv daría dos entradas con el mismo nombre. */}}
+            {{- $propias := list "JIGHUB_BASE_URL" "JIGHUB_JIGD_URL" "JIGHUB_JIGD_PUBLIC_URL" "JIGHUB_JIGD_AUDIENCE" "JIGHUB_ORG_SLUG" "JIGHUB_ORG_NAME" "JIGHUB_ORG_VISIBILITY" "JIGHUB_SIGNUP" "JIGHUB_SIGNUP_DOMAINS" "JIGHUB_SIGNUP_BLOCKED_DOMAINS" "JIGHUB_TRAFFIC" "JIGHUB_UPDATE_CHECK_URL" "JIGHUB_JH" "JIGHUB_PUSH" "JIGHUB_REGEX" "JIGHUB_ISSUE_IMAGES" "JIGHUB_REQUIRE_DPOP" "JIGHUB_DB_MAX_CONNS" "JIGHUB_IMPORT_DIR" "JIGHUB_IMPORT_MAX_MB" "JIGHUB_MAX_FILES" "JIGHUB_LAND_MAX_MB" "JIGHUB_IMPORT_ALLOW_PRIVATE" "JIGHUB_IMPORT_ALLOW_HTTP" "JIGHUB_TRUSTED_PROXIES" "JIGHUB_CLIENT_IP_HEADER" "JIGHUB_SITES_DOMAIN" "JIGHUB_BACKUP_STATUS_DIR" "JIGHUB_BACKUP_REQUEST_FILE" }}
+            {{- range $nombre, $valor := .Values.jighubEnv }}
+            {{- if has $nombre $propias }}{{ fail (printf "jighubEnv.%s: el chart ya la pone; usa su valor propio en values.yaml" $nombre) }}{{ end }}
+            {{- /* Un número grande llega como flotante y saldría en notación científica. */}}
+            {{- if kindIs "float64" $valor }}{{ $valor = int64 $valor }}{{ end }}
+            - { name: {{ $nombre | quote }}, value: {{ $valor | toString | quote }} }
             {{- end }}
           readinessProbe: { httpGet: { path: /listo, port: http }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /salud, port: http }, periodSeconds: 20, failureThreshold: 6 }
@@ -86,7 +110,9 @@ spec:
             - { name: JIGD_JWKS_MODE, value: file }
             - { name: JIGD_JWKS_FETCH, value: "http://127.0.0.1:8080/.well-known/jwks.json" }
             - { name: JIGD_TRUSTED_PROXIES, value: {{ .Values.jigdTrustedProxies | default "" | quote }} }
-            - { name: JIGHUB_IMPORT_DIR, value: /importaciones }
+            {{- with .Values.maxFiles }}
+            - { name: JIGHUB_MAX_FILES, value: {{ . | int64 | quote }} }
+            {{- end }}
             {{- with .Values.landMaxMB }}
             - { name: JIGHUB_LAND_MAX_MB, value: {{ . | int64 | quote }} }
             {{- end }}
@@ -94,7 +120,6 @@ spec:
           securityContext: { allowPrivilegeEscalation: false, runAsNonRoot: true, runAsUser: 10001, capabilities: { drop: [ALL] } }
           volumeMounts:
             - { name: jigd-data, mountPath: /data }
-            - { name: importaciones, mountPath: /importaciones, readOnly: true }
       volumes:
         - { name: tmp, emptyDir: {} }
         - name: importaciones

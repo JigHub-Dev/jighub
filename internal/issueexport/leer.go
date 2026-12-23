@@ -90,6 +90,10 @@ type reading struct {
 	imageBytes int64
 	without    bool
 	left       int
+	// docs son los adjuntos, con las mismas cuentas que las imágenes. Van aunque la instalación no admita subir imágenes.
+	docs       []picture
+	docsWanted int
+	docBytes   int64
 }
 
 // picture es una imagen que sale: la publicó comment y su texto, que va en el archivo, la nombra.
@@ -156,7 +160,7 @@ func (s *Service) build(ctx context.Context, out io.Writer, p store.Project, u s
 	missing := omitted
 	switch {
 	case r.left > 0:
-		missing = append(slices.Clone(omitted), fmt.Sprintf("imágenes de los textos que no van: %d", r.left))
+		missing = append(slices.Clone(omitted), fmt.Sprintf("imágenes y archivos de los textos que no van: %d", r.left))
 	case !s.Images:
 		missing = append(slices.Clone(omitted), "imágenes de los issues")
 	}
@@ -282,13 +286,13 @@ func (r *reading) issues(ctx context.Context) error {
 			}
 			assignees[a.IssueID] = append(assignees[a.IssueID], issuefile.Actor{Name: a.Name, Kind: kind})
 		}
-		parents := map[uuid.UUID]int{}
+		parents, places := map[uuid.UUID]int{}, map[uuid.UUID]int{}
 		pr, err := r.q.ExportParents(ctx, ids)
 		if err != nil {
 			return err
 		}
 		for _, x := range pr {
-			parents[x.ChildID] = int(x.ParentNumber)
+			parents[x.ChildID], places[x.ChildID] = int(x.ParentNumber), int(x.Position)
 		}
 		blockers := map[uuid.UUID][]int{}
 		br, err := r.q.ExportBlockers(ctx, ids)
@@ -310,9 +314,9 @@ func (r *reading) issues(ctx context.Context) error {
 			out := issuefile.Issue{
 				Number: int(row.Number), Title: row.Title, Kind: row.Kind, Type: row.TypeName, State: row.State, CloseReason: text(row.CloseReason),
 				Status: row.Status, Accepted: row.Accepted, Author: issuefile.Actor{Name: row.AuthorName, Kind: row.AuthorKind},
-				Milestone: row.MilestoneTitle, Labels: labels[strconv.Itoa(int(row.Number))], Assignees: assignees[row.ID],
+				Milestone: row.MilestoneTitle, Estimate: row.Estimate, Labels: labels[strconv.Itoa(int(row.Number))], Assignees: assignees[row.ID],
 				Locked: row.Locked, LockReason: row.LockReason, PinnedAt: when(row.PinnedAt), CreatedAt: row.CreatedAt.Time.UTC(),
-				UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: when(row.ClosedAt), ClosedBy: text(row.ClosedBy), Parent: parents[row.ID],
+				UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: when(row.ClosedAt), ClosedBy: text(row.ClosedBy), Parent: parents[row.ID], Position: places[row.ID],
 				BlockedBy: blockers[row.ID], Changes: links[row.Number],
 			}
 			if row.DuplicateOf != nil {
@@ -321,6 +325,9 @@ func (r *reading) issues(ctx context.Context) error {
 			// El @N de otro proyecto no dice nada fuera de él.
 			if row.ClosedByTx != nil && (row.ClosedByProjectID == nil || *row.ClosedByProjectID == r.p.ID) {
 				out.ClosedByTx = *row.ClosedByTx
+			}
+			if row.DueOn.Valid {
+				out.DueOn = row.DueOn.Time.Format(time.DateOnly)
 			}
 			_, out.Moved = r.away[row.Number]
 			if over := r.tally.Add(out, r.max); over != "" {
@@ -430,17 +437,19 @@ func (r *reading) writeComments(ctx context.Context, issue int, rows []store.Exp
 // named apunta las imágenes de los textos de rows que salen: solo las que publicó ese comentario y su texto sigue nombrando.
 // Una que pese más de lo que se admite al importar no sale.
 func (r *reading) named(ctx context.Context, rows []store.ExportCommentsPageRow) error {
-	if !r.s.Images {
-		return nil
-	}
-	named := map[uuid.UUID][]uuid.UUID{} // por comentario
+	named, docs := map[uuid.UUID][]uuid.UUID{}, map[uuid.UUID][]uuid.UUID{} // por comentario
 	var ids []uuid.UUID
 	for _, c := range rows {
 		if !r.visible(c) {
 			continue
 		}
-		if refs := conv.ImageRefs(c.Body); len(refs) > 0 {
-			named[c.ID] = refs
+		var images []uuid.UUID
+		if r.s.Images {
+			images = conv.ImageRefs(c.Body)
+		}
+		files := conv.FileRefs(c.Body)
+		if len(images)+len(files) > 0 {
+			named[c.ID], docs[c.ID] = images, files
 			ids = append(ids, c.ID)
 		}
 	}
@@ -452,6 +461,18 @@ func (r *reading) named(ctx context.Context, rows []store.ExportCommentsPageRow)
 		return err
 	}
 	for _, x := range found {
+		if slices.Contains(docs[x.CommentID], x.ID) {
+			if r.without || x.Size > r.max.FileBytes {
+				r.left++
+				continue
+			}
+			r.docsWanted++
+			r.docBytes += x.Size
+			if r.docsWanted <= r.max.Files && r.docBytes <= r.max.FilesBytes {
+				r.docs = append(r.docs, picture{comment: x.CommentID, id: x.ID})
+			}
+			continue
+		}
 		if !slices.Contains(named[x.CommentID], x.ID) {
 			continue
 		}
@@ -471,15 +492,15 @@ func (r *reading) named(ctx context.Context, rows []store.ExportCommentsPageRow)
 
 // noRoom cambia el rechazo por tamaño de un archivo con imágenes por uno que dice cuántas hay y cómo salir sin ellas.
 func (r *reading) noRoom(err error) error {
-	if r.wanted == 0 || !errors.Is(err, issuefile.ErrTooBig) {
+	if r.wanted+r.docsWanted == 0 || !errors.Is(err, issuefile.ErrTooBig) {
 		return err
 	}
-	return issuefile.TooBig("hay %d imágenes (%d MiB) y un archivo admite como mucho %d y %d MiB, contando lo demás. Pide la exportación «sin imágenes»",
-		r.wanted, (r.imageBytes+1<<20-1)>>20, r.max.Images, r.max.ImagesBytes>>20)
+	return issuefile.TooBig("hay %d imágenes (%d MiB) y %d archivos adjuntos (%d MiB); un archivo de exportación admite como mucho %d imágenes y %d MiB, y %d adjuntos y %d MiB, contando lo demás. Pide la exportación «sin imágenes», que tampoco lleva adjuntos",
+		r.wanted, (r.imageBytes+1<<20-1)>>20, r.docsWanted, (r.docBytes+1<<20-1)>>20, r.max.Images, r.max.ImagesBytes>>20, r.max.Files, r.max.FilesBytes>>20)
 }
 
 func (r *reading) pictures(ctx context.Context) error {
-	if r.wanted > r.max.Images || r.imageBytes > r.max.ImagesBytes {
+	if r.wanted > r.max.Images || r.imageBytes > r.max.ImagesBytes || r.docsWanted > r.max.Files || r.docBytes > r.max.FilesBytes {
 		return r.noRoom(issuefile.ErrTooBig)
 	}
 	for _, p := range r.images {
@@ -487,10 +508,26 @@ func (r *reading) pictures(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if img.FileName != nil { // un archivo nombrado como imagen: aquí tampoco se ve
+			continue
+		}
 		if err := r.w.Image(p.comment, p.id, img.Data); err != nil {
 			return r.noRoom(err)
 		}
 		r.counts.Images++
+	}
+	for _, p := range r.docs {
+		f, err := r.q.GetIssueImage(ctx, store.GetIssueImageParams{ProjectID: r.p.ID, ID: p.id})
+		if err != nil {
+			return err
+		}
+		if f.FileName == nil {
+			continue
+		}
+		if err := r.w.File(p.comment, p.id, *f.FileName, f.Data); err != nil {
+			return r.noRoom(err)
+		}
+		r.counts.Files++
 	}
 	return nil
 }
@@ -529,7 +566,7 @@ func (r *reading) events(ctx context.Context) error {
 			for i, e := range entries {
 				ev := e.Event
 				switch {
-				case ev.Kind == "linked":
+				case ev.Kind == "linked" || ev.Kind == "unlinked":
 					r.s.Conv.RedactLinked(ctx, r.cp, ev.Data)
 				case ev.Kind == "renamed" && (hideTitles || (!r.oldTitles && !r.moderator)):
 					conv.ForgetTitles(ev.Data)

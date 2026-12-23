@@ -3,13 +3,16 @@ package proposals_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/dbtest"
 	"jighub/internal/jigd"
@@ -129,7 +132,7 @@ func TestTraerConChoqueDiceLosArchivos(t *testing.T) {
 	}
 	_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
 	var clash *proposals.ClashError
-	if !errors.As(err, &clash) || len(e.jig.lands) != 0 {
+	if !errors.As(err, &clash) || len(e.jig.lands) != 0 || !strings.Contains(err.Error(), "jig cat @2") {
 		t.Fatalf("choque: %v, %d land", err, len(e.jig.lands))
 	}
 }
@@ -359,6 +362,80 @@ func TestTraerRetenidoPorUnaZona(t *testing.T) {
 	}
 }
 
+// Lo traído son cientos de archivos, más de los que admite una propuesta: proponer de vuelta, sin decir desde dónde, lleva solo
+// lo propio de antes y de después de traer, y no los cuenta para el tope.
+func TestProponerDeVueltaTrasTraerCientosDeArchivos(t *testing.T) {
+	e := newPullEnv(t)
+	tree := map[string]string{"a": "1\n2\ntres\n", "b": "x\n", "nuevo": "del original\n"}
+	batch := func(dir string) []jigd.FileDiff {
+		var out []jigd.FileDiff
+		for i := range 150 {
+			path := dir + "/" + strconv.Itoa(i)
+			tree[path] = dir + "\n"
+			out = append(out, jigd.FileDiff{Path: path, Op: "add"})
+		}
+		e.jig.seed("app", tree)
+		return out
+	}
+	first := append([]jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "nuevo", Op: "add"}}, batch("uno")...) // @3
+	second := batch("dos")                                                                                   // @4
+	e.jig.seed("app-ana", map[string]string{"a": "uno\n2\n3\n", "b": "x\n"})                                 // propio, antes de traer
+	e.jig.diffs["app"] = jigd.Diff{Files: first}
+	in := request(nil)
+	in.To = 3
+	if _, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, in); err != nil {
+		t.Fatal(err)
+	}
+	e.jig.diffs["app"] = jigd.Diff{Files: second}
+	in = request(nil)
+	in.From, in.To = 3, 4
+	if _, err := e.svc.ApplyPull(e.ctx, e.fork, e.orig, in); err != nil {
+		t.Fatal(err)
+	}
+	after := maps.Clone(e.jig.trees["app-ana"][e.jig.tips["app-ana"]])
+	after["mio"] = "mío\n" // propio, después de traer
+	e.jig.seed("app-ana", after)
+	mine := append(append([]jigd.FileDiff{{Path: "mio", Op: "add"}}, first...), second...)
+	e.jig.diffs["app-ana"] = jigd.Diff{Files: mine}
+	src, err := e.svc.ResolveSource(e.ctx, e.orig, e.ana, proposals.SourceAsk{Project: e.fork}, nil)
+	if err != nil || src.From != 1 {
+		t.Fatalf("desde el corte: %+v %v", src, err)
+	}
+	pr, err := e.svc.Create(e.ctx, e.orig, e.ana, proposals.Input{Title: "De vuelta", Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := hashes(t, e, pr)
+	if len(got) != 2 || got["a"] != proposals.ContentHash([]byte("uno\n2\ntres\n")) || got["mio"] != proposals.ContentHash([]byte("mío\n")) {
+		t.Fatalf("solo lo propio: %v", got)
+	}
+}
+
+// El original avanza sobre lo mismo que propone la copia: a quien puede traer se le dice; a los demás, nada.
+func TestAvisaSiElOriginalAvanzoYChoca(t *testing.T) {
+	e := newPullEnv(t)
+	e.jig.seed("app-ana", map[string]string{"a": "1\n2\n3\n", "b": "mío\n"})
+	e.jig.diffs["app-ana"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "b", Op: "modify"}}}
+	pr, err := e.svc.Create(e.ctx, e.orig, e.ana, proposals.Input{Title: "De vuelta", Source: &proposals.SourceInput{Project: e.fork, From: 1, To: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.jig.seed("app", map[string]string{"a": "1\n2\ntres\n", "b": "suyo\n", "nuevo": "del original\n"})
+	checks, err := e.svc.Checks(e.ctx, e.orig, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := func(context.Context, authz.Action, store.Project) bool { return true }
+	m := e.svc.OriginMoved(e.ctx, e.orig, pr, checks, all)
+	if m == nil || m.Path() != "equipo/app-ana" || m.Behind != 2 || !slices.Equal(m.Paths, []string{"b"}) {
+		t.Fatalf("aviso: %+v (comprobaciones %+v)", m, checks)
+	}
+	noWrite := func(_ context.Context, act authz.Action, _ store.Project) bool { return act == authz.ProjectRead }
+	if m := e.svc.OriginMoved(e.ctx, e.orig, pr, checks, noWrite); m != nil {
+		t.Fatalf("sin poder traer no se dice nada: %+v", m)
+	}
+}
+
 // Proponer de vuelta después de traer: solo va lo propio, aunque el original haya vuelto a cambiar lo que se trajo.
 func TestProponerDeVueltaNoIncluyeLoTraido(t *testing.T) {
 	e := newPullEnv(t)
@@ -375,5 +452,37 @@ func TestProponerDeVueltaNoIncluyeLoTraido(t *testing.T) {
 	changes, err := e.svc.Changes(e.ctx, pr, 0)
 	if err != nil || len(changes) != 1 || changes[0].Path != "a" {
 		t.Fatalf("solo lo propio: %+v %v", changes, err)
+	}
+}
+
+// Repartida, la propuesta que traía el original no lo da por traído con una sola de sus partes: hacen falta todas, y las partes
+// siguen diciendo de dónde vienen.
+func TestAlDiaDeUnaRepartidaEsperaATodasLasPartes(t *testing.T) {
+	e := newPullEnv(t)
+	e.jig.diffs["app"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "modify"}, {Path: "nuevo", Op: "add"}}}
+	pr, err := e.svc.Create(e.ctx, e.fork, e.ana, proposals.Input{Title: "Del original", Source: &proposals.SourceInput{Project: e.orig, From: 1, To: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.svc.Split(e.ctx, e.fork, e.ana, pr.Number, proposals.SplitInput{Version: 1,
+		Groups: []proposals.SplitGroup{{Title: "Solo nuevo", Paths: []string{"nuevo"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := res.Into[0]
+	if part.Source == nil || part.Source.ProjectID != e.orig.ID || part.Source.To != 2 || !part.SplitPart || !res.Original.SplitPart {
+		t.Fatalf("origen de las partes: %+v %+v", part, res.Original)
+	}
+	if _, err := e.svc.Merge(e.ctx, e.fork, "/equipo/app-ana", e.ana, part.Number, 1); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.synced(t); st.Synced != 1 {
+		t.Fatalf("con una parte no está traído: %+v", st)
+	}
+	if _, err := e.svc.Merge(e.ctx, e.fork, "/equipo/app-ana", e.ana, pr.Number, res.Original.Rev); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.synced(t); st.Synced != 2 {
+		t.Fatalf("con todas sí: %+v", st)
 	}
 }

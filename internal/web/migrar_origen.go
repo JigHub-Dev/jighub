@@ -30,7 +30,7 @@ func termsFor(origin, label string) migrateTerms {
 			RepoHint:    "Como grupo/proyecto o grupo/subgrupo/proyecto, o con la dirección completa.",
 			TokenHint: "Sin token, " + label + " aplica su límite anónimo y la migración se detiene a esperar cada vez que se agota; los proyectos privados no se ven. " +
 				"Un token de acceso de solo lectura (permiso read_api) quita ese tope y trae los privados." + tokenKept,
-			ServerHint: "Vacío es gitlab.com. Para una instalación propia, su dirección https, como https://git.empresa.com. Solo se conecta a direcciones públicas.",
+			ServerHint: "Vacío es gitlab.com. Para una instalación propia, su dirección https, como https://git.empresa.com o, si está bajo una subruta, https://empresa.com/gitlab. Solo se conecta a direcciones públicas.",
 		}
 	case "gitea":
 		return migrateTerms{
@@ -46,7 +46,7 @@ func termsFor(origin, label string) migrateTerms {
 			Pulls:       "pull requests",
 			RepoExample: "workspace/repositorio",
 			RepoHint: "Como workspace/repositorio o con la dirección de bitbucket.org. Bitbucket Cloud no tiene etiquetas ni versiones, y retiró sus issues y sus wikis " +
-				"en agosto de 2026: se traen el código y los pull requests cerrados.",
+				"en agosto de 2026: se traen los pull requests cerrados.",
 			TokenHint: "Sin token solo se ven los repositorios públicos, con 60 peticiones por hora. Un API token de Atlassian o un token de acceso de solo lectura " +
 				"(repositorios y pull requests) trae los privados; las app passwords ya no sirven." + tokenKept,
 		}
@@ -55,7 +55,9 @@ func termsFor(origin, label string) migrateTerms {
 		Pulls:       "pull requests",
 		RepoExample: "organizacion/proyecto",
 		RepoHint:    "Como dueño/repo o con la dirección completa.",
-		TokenHint: "Sin token, " + label + " deja 60 peticiones por hora y la migración se detiene a esperar cada vez que se agotan. Un token de solo lectura quita ese tope y trae los repositorios privados." +
+		TokenHint: "Sin token, " + label + " deja 60 peticiones por hora y la migración se detiene a esperar cada vez que se agotan. Para un repositorio privado, o para ir sin esperas, " +
+			"crea en GitHub (Settings, Developer settings) un token de permisos finos solo para ese repositorio, con Issues, Pull requests, Contents y Discussions en Read-only. " +
+			"El estado de cada issue en Projects pide además el permiso Projects de la organización (en un token clásico, read:project)." +
 			tokenKept,
 	}
 }

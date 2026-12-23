@@ -18,7 +18,11 @@ Un token deja a un programa actuar con tu cuenta o con la de uno de tus agentes,
 
 Un token puede, como mucho, lo que su titular puede, y además solo lo que su alcance declara: una lista de permisos (`project.read`, `project.comment`, `project.propose`, `project.land`, `project.checks` (reportar estados de CI), `project.deploy` (apuntar despliegues, sin escribir en el tronco), `project.approve`, `project.settings`, `org.project.create` (crear proyectos), `project.create` (crear proyectos nuevos vacíos; no vale en un token limitado a proyectos concretos, y un agente crea donde puede quien responde por él), `org.read`, `user.read`, `user.saved_replies`, `user.community`, `user.notifications` (marcar como leídos tus avisos; un agente, solo los suyos), `project.security_reports` (leer y escribir reportes de seguridad privados; solo en el token personal que creas para ti: no lo incluye ningún otro, ni lo tienen agentes, aplicaciones ni MCP)) y, si quieres, proyectos concretos. Un token nunca crea tokens ni concede accesos. Esas acciones se hacen con la sesión de una persona.
 
-Tres permisos van aparte y solo en un token personal que creas para ti: `issues.export` (llevarse los issues de un proyecto en un archivo), `issues.import` (traerlos) y `org.webhooks` (manejar por la API los [webhooks](/ayuda/webhooks) de tus organizaciones). Ningún otro permiso los incluye y uno no vale por otro. Para los de issues hace falta además mantener el proyecto; para `org.webhooks`, ser dueño de la organización y no recortar el token a proyectos. No los tiene nunca un agente, un trabajo de CI ni una aplicación conectada. En una organización que exige SSO piden además que el token esté autorizado (ver más abajo).
+Tres permisos se marcan aparte en un token personal o de agente: `issues.export` (llevarse los issues de un proyecto en un archivo), `issues.import` (traerlos) y `org.webhooks` (manejar por la API los [webhooks](/ayuda/webhooks) de tus organizaciones). Un agente los usa mientras quien responde por él mantenga el proyecto o sea dueño de la organización. Ningún otro permiso los incluye y uno no vale por otro. Para los de issues hace falta además mantener el proyecto; para `org.webhooks`, ser dueño de la organización y no recortar el token a proyectos. No los tiene nunca un trabajo de CI ni una aplicación conectada. En una organización que exige SSO piden además que el token esté autorizado (ver más abajo).
+
+También se marca aparte `project.trunks` (**Crear, cerrar y ajustar troncos** por la API, `jh` o MCP): no va incluido en `project.land` ni en `project.settings`, y hace falta además el permiso de siempre.
+
+Quien administra la instalación y quiere hacerlo por la API, `jh` o MCP marca `instance.manage` (**Administrar la instalación**). `user.read` y `user.notifications` ya no bastan, y un agente no la administra.
 
 Un **token de propuesta** lleva solo leer y proponer.
 
@@ -32,21 +36,36 @@ La autorización se anula sola si sales de la organización, la baja llega por S
 
 Un token sin lista de proyectos solo lo emite o lo rota quien tiene, en cada proyecto y organización donde el agente tiene rol, al menos ese rol. Con lista, hace falta poder leer cada proyecto de ella y tener en él al menos el rol del agente. En los dos casos hay que cumplir además lo que exige cada organización que el token alcanza, como el segundo factor, el inicio de sesión único o la duración máxima.
 
-## Tokens de agente que no cumplen (dueños)
+## Accesos de agente que no cumplen (dueños)
 
-En un agente de organización, el SSO y los dos pasos se comprueban al emitir o rotar su token, no cada vez que se usa. Por eso un token emitido antes de encender la exigencia sigue entrando. Los de un agente de una persona no: a esos se les exige en cada petición a través de ella.
+El SSO y los dos pasos rigen **cada vez que se usa** un acceso de un agente de organización: un token, una aplicación autorizada, una sesión de `jig` o una política de identidad de CI (esta vuelve a valer si alguien que cumple la renueva). Al encender una exigencia, lo abierto antes deja de entrar en tu organización, sin que tengas que hacer nada; lo mismo con lo que se emitió antes de que el agente tuviera acceso a ella, y con lo que emitió o aprobó un miembro que hoy no tiene dos pasos ni passkey. Para volver a entrar se emite un token nuevo o se aprueba otra vez la sesión, que pasan por lo que exiges. En las demás organizaciones todo sigue igual. Los agentes de una persona van aparte: a esos se les exige en cada petición a través de ella.
 
-Con alguna de las dos encendida, la pestaña **Seguridad** de la organización lista esos tokens en **Tokens de agente que no cumplen**, y al encenderla te lleva allí. Salen los emitidos antes de encenderla o antes de que el agente tuviera acceso a la organización, y los que emitió un miembro que hoy no tiene dos pasos ni passkey. Se ve el agente, su responsable, quién lo emitió si es miembro y la última vez que se usó; del token de un agente de otra organización no se ve ni el nombre.
+`jig` recibe credenciales de 5 minutos: una ya entregada sigue sirviendo hasta que caduca, y la siguiente ya sale recortada.
 
-**Quitar acceso** (o **Quitar el acceso a todos**) pide confirmar que eres tú y vale solo para tu organización:
+La pestaña **Seguridad** de la organización los lista en **Accesos de agente que no cumplen**, y al encender la exigencia te lleva allí. Se ve el agente, su responsable, quién lo emitió o aprobó si es miembro y la última vez que se usó; del acceso de un agente de otra organización no se ve ni el nombre.
 
-- En las demás el token sigue igual. Si llevaba lista de proyectos pierde los tuyos, y si no le queda ninguno se revoca.
-- En la tuya solo le queda lo público, y no se deshace: tampoco al rotarlo, al darle al agente un rol nuevo ni al apagar la exigencia. Para volver a entrar hay que emitir un token nuevo, que pasa por lo que exiges.
-- Un token ya emitido hacia jig vale como mucho 5 minutos más.
+Si apagas la exigencia vuelven a entrar. **Quitar acceso** (o **Quitar el acceso a todos**) lo hace definitivo, solo para tu organización:
+
+- En las demás sigue igual. Un token con lista de proyectos pierde los tuyos, y si no le queda ninguno se revoca.
+- En la tuya solo le queda lo público, y no se deshace: tampoco al rotar el token, al darle al agente un rol nuevo ni al apagar la exigencia.
+
+## Todo lo que alcanza tu organización (dueños)
+
+En Seguridad, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
+
+### Aprobación antes de entrar
+
+En esa misma página un dueño puede **exigir aprobación**. Desde entonces, un acceso nuevo de un miembro, un colaborador o un agente (un token, la autorización de una aplicación, una sesión de `jig` o de `jh`, o una política de identidad de CI) no entra en la organización (le queda lo público) hasta que un dueño lo aprueba; se avisa por correo a los dueños y a quien lo emitió o aprobó. Lo dado antes por quien ya tenía acceso sigue entrando y lo que emite o aprueba un dueño no espera. Rotar un token no cambia en esto nada: el nuevo entra si el anterior entraba (aprobado o dado antes), y si esperaba sigue esperando, lo rote quien lo rote. Volver a entrar desde una máquina crea una sesión nueva, que se aprueba otra vez. Renovar una política de CI vigente la conserva; revivir una caducada cuenta como nueva. Fuera de la organización y en tu propia cuenta todo sigue igual. Para rechazarlo, **Quitar acceso**. Aprobar lo hace una persona: en la página, con `jh accesos aprobar-token <org> <id>` o `POST /api/v1/orgs/{org}/token-access/{id}/approve`. Encender y apagar la exigencia, solo en la web.
+
+### Permisos máximos de los agentes
+
+En la misma página un dueño puede poner hasta qué rol llegan los agentes en la organización: **lector** (leen, comentan y proponen, no entran cambios), **contribuidor** (además entran) o **mantenedor**. Vale para cualquier agente, propio o de fuera, tenga el rol que tenga, aunque su token lleve permisos marcados o su rol propio sume otros, y vale desde ese momento para las credenciales que ya existen. Las personas no cambian. Se pone solo en la web; `jh accesos tokens` y la API dicen cuál rige.
 
 ## Rotar y revocar
 
 Rotar crea otro con los mismos permisos y proyectos. Dura lo mismo que el anterior, nunca más: si era de 7 días, el nuevo vale 7. El anterior sigue valiendo como mucho 24 horas, para que lo cambies sin cortar nada. Si se filtró, no lo rotes: revócalo, que deja de valer al instante. Desactivar un agente revoca sus tokens.
+
+Un token también puede cambiar **su propio** secreto, sin pedir permiso: `jh token rotar` o `POST /api/v1/user/token/rotate`. Es el mismo token con otra cadena: mismos permisos, proyectos y emisor, y vence cuando vencía, así que no sirve para alargarlo. El anterior deja de valer en ese momento, sin plazo: guarda el nuevo antes de seguir. Conserva lo que tenía atado (reglas automáticas, autorización de SSO) y lo que lo frena. Por MCP no está, a propósito: el secreto acabaría en la conversación. Las sesiones con código y las aplicaciones ya se renuevan solas.
 
 ## Aviso de caducidad
 

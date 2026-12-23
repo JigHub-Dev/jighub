@@ -76,6 +76,7 @@ type dlJigd struct {
 	maxChunk atomic.Int64 // el trozo más grande que se pidió de src/big.bin con `cat` en línea
 	// bundle contesta `git_bundle`; nil: un jigd que no la conoce. Se pone antes de la primera petición.
 	bundle func(args map[string]any) (any, *jigd.Error)
+	nuevos atomic.Int64 // cambios que entraron después de @2
 }
 
 // dlTimeMs es la hora de entrada de cada @N.
@@ -109,9 +110,15 @@ func newDlJigd(t *testing.T) *dlJigd {
 			return map[string]any{"ok": true}, nil
 		case "projects":
 			return map[string]any{"projects": []string{"jig"}}, nil
+		case "trunks": // solo principal
+			return map[string]any{"project": "jig", "trunks": []any{map[string]any{"name": "principal", "state": "abierto", "tip": 2, "green": 2}}}, nil
+		case "markers":
+			return map[string]any{"project": "jig", "tip": 2, "reserved": []any{}, "deleted": []string{"viejo"}, "markers": []any{map[string]any{
+				"name": "estable", "kind": "fixed", "tx": 1, "reason": "motivo-del-marcador", "created_by": "ana", "created_ms": dlTimeMs(1)}}}, nil
 		case "folders":
-			return map[string]any{"project": "jig", "tip": 2, "folders": []any{},
-				"trunk": map[string]any{"tip": 2, "green": 2, "green_full": 2, "green_scope": "full", "incident": nil, "unfull": 0, "unverified": 0, "verifying": false}}, nil
+			tip := 2 + d.nuevos.Load()
+			return map[string]any{"project": "jig", "tip": tip, "folders": []any{},
+				"trunk": map[string]any{"tip": tip, "green": 2, "green_full": 2, "green_scope": "full", "incident": nil, "unfull": 0, "unverified": 0, "verifying": false}}, nil
 		case "verify_status":
 			return map[string]any{"enabled": true, "mode": "manual", "tip": 2, "reverts": []any{}}, nil
 		case "log":
@@ -418,6 +425,18 @@ func TestDescargasContenidoDeAmbosFormatos(t *testing.T) {
 	}
 }
 
+// La punta se guarda unos segundos; el @N recién entrado se baja igual (una CI avisada del cambio no espera).
+func TestDescargaDeUnCambioRecienEntrado(t *testing.T) {
+	e, d := newDlEnv(t)
+	if w := e.get(t, "/equipo/jig/descargar/punta.zip"); w.Code != 200 { // deja @2 guardado como punta
+		t.Fatalf("punta: %d", w.Code)
+	}
+	d.nuevos.Store(1)
+	if w := e.get(t, "/equipo/jig/descargar/@3.zip"); w.Code != 200 {
+		t.Fatalf("@3 recién entrado: %d %s", w.Code, body(w))
+	}
+}
+
 func TestDescargasReproducibles(t *testing.T) {
 	e, _ := newDlEnv(t)
 	for _, u := range []string{"/equipo/jig/descargar/@2.tar.gz", "/equipo/jig/descargar/@2.zip", "/equipo/jig/descargar/@1.zip?ruta=src"} {
@@ -561,7 +580,8 @@ func TestDescargasCondicionalYCliente(t *testing.T) {
 		defer func() { _ = recover() }() // si ya había enviado cabeceras, cortar la conexión es lo correcto
 		e.h.ServeHTTP(rec, r)
 	}()
-	if rec.Body.Len() > 0 {
+	// Con el contexto cancelado las comprobaciones de acceso pueden contestar con un error; lo que no sale es el archivo.
+	if rec.Code < 400 && rec.Body.Len() > 0 {
 		t.Errorf("con el cliente ya ido se escribieron %d bytes", rec.Body.Len())
 	}
 	if w := e.get(t, "/equipo/jig/descargar/@2.zip"); w.Code != 200 {

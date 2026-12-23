@@ -4,6 +4,7 @@ package notebook
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"unicode/utf8"
+
+	"jighub/internal/ajeno"
 )
 
 const (
@@ -26,6 +28,9 @@ const (
 	// MaxOutputs es cuántas salidas se leen de cada celda; las demás se cuentan.
 	MaxOutputs = 100
 )
+
+// maxRich es el tope del markdown o las fórmulas de una salida para pintarlos; más largo, sale como texto.
+const maxRich = 50 << 10
 
 // Kinds de salida.
 const (
@@ -59,6 +64,7 @@ type Output struct {
 	Kind      string
 	Stream    string // stdout | stderr (solo texto de stream)
 	Text      string
+	Rich      string // «markdown»: Text es markdown (o fórmulas) que la web puede pintar; quien no, lo enseña como está
 	Mime      string // de la imagen
 	B64       string // imagen en base64 estándar, ya validada
 	Name      string // error: nombre de la excepción
@@ -66,6 +72,7 @@ type Output struct {
 	Exec      int    // execute_result: número de ejecución
 	Note      string // «recortada», «no se muestra HTML»…
 	Truncated bool
+	Table     *Table // la tabla del HTML de la salida (tabla.go); Text lleva lo mismo como texto
 }
 
 // DataURI devuelve la imagen como data: URI.
@@ -196,13 +203,19 @@ func (m *multiline) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	if len(b) > 0 && b[0] == '[' {
-		s, err := joinStrings(b, "")
-		*m = multiline(s)
-		return err
+		if s, err := joinStrings(b, ""); err == nil {
+			*m = multiline(s)
+			return nil
+		}
 	}
 	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
+	if len(b) > 0 && b[0] == '"' {
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+	} else {
+		// `application/json` y los widgets traen un objeto o una lista, no texto: se guarda su JSON.
+		s = string(b)
 	}
 	*m = multiline(s)
 	return nil
@@ -210,6 +223,10 @@ func (m *multiline) UnmarshalJSON(b []byte) error {
 
 // Parse lee un notebook. Un archivo que no es JSON, o que no es nbformat 4, es un error con un texto para mostrar.
 func Parse(data []byte) (*Notebook, error) {
+	return ajeno.Analizar(context.Background(), "notebook", len(data), ajeno.Tope, ajeno.Plazo, func() (*Notebook, error) { return parseHere(data) })
+}
+
+func parseHere(data []byte) (*Notebook, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var raw rawNB
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -304,15 +321,31 @@ func output(ro rawOutput, images *int) (Output, bool) {
 				return Output{Kind: OutImage, Mime: m, B64: b64, Exec: exec}, true
 			}
 		}
+		// Un SVG va en un <img>: ahí no ejecuta nada ni pide nada de fuera.
+		if v, ok := ro.Data["image/svg+xml"]; ok {
+			if b64, ok := checkSVG(string(v), images); ok {
+				return Output{Kind: OutImage, Mime: "image/svg+xml", B64: b64, Exec: exec}, true
+			}
+		}
+		if o, ok := richOutput(ro.Data); ok {
+			o.Exec = exec
+			return o, true
+		}
+		table := htmlTable(string(ro.Data["text/html"]))
 		if v, ok := ro.Data["text/plain"]; ok {
-			o := Output{Kind: OutText, Exec: exec}
+			o := Output{Kind: OutText, Exec: exec, Table: table}
 			o.Text, o.Truncated = clip(StripANSI(string(v)))
 			if o.Truncated {
 				o.Note = "Salida recortada a los primeros 200 KB."
 			}
-			if _, html := ro.Data["text/html"]; html {
+			if _, html := ro.Data["text/html"]; html && table == nil {
 				o.Note = strings.TrimSpace(o.Note + " También trae HTML, que no se muestra.")
 			}
+			return o, true
+		}
+		if table != nil {
+			o := Output{Kind: OutText, Exec: exec, Table: table}
+			o.Text, o.Truncated = clip(table.Plain())
 			return o, true
 		}
 		if len(ro.Data) > 0 {
@@ -320,6 +353,44 @@ func output(ro rawOutput, images *int) (Output, bool) {
 		}
 	}
 	return Output{}, false
+}
+
+// richOutput elige, antes que el texto plano, el markdown, las fórmulas o el JSON de una salida: el texto plano que los
+// acompaña suele ser solo «<IPython.core.display.Markdown object>».
+func richOutput(data map[string]multiline) (Output, bool) {
+	if v, ok := data["text/markdown"]; ok && v != "" && len(v) <= maxRich {
+		return Output{Kind: OutText, Rich: "markdown", Text: string(v)}, true
+	}
+	if v, ok := data["text/latex"]; ok && len(v) <= maxRich {
+		if s := strings.TrimSpace(string(v)); s != "" {
+			if !strings.HasPrefix(s, "$") {
+				s = "$$\n" + s + "\n$$"
+			}
+			return Output{Kind: OutText, Rich: "markdown", Text: s}, true
+		}
+	}
+	if v, ok := data["application/json"]; ok && len(v) <= MaxText {
+		var b bytes.Buffer
+		if json.Indent(&b, []byte(v), "", "  ") == nil {
+			o := Output{Kind: OutText}
+			o.Text, o.Truncated = clip(b.String())
+			if o.Truncated {
+				o.Note = "Salida recortada a los primeros 200 KB."
+			}
+			return o, true
+		}
+	}
+	return Output{}, false
+}
+
+// checkSVG mira que sea un SVG y que quepa en los topes de las imágenes.
+func checkSVG(s string, total *int) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) == 0 || len(s) > MaxImage || *total+len(s) > MaxImagesTotal || s[0] != '<' || !strings.Contains(s[:min(len(s), 4096)], "<svg") {
+		return "", false
+	}
+	*total += len(s)
+	return base64.StdEncoding.EncodeToString([]byte(s)), true
 }
 
 // checkImage valida el base64 y el tipo real de la imagen: no se confía en lo que dice el notebook.
@@ -350,9 +421,7 @@ func clip(s string) (string, bool) {
 	if len(s) <= MaxText {
 		return s, false
 	}
-	s = s[:MaxText]
-	for len(s) > 0 && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s, true
+	// Lo que no es texto en un campo de texto se guarda como su JSON, con los bytes que traiga: lo que no sea UTF-8 se quita de
+	// una pasada (ir quitando del final hasta que valga cuesta el cuadrado).
+	return strings.ToValidUTF8(s[:MaxText], ""), true
 }

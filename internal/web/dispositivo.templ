@@ -127,7 +127,7 @@ templ deviceApprovePage(vm DeviceApproveVM) {
 						}
 					</p>
 				} else if !vm.Req.Runner {
-					<p class="maq-falta">Todavía no tienes proyectos que marcar. Elige «Todos»: la máquina usará los que crees o te den después.</p>
+					<p class="maq-falta">Todavía no tienes proyectos que marcar. «Todos» no viene marcado porque alcanza también los de organizaciones que te den después: elígelo si quieres que la máquina use los que crees o te den.</p>
 				}
 				@ssoPendingNote(vm.SSOOrgs, true)
 				<div class="form-acciones">
@@ -185,7 +185,7 @@ templ deviceDonePage(vm DeviceDoneVM) {
 						<h1>Máquina conectada</h1>
 						<p>Actuará como <span class="mono">{ "@" + vm.As }</span>. Recoge su sesión en unos segundos: vuelve a la terminal.</p>
 						if vm.Empty {
-							<p>Todavía no tienes proyectos. Cuando crees uno o te den acceso, esta máquina lo usará sin repetir <span class="mono">jig login</span>.</p>
+							<p>Todavía no tienes proyectos. Cuando crees uno o te den acceso, esta máquina lo usará sin repetir <span class="mono">jig login</span>. Si te invitaron a uno, abre el enlace y pulsa Aceptar: crear la cuenta no lo acepta.</p>
 						}
 						if vm.ReadOnly {
 							<p><strong>Solo puede leer.</strong> La aprobaste sin «Entrar cambios al tronco», así que <span class="mono">jig land</span> fallará. Para cambiarlo, ejecuta otra vez <span class="mono">jig login</span> y deja la casilla marcada.</p>

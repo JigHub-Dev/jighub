@@ -196,6 +196,48 @@ groups:
           summary: "Alertmanager no logra entregar avisos por {{ $labels.integration }}"
           description: "Fallan las entregas por `{{ $labels.integration }}` (correo o webhook): servidor SMTP, usuario o contraseña, o URL del webhook. Mira los registros de Alertmanager."
 
+  - name: jighub-servidor
+    rules:
+      - alert: DiscoCasiLleno
+        expr: jighub_disk_used_ratio >= 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "El disco de jighub está al {{ $value | humanizePercentage }}"
+          description: "El disco donde jighub guarda sus datos pasa del 80 %. Amplíalo o libera espacio antes de que se llene."
+
+      - alert: DiscoLleno
+        expr: jighub_disk_used_ratio >= 0.95
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "El disco de jighub está casi lleno ({{ $value | humanizePercentage }})"
+          description: "Sin disco fallan las escrituras, la base y los respaldos. Libera espacio ahora."
+
+      - alert: MemoriaBaja
+        expr: jighub_memory_available_ratio < 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Queda poca memoria en el servidor ({{ $value | humanizePercentage }})"
+          description: "Menos del 5 % de la memoria disponible desde hace 10 minutos. Mira qué proceso la ocupa antes de que el núcleo mate alguno."
+
+      - alert: CertificadoPorVencer
+        expr: jighub_tls_certificate_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Al certificado de jighub le quedan menos de 14 días"
+          description: "El certificado que sirve la dirección pública de {{ $labels.instance }} vence pronto. Mira por qué el proxy no lo renueva."
+
+      - alert: CorreoNoSale
+        expr: jighub_mail_consecutive_failures >= 3
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "El correo de jighub no está saliendo"
+          description: "{{ $value }} envíos seguidos han fallado. No llegan altas, recuperaciones ni avisos. Mira el registro y prueba con `jighub admin comprobar --correo`."
+
   - name: jighub-respaldos
     rules:
       - alert: RespaldoViejo

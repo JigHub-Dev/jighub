@@ -2,6 +2,7 @@ package histtexto
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -13,6 +14,11 @@ type fake struct {
 	txs   []uint64 // del más nuevo al más viejo
 	paths map[uint64][]string
 	diffs map[uint64][]jigd.FileDiff
+	files map[string]string // «@N ruta», para lo que lee el archivo entero
+}
+
+func (f fake) ReadFile(_ context.Context, _ string, tx uint64, path string, _ int64) ([]byte, jigd.CatInfo, error) {
+	return []byte(f.files[fmt.Sprintf("%d %s", tx, path)]), jigd.CatInfo{}, nil
 }
 
 func (f fake) LogQuery(_ context.Context, _ string, q jigd.LogQuery) (jigd.LogPage, error) {
@@ -118,7 +124,7 @@ func TestWalkStopsAndSaysWhatItDidNotRead(t *testing.T) {
 	if err != nil || res.Stop != StopMore || res.Looked != MaxLooked || res.NextTx != 5 || len(res.Unread) != 1 {
 		t.Fatalf("%v %+v", err, res)
 	}
-	for _, bad := range []string{"", "ab", "  a  ", "dos\nlíneas", strings.Repeat("x", MaxBytes+1)} {
+	for _, bad := range []string{"", "ab", "  a  ", "a\nb", strings.Repeat("x", MaxBytes+1)} {
 		if Check(bad) == nil {
 			t.Errorf("%q no se busca", bad)
 		}

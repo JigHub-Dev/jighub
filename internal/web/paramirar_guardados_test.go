@@ -19,7 +19,8 @@ func (b *bandeja) sql(t *testing.T, query string, args ...any) {
 func TestSavedViewKeepsOldNoticeBeyondListLimit(t *testing.T) {
 	b := newBandeja(t)
 	old := b.add(t, b.p, "incidente", "Guardado de hace meses")
-	b.sql(t, `UPDATE notifications SET saved_at = now(), updated_at = now() - interval '90 days' WHERE id = $1`, old.ID)
+	// Informativo: lo que pide algo se conserva en la lista aunque sea viejo (paramirar_muchos.go).
+	b.sql(t, `UPDATE notifications SET saved_at = now(), updated_at = now() - interval '90 days', urgency = 'resumen' WHERE id = $1`, old.ID)
 	b.sql(t, `INSERT INTO notifications (user_id, project_id, kind, urgency, subject, title)
 		SELECT $1, $2, 'incidente', 'inmediata', 'r' || i, 'Relleno ' || i FROM generate_series(1, 205) i`, b.u.ID, b.p.ID)
 

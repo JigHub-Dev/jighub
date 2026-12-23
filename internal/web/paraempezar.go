@@ -126,8 +126,12 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	if pageN*startersPageSize < res.Total {
 		vm.Next = startersHref(vm.ForAgents, vm.Language, pageN+1)
 	}
+	canonPage := pageN
+	if vm.Language != "" { // la canónica quita el lenguaje: la página N de lo filtrado no es la N de la lista entera
+		canonPage = 1
+	}
 	vm.Meta = s.metaSite(up, "Issues para empezar en jighub",
 		"Issues abiertas de proyectos públicos de jig marcadas para quien llega: personas y agentes.",
-		startersHref(vm.ForAgents, "", pageN), vm.Language != "" || vm.FirstHref != "")
+		startersHref(vm.ForAgents, "", canonPage), vm.Language != "" || vm.FirstHref != "")
 	s.render(w, r, http.StatusOK, startersPage(vm))
 }

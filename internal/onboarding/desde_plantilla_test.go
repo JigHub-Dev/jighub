@@ -432,6 +432,40 @@ func TestPlantillaHeredaSeccionesImagenReferenciasYPropiedades(t *testing.T) {
 	}
 }
 
+// Un agente copia la imagen solo con la marca en su token y si quien responde por él puede ponerla.
+func TestPlantillaImagenDeUnAgente(t *testing.T) {
+	e := newEnv(t)
+	e.conAjustes(e.plantilla("base", authz.VisInternal))
+	bot, err := accounts.New(e.svc.Pool, e.svc.Authz).CreateAgent(e.ctx, e.caller(e.owner), accounts.AgentInput{Handle: "bot-imagen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.UpsertOrgMember(e.ctx, store.UpsertOrgMemberParams{OrgID: e.org.ID, UserID: bot.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	crear := func(name string, perms ...authz.Action) (onboarding.FromTemplate, bool) {
+		t.Helper()
+		scope := authz.TokenScope{ID: uuid.New(), Permissions: map[authz.Action]bool{}}
+		for _, p := range perms {
+			scope.Permissions[p] = true
+		}
+		res, err := e.svc.CreateFromTemplate(e.ctx, accounts.Caller{Actor: authz.ActorOf(bot).WithToken(scope), IP: "203.0.113.7"}, onboarding.NewFromTemplate{Org: e.org,
+			TemplateOrg: "acme", TemplateSlug: "base", Name: name, Visibility: authz.VisInternal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.q.GetProjectCover(e.ctx, res.Project.ID)
+		return res, err == nil
+	}
+	base := []authz.Action{authz.ProjectRead, authz.ProjectLand, authz.OrgProjectCreate}
+	if res, copied := crear("sin-marca", base...); copied || !strings.Contains(strings.Join(res.NotCopied, " "), "project.image") {
+		t.Errorf("sin la marca: copiada=%v %v", copied, res.NotCopied)
+	}
+	if _, copied := crear("con-marca", append(base, authz.ProjectImage)...); !copied {
+		t.Error("con la marca y el responsable dueño, se copia")
+	}
+}
+
 func TestPlantillaSinAjustesDeLaPlantillaNoCopiaReferencias(t *testing.T) {
 	e := newEnv(t)
 	prop := e.conAjustes(e.plantilla("base", authz.VisPrivate))

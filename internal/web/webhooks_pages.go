@@ -1,11 +1,14 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
@@ -24,6 +28,7 @@ import (
 func init() {
 	auditLabels[audit.OrgWebhookNotice] = "Cambió un webhook de una organización tuya"
 	auditLabels[audit.OrgWebhookReview] = "Te tocó revisar webhooks de una organización tuya"
+	auditLabels[audit.WebhookRedelivered] = "Reenvió una entrega de un webhook"
 }
 
 // HookRow es un webhook para pintar.
@@ -58,6 +63,9 @@ type WebhooksVM struct {
 	Max     int
 	NowText string
 	Private bool // esta instalación entrega también a http y a redes privadas
+	// DailyHour y DailyZone rellenan el formulario del parte diario.
+	DailyHour int
+	DailyZone string
 }
 
 // hookCtx es lo que comparten los manejadores: quién pide, dónde y con qué alcance.
@@ -116,9 +124,13 @@ func hookErr(err error) error {
 	var ue *webhooks.UnknownEventError
 	var te *webhooks.TemplateError
 	switch {
-	case errors.As(err, &te), errors.Is(err, webhooks.ErrTemplateFormat), errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels),
+	case errors.As(err, &te), errors.Is(err, webhooks.ErrTemplateFormat), errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths),
 		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram):
 		return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
+	case errors.Is(err, webhooks.ErrDailyScope), errors.Is(err, webhooks.ErrDailyHour), errors.Is(err, webhooks.ErrDailyZone):
+		return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
+	case errors.Is(err, webhooks.ErrDailyDenied):
+		return &accounts.Error{Kind: accounts.KindForbidden, Msg: err.Error()}
 	case errors.Is(err, webhooks.ErrLimit):
 		return &accounts.Error{Kind: accounts.KindConflict, Msg: err.Error()}
 	case errors.Is(err, webhooks.ErrNotFound):
@@ -147,6 +159,9 @@ func (s *Server) hookRow(h webhooks.Hook, base string) HookRow {
 	}
 	if len(h.Labels) > 0 {
 		row.EventText += " · solo con etiqueta: " + strings.Join(h.Labels, ", ")
+	}
+	if len(h.Paths) > 0 {
+		row.EventText += " · cambios solo en: " + strings.Join(h.Paths, ", ")
 	}
 	return row
 }
@@ -205,6 +220,9 @@ func formEvents(r *http.Request) []string {
 // formLabels lee el campo «Etiquetas» (nombres separados por comas; una etiqueta no puede llevar comas).
 func formLabels(r *http.Request) []string { return strings.Split(formVal(r, "etiquetas"), ",") }
 
+// formPaths lee el campo «Rutas», separadas por comas.
+func formPaths(r *http.Request) []string { return strings.Split(formVal(r, "rutas"), ",") }
+
 // hookScopeKey dice qué opción de «Qué recibe» corresponde a una lista de eventos.
 func hookScopeKey(events []string) string {
 	events = slices.DeleteFunc(slices.Clone(events), webhooks.Explicit)
@@ -247,7 +265,7 @@ func (s *Server) hookCreate(h *hookCtx) {
 	format := formVal(h.r, "formato")
 	events := formEvents(h.r)
 	uid := h.u.ID
-	hk, secret, err := s.hooks.Create(h.r.Context(), h.scope, &uid, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: format, Events: events, Labels: formLabels(h.r),
+	hk, secret, err := s.hooks.Create(h.r.Context(), h.scope, &uid, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: format, Events: events, Labels: formLabels(h.r), Paths: formPaths(h.r),
 		Chat: formVal(h.r, "chat"), Token: formVal(h.r, "token"), Template: formVal(h.r, "plantilla")})
 	if err != nil {
 		s.finish(h.w, h.r, h.base, hookErr(err), "")
@@ -287,7 +305,20 @@ func (s *Server) hookDetail(h *hookCtx) {
 	s.hookDetailRender(h)
 }
 
+// hookDailyDefaultHour es la hora que propone el formulario del parte diario.
+const hookDailyDefaultHour = 9
+
 func (s *Server) hookDetailRender(h *hookCtx) {
+	if d := h.vm.Hook.Daily; d != nil {
+		h.vm.DailyHour, h.vm.DailyZone = d.Hour, d.Zone
+	} else if h.proj != nil {
+		// La zona, la que la persona puso para su correo; si no se puede leer, UTC.
+		_, sched, err := notify.DaySettings(h.r.Context(), s.q, h.u.ID)
+		if err != nil {
+			slog.WarnContext(h.r.Context(), "webhooks: zona del parte diario", "error", err)
+		}
+		h.vm.DailyHour, h.vm.DailyZone = hookDailyDefaultHour, cmp.Or(sched.Zone, "UTC")
+	}
 	var cur webhooks.Cursor
 	if c := h.r.URL.Query().Get("despues"); c != "" {
 		if at, id, ok := parseHookCursor(c); ok {
@@ -327,7 +358,7 @@ func (s *Server) hookUpdate(h *hookCtx) {
 		return
 	}
 	events := formEvents(h.r)
-	_, err := s.hooks.Update(h.r.Context(), hk.ID, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: formVal(h.r, "formato"), Events: events, Labels: formLabels(h.r),
+	_, err := s.hooks.Update(h.r.Context(), hk.ID, webhooks.Input{Name: formVal(h.r, "nombre"), URL: formVal(h.r, "url"), Format: formVal(h.r, "formato"), Events: events, Labels: formLabels(h.r), Paths: formPaths(h.r),
 		Chat: formVal(h.r, "chat"), Token: formVal(h.r, "token"), Template: formVal(h.r, "plantilla")})
 	if err == nil {
 		s.auditHook(h, audit.WebhookUpdated, hk.ID.String())
@@ -348,6 +379,29 @@ func (s *Server) hookToggle(h *hookCtx) {
 	msg := "Webhook apagado."
 	if on {
 		msg = "Webhook encendido."
+	}
+	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), msg)
+}
+
+// hookDaily enciende o apaga el parte diario al chat. Queda a nombre de quien lo guarda.
+func (s *Server) hookDaily(h *hookCtx) {
+	hk, ok := s.hookFromPath(h)
+	if !ok || !s.formOrFail(h.w, h.r) {
+		return
+	}
+	var d *webhooks.Daily
+	msg := "Parte diario apagado."
+	if formVal(h.r, "parte") == "si" {
+		hour, err := strconv.Atoi(formVal(h.r, "hora"))
+		if err != nil {
+			hour = -1
+		}
+		d = &webhooks.Daily{Hour: hour, Zone: formVal(h.r, "zona")}
+		msg = "Parte diario encendido."
+	}
+	_, err := s.hooks.SetDaily(h.r.Context(), hk.ID, h.u.ID, d)
+	if err == nil {
+		s.auditHook(h, audit.WebhookUpdated, hk.ID.String())
 	}
 	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), msg)
 }
@@ -420,6 +474,7 @@ func (s *Server) routesWebhooksProject(p *http.ServeMux) {
 	p.HandleFunc("GET "+b+"/{id}", s.projHook(s.hookDetail))
 	p.HandleFunc("POST "+b+"/{id}", s.projHook(s.hookUpdate))
 	p.HandleFunc("POST "+b+"/{id}/activo", s.projHook(s.hookToggle))
+	p.HandleFunc("POST "+b+"/{id}/parte", s.projHook(s.hookDaily))
 	p.HandleFunc("POST "+b+"/{id}/secreto", s.projHook(s.hookRotate))
 	p.HandleFunc("POST "+b+"/{id}/prueba", s.projHook(s.hookPing))
 	p.HandleFunc("POST "+b+"/{id}/borrar", s.projHook(s.hookDelete))

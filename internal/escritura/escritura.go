@@ -42,6 +42,8 @@ type Change struct {
 	Delete  bool
 	// Executable marca el archivo como ejecutable. Sin ella, el que ya existe conserva su modo y el nuevo entra sin él.
 	Executable bool
+	// ExactMode deja el modo justo como dice Executable, también para quitarlo (restaurar un archivo).
+	ExactMode bool
 }
 
 // Request es lo que se quiere escribir.
@@ -51,7 +53,11 @@ type Request struct {
 	Notes  string
 	// AllowSecrets son las rutas que parecen guardar secretos y quien escribe confirmó.
 	AllowSecrets []string
-	Changes      []Change
+	// AllowMassDelete salta el freno de jig al borrado masivo: solo cuando quien escribe lo confirmó.
+	AllowMassDelete bool
+	Changes         []Change
+	// Task y Origin son la tarea y la última línea de las notas en la ficha de jig; vacíos, los de la API.
+	Task, Origin string
 }
 
 // Limits es cuánto admite un envío.
@@ -64,8 +70,9 @@ type Limits struct {
 // LimitsFor cruza lo que admite jigd con lo de un envío y, si el cambio va como propuesta, con lo que esta guarda.
 func LimitsFor(l jigd.LandLimits, direct bool) Limits {
 	out := Limits{Files: min(l.MaxFiles, MaxFiles), Bytes: min(l.MaxBytes, int64(MaxTotal)), FileBytes: l.MaxFileBytes}
-	if !direct {
-		out.FileBytes = min(out.FileBytes, int64(proposals.MaxFileBytes))
+	if !direct { // los de una propuesta, que la instalación puede haber subido
+		lim := proposals.CurrentLimits()
+		out = Limits{Files: min(l.MaxFiles, lim.Files), Bytes: min(l.MaxBytes, int64(lim.Total)), FileBytes: min(l.MaxFileBytes, int64(lim.FileBytes))}
 	}
 	out.FileBytes = min(out.FileBytes, out.Bytes)
 	return out
@@ -93,7 +100,7 @@ func (req *Request) Check(lim Limits) error {
 	req.Motive, req.Notes = strings.TrimSpace(req.Motive), strings.TrimSpace(req.Notes)
 	switch {
 	case req.Base == 0:
-		return refuse(http.StatusUnprocessableEntity, "base_required", "Falta base_tx: el @N sobre el que escribiste los archivos.")
+		return refuse(http.StatusUnprocessableEntity, "base_required", "Falta base_tx: el @N sobre el que escribiste los archivos. Es el `tx` que viene al leerlos (la punta: GET …/changes?limit=1). No se escribió nada.")
 	case req.Motive == "":
 		return refuse(http.StatusUnprocessableEntity, "invalid", "Falta motive: es el «por qué» que jig guarda con el cambio.")
 	case strings.ContainsAny(req.Motive, "\n\r"):
@@ -105,10 +112,11 @@ func (req *Request) Check(lim Limits) error {
 	case len(req.Changes) == 0:
 		return refuse(http.StatusUnprocessableEntity, "invalid", "files está vacío: no hay nada que escribir.")
 	case len(req.Changes) > lim.Files:
-		return refuse(http.StatusUnprocessableEntity, "too_many_files", "Un envío admite hasta %d archivos (este lleva %d). No se escribió nada.", lim.Files, len(req.Changes))
+		return refuse(http.StatusUnprocessableEntity, "too_many_files", "Un envío admite hasta %d archivos (este lleva %d). No se escribió nada: repártelo en varios envíos.", lim.Files, len(req.Changes))
 	}
 	var bad []Problem
 	var writes, all []string
+	var keyFiles bool
 	seen := map[string]bool{}
 	for i := range req.Changes {
 		c := &req.Changes[i]
@@ -130,6 +138,10 @@ func (req *Request) Check(lim Limits) error {
 			case PathLimit(c.Path) != "":
 				bad = append(bad, Problem{c.Path, PathLimit(c.Path)})
 			}
+		case udiff.BlockedName(c.Path):
+			// Antes que la confirmación de secretos: jig lo rechaza siempre, así que no hay nada que confirmar.
+			bad = append(bad, Problem{c.Path, udiff.BlockedWhy(c.Path)})
+			keyFiles = true
 		default:
 			writes = append(writes, c.Path)
 		}
@@ -140,36 +152,59 @@ func (req *Request) Check(lim Limits) error {
 	}
 	bad = append(bad, Clashes(writes)...)
 	if len(bad) > 0 {
-		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "Hay rutas que no se pueden escribir. No se escribió nada.")
+		msg := msgBadPaths
+		if keyFiles {
+			msg = "Hay archivos de claves o contraseñas, que jig no deja entrar tampoco confirmándolo. No se escribió nada: quítalos del envío."
+		}
+		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "%s", msg)
 		no.Problems = bad
 		return no
 	}
 	var total int64
-	var secrets []string
+	var secrets, seenAt []string // las rutas que parecen guardar secretos y dónde está cada cosa, nunca el valor
 	for _, c := range req.Changes {
 		if c.Delete {
 			continue
 		}
 		size := int64(len(c.Content))
 		if size > lim.FileBytes {
-			no := refuse(http.StatusRequestEntityTooLarge, "too_large", "Cada archivo admite hasta %d bytes y %s pesa %d. No se escribió nada.", lim.FileBytes, c.Path, size)
+			no := refuse(http.StatusRequestEntityTooLarge, "too_large", "Cada archivo admite hasta %d bytes y %s pesa %d. No se escribió nada: quítalo del envío o pártelo (aquí va código fuente; un binario que se publica se adjunta a una versión).", lim.FileBytes, c.Path, size)
 			no.Problems = []Problem{{c.Path, "Pesa más del máximo por archivo."}}
 			return no
 		}
 		total += size
-		if !slices.Contains(req.AllowSecrets, c.Path) && (SecretName(c.Path) || SecretContent(c.Content[:min(len(c.Content), SecretHead)])) {
-			secrets = append(secrets, c.Path)
+		if slices.Contains(req.AllowSecrets, c.Path) {
+			continue
+		}
+		if where := looksSecret(c.Path, c.Content); where != "" {
+			secrets, seenAt = append(secrets, c.Path), append(seenAt, where)
 		}
 	}
 	if total > lim.Bytes {
-		return refuse(http.StatusRequestEntityTooLarge, "too_large", "Un envío admite hasta %d bytes de contenido y este lleva %d. No se escribió nada.", lim.Bytes, total)
+		return refuse(http.StatusRequestEntityTooLarge, "too_large", "Un envío admite hasta %d bytes de contenido y este lleva %d. No se escribió nada: repártelo en varios envíos.", lim.Bytes, total)
 	}
 	if len(secrets) > 0 {
-		no := refuse(http.StatusUnprocessableEntity, "possible_secret", "Hay archivos que parecen guardar secretos. No se escribió nada: quítalos o confírmalos en allow_secrets.")
-		no.Paths = secrets
-		return no
+		return possibleSecret(secrets, seenAt)
 	}
 	return nil
+}
+
+// msgBadPaths acompaña a la lista de rutas rechazadas, que va aparte con el porqué de cada una.
+const msgBadPaths = "Hay rutas que no se pueden escribir. No se escribió nada: corrige o quita las que se listan y repite."
+
+// secretsNamed es cuántos hallazgos se nombran en el mensaje; las rutas van todas aparte.
+const secretsNamed = 5
+
+// secretsMessage dice dónde está lo que parece un secreto y qué hacer, también con uno que ya se filtró.
+func secretsMessage(seenAt []string) string {
+	list := strings.Join(seenAt[:min(len(seenAt), secretsNamed)], "; ")
+	if more := len(seenAt) - secretsNamed; more > 0 {
+		list += fmt.Sprintf("; y %d más", more)
+	}
+	return "Hay archivos que parecen guardar secretos: " + list + ". No se escribió nada. Si es un secreto de verdad, sácalo del archivo " +
+		"y guárdalo fuera del código (una variable de entorno o los secretos del proyecto); si ya estuvo en la historia o en otro sitio " +
+		"compartido, revócalo y crea otro: borrarlo no basta. Si no lo es, repite con allow_secrets y esas rutas (en «jh escribir», " +
+		"--permitir-secretos; en «jh propuesta» y «jh cambio aplicar», --permitir-secretos; en «jh restaurar», --con-secretos)."
 }
 
 // protected dice si la ruta es o está dentro de algo llamado jig.toml.
@@ -223,7 +258,7 @@ func (s Service) examine(ctx context.Context, project string, req Request) (stal
 	}
 	tip = lr.Tip
 	if req.Base > tip {
-		return nil, tip, refuse(http.StatusUnprocessableEntity, "invalid_base", "El @%d de base_tx no existe: el tronco va en @%d.", req.Base, tip)
+		return nil, tip, refuse(http.StatusUnprocessableEntity, "invalid_base", "El @%d de base_tx no existe: el tronco va en @%d. Lee los archivos en la punta y repite con ese @N.", req.Base, tip)
 	}
 	now := NewTree(s.JD, project, tip)
 	var before *Tree // el árbol de base, si la punta ya es otra
@@ -279,7 +314,7 @@ func (s Service) examine(ctx context.Context, project string, req Request) (stal
 		}
 	}
 	if len(bad) > 0 {
-		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "Hay rutas que no se pueden escribir. No se escribió nada.")
+		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "%s", msgBadPaths)
 		no.Problems, no.Tip = bad, tip
 		return nil, tip, no
 	}
@@ -291,7 +326,7 @@ func conflict(tip uint64, clashes []proposals.Clash) *Refusal {
 	for _, c := range clashes[:min(len(clashes), 10)] {
 		paths = append(paths, c.Path)
 	}
-	no := refuse(http.StatusConflict, "conflict", "Cambiaron después del @N de base_tx: %s. No se escribió nada: vuelve a leerlos en la punta y repite con ese @N.", strings.Join(paths, ", "))
+	no := refuse(http.StatusConflict, "conflict", "Cambiaron después del @N de base_tx: %s. No se escribió nada: vuelve a leerlos en la punta (@%d) y repite con ese @N.", strings.Join(paths, ", "), tip)
 	no.Conflicts, no.Tip = clashes, tip
 	return no
 }
@@ -330,7 +365,7 @@ func (s Service) Land(ctx context.Context, p store.Project, u store.User, req Re
 			continue
 		}
 		size += int64(len(c.Content))
-		files[i] = jigd.LandFile{Path: c.Path, Content: c.Content, Exec: c.Executable, KeepMode: !c.Executable}
+		files[i] = jigd.LandFile{Path: c.Path, Content: c.Content, Exec: c.Executable, KeepMode: !c.Executable && !c.ExactMode}
 	}
 	done := func(bool) {}
 	// Lo que solo borra no pide sitio: liberar nunca se frena.
@@ -358,12 +393,18 @@ func (s Service) Land(ctx context.Context, p store.Project, u store.User, req Re
 	if len(files) == 1 {
 		noun = "archivo"
 	}
-	notes := "Hecho por la API de jighub."
+	task, notes := req.Task, req.Origin
+	if task == "" {
+		task = fmt.Sprintf("Escribir %d %s por la API", len(files), noun)
+	}
+	if notes == "" {
+		notes = "Hecho por la API de jighub."
+	}
 	if req.Notes != "" {
 		notes = req.Notes + "\n\n" + notes
 	}
 	landed, err := s.JD.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: req.Base, IfUnchangedSince: req.Base, Files: files,
-		Task: fmt.Sprintf("Escribir %d %s por la API", len(files), noun), Agent: agent, Human: human, Motive: req.Motive, Notes: notes,
+		Task: task, Agent: agent, Human: human, Motive: req.Motive, Notes: notes, AllowMassDelete: req.AllowMassDelete,
 		Gate: func() error {
 			if authz.DiskFull() {
 				return authz.ErrDiskFull
@@ -401,7 +442,7 @@ func (s Service) Propose(ctx context.Context, p store.Project, u store.User, req
 	in.Title, in.Body, in.BaseTx, in.RequireBase = req.Motive, req.Notes, req.Base, true
 	in.Files = make([]proposals.FileInput, len(req.Changes))
 	for i, c := range req.Changes {
-		in.Files[i] = proposals.FileInput{Path: c.Path, Content: c.Content, Delete: c.Delete, Executable: c.Executable}
+		in.Files[i] = proposals.FileInput{Path: c.Path, Content: c.Content, Delete: c.Delete, Executable: c.Executable, SetMode: c.ExactMode}
 	}
 	pr, err := s.Props.Create(ctx, p, u, in)
 	if err != nil {
@@ -450,6 +491,8 @@ func explain(err error, tip uint64) error {
 	}
 	_ = json.Unmarshal(je.Details, &d)
 	switch {
+	case d.Reason == "mass_delete":
+		return refuse(http.StatusConflict, "mass_delete", "jig frenó un borrado masivo y no se escribió nada. Si es a propósito, repite con allow_mass_delete: true (en `jh`, --borrado-masivo). %s", jigd.Plain(err))
 	case d.Reason == "changed_since" || d.Reason == "merge" || je.Code == "Conflict":
 		var clashes []proposals.Clash
 		for _, c := range d.Changed {
@@ -460,7 +503,7 @@ func explain(err error, tip uint64) error {
 		}
 		return conflict(tip, clashes)
 	case je.Code == "CheckFailed":
-		return refuse(http.StatusUnprocessableEntity, "check_failed", "%s", jigd.Plain(err))
+		return refuse(http.StatusUnprocessableEntity, "check_failed", "%s\nCorrige lo que dice y repite el envío; para enseñarlo sin que entre, súbelo como propuesta (POST …/proposals; en MCP, propose_change; en jh, «propuesta abrir»).", jigd.Plain(err))
 	case je.Code == "Forbidden":
 		return refuse(http.StatusForbidden, "forbidden", "%s", jigd.Plain(err))
 	case je.Code == "Busy":

@@ -6,6 +6,7 @@
 package fragmentos
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -26,10 +27,13 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
+	"jighub/internal/politica"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // Visibilidades. Un secreto lo lee quien tiene el enlace; un privado, solo su dueña; un público sale además en su perfil.
@@ -57,6 +61,7 @@ var (
 	ErrStale       = errors.New("el fragmento cambió mientras lo editabas: copia tu texto, recarga la página y vuelve a aplicarlo")
 	ErrNoAccount   = errors.New("los fragmentos se guardan en el espacio de una persona: un agente de una organización no tiene uno")
 	ErrAgentPublic = errors.New("un agente no publica en el perfil de nadie: guárdalo como secreto o privado y pide a tu responsable que lo publique")
+	ErrAboveCap    = errors.New("esta instalación no admite fragmentos públicos: guárdalo como secreto o privado")
 	ErrAgentWiden  = errors.New("un agente no amplía quién ve un fragmento: pídeselo a tu responsable")
 	ErrCursor      = errors.New("la lista cambió desde que empezaste a leerla: pídela desde el principio")
 	ErrBlocked     = errors.New("no puedes comentar en los fragmentos de esta persona")
@@ -142,8 +147,10 @@ type Fragment struct {
 	Hidden        bool
 	HiddenReason  string
 	Deleted       bool
-	OwnerOff      bool // la cuenta está suspendida o desactivada
-	Reported      bool // tiene una denuncia abierta, él o un comentario suyo
+	Trashed       bool       // en la papelera: no se ve, y se puede recuperar
+	TrashedBy     *uuid.UUID // quién lo mandó ahí
+	OwnerOff      bool       // la cuenta está suspendida o desactivada
+	Reported      bool       // tiene una denuncia abierta, él o un comentario suyo
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	Files         []File
@@ -173,10 +180,16 @@ func Visible(f Fragment, w Who) bool {
 	switch {
 	case f.Visibility == Private && !own(f, w):
 		return w.Admin && (f.Reported || f.Hidden)
-	case f.Deleted || f.OwnerOff || f.Hidden && !own(f, w):
+	case f.Deleted || f.Trashed || f.OwnerOff || f.Hidden && !own(f, w):
 		return w.Admin
 	}
 	return true
+}
+
+// capped dice si la instalación tiene una visibilidad máxima (internal/politica): con cualquiera no hay nada público.
+func (s *Service) capped(ctx context.Context) (bool, error) {
+	most, err := politica.MaxVisibility(ctx, store.New(s.pool))
+	return most != politica.Public, err
 }
 
 // reach ordena las visibilidades por a cuánta gente llegan.
@@ -200,7 +213,7 @@ func own(f Fragment, w Who) bool {
 
 // CanEdit dice si w puede cambiarlo y borrarlo. La administración no edita lo ajeno: lo oculta.
 func CanEdit(f Fragment, w Who) bool {
-	return !f.Deleted && own(f, w) && !(w.Agent && f.Visibility == Public)
+	return !f.Deleted && !f.Trashed && own(f, w) && !(w.Agent && f.Visibility == Public)
 }
 
 // Service guarda y lee fragmentos.
@@ -251,7 +264,7 @@ func Clean(in Input) (Input, error) {
 		in.Visibility = Secret
 	}
 	if in.Visibility != Secret && in.Visibility != Private && in.Visibility != Public {
-		return in, Invalid("La visibilidad es «secreto», «privado» o «publico».")
+		return in, campoerr.Con(Invalid("La visibilidad es «secreto», «privado» o «publico»."), campoerr.Dato{Field: "visibility", Allowed: []string{Secret, Private, Public}})
 	}
 	if utf8.RuneCountInString(in.Description) > MaxDescription || !utf8.ValidString(in.Description) || strings.ContainsRune(in.Description, 0) {
 		return in, Invalid(fmt.Sprintf("La descripción admite hasta %d caracteres.", MaxDescription))
@@ -347,7 +360,7 @@ func (s *Service) rate(ctx context.Context, tx pgx.Tx, w Who) error {
 	}
 	if len(at) >= s.PerHour {
 		wait := max(at[len(at)-s.PerHour].Add(time.Hour).Sub(now), time.Second)
-		return &Limit{Msg: fmt.Sprintf("Llegaste al máximo de %d cambios y comentarios en fragmentos por hora (lo de tus agentes cuenta). Vuelve a intentarlo más tarde.", s.PerHour), Wait: wait}
+		return &Limit{Msg: fmt.Sprintf("Llegaste al máximo de %d cambios y comentarios en fragmentos por hora (lo de tus agentes cuenta). Vuelve a intentarlo dentro de %s.", s.PerHour, tope.Wait(wait)), Wait: wait}
 	}
 	return q.AddTextWrite(ctx, store.AddTextWriteParams{Account: account, Kind: writeKind, CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}})
 }
@@ -390,6 +403,11 @@ func (s *Service) create(ctx context.Context, w Who, in Input, from *Fragment) (
 	if w.Agent && in.Visibility == Public {
 		return Fragment{}, ErrAgentPublic
 	}
+	if in.Visibility == Public {
+		if capped, err := s.capped(ctx); err != nil || capped {
+			return Fragment{}, cmp.Or(err, ErrAboveCap)
+		}
+	}
 	if err := s.fits(ctx, w.Person, size(in.Files)); err != nil {
 		return Fragment{}, err
 	}
@@ -408,7 +426,7 @@ func (s *Service) create(ctx context.Context, w Who, in Input, from *Fragment) (
 				return err
 			}
 			if n >= s.PerPerson {
-				return &Limit{Msg: fmt.Sprintf("Tienes %d fragmentos, que es el máximo. Borra alguno para crear otro.", n)}
+				return &Limit{Msg: fmt.Sprintf("Tienes %d fragmentos, que es el máximo (los de la papelera cuentan). Elimina alguno para crear otro.", n)}
 			}
 		}
 		var id uuid.UUID
@@ -429,7 +447,7 @@ const reportedSQL = `EXISTS (SELECT 1 FROM reports r WHERE r.state = 'abierto' A
 
 const fragmentColumns = `SELECT s.id, s.key, s.owner_id, o.handle, s.created_by, s.created_by_name, s.agent, s.visibility, s.description, s.rev, s.content_rev,
 	s.forked_from, coalesce(fo.handle, ''), s.hidden_at IS NOT NULL, s.hidden_reason, s.deleted_at IS NOT NULL,
-	o.disabled_at IS NOT NULL OR o.deleted_at IS NOT NULL, s.created_at, s.updated_at, ` + reportedSQL
+	o.disabled_at IS NOT NULL OR o.deleted_at IS NOT NULL, s.created_at, s.updated_at, s.trashed_at IS NOT NULL, s.trashed_by, ` + reportedSQL
 
 const fragmentFrom = ` FROM snippets s JOIN users o ON o.id = s.owner_id AND s.quarantined_at IS NULL LEFT JOIN users fo ON fo.id = s.forked_owner
 JOIN snippet_versions v ON v.snippet_id = s.id AND v.rev = s.content_rev`
@@ -444,7 +462,7 @@ func scan(row pgx.Row) (Fragment, error) {
 	var f Fragment
 	var raw []byte
 	err := row.Scan(&f.ID, &f.Key, &f.Owner, &f.OwnerHandle, &f.CreatedBy, &f.CreatedByName, &f.Agent, &f.Visibility, &f.Description, &f.Rev, &f.ContentRev,
-		&f.ForkedFrom, &f.ForkedOwner, &f.Hidden, &f.HiddenReason, &f.Deleted, &f.OwnerOff, &f.CreatedAt, &f.UpdatedAt, &f.Reported, &raw)
+		&f.ForkedFrom, &f.ForkedOwner, &f.Hidden, &f.HiddenReason, &f.Deleted, &f.OwnerOff, &f.CreatedAt, &f.UpdatedAt, &f.Trashed, &f.TrashedBy, &f.Reported, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, ErrNotFound
 	}
@@ -466,6 +484,11 @@ func (s *Service) Get(ctx context.Context, w Who, key string) (Fragment, error) 
 	if !Visible(f, w) {
 		return Fragment{}, ErrNotFound
 	}
+	if w.Person == uuid.Nil && !w.Admin { // con la visibilidad máxima puesta, sin cuenta no se lee ni con la dirección
+		if capped, err := s.capped(ctx); err != nil || capped {
+			return Fragment{}, cmp.Or(err, ErrNotFound)
+		}
+	}
 	if f.Visibility == Private && !own(f, w) { // solo llega aquí la administración: sin registro no se enseña
 		if err := audit.Write(maintenance(ctx), store.New(s.pool), audit.Event{Action: audit.SnippetPrivateRead, ResourceKind: "snippet", ResourceID: f.ID.String()}.
 			By(authz.Actor{ID: w.Account, Handle: w.Handle, Kind: "person", Admin: true})); err != nil {
@@ -480,15 +503,27 @@ func (s *Service) ByID(ctx context.Context, id uuid.UUID) (Fragment, error) {
 	return scan(s.pool.QueryRow(maintenance(ctx), listSelect+` WHERE s.id = $1`, id))
 }
 
+// MaxSearch es lo más largo que puede ser el texto que se busca en una lista, en bytes.
+const MaxSearch = 200
+
 // Page es qué trozo de una lista se quiere: desde la posición Offset (la web) o detrás del fragmento After (la API).
 type Page struct {
 	After         string
 	Offset, Limit int
+	// Text deja solo los que lo llevan en la descripción o en el nombre o el contenido de un archivo de la versión que se ve,
+	// sin distinguir mayúsculas. Se suma a las condiciones de la lista: no alcanza nada que ella no alcance.
+	Text string
 }
 
 // list lee un trozo de la lista de where, el cambiado más reciente primero, sin el contenido de los archivos.
 func (s *Service) list(ctx context.Context, p Page, where string, args ...any) ([]Fragment, error) {
 	ctx = maintenance(ctx)
+	if p.Text != "" { // antes del cursor: también él se busca dentro de lo filtrado
+		args = append(args, p.Text)
+		t := `lower($` + strconv.Itoa(len(args)) + `::text)`
+		where += ` AND (strpos(lower(s.description), ` + t + `) > 0 OR EXISTS (SELECT 1 FROM snippet_versions sv, jsonb_array_elements(sv.files) AS x(e)
+			WHERE sv.snippet_id = s.id AND sv.rev = s.content_rev AND (strpos(lower(x.e->>'name'), ` + t + `) > 0 OR strpos(lower(x.e->>'content'), ` + t + `) > 0)))`
+	}
 	if p.After != "" {
 		var id uuid.UUID
 		var at time.Time
@@ -529,18 +564,30 @@ func (s *Service) Mine(ctx context.Context, w Who, p Page) ([]Fragment, error) {
 	if w.Agent {
 		by = &w.Account
 	}
-	return s.list(ctx, p, `s.owner_id = $1 AND ($2::uuid IS NULL OR s.created_by = $2) AND s.deleted_at IS NULL`, w.Person, by)
+	return s.list(ctx, p, `s.owner_id = $1 AND ($2::uuid IS NULL OR s.created_by = $2) AND s.deleted_at IS NULL AND s.trashed_at IS NULL`, w.Person, by)
+}
+
+// Trashed es la papelera de w. Un agente solo ve lo que creó y mandó él: lo que quitó una persona no lo recupera él.
+func (s *Service) Trashed(ctx context.Context, w Who, p Page) ([]Fragment, error) {
+	if w.Person == uuid.Nil {
+		return nil, ErrNoAccount
+	}
+	var by *uuid.UUID
+	if w.Agent {
+		by = &w.Account
+	}
+	return s.list(ctx, p, `s.owner_id = $1 AND ($2::uuid IS NULL OR s.created_by = $2 AND s.trashed_by = $2) AND s.deleted_at IS NULL AND s.trashed_at IS NOT NULL`, w.Person, by)
 }
 
 // PublicOf son los públicos de una persona, los que salen en su perfil.
 func (s *Service) PublicOf(ctx context.Context, person uuid.UUID, p Page) ([]Fragment, error) {
-	return s.list(ctx, p, `s.owner_id = $1 AND s.visibility = 'publico' AND s.hidden_at IS NULL AND s.deleted_at IS NULL
+	return s.list(ctx, p, `s.owner_id = $1 AND s.visibility = 'publico' AND s.hidden_at IS NULL AND s.deleted_at IS NULL AND s.trashed_at IS NULL
 		AND o.disabled_at IS NULL AND o.deleted_at IS NULL`, person)
 }
 
 // CountPublic es cuántos públicos tiene, para el enlace del perfil.
 func (s *Service) CountPublic(ctx context.Context, person uuid.UUID) (n int, err error) {
-	err = s.pool.QueryRow(maintenance(ctx), `SELECT count(*) FROM snippets WHERE owner_id = $1 AND visibility = 'publico' AND hidden_at IS NULL AND deleted_at IS NULL`, person).Scan(&n)
+	err = s.pool.QueryRow(maintenance(ctx), `SELECT count(*) FROM snippets WHERE owner_id = $1 AND visibility = 'publico' AND quarantined_at IS NULL AND hidden_at IS NULL AND deleted_at IS NULL AND trashed_at IS NULL`, person).Scan(&n)
 	return n, err
 }
 
@@ -568,6 +615,11 @@ func (s *Service) Update(ctx context.Context, w Who, key string, base int, in In
 	}
 	if w.Agent && in.Visibility == Public {
 		return Fragment{}, ErrAgentPublic
+	}
+	if in.Visibility == Public {
+		if capped, err := s.capped(ctx); err != nil || capped {
+			return Fragment{}, cmp.Or(err, ErrAboveCap)
+		}
 	}
 	cur, err := s.Get(ctx, w, key)
 	if err != nil {
@@ -636,15 +688,27 @@ func held(ctx context.Context, tx pgx.Tx, id uuid.UUID) (open bool, err error) {
 	return open, err
 }
 
-// Delete elimina de verdad el fragmento, con su historia y sus comentarios. Con un reporte abierto deja de verse en el acto y
-// se elimina al cerrarse el reporte (Sweep), la misma norma que en las conversaciones.
+// Delete elimina de verdad el fragmento, con su historia y sus comentarios, también si estaba en la papelera. Eso es de una
+// persona: lo que borra un agente va a la papelera (Trash). Con un reporte abierto deja de verse en el acto y se elimina al
+// cerrarse el reporte (Sweep), la misma norma que en las conversaciones.
 func (s *Service) Delete(ctx context.Context, w Who, key string) (f Fragment, err error) {
 	if w.Person == uuid.Nil {
 		return f, ErrNoAccount
 	}
+	if w.Agent {
+		return s.Trash(ctx, w, key)
+	}
 	err = s.inTx(ctx, w.Person, func(ctx context.Context, tx pgx.Tx) error {
-		if f, err = editable(ctx, tx, w, key); err != nil {
+		if f, err = scan(tx.QueryRow(ctx, fragmentSelect+` WHERE s.key = $1 FOR UPDATE OF s`, key)); err != nil {
 			return err
+		}
+		if !f.Trashed || f.Deleted || !own(f, w) {
+			if !Visible(f, w) {
+				return ErrNotFound
+			}
+			if !CanEdit(f, w) {
+				return ErrForbidden
+			}
 		}
 		keep, err := held(ctx, tx, f.ID)
 		if err != nil {
@@ -660,6 +724,50 @@ func (s *Service) Delete(ctx context.Context, w Who, key string) (f Fragment, er
 		return s.Purged.Record(ctx, store.New(tx), purgados.NewRow(purgados.Snippet, uuid.Nil, f.ID))
 	})
 	return f, err
+}
+
+// Trash manda un fragmento a la papelera: deja de verse y no se pierde nada.
+func (s *Service) Trash(ctx context.Context, w Who, key string) (f Fragment, err error) {
+	if w.Person == uuid.Nil {
+		return f, ErrNoAccount
+	}
+	err = s.inTx(ctx, w.Person, func(ctx context.Context, tx pgx.Tx) error {
+		if f, err = editable(ctx, tx, w, key); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE snippets SET trashed_at = now(), trashed_by = $2 WHERE id = $1`, f.ID, w.Account)
+		return err
+	})
+	return f, err
+}
+
+// Restore saca un fragmento de la papelera. La persona dueña recupera cualquiera de los suyos; un agente, solo lo que creó y
+// mandó él, y nunca uno público: volvería a publicarlo.
+func (s *Service) Restore(ctx context.Context, w Who, key string) (Fragment, error) {
+	if w.Person == uuid.Nil {
+		return Fragment{}, ErrNoAccount
+	}
+	if !ValidKey(key) {
+		return Fragment{}, ErrNotFound
+	}
+	err := s.inTx(ctx, w.Person, func(ctx context.Context, tx pgx.Tx) error {
+		f, err := scan(tx.QueryRow(ctx, fragmentSelect+` WHERE s.key = $1 FOR UPDATE OF s`, key))
+		if err != nil {
+			return err
+		}
+		if !own(f, w) || !f.Trashed || f.Deleted || w.Agent && (f.TrashedBy == nil || *f.TrashedBy != w.Account) {
+			return ErrNotFound
+		}
+		if w.Agent && f.Visibility == Public {
+			return ErrForbidden
+		}
+		_, err = tx.Exec(ctx, `UPDATE snippets SET trashed_at = NULL, trashed_by = NULL WHERE id = $1`, f.ID)
+		return err
+	})
+	if err != nil {
+		return Fragment{}, err
+	}
+	return s.Get(ctx, w, key)
 }
 
 // Sweep elimina lo borrado que ya no tiene reportes abiertos. Se llama al cerrar un reporte.
@@ -738,7 +846,7 @@ func (s *Service) Copy(ctx context.Context, w Who, key string) (Fragment, error)
 		return Fragment{}, err
 	}
 	// Lo privado ajeno que ve la administración por una denuncia no se copia.
-	if from.Hidden || from.Deleted || from.OwnerOff || from.Visibility == Private && !own(from, w) {
+	if from.Hidden || from.Deleted || from.Trashed || from.OwnerOff || from.Visibility == Private && !own(from, w) {
 		return Fragment{}, ErrNotFound
 	}
 	// La copia nace secreta (o privada, si el original lo era): publicar es una decisión aparte.
@@ -933,7 +1041,7 @@ func (s *Service) AddComment(ctx context.Context, w Who, key, body string) (Frag
 	if err != nil {
 		return f, Comment{}, err
 	}
-	if w.Account == uuid.Nil || f.Hidden || f.Deleted || f.OwnerOff || f.Visibility == Private && !own(f, w) {
+	if w.Account == uuid.Nil || f.Hidden || f.Deleted || f.Trashed || f.OwnerOff || f.Visibility == Private && !own(f, w) {
 		return f, Comment{}, ErrForbidden
 	}
 	body = strings.ReplaceAll(strings.TrimSpace(body), "\r\n", "\n")
@@ -975,12 +1083,13 @@ func (s *Service) AddComment(ctx context.Context, w Who, key, body string) (Frag
 	return f, c, err
 }
 
-// CanDeleteComment: quien lo escribió, la dueña del fragmento (no sus agentes) y la administración.
+// CanDeleteComment: quien lo escribió, la dueña del fragmento y la administración. Borrar un comentario lo elimina de verdad,
+// así que es de personas: un agente no, tampoco los suyos.
 func CanDeleteComment(f Fragment, c Comment, w Who) bool {
-	if w.Account == uuid.Nil {
+	if w.Account == uuid.Nil || w.Agent {
 		return false
 	}
-	return w.Admin || c.AuthorID != nil && *c.AuthorID == w.Account || !w.Agent && w.Person == f.Owner
+	return w.Admin || c.AuthorID != nil && *c.AuthorID == w.Account || w.Person == f.Owner
 }
 
 // DeleteComment elimina de verdad un comentario; con un reporte abierto, al cerrarse (Sweep).

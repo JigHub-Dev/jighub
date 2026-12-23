@@ -72,6 +72,27 @@ func (e *emptyEnv) count(t *testing.T, query string, args ...any) (n int) {
 
 var createPerms = []authz.Action{authz.ProjectCreate, authz.ProjectRead, authz.ProjectLand}
 
+// La sesión de «jh» con lo que sale marcado no lleva project.create: «jh subir» a su propio espacio contestaba «No existe esa
+// organización». Ahora dice qué falta, lo mismo exista la organización o no.
+func TestCrearSinElPermisoDiceCualFalta(t *testing.T) {
+	e := setupEmpty(t)
+	e.role(t, e.ana, "maintainer")
+	tok := e.token(t, e.ana, e.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose)
+	var vistos []string
+	for _, path := range []string{emptyURL, "/api/v1/orgs/no-existe/projects/empty"} {
+		code, obj := e.post(path, tok, `{"slug":"nuevo"}`)
+		body, _ := obj["error"].(map[string]any)
+		msg, _ := body["message"].(string)
+		if code != 403 || errCode(obj) != "forbidden" || !strings.Contains(msg, "(project.create)") {
+			t.Fatalf("%s: %d %v", path, code, obj)
+		}
+		vistos = append(vistos, msg)
+	}
+	if vistos[0] != vistos[1] {
+		t.Errorf("la respuesta cuenta si la organización existe: %q / %q", vistos[0], vistos[1])
+	}
+}
+
 func TestAgenteNoCreaDondeSuResponsableNoPuedeNiGanaOtroAcceso(t *testing.T) {
 	e := setupEmpty(t)
 	ctx := context.Background()
@@ -188,5 +209,20 @@ func TestCrearVacioNoRevelaNombresYCuentaEnElCupoDelResponsable(t *testing.T) {
 		if code, obj := e.post(emptyURL, tok, `{"slug":"dos"}`); code != http.StatusTooManyRequests {
 			t.Errorf("%s pasa del cupo: %d %v", name, code, obj)
 		}
+	}
+}
+
+func TestCrearConLenguajeNaceConArchivos(t *testing.T) {
+	e := setupEmpty(t)
+	e.role(t, e.ana, "maintainer")
+	tok := e.token(t, e.ana, e.ana, createPerms...)
+	for _, body := range []string{`{"slug":"mal","language":"cobol"}`, `{"slug":"mal","language":"vacio"}`, `{"slug":"mal","license":"gpl"}`} {
+		if code, obj := e.post(emptyURL, tok, body); code != 422 || errCode(obj) != "invalid" {
+			t.Fatalf("%s: %d %v", body, code, obj)
+		}
+	}
+	code, obj := e.post(emptyURL, tok, `{"slug":"congo","language":"go","license":"mit"}`)
+	if code != 201 || obj["upload_command"] != nil || obj["upload_note"] == "" {
+		t.Fatalf("con lenguaje: %d %v", code, obj)
 	}
 }

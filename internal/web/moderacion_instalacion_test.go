@@ -208,3 +208,26 @@ func TestApelacionesDeLaInstalacionEnLaWeb(t *testing.T) {
 		t.Errorf("auditoría de la resolución desde la instalación: %d (%v)", n, err)
 	}
 }
+
+func TestLimiteDeLaOrganizacionEnLaWeb(t *testing.T) {
+	m := newModEnv(t)
+	form := url.Values{"tipo": {"miembros"}, "plazo": {"24h"}, "motivo": {"oleada de spam"}}
+	for name, who := range map[string]*env{"beto": m.other, "agente": m.agent} {
+		if w := who.cpost(t, "/orgs/equipo/moderacion/limite", form); w.Code == http.StatusSeeOther {
+			t.Errorf("%s no pone límites: %d", name, w.Code)
+		}
+	}
+	expect(t, m.owner.cpost(t, "/orgs/equipo/moderacion/limite", form), 303)
+	expect(t, m.owner.get(t, "/orgs/equipo/moderacion"), 200, "Límite de interacción", "Vigente", "oleada de spam")
+	if loc := m.other.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Con límite"}, "texto": {"x"}}).Header().Get("Location"); strings.Contains(loc, "/discusiones/1") {
+		t.Errorf("beto no abre discusiones con el límite de la organización: %s", loc)
+	}
+	expect(t, m.owner.cpost(t, "/orgs/equipo/moderacion/limite/quitar", url.Values{}), 303)
+	if loc := m.other.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Sin límite"}, "texto": {"x"}}).Header().Get("Location"); !strings.Contains(loc, "/discusiones/1") {
+		t.Errorf("sin límite beto abre discusiones: %s", loc)
+	}
+	var n int
+	if err := m.pool(t).QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action IN ('moderation.org.limit.set','moderation.org.limit.lift')`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("auditoría: %d %v", n, err)
+	}
+}

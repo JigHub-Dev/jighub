@@ -23,6 +23,7 @@ type Doc struct {
 	Tx       uint64
 	Created  time.Time
 	Packages []lockfile.Package
+	Note     string // qué le falta a la lista; vacía, nada que se sepa
 }
 
 type component struct {
@@ -44,6 +45,7 @@ func components(packages []lockfile.Package) []component {
 			c.Direct = c.Direct || p.Direct
 			c.Dev = c.Dev && p.Dev
 			c.Requires = append(c.Requires, p.Requires...)
+			c.License = cmp.Or(c.License, p.License)
 			continue
 		}
 		seen[k] = len(list)
@@ -128,6 +130,12 @@ func documentID(format string, d Doc, list []component) string {
 	fmt.Fprintf(h, "%s\x00%s\x00%d\x00%d\x00", format, d.Project, d.Tx, d.Created.Unix())
 	for _, c := range list {
 		fmt.Fprintf(h, "%s\x00%t%t%v\x00", c.purl, c.Direct, c.Dev, c.requires)
+		if c.License != "" {
+			fmt.Fprintf(h, "%s\x00", c.License)
+		}
+	}
+	if d.Note != "" {
+		fmt.Fprintf(h, "%s\x00", d.Note)
 	}
 	s := h.Sum(nil)[:16]
 	s[6] = s[6]&0x0f | 0x80
@@ -158,6 +166,7 @@ type spdxDocument struct {
 type spdxCreation struct {
 	Created  string   `json:"created"`
 	Creators []string `json:"creators"`
+	Comment  string   `json:"comment,omitempty"`
 }
 
 type spdxPackage struct {
@@ -168,6 +177,7 @@ type spdxPackage struct {
 	FilesAnalyzed    bool      `json:"filesAnalyzed"`
 	LicenseConcluded string    `json:"licenseConcluded"`
 	LicenseDeclared  string    `json:"licenseDeclared"`
+	LicenseComments  string    `json:"licenseComments,omitempty"`
 	Copyright        string    `json:"copyrightText"`
 	ExternalRefs     []spdxRef `json:"externalRefs,omitempty"`
 }
@@ -201,13 +211,19 @@ func SPDX(w io.Writer, d Doc) error {
 		SPDXID:        "SPDXRef-DOCUMENT",
 		Name:          d.Project + at,
 		Namespace:     "urn:uuid:" + documentID("spdx", d, list),
-		CreationInfo:  spdxCreation{Created: timestamp(d.Created), Creators: []string{"Tool: jighub"}},
+		CreationInfo:  spdxCreation{Created: timestamp(d.Created), Creators: []string{"Tool: jighub"}, Comment: d.Note},
 		Packages:      []spdxPackage{spdxPkg(d.Project, root, at)},
 		Relationships: []spdxRelationship{{"SPDXRef-DOCUMENT", "DESCRIBES", root}},
 	}
 	id := func(i int) string { return "SPDXRef-Package-" + strconv.Itoa(i+1) }
 	for i, c := range list {
 		p := spdxPkg(c.Name, id(i), c.Version)
+		switch {
+		case spdxExpression(c.License):
+			p.LicenseDeclared = c.License
+		case c.License != "":
+			p.LicenseComments = "El archivo de bloqueo dice: " + c.License
+		}
 		ref, _, _ := strings.Cut(c.purl, "#")
 		p.ExternalRefs = []spdxRef{{"PACKAGE-MANAGER", "purl", ref}}
 		doc.Packages = append(doc.Packages, p)
@@ -235,9 +251,15 @@ type cdxDocument struct {
 }
 
 type cdxMetadata struct {
-	Timestamp string       `json:"timestamp"`
-	Tools     cdxTools     `json:"tools"`
-	Component cdxComponent `json:"component"`
+	Timestamp  string        `json:"timestamp"`
+	Tools      cdxTools      `json:"tools"`
+	Component  cdxComponent  `json:"component"`
+	Properties []cdxProperty `json:"properties,omitempty"`
+}
+
+type cdxProperty struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type cdxTools struct {
@@ -252,6 +274,18 @@ type cdxComponent struct {
 	Version string `json:"version,omitempty"`
 	Scope   string `json:"scope,omitempty"`
 	PURL    string `json:"purl,omitempty"`
+	// Licenses es la que escribe el archivo de bloqueo: identificador SPDX, expresión o, si no es ninguna, su nombre.
+	Licenses []cdxLicense `json:"licenses,omitempty"`
+}
+
+type cdxLicense struct {
+	License    *cdxLicenseID `json:"license,omitempty"`
+	Expression string        `json:"expression,omitempty"`
+}
+
+type cdxLicenseID struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 type cdxDependency struct {
@@ -275,11 +309,15 @@ func CycloneDX(w io.Writer, d Doc) error {
 		},
 		Components: []cdxComponent{},
 	}
+	if d.Note != "" {
+		doc.Metadata.Properties = []cdxProperty{{Name: "jighub:note", Value: d.Note}}
+	}
 	var direct []string
 	deps := []cdxDependency{}
 	for _, c := range list {
 		comp := cdxComponent{Type: "library", Ref: c.purl, Name: c.Name, Version: c.Version, Scope: "required"}
 		comp.PURL, _, _ = strings.Cut(c.purl, "#")
+		comp.Licenses = cdxLicenses(c.License)
 		if c.Dev {
 			comp.Scope = "excluded"
 		}

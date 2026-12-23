@@ -108,27 +108,12 @@ func (s *Service) SetLimit(ctx context.Context, p store.Project, by store.User, 
 	if by.Kind == "agent" {
 		return Limit{}, userError("los límites los ponen personas")
 	}
-	okKind := false
-	for _, k := range LimitKinds {
-		okKind = okKind || k.Key == kind
-	}
-	var d time.Duration
-	for _, x := range LimitDurations {
-		if x.Key == duration {
-			d = x.D
-		}
-	}
-	if !okKind || d == 0 {
-		return Limit{}, ErrBadInput
-	}
-	if newDays == 0 {
-		newDays = DefaultNewDays
-	}
-	if newDays < 1 || newDays > MaxNewDays {
-		return Limit{}, userError(fmt.Sprintf("los días de una cuenta nueva van de 1 a %d", MaxNewDays))
+	d, newDays, err := limitParts(kind, duration, newDays)
+	if err != nil {
+		return Limit{}, err
 	}
 	var out store.InteractionLimit
-	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		if err := q.LiftInteractionLimits(ctx, store.LiftInteractionLimitsParams{ProjectID: p.ID, LiftedBy: &by.ID}); err != nil {
 			return err
 		}
@@ -138,6 +123,9 @@ func (s *Service) SetLimit(ctx context.Context, p store.Project, by store.User, 
 		})
 		return err
 	})
+	if err == nil && s.OnLimit != nil {
+		s.OnLimit(ctx, p, kind, out.ExpiresAt.Time)
+	}
 	return limitOf(out), err
 }
 
@@ -149,7 +137,13 @@ func (s *Service) LiftLimit(ctx context.Context, p store.Project, by store.User)
 		}
 		return false, err
 	}
-	return true, s.q.LiftInteractionLimits(ctx, store.LiftInteractionLimitsParams{ProjectID: p.ID, LiftedBy: &by.ID})
+	if err := s.q.LiftInteractionLimits(ctx, store.LiftInteractionLimitsParams{ProjectID: p.ID, LiftedBy: &by.ID}); err != nil {
+		return true, err
+	}
+	if s.OnLimit != nil {
+		s.OnLimit(ctx, p, "", time.Time{})
+	}
+	return true, nil
 }
 
 // ActiveLimit es el límite vigente del proyecto; ErrNotFound si no hay.
@@ -227,18 +221,29 @@ func (s *Service) GateAs(ctx context.Context, p store.Project, u store.User, act
 }
 
 func (s *Service) checkLimit(ctx context.Context, p store.Project, u store.User, act Action) error {
-	l, err := s.ActiveLimit(ctx, p.ID)
-	if errors.Is(err, ErrNotFound) {
-		return nil
+	for _, x := range []struct {
+		who  string
+		read func() (Limit, error)
+	}{
+		{"quien lo mantiene limitó la interacción", func() (Limit, error) { return s.ActiveLimit(ctx, p.ID) }},
+		{"quien dirige la organización limitó la interacción en sus proyectos", func() (Limit, error) { return s.ActiveOrgLimit(ctx, p.OrgID) }},
+	} {
+		l, err := x.read()
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		hit, err := s.limitApplies(ctx, p, u, l)
+		if err != nil {
+			return err
+		}
+		if hit {
+			return gateErr(CodeInteractionLimited, fmt.Sprintf("No puedes %s en este proyecto por ahora: %s hasta %s. %s", act.verb(), x.who, UntilText(l.ExpiresAt), l.rule()))
+		}
 	}
-	if err != nil {
-		return err
-	}
-	hit, err := s.limitApplies(ctx, p, u, l)
-	if err != nil || !hit {
-		return err
-	}
-	return gateErr(CodeInteractionLimited, fmt.Sprintf("No puedes %s en este proyecto por ahora: quien lo mantiene limitó la interacción hasta %s. %s", act.verb(), UntilText(l.ExpiresAt), l.rule()))
+	return nil
 }
 
 func (l Limit) rule() string {

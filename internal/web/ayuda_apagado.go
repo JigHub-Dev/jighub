@@ -2,68 +2,51 @@ package web
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"jighub/docs"
 )
 
-// La ayuda no ofrece lo que esta instalación tiene apagado: importar desde git, migrar, la foto de perfil, y en la nube las pruebas y (sin jigd
-// publicado) trabajar con jig desde la máquina de la persona. Se cambian esos trozos de las páginas que lo cuentan. Cada trozo tiene
+// La ayuda no ofrece lo que esta instalación tiene apagado: migrar, la foto de perfil, subir un repositorio (sin jigd publicado), y en la nube
+// las pruebas y (sin jigd publicado) trabajar con jig desde la máquina de la persona. Se cambian esos trozos de las páginas que lo cuentan. Cada trozo tiene
 // que seguir en su archivo; TestAyudaPorInstalacion falla si alguien lo reescribe y aquí no.
 
 // helpState es lo que cambia la ayuda de una instalación a otra. upload son las órdenes para subir un repositorio
 // (ayuda/traer-repositorio.md) y caps sus topes.
 type helpState struct {
-	cloud, remote, importOpen, migrateOpen, photo bool
-	upload, caps                                  string
+	cloud, remote, migrateOpen, photo bool
+	upload, caps                      string
 }
 
-const importLater = "Importar desde git con su historia llegará más adelante."
-
-// uploadFromHere va en vez de importLater con jig abierto por red: el código lo sube la persona.
+// uploadFromHere es lo que dicen las páginas sobre traer código; noRemote va en su lugar con jig cerrado por red.
 const uploadFromHere = "El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. " +
 	"Abre [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo** y al crearlo salen las órdenes."
+
+const noRemote = "Traer un repositorio con su historia necesita que quien administra la instalación abra jig por red."
+
+const uploadWithout = " Mientras tanto, crea el proyecto y sube tu carpeta con «Subir archivos»: entra sin su historia."
 
 // testsElsewhere vale con runner y sin él: cómo quedan los cambios lo cuenta la página de pruebas.
 const testsElsewhere = "En esta instalación el servidor no ejecuta las pruebas de tu proyecto. Cómo quedan los cambios, en [Pruebas de tu proyecto](/ayuda/pruebas-propias)."
 
 type helpSwap struct{ old, new string }
 
-var helpImportOff = map[string][]helpSwap{
+// helpNoRemote son los trozos que cambian con jig cerrado por red: no se puede subir un repositorio.
+var helpNoRemote = map[string][]helpSwap{
 	"crear-proyecto": {
-		{"resumen: Empieza uno vacío o impórtalo desde GitHub con su historia.", "resumen: Empieza un proyecto vacío o desde una plantilla."},
-		// la captura del formulario enseña el enlace para importar
-		{"[![Formulario de proyecto nuevo](/ayuda/img/nuevo-proyecto.jpg)](/ayuda/img/nuevo-proyecto.jpg)\n", ""},
-		{"## Traerlo de GitHub\n", "## Si ya tienes el código\n\n" + importLater + " Hoy, crea el proyecto y sube tu carpeta con «Subir archivos»: entra sin su historia.\n"},
+		{"resumen: Empieza un proyecto vacío, desde una plantilla o con el repositorio que ya tienes.", "resumen: Empieza un proyecto vacío o desde una plantilla."},
+		{uploadFromHere, noRemote + uploadWithout},
 	},
-	"empezar":      {{"[Crea un proyecto o tráelo de GitHub](/ayuda/crear-proyecto)", "[Crea un proyecto](/ayuda/crear-proyecto)"}},
-	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [impórtalo desde git](/importar) con su historia.", "- [Crea un proyecto](/nuevo)."}},
+	"empezar":      {{"[Crea un proyecto o trae el que ya tienes](/ayuda/crear-proyecto)", "[Crea un proyecto](/ayuda/crear-proyecto)"}},
+	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/nuevo) con su historia.", "- [Crea un proyecto](/nuevo)."}},
 }
 
-// helpImportUpload son los trozos sin importar y con jig abierto por red: lo apagado es que el servidor descargue, no traer código.
-var helpImportUpload = map[string][]helpSwap{
-	"crear-proyecto": {
-		{"resumen: Empieza uno vacío o impórtalo desde GitHub con su historia.", "resumen: Empieza un proyecto vacío, desde una plantilla o con el repositorio que ya tienes."},
-		{"[![Formulario de proyecto nuevo](/ayuda/img/nuevo-proyecto.jpg)](/ayuda/img/nuevo-proyecto.jpg)\n", ""},
-		{"## Traerlo de GitHub\n", "## Si ya tienes el código\n\n" + uploadFromHere + "\n"},
-	},
-	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [impórtalo desde git](/importar) con su historia.", "- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/nuevo) con su historia."}},
-	// solo existe en la nube (cabecera «solo: remoto»)
-	"traer-repositorio": {{"## Las órdenes\n", "## Si tienes su dirección\n\nPuedes pegarla en **Dirección del repositorio**, en [Nuevo proyecto](/nuevo): las órdenes salen con el `git clone` delante. " +
-		"Tiene que ser https, sin usuario ni clave. El servidor no se conecta a ella ni la guarda.\n\n## Las órdenes\n"}},
-}
-
-// cutAfter son los apartados que, sin importar, sobran enteros desde su título: su trozo de arriba los sustituye.
-var cutAfter = map[string]bool{"crear-proyecto": true}
-
-func withoutImport(swaps map[string][]helpSwap, slug, raw string) (string, error) {
-	for i, w := range swaps[slug] {
+func swapHelp(slug, raw string) (string, error) {
+	for _, w := range helpNoRemote[slug] {
 		if !strings.Contains(raw, w.old) {
 			return "", fmt.Errorf("ayuda/%s: ya no tiene «%s»", slug, w.old)
-		}
-		if cutAfter[slug] && i == len(swaps[slug])-1 {
-			before, _, _ := strings.Cut(raw, w.old)
-			return before + w.new, nil
 		}
 		raw = strings.Replace(raw, w.old, w.new, 1)
 	}
@@ -73,22 +56,50 @@ func withoutImport(swaps map[string][]helpSwap, slug, raw string) (string, error
 // installHelp adapta la ayuda ya montada a la instalación. maquina rellena la página de la nube.
 func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 	out := base
-	if st.importOpen && !st.migrateOpen { // sin importar, crear-proyecto ya pierde el apartado entero
-		raw, err := helpRaw("crear-proyecto.md")
+	edited := map[string]string{} // página → su texto ya cambiado
+	if !st.remote {
+		for slug := range helpNoRemote {
+			name := slug + ".md"
+			if slug == "conectar-jig" {
+				if !st.cloud {
+					continue
+				}
+				name = slug + ".nube.md"
+			}
+			raw, err := helpRaw(name)
+			if err != nil {
+				return nil, err
+			}
+			if edited[slug], err = swapHelp(slug, raw); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !st.migrateOpen {
+		raw, ok := edited["crear-proyecto"]
+		if !ok {
+			var err error
+			if raw, err = helpRaw("crear-proyecto.md"); err != nil {
+				return nil, err
+			}
+		}
+		before, after, ok := strings.Cut(raw, "\n\nPara traer además")
+		if !ok {
+			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene el párrafo de migrar")
+		}
+		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
+		edited["crear-proyecto"] = before + "\n" + rest
+	}
+	if st.remote { // «Primeros pasos» enlaza la página de subir: en la instalación propia no viene montada
+		raw, err := helpRaw("traer-repositorio.md")
 		if err != nil {
 			return nil, err
 		}
-		const offer = "Para traer además issues, etiquetas y versiones, usa **Migra desde GitHub** en esa misma página. "
-		if !strings.Contains(raw, offer) {
-			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene «%s»", offer)
-		}
-		const whole = "\n\nPara traer de una vez **todos los repositorios"
-		before, after, ok := strings.Cut(strings.Replace(raw, offer, "", 1), whole)
-		if !ok {
-			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene el párrafo de traer una cuenta")
-		}
-		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
-		page, err := parseHelp("crear-proyecto", before+"\n"+rest)
+		edited["traer-repositorio"] = raw
+	}
+	fill := strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.upload, "{{topes}}", st.caps)
+	for slug, text := range edited {
+		page, err := parseHelp(slug, fill.Replace(text))
 		if err != nil {
 			return nil, err
 		}
@@ -110,33 +121,12 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		}
 		out = out.withPage(page)
 	}
-	if !st.importOpen {
-		swaps := helpImportOff
-		if st.remote {
-			swaps = helpImportUpload
+	if !st.remote { // el código y la ayuda la enlazan (un puntero de Git LFS): dice qué falta en vez de dar 404
+		page, err := parseHelp("traer-repositorio", "---\ntitulo: Traer un repositorio de tu computadora\nresumen: Lo que falta en esta instalación para subir un repositorio con su historia.\ngrupo: Empezar\norden: 5\n---\n\n"+noRemote+uploadWithout+"\n")
+		if err != nil {
+			return nil, err
 		}
-		for slug := range swaps {
-			name := slug + ".md"
-			if slug == "conectar-jig" {
-				if !st.cloud {
-					continue
-				}
-				name = slug + ".nube.md"
-			}
-			raw, err := helpRaw(name)
-			if err != nil {
-				return nil, err
-			}
-			text, err := withoutImport(swaps, slug, raw)
-			if err != nil {
-				return nil, err
-			}
-			page, err := parseHelp(slug, strings.NewReplacer("{{maquina}}", maquina, "{{subir}}", st.upload, "{{topes}}", st.caps).Replace(text))
-			if err != nil {
-				return nil, err
-			}
-			out = out.withPage(page)
-		}
+		out = out.adding(page)
 	}
 	if !st.photo {
 		raw, err := helpRaw("comunidad.md")
@@ -159,7 +149,7 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 		if !st.remote {
 			notice = "> " + testsElsewhere + " Trabajar desde tu máquina con `jig` llegará pronto.\n"
 		}
-		for _, slug := range []string{"tronco", "enjambre", "issues"} {
+		for _, slug := range []string{"tronco", "enjambre", "enjambre-de-noche", "orquestar-un-enjambre", "issues"} {
 			raw, err := helpRaw(slug + ".md")
 			if err != nil {
 				return nil, err
@@ -191,9 +181,18 @@ func installHelp(base *Help, st helpState, maquina string) (*Help, error) {
 	return out.withPage(page), nil
 }
 
+// adding devuelve una copia de la documentación con una página más; h no tiene ninguna con su dirección.
+func (h *Help) adding(page *HelpPage) *Help {
+	out := &Help{Pages: append(slices.Clone(h.Pages), page), bySlug: maps.Clone(h.bySlug), only: h.only}
+	out.bySlug[page.Slug] = page
+	out.arrange()
+	return out
+}
+
 func helpRaw(name string) (string, error) {
 	raw, err := helpFS.ReadFile("ayuda/" + name)
-	return strings.ReplaceAll(string(raw), "\r\n", "\n"), err
+	// Con el nombre del programa puesto, como en LoadHelp: si no, una página adaptada enseñaría «{{terminal}}».
+	return terminalName.Replace(strings.ReplaceAll(string(raw), "\r\n", "\n")), err
 }
 
 // guideFor quita de la guía de GitHub lo que la instalación no tiene: un apartado entero o una frase se cambian por lo que sí funciona.
@@ -232,21 +231,16 @@ func guideFor(guide string, st helpState) (string, error) {
 		}
 		body = strings.Replace(body, old, repl, 1)
 	}
-	if !st.importOpen {
-		code := importLater + " Hoy, [crea un proyecto](/nuevo) y sube tu carpeta con «Subir archivos»: entra sin su historia."
-		rest := "El código todavía no se trae."
-		if st.remote {
-			code, rest = uploadFromHere, "El código lo subes tú desde tu computadora."
-		}
-		section("Traer el código con Importar", "## Traer el código\n\n"+code+"\n")
-		assisted := "" // sin importar, migrar sigue sirviendo para un proyecto que ya existe
-		if st.migrateOpen {
-			assisted = "## Issues y versiones\n\n[Migrar desde GitHub](/migrar/github), [desde GitLab](/migrar/gitlab) o [desde Gitea o Forgejo](/migrar/gitea) trae a un proyecto que ya existe sus etiquetas, hitos, issues, versiones y pull requests cerrados. " + rest + "\n"
-		}
-		section("Migración asistida", assisted)
-		phrase(" Al importar, las fusiones de git se aplanan en un solo cambio.", "")
-	} else if !st.migrateOpen {
+	if !st.migrateOpen {
 		section("Migración asistida", "")
+		line("**Lo demás**", "**Issues.** Se importan desde `/{org}/{proyecto}/issues/importar`; los pull requests no.") // apuntaba al apartado quitado
+	}
+	if !st.remote {
+		section("Traer el código", "## Traer el código\n\n"+noRemote+uploadWithout+"\n")
+		phrase(" Al subir tu repositorio, las fusiones de git se aplanan en un solo cambio.", "")
+		if st.migrateOpen {
+			phrase(" Sube antes el código, para que las versiones y los pull requests cuelguen de su `@N`.", "")
+		}
 	}
 	if st.cloud {
 		line("- **«Unir primero, probar después».**", "- **«Unir primero, probar después».** "+testsElsewhere)
@@ -264,12 +258,8 @@ func guideFor(guide string, st helpState) (string, error) {
 		} else {
 			section("De git a jig: tabla de comandos", "")
 		}
-	} else if !st.importOpen {
-		step := "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene."
-		if st.remote {
-			step = "2. **Sube el proyecto**: en [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo**; al crearlo salen las órdenes para subirlo con su historia."
-		}
-		line("2. **Importa el proyecto**", step)
+	} else if !st.remote {
+		line("2. **Sube el proyecto**", "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene.")
 	}
 	return body, missing
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
+	"jighub/internal/authz"
 	"jighub/internal/aviso"
 	"jighub/internal/store"
 )
@@ -16,9 +17,24 @@ import (
 
 func init() { Reserved["aviso-instalacion"] = true }
 
+// mustAnnounce pasa a la persona que administra la instalación: con su sesión, o con un token suyo sin recortar a unos
+// proyectos u organizaciones que lleve instance.manage (lo mismo que el mantenimiento por /api/v1).
+func (s *Service) mustAnnounce(ctx context.Context, c Caller) error {
+	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.InstanceManage] && !t.ListsProjects() {
+		c.Actor.Token = nil // c es una copia: la auditoría sigue apuntando el token
+	}
+	return s.mustAdmin(ctx, c, "aviso de la instalación")
+}
+
+// Announcement es el aviso guardado, esté o no a la vista; ok en false si no hay ninguno. Quien no administra la instalación
+// solo debe ver el que está a la vista (ActiveAt): es el que sale arriba de las páginas, también sin entrar.
+func (s *Service) Announcement(ctx context.Context) (aviso.Announcement, bool, error) {
+	return aviso.Read(ctx, s.pool)
+}
+
 // PublishAnnouncement publica el aviso en lugar del que hubiera. starts a cero: desde ahora. incident nil: sin enlace.
 func (s *Service) PublishAnnouncement(ctx context.Context, c Caller, text string, starts, ends time.Time, incident *uuid.UUID) error {
-	if err := s.mustAdmin(ctx, c, "aviso de la instalación"); err != nil {
+	if err := s.mustAnnounce(ctx, c); err != nil {
 		return err
 	}
 	now := time.Now()
@@ -51,7 +67,7 @@ func (s *Service) PublishAnnouncement(ctx context.Context, c Caller, text string
 
 // WithdrawAnnouncement quita el aviso, esté o no a la vista.
 func (s *Service) WithdrawAnnouncement(ctx context.Context, c Caller) error {
-	if err := s.mustAdmin(ctx, c, "aviso de la instalación"); err != nil {
+	if err := s.mustAnnounce(ctx, c); err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

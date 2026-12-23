@@ -109,7 +109,18 @@ func (s *Service) RemoveLink(ctx context.Context, sub Subject, actor Actor, id i
 	if n, err := s.q.DeleteLink(ctx, store.DeleteLinkParams{ID: id, ProjectID: sub.Project.ID}); err != nil || n == 0 {
 		return err
 	}
-	return s.RecordEvent(ctx, sub, actor, "unlinked", map[string]any{"rel": l.Rel})
+	// El destino queda escrito como se teclea, para volver a ponerlo; quien no puede leer ese proyecto no lo ve (redactLink).
+	data := map[string]any{"rel": l.Rel}
+	prefix := "#"
+	if l.TargetKind == "land" {
+		prefix = "@"
+	}
+	if l.TargetProjectID == sub.Project.ID {
+		data["target"] = prefix + l.TargetKey
+	} else if p, err := s.q.GetProjectByID(ctx, l.TargetProjectID); err == nil {
+		data["target"] = p.Slug + prefix + l.TargetKey
+	}
+	return s.RecordEvent(ctx, sub, actor, "unlinked", data)
 }
 
 // Links devuelve los enlaces propios del sujeto: los que salen de él y los que llegan.
@@ -152,4 +163,39 @@ func (s *Service) Links(ctx context.Context, sub Subject) ([]Link, error) {
 		res = append(res, x)
 	}
 	return res, nil
+}
+
+// maxCitedBy son las citas que devuelve CitedBy: las más recientes.
+const maxCitedBy = 200
+
+// CitedBy son los sitios desde los que se cita a sub y que quien mira puede leer, uno por sitio y del más antiguo al más
+// nuevo. No lleva total: lo que no se lee no existe.
+func (s *Service) CitedBy(ctx context.Context, sub Subject) ([]Backlink, error) {
+	if err := s.subjectOK(sub); err != nil {
+		return nil, err
+	}
+	wide, _, err := s.readableSources(ctx, sub)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListRefsTo(wide, store.ListRefsToParams{TargetProjectID: sub.Project.ID, TargetKind: sub.Kind, TargetKey: sub.Key})
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var keep []store.ListRefsToRow
+	for _, r := range rows {
+		key := r.ProjectID.String() + " " + r.SourceKind + " " + r.SourceKey
+		if seen[key] || !CanRead(seeing(ctx, r.SourceOrgID), sub.Project.ID, r.ProjectID) {
+			continue
+		}
+		seen[key] = true
+		keep = append(keep, r)
+	}
+	keep = keep[max(len(keep)-maxCitedBy, 0):]
+	out := make([]Backlink, 0, len(keep))
+	for _, r := range keep {
+		out = append(out, *s.backlink(seeing(ctx, r.SourceOrgID), sub, r))
+	}
+	return out, nil
 }

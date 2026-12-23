@@ -2,7 +2,7 @@
 //   node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { creaVivo, retroceso, TOPE_RETROCESO_MS } from '../src/islands/vivo-sse.js'
+import { creaVivo, retroceso, RESPONDIENDO, TOPE_RETROCESO_MS } from '../src/islands/vivo-sse.js'
 
 function entorno(url = '/equipo/jig/eventos') {
   let ahora = 0
@@ -62,9 +62,11 @@ function entorno(url = '/equipo/jig/eventos') {
   const doc = {
     hidden: false,
     menuAbierto: false,
+    respondiendo: false,
     marcas: [mk()],
     querySelectorAll(sel) {
       if (sel === '[data-posponer][open]') return this.menuAbierto ? [{}] : []
+      if (sel === RESPONDIENDO) return this.respondiendo ? [{}] : []
       if (sel === '[data-vivo-sse]') return this.marcas
       if (sel === '[data-vivo-estado]') return [indicador]
       return []
@@ -165,6 +167,19 @@ test('con «Posponer» abierto la señal queda pendiente y se aplica una vez al 
   doc.menuAbierto = true
   cierraMenu()
   assert.deepEqual(pedidos, ['vivo'], 'sin señal pendiente, cerrar el menú no pide nada')
+})
+
+test('con una respuesta a medias la señal queda pendiente y no repinta el formulario', () => {
+  const { v, doc, fuentes, pedidos, reloj } = entorno()
+  v.conecta()
+  fuentes[0].abre()
+  doc.respondiendo = true
+  fuentes[0].emite('estado')
+  reloj.avanza(1000)
+  assert.deepEqual(pedidos, [])
+  doc.respondiendo = false
+  v.conecta() // el envío intercambia la página
+  assert.deepEqual(pedidos, ['vivo'])
 })
 
 test('el indicador pasa a «en-vivo» al abrir y a «reconectando» al caer', () => {

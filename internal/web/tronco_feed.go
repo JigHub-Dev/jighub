@@ -1,20 +1,22 @@
 package web
 
 import (
-	"encoding/xml"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"jighub/internal/store"
 )
 
 // El feed Atom del tronco: `/{org}/{proj}/tronco.atom`, los últimos cambios de principal, o solo los de un agente con
-// `?agente=`, y los que tocaron un archivo o carpeta con `?ruta=` (tronco_feed_ruta.go). Lo lee quien puede ver la página del Tronco (un proyecto privado, con un token en Authorization) y dice lo
+// `?agente=`, los que tocaron un archivo o carpeta con `?ruta=` (tronco_feed_ruta.go) y, con `?verificado=1`, solo la actividad
+// verificada: los que cubre @verde y siguen en pie (ni revertidos ni reversiones). Lo lee quien puede ver la página del Tronco (un proyecto privado, con un token en Authorization) y dice lo
 // mismo que ella: el motivo de cada @N, ya con las ediciones de su título aplicadas (loadTrunkOnly).
+
+// verifiedFeedPages es cuántas páginas del tronco mira como mucho el feed de lo verificado.
+const verifiedFeedPages = 5
 
 func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx := r.Context()
@@ -38,8 +40,18 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		}
 	}
 	var tp TrunkPage
+	verified := r.URL.Query().Get("verificado") == "1"
+	start, pages := uint64(0), 0
+	if verified {
+		if start = max(pg.Status.Green, pg.Status.GreenFull); start == 0 {
+			pages = verifiedFeedPages // nada probado todavía: el feed va vacío
+		}
+	}
 	// Sin filtro las páginas van en bloques alineados (la última puede traer un solo cambio): el feed junta las dos primeras.
-	for to := uint64(0); len(tp.Rows) < atomEntries; {
+	for to := start; len(tp.Rows) < atomEntries && pages < verifiedFeedPages; {
+		if verified {
+			pages++ // con muchos revertidos no se recorre la historia entera
+		}
 		page, err := s.loadTrunkOnly(ctx, ref.Project, *pg.Status, to, agent, only)
 		if err != nil {
 			s.logErr(r, err)
@@ -47,6 +59,9 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			return
 		}
 		for _, row := range page.Rows {
+			if verified && row.State.Kind != "probado" {
+				continue
+			}
 			if only == nil || agent == "" || row.Agent == agent { // con `only`, el índice no filtra además por agente
 				tp.Rows = append(tp.Rows, row)
 			}
@@ -61,6 +76,12 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	base := strings.TrimRight(s.cfg.BaseURL, "/") + ref.Base()
 	self, alt, title := base+"/tronco.atom", base+"/tronco", "Cambios de "+ref.Org.Slug+"/"+ref.Project.Slug
 	q := url.Values{}
+	subtitle := "Cada @N que entra al tronco, con su motivo."
+	if verified {
+		q.Set("verificado", "1")
+		title = "Actividad verificada de " + ref.Org.Slug + "/" + ref.Project.Slug
+		subtitle = "Cada @N que ya cubre @verde y sigue en pie, con su motivo."
+	}
 	if agent != "" {
 		q.Set("agente", agent)
 		alt, title = alt+"?agente="+url.QueryEscape(agent), title+" por "+agent
@@ -72,7 +93,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if len(q) > 0 {
 		self += "?" + q.Encode()
 	}
-	feed := atomFeed{Lang: "es", ID: self, Title: title, Subtitle: "Cada @N que entra al tronco, con su motivo.",
+	feed := atomFeed{Lang: "es", ID: self, Title: title, Subtitle: subtitle,
 		Links: []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: alt}}}
 	// La fecha del feed es la del cambio más nuevo: las filas vienen por @N, no por fecha.
 	newest := ref.Project.CreatedAt.Time
@@ -92,20 +113,6 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			Link: atomLink{Rel: "alternate", Type: "text/html", Href: href}, Summary: sum, Content: atomText{Type: "text", Body: row.Motive},
 		})
 	}
-	feed.Updated = atomTime(newest)
-
-	h := w.Header()
-	h.Set("Content-Type", "application/atom+xml; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Vary", "Authorization, Cookie")
-	if ref.Project.Visibility == "public" {
-		h.Set("Cache-Control", "public, max-age=300")
-	} else {
-		h.Set("Cache-Control", "private, no-cache")
-	}
-	h.Set("Last-Modified", newest.UTC().Truncate(time.Second).Format(http.TimeFormat))
-	_, _ = w.Write([]byte(xml.Header))
-	enc := xml.NewEncoder(w)
-	enc.Indent("", "  ")
-	_ = enc.Encode(feed)
+	w.Header().Set("Vary", "Authorization, Cookie")
+	writeAtom(w, r, feed, newest, ref.Project.Visibility != "public")
 }

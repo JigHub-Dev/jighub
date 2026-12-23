@@ -17,7 +17,7 @@ templ autolinkRules(base string, items []AutolinkRow) {
 			</div>
 		</form>
 		<form method="post" action={ templ.SafeURL(base + "/" + l.ID + "/quitar") }>
-			@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar " + l.Prefix, Type: "submit", Small: true})
+			@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar " + l.Prefix, Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "Las referencias con este prefijo dejan de enlazarse. ¿Quitarlo?"}})
 		</form>
 	}
 }

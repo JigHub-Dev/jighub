@@ -23,6 +23,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/live"
+	"jighub/internal/md"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/review"
@@ -95,14 +96,21 @@ var flashTexts = map[string][2]string{
 	"retirada":         {"ok", "Solicitud de revisión retirada."},
 	"rev-pedida":       {"ok", "Revisión pedida. Lo verá en «Para mirar» y en sus propuestas por revisar."},
 	"rev-no":           {"aviso", "Solo se le puede pedir a quien puede unir en este proyecto."},
-	"rev-equipo":       {"ok", "Revisión pedida a las personas del equipo que pueden unir aquí."},
-	"rev-equipo-nadie": {"aviso", "No se pidió a nadie: en ese equipo no hay otra persona que pueda unir aquí y no la tenga ya pedida."},
+	"rev-equipo":       {"ok", "Revisión pedida al equipo: a quienes pueden unir aquí o, si reparte sus revisiones, a las que le tocan."},
+	"rev-equipo-uno":   {"ok", "Revisión pedida a una persona del equipo."},
+	"rev-equipo-nadie": {"aviso", "No se pidió a nadie más: en ese equipo no hay quien pueda revisarlo, o ya lo tiene pedido."},
 	"rev-sin-equipo":   {"aviso", "No hay ningún equipo con ese nombre al que puedas pedírselo."},
 	"rev-regla":        {"aviso", "No se pudo pedir: la propuesta ya no está abierta, es de esa persona o ya llegó al máximo de peticiones."},
 	"sin-revisor":      {"aviso", "Esa persona o agente no está en el proyecto."},
 	"a-ti":             {"aviso", "No puedes pedirte la revisión a ti mismo."},
 	"nota-larga":       {"aviso", "La nota de la solicitud admite hasta 500 caracteres."},
 	"sin-solicitud":    {"aviso", "Esa solicitud ya no está pendiente."},
+	"vista-ok":         {"ok", "Búsqueda guardada."},
+	"vista-borrada":    {"ok", "Búsqueda borrada."},
+	"vista-repetida":   {"aviso", "Ya tienes una búsqueda guardada con ese nombre."},
+	"vista-limite":     {"aviso", "Llegaste a las 20 búsquedas guardadas: borra alguna."},
+	"vista-nombre":     {"aviso", "El nombre debe tener entre 1 y 60 caracteres."},
+	"vista-busqueda":   {"aviso", "La búsqueda está vacía, es demasiado larga o tiene demasiados valores."},
 	"tarea-vieja":      {"aviso", "El texto cambió mientras lo mirabas. Revisa la lista y vuelve a marcar."},
 	"bloqueada":        {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
 	"moderada":         {"aviso", "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."},
@@ -312,8 +320,14 @@ type commentIn struct {
 	Side   string `json:"side"`
 	Line   int    `json:"line"`
 	Start  int    `json:"start"` // primera línea de un rango que acaba en line; 0, una sola
+	Cell   int    `json:"cell"`  // celda (cuaderno) o fila (CSV/TSV) comentada, en lugar de line; 0, ninguna
 	// Pending: el comentario por línea queda como pendiente de una revisión por lotes (lote.go): solo su autor lo ve.
 	Pending bool `json:"pending"`
+}
+
+// wholeFile dice si se comenta un archivo entero: con path y sin línea, rango ni celda.
+func (in commentIn) wholeFile() bool {
+	return in.Path != "" && in.Line == 0 && in.Start == 0 && in.Cell == 0
 }
 
 func (s *Server) parseComment(r *http.Request) commentIn {
@@ -325,6 +339,7 @@ func (s *Server) parseComment(r *http.Request) commentIn {
 	in.Body, in.Thread, in.Path, in.Side = r.FormValue("body"), r.FormValue("thread"), r.FormValue("path"), r.FormValue("side")
 	in.Line, _ = strconv.Atoi(r.FormValue("line"))
 	in.Start, _ = strconv.Atoi(r.FormValue("start"))
+	in.Cell, _ = strconv.Atoi(r.FormValue("cell"))
 	in.Pending = r.FormValue("pendiente") == "1"
 	return in
 }
@@ -359,6 +374,23 @@ func (s *Server) postComment(w http.ResponseWriter, r *http.Request, ref Project
 			return
 		}
 		ci.ThreadID = &id
+	} else if in.Cell != 0 { // sobre una celda o una fila (proposals.LandCellAnchor)
+		if in.Line != 0 || in.Start != 0 {
+			s.commentFail(w, r, ref, conv.ErrBadCell)
+			return
+		}
+		a, err := proposals.LandCellAnchor(ctx, s.jd, ref.Project.JigdProject, tx, in.Path, in.Side, in.Cell)
+		if err != nil {
+			s.commentFail(w, r, ref, err)
+			return
+		}
+		ci.Anchor = a
+	} else if in.wholeFile() {
+		if !s.fileInChange(ctx, ref, tx, in.Path) {
+			s.commentFail(w, r, ref, conv.ErrNotInChange)
+			return
+		}
+		ci.Anchor = conv.FileAnchor(tx, in.Path)
 	} else if in.Path != "" {
 		ctxLines, err := s.diffContext(ctx, ref, tx, in.Path, in.Side, in.Start, in.Line)
 		if err != nil {
@@ -383,6 +415,20 @@ func (s *Server) postComment(w http.ResponseWriter, r *http.Request, ref Project
 	s.done(w, r, ref, "", "c-"+c.ID.String())
 }
 
+// fileInChange dice si path es uno de los archivos que cambia @tx, tenga o no texto que comparar.
+func (s *Server) fileInChange(ctx context.Context, ref ProjectRef, tx uint64, path string) bool {
+	d, err := s.fileDiff(ctx, ref, tx, path)
+	if err != nil {
+		return false
+	}
+	for _, f := range d.Files {
+		if f.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
 	if isTextRefusal(err) { // la regla cambió entre mirarla y escribir
 		s.refuseIssueText(w, r, ref, err)
@@ -391,12 +437,20 @@ func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref Project
 	if s.overLimit(w, r, err) {
 		return
 	}
+	if errors.Is(err, conv.ErrReadOnly) { // la ruta de un comentario no dice la sección: lo frena conv.Writable
+		if wantsJSON(r) {
+			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": firstUpper(err.Error()) + "."})
+			return
+		}
+		s.fail(w, r, http.StatusForbidden, "Solo lectura", firstUpper(err.Error())+".")
+		return
+	}
 	status := http.StatusInternalServerError
 	msg := "No se pudo guardar. Reintenta."
 	switch {
 	case errors.Is(err, conv.ErrOwnRestore), errors.Is(err, conv.ErrNotYourThread):
 		status, msg = http.StatusForbidden, firstUpper(err.Error())+"."
-	case errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong), errors.Is(err, conv.ErrBadAnchor), errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrNotFound), errors.Is(err, conv.ErrBadEmoji), errors.Is(err, conv.ErrStale), errors.Is(err, conv.ErrBadTask), errors.Is(err, conv.ErrLocked),
+	case errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong), errors.Is(err, conv.ErrBadAnchor), errors.Is(err, conv.ErrBadCell), errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrNotFound), errors.Is(err, conv.ErrBadEmoji), errors.Is(err, conv.ErrStale), errors.Is(err, conv.ErrBadTask), errors.Is(err, conv.ErrLocked),
 		errors.Is(err, conv.ErrNoPending), errors.Is(err, conv.ErrBadPending), errors.Is(err, review.ErrNeedBody), errors.Is(err, review.ErrBatchState), errors.Is(err, review.ErrNoLand),
 		errors.Is(err, review.ErrOwnChange), proposals.IsUserError(err):
 		status, msg = http.StatusUnprocessableEntity, err.Error()
@@ -912,6 +966,7 @@ type jsonThread struct {
 	Side     string         `json:"side"`
 	Line     int            `json:"line"`
 	Start    int            `json:"start,omitempty"` // primera línea del rango; sin él, solo line
+	Cell     int            `json:"cell,omitempty"`  // celda o fila comentada (celdas.jsx)
 	Resolved bool           `json:"resolved,omitempty"`
 	Pending  bool           `json:"pending,omitempty"`
 	By       string         `json:"by,omitempty"`
@@ -948,6 +1003,7 @@ func toJSONThread(t conv.Thread, base string) jsonThread {
 	j := jsonThread{ID: t.Root.ID.String(), Resolved: t.Resolved, By: t.ResolvedBy, Pending: t.Root.Pending}
 	if a != nil {
 		j.Path, j.Side, j.Start, j.Line, j.Ctx = a.Path, a.Side, a.Start, a.Line, a.Ctx
+		j.Cell = a.Cell()
 	}
 	j.Omitted, j.Outdated = t.Omitted, t.Outdated
 	j.Comments = append(j.Comments, toJSONComment(t.Root, base))
@@ -1347,6 +1403,8 @@ type ChangeConv struct {
 	Links       []conv.Link
 	Grafts      []trunks.Graft     // injertos que entraron como este @N (por ejemplo una propuesta unida)
 	GraftsOut   []trunks.Graft     // injertos que salieron de este @N hacia otro tronco
+	Also        []trunks.Graft     // troncos injertados que hoy lo tienen, con el @K que lo trajo (llevar.go)
+	Gone        map[string]bool    // troncos a los que se injertó y ya no lo tienen
 	Issues      []issues.LandIssue // issues que este cambio nombra (issues.go)
 	Solic       SolicitudesVM      // solicitudes de revisión y revisores sugeridos (solicitudes.go)
 	CanComment  bool
@@ -1442,6 +1500,7 @@ func (s *Server) loadConv(ctx context.Context, ref ProjectRef, u *store.User, c 
 	}
 	s.titleLinks(ctx, ref.Project.ID, out.Links)
 	out.Grafts, out.GraftsOut = changeGrafts(c)
+	out.Also, out.Gone = s.carried(ctx, ref.Project, c.Show.Tx, out.GraftsOut)
 	if u != nil && out.CanComment {
 		out.Viewed, _ = s.reviews.ViewedCount(ctx, convProject(ref), u.ID, tx)
 	}
@@ -1479,6 +1538,7 @@ type TrunkExtra struct {
 	Cut      uint64   // no nulo: esta página solo miró los cambios posteriores a este @N
 	All      []labels.Label
 	Markers  map[uint64][]ui.MarkerChip // marcadores que apuntan a cada @N (troncos.go)
+	Refs     []md.Autolink              // referencias automáticas de los motivos
 }
 
 // loadTrunkFiltered lista el tronco aplicando `etiqueta:x` y `agente:y` de la búsqueda, y le añade etiquetas, comentarios y revisión.

@@ -1,7 +1,8 @@
 package labels
 
 // Fusionar una etiqueta del proyecto en otra (docs/diseno/etiquetas-de-organizacion-y-fusion.md). No se deshace: quien llama
-// repite el recuento de usos que vio, y si ya es otro no se hace nada. No escribe en la línea de tiempo ni emite eventos.
+// repite el recuento de usos que vio, y si ya es otro no se hace nada. No escribe en la línea de tiempo ni emite eventos. Si la de
+// destino es de un grupo exclusivo, lo que quede con dos del grupo las conserva (grupos_dobles.go).
 
 import (
 	"context"
@@ -24,6 +25,7 @@ var (
 	ErrMergeSame      = errors.New("elige como destino una etiqueta distinta de la que fusionas")
 	ErrMergeInherited = errors.New("las etiquetas de la organización las comparten todos sus proyectos: solo se fusionan las del proyecto")
 	ErrMergeConfirm   = errors.New("el recuento de usos no es el que confirmaste: revisa la fusión otra vez")
+	ErrMergePeople    = errors.New("fusionar etiquetas no se deshace y lo hace una persona: pídeselo a quien responde por ti, o borra la que sobra, que se puede recuperar")
 )
 
 // maxSearch es el largo que admite la búsqueda de un filtro guardado (CHECK de issue_filters).
@@ -35,14 +37,15 @@ type Merge struct {
 	Issues     int
 	Proposals  int
 	Changes    int
-	Discussed  int  // discusiones
-	Other      int  // otros sujetos
-	Already    int  // ya tenían las dos
-	Rules      int  // reglas de automatización del proyecto
-	Webhooks   int  // webhooks del proyecto
-	Filters    int  // filtros guardados que se reescriben
-	LongFilter int  // filtros que con el nombre nuevo no caben y se quedan como estaban
-	Reappears  bool // vuelve a heredarse una de la organización con el nombre de la de origen
+	Discussed  int     // discusiones
+	Other      int     // otros sujetos
+	Already    int     // ya tenían las dos
+	Doubles    Doubles // issues que quedan con dos del grupo exclusivo de la de destino
+	Rules      int     // reglas de automatización del proyecto
+	Webhooks   int     // webhooks del proyecto
+	Filters    int     // filtros guardados que se reescriben
+	LongFilter int     // filtros que con el nombre nuevo no caben y se quedan como estaban
+	Reappears  bool    // vuelve a heredarse una de la organización con el nombre de la de origen
 }
 
 // Uses es cuántos sujetos llevan la de origen: el número que hay que repetir para confirmar.
@@ -65,8 +68,12 @@ func (s *Service) PlanMerge(ctx context.Context, p conv.Project, from, into uuid
 }
 
 // Merge pasa todo lo que lleva from a into y borra from. confirm son los usos que quien lo pide vio (Merge.Uses); si ya son
-// otros devuelve ErrMergeConfirm con el recuento de ahora. El permiso (project.settings) lo comprueba quien llama.
+// otros devuelve ErrMergeConfirm con el recuento de ahora. El permiso (project.settings) lo comprueba quien llama. No
+// tiene vuelta (reescribe filtros, reglas y webhooks), así que a un agente le devuelve ErrMergePeople por cualquier vía.
 func (s *Service) Merge(ctx context.Context, p conv.Project, from, into uuid.UUID, confirm int, actor authz.Actor, ip string) (Merge, error) {
+	if !actor.IsHuman() {
+		return Merge{}, ErrMergePeople
+	}
 	m, err := s.mergePair(ctx, p, from, into)
 	if err != nil {
 		return m, err
@@ -98,13 +105,28 @@ SELECT $2, project_id, subject_kind, subject_key, applied_by, applied_at FROM la
 ON CONFLICT DO NOTHING`, from, into, p.ID); err != nil {
 			return err
 		}
+		// Quien seguía la de origen en las discusiones sigue la que queda; si ya la seguía, se queda como estaba. Las filas de la
+		// de origen se van con ella al borrarla.
+		if _, err := tx.Exec(ctx, `INSERT INTO discussion_follows (project_id, user_id, label_id, created_at)
+SELECT project_id, user_id, $2, created_at FROM discussion_follows WHERE label_id = $1 AND project_id = $3
+ON CONFLICT DO NOTHING`, from, into, p.ID); err != nil {
+			return err
+		}
 		// Las reglas «al etiquetar» vuelven a contar desde ahora: lo que se mueve no las dispara.
 		if _, err := tx.Exec(ctx, `UPDATE automation_rules SET label_id = $2, since = CASE WHEN trigger = 'labeled' THEN now() ELSE since END
 WHERE project_id = $3 AND label_id IN ($1, $2)`, from, into, p.ID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `UPDATE automation_rules SET add_label_id = $2 WHERE project_id = $3 AND add_label_id = $1`, from, into, p.ID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE recurring_issues SET label_ids = array_replace(label_ids, $1::uuid, $2::uuid)
 WHERE project_id = $3 AND $1::uuid = ANY(label_ids)`, from, into, p.ID); err != nil {
+			return err
+		}
+		// Las tareas de un plan que se repite guardan sus etiquetas por identificador, dentro del JSON.
+		if _, err := tx.Exec(ctx, `UPDATE recurring_issues SET plan = replace(plan::text, $1::uuid::text, $2::uuid::text)::jsonb
+WHERE project_id = $3 AND strpos(plan::text, $1::uuid::text) > 0`, from, into, p.ID); err != nil {
 			return err
 		}
 		alerts, err := rewriteRefs(ctx, tx, p, &m, true)
@@ -136,7 +158,7 @@ ON CONFLICT (project_id, lower(old_name)) DO UPDATE SET label_id = EXCLUDED.labe
 		org := p.OrgID
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.LabelMerged, ResourceKind: "project", ResourceID: p.OrgSlug + "/" + p.Slug, IP: ip,
 			Detail: map[string]any{"de": m.From.Name, "en": m.Into.Name, "issues": m.Issues, "propuestas": m.Proposals, "cambios": m.Changes, "discusiones": m.Discussed,
-				"reglas": m.Rules, "webhooks": m.Webhooks, "filtros": m.Filters}}.By(actor))
+				"reglas": m.Rules, "webhooks": m.Webhooks, "filtros": m.Filters, "con_dos_del_grupo": m.Doubles.Issues}}.By(actor))
 	})
 	return m, err
 }
@@ -187,7 +209,13 @@ func (s *Service) mergePair(ctx context.Context, p conv.Project, from, into uuid
 }
 
 func count(ctx context.Context, tx pgx.Tx, p conv.Project, m *Merge) error {
-	m.Issues, m.Proposals, m.Changes, m.Discussed, m.Other, m.Already = 0, 0, 0, 0, 0, 0
+	m.Issues, m.Proposals, m.Changes, m.Discussed, m.Other, m.Already, m.Doubles = 0, 0, 0, 0, 0, 0, Doubles{}
+	if Group(m.Into.Name) != "" {
+		var err error
+		if m.Doubles, err = doubled(ctx, tx, p, m.Into.Name, []uuid.UUID{m.From.ID, m.Into.ID}, false); err != nil {
+			return err
+		}
+	}
 	rows, err := tx.Query(ctx, `SELECT a.subject_kind, count(*), count(b.label_id) FROM label_applications a
 LEFT JOIN label_applications b ON b.label_id = $2 AND b.project_id = a.project_id AND b.subject_kind = a.subject_kind AND b.subject_key = a.subject_key
 WHERE a.label_id = $1 AND a.project_id = $3 GROUP BY a.subject_kind`, m.From.ID, m.Into.ID, p.ID)
@@ -215,7 +243,7 @@ WHERE a.label_id = $1 AND a.project_id = $3 GROUP BY a.subject_kind`, m.From.ID,
 	if err != nil {
 		return err
 	}
-	return tx.QueryRow(ctx, `SELECT count(*) FROM automation_rules WHERE project_id = $1 AND label_id = $2`, p.ID, m.From.ID).Scan(&m.Rules)
+	return tx.QueryRow(ctx, `SELECT count(*) FROM automation_rules WHERE project_id = $1 AND (label_id = $2 OR add_label_id = $2)`, p.ID, m.From.ID).Scan(&m.Rules)
 }
 
 // rewriteRefs cuenta (y con write cambia) lo del proyecto que nombra la de origen: webhooks y filtros guardados. Devuelve los

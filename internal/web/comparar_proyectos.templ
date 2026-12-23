@@ -1,0 +1,77 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ compareProjectsPage(vm CompareProjectsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "diff")) {
+		<div class="pagina">
+			<header class="pagina-cab cambio-cab">
+				<div>
+					<h1>Comparar con otro proyecto</h1>
+					if vm.Ready {
+						<p class="cambio-meta">
+							<span>
+								<span class="mono">{ vm.Ref.Org.Slug }/{ vm.Ref.Project.Slug }</span> en <span class="mono">{ refSeg(vm.Trunk, vm.Tx) }</span>, contra
+								<a class="mono" href={ templ.SafeURL(vm.WithHref) }>{ vm.With }</a> en <span class="mono">{ refSeg(vm.WithTrunk, vm.WithTx) }</span>
+							</span>
+							<span>{ strconv.Itoa(vm.Added) } añadidos, { strconv.Itoa(vm.Removed) } quitados, { strconv.Itoa(vm.Modified) } cambiados
+								if vm.Renamed > 0 {
+									, { strconv.Itoa(vm.Renamed) } movidos sin cambios
+								}
+								if vm.Edited > 0 {
+									, { strconv.Itoa(vm.Edited) } movidos y cambiados
+								}
+							</span>
+						</p>
+					} else {
+						<p>Qué archivos de este proyecto son distintos de los de otro que puedas leer: añadidos, quitados y cambiados.</p>
+					}
+				</div>
+				if vm.Ready {
+					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver del otro lado", Href: vm.SwapHref, Icon: "git-compare", Small: true})
+						if vm.ProposeHref != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Proponer estos cambios", Href: vm.ProposeHref, Icon: "git-fork", Small: true})
+						}
+					</div>
+				}
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("aviso", vm.Error)
+			}
+			<form class="comparar-ficha" action={ templ.SafeURL(vm.Ref.Base() + "/comparar-con") } method="get">
+				@ui.Icon("git-compare")
+				<label for="cp-con">Contra</label>
+				<input id="cp-con" class="entrada" name="con" value={ vm.With } placeholder="organización/proyecto" size="28" list="cp-otros" autocomplete="off" spellcheck="false" required/>
+				@histSugerencias("cp-otros", vm.Others)
+				<label for="cp-con-tronco">tronco</label>
+				<input id="cp-con-tronco" class="entrada ref-campo" name="con_tronco" value={ vm.WithTrunk } placeholder="principal" size="10" list="cp-con-troncos" autocomplete="off" spellcheck="false"/>
+				@histSugerencias("cp-con-troncos", vm.WithTrunks)
+				<label for="cp-con-en">en</label>
+				<input id="cp-con-en" class="entrada ref-campo" name="con_en" value={ vm.WithAt } placeholder="punta" size="6" autocomplete="off" spellcheck="false"/>
+				<label for="cp-tronco">y este, tronco</label>
+				<input id="cp-tronco" class="entrada ref-campo" name="tronco" value={ vm.Trunk } placeholder="principal" size="10" list="cp-troncos" autocomplete="off" spellcheck="false"/>
+				@histSugerencias("cp-troncos", vm.Trunks)
+				<label for="cp-en">en</label>
+				<input id="cp-en" class="entrada ref-campo" name="en" value={ vm.At } placeholder="punta" size="6" autocomplete="off" spellcheck="false"/>
+				<button type="submit" class="btn btn-pequeno">Comparar</button>
+			</form>
+			for _, why := range vm.Truncated {
+				@ui.Flash("aviso", why)
+			}
+			if vm.Ready {
+				if vm.Added+vm.Removed+vm.Modified+vm.Renamed+vm.Edited == 0 && len(vm.Truncated) == 0 {
+					@ui.EmptyState("Los mismos archivos", "No hay ningún archivo distinto entre los dos.", nil)
+				} else {
+					<div class="diff-marco">
+						@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Src, Tx: int(vm.Tx), View: vm.View})
+					</div>
+				}
+			}
+		</div>
+	}
+}

@@ -30,16 +30,20 @@ type codeSearchJSON struct {
 	Next string `json:"next,omitempty"`
 	// Truncated: algunas líneas no caben en la respuesta.
 	Truncated bool `json:"truncated,omitempty"`
+	// Hint avisa, cuando no sale nada, de un filtro que aquí no hay y qué filtros valen.
+	Hint string `json:"hint,omitempty"`
 }
 
 type codeSearchProjectJSON struct {
 	Org       string               `json:"org"`
 	Project   string               `json:"project"`
 	Tx        uint64               `json:"tx"`
+	Trunk     string               `json:"trunk,omitempty"` // con ref=tronco@N
 	Files     []codeSearchFileJSON `json:"files"`
 	MoreFiles int                  `json:"more_files,omitempty"`
-	Cut       bool                 `json:"cut,omitempty"`     // puede haber más coincidencias
-	Partial   bool                 `json:"partial,omitempty"` // no se miró entero
+	NextSkip  int                  `json:"next_skip,omitempty"` // con proyecto:, va en `skip` para los archivos siguientes
+	Cut       bool                 `json:"cut,omitempty"`       // puede haber más coincidencias
+	Partial   bool                 `json:"partial,omitempty"`   // no se miró entero
 }
 
 type codeSearchFileJSON struct {
@@ -76,6 +80,13 @@ var codeSearchStops = map[string]string{
 
 func (a *API) registerCodeSearch() {
 	a.handle("GET /api/v1/search/code", a.need(a.codeSearch))
+	a.handle("GET /api/v1/search/files", a.need(a.fileSearchAll))   // busqueda_archivos_global.go
+	a.handle("GET "+projectGroup+"/files", a.need(a.fileSearch))    // busqueda_archivos.go
+	a.handle("GET "+projectGroup+"/languages", a.need(a.languages)) // lenguajes_ruta.go
+	a.handle("GET "+projectGroup+"/related-files", a.need(a.relatedFiles))
+	a.handle("GET "+projectGroup+"/related-tests", a.need(a.relatedTests)) // pruebas_relacionadas.go
+	a.handle("GET "+projectGroup+"/context", a.need(a.taskContext))        // contexto.go
+	a.handle("GET "+batchPath, a.need(a.batchRead))                        // lecturas_juntas.go
 }
 
 func (a *API) codeSearch(w http.ResponseWriter, r *http.Request, c caller) {
@@ -89,6 +100,15 @@ func (a *API) codeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	flag := func(name string) bool { v, _ := strconv.ParseBool(q.Get(name)); return v }
+	skip := 0
+	if v := q.Get("skip"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			fail(w, http.StatusUnprocessableEntity, "invalid_query", "skip es un número de archivos, desde 0.")
+			return
+		}
+		skip = n
+	}
 	// El hueco antes que la memoria, como en la web.
 	ctx := codesearch.Enter(r.Context())
 	defer codesearch.Leave(ctx)
@@ -100,8 +120,20 @@ func (a *API) codeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	res, err := codesearch.Everywhere(r.Context(), a.d.Authz, a.d.Q, a.t.SearchDB, a.t.JD, c.actor,
-		codesearch.AcrossQuery{Raw: q.Get("q"), Regex: flag("regex"), Case: flag("case"), Word: flag("word"), After: q.Get("after")})
+	in := codesearch.AcrossQuery{Raw: q.Get("q"), Regex: flag("regex"), Case: flag("case"), Word: flag("word"), After: q.Get("after"), SkipFiles: skip}
+	raw, ref, err := codesearch.TrunkRef(in.Raw, strings.TrimSpace(q.Get("ref")))
+	if err != nil {
+		a.failCodeSearch(w, r, err)
+		return
+	}
+	if in.Raw = raw; ref != "" {
+		trunk, tx, good := a.searchRef(w, r, c, in.Raw, ref)
+		if !good {
+			return
+		}
+		in.At, in.Prepare, in.Trunk = tx, a.indexForSearch, trunk
+	}
+	res, err := codesearch.Everywhere(r.Context(), a.d.Authz, a.d.Q, a.t.SearchDB, a.t.JD, c.actor, in)
 	codesearch.Leave(ctx)
 	if err != nil {
 		a.failCodeSearch(w, r, err)
@@ -113,8 +145,18 @@ func (a *API) codeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 				a.t.IndexText(r.Context(), x.Project)
 			}
 		}
+		for _, x := range res.Stale { // a medio indexar: se completa
+			a.t.IndexText(r.Context(), x.Project)
+		}
 	}
-	okDiff(w, codeSearchView(res))
+	out := codeSearchView(res)
+	for i := range out.Projects {
+		out.Projects[i].Trunk = in.Trunk
+	}
+	if out.Matches == 0 {
+		out.Hint = codesearch.ForeignFilterHint(codesearch.HintCode, r.URL.Query().Get("q"))
+	}
+	okDiff(w, out)
 }
 
 func (a *API) failCodeSearch(w http.ResponseWriter, r *http.Request, err error) {
@@ -125,17 +167,18 @@ func (a *API) failCodeSearch(w http.ResponseWriter, r *http.Request, err error) 
 	case r.Context().Err() != nil:
 		fail(w, http.StatusServiceUnavailable, "server_busy", "La petición tardó demasiado.")
 	case errors.As(err, &query):
-		fail(w, http.StatusUnprocessableEntity, "invalid_query", strings.TrimSpace(query.Reason+" "+query.Hint))
+		failField(w, http.StatusUnprocessableEntity, "invalid_query", strings.TrimSpace(query.Reason+" "+query.Hint), err)
 	case errors.As(err, &syntax):
-		fail(w, http.StatusUnprocessableEntity, "invalid_query", strings.TrimSpace(syntax.Reason+" "+syntax.Hint))
+		failField(w, http.StatusUnprocessableEntity, "invalid_query", strings.TrimSpace(syntax.Reason+" "+syntax.Hint), err)
 	case errors.As(err, &unknown):
-		fail(w, http.StatusUnprocessableEntity, "invalid_query", unknown.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid_query", unknown.Error(), err)
+	case errors.Is(err, codesearch.ErrSlowFilter):
+		fail(w, http.StatusUnprocessableEntity, "invalid_query", "Los filtros costaban demasiado: usa menos filtros o menos comodines.")
 	case errors.Is(err, codesearch.ErrBusy):
 		w.Header().Set("Retry-After", "5")
 		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos.")
 	case errors.Is(err, codesearch.ErrQuota):
-		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
-		fail(w, http.StatusTooManyRequests, "rate_limited", "Gastaste tu tiempo de búsqueda de este minuto. "+codesearch.QuotaHint(err))
+		failSearchTime(w, err)
 	default:
 		slog.Error("API: no se pudo buscar en el código", "error", err)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo buscar.")
@@ -147,7 +190,7 @@ func codeSearchView(res codesearch.Across) codeSearchJSON {
 		Matches: res.Lines, Stopped: codeSearchStops[res.Stopped], Next: res.Next}
 	room := codeSearchText
 	for _, h := range res.Hits {
-		p := codeSearchProjectJSON{Org: h.Org, Project: h.Project.Slug, Tx: h.Tx, Files: []codeSearchFileJSON{}, MoreFiles: h.MoreFiles, Cut: h.Cut, Partial: h.Partial}
+		p := codeSearchProjectJSON{Org: h.Org, Project: h.Project.Slug, Tx: h.Tx, Files: []codeSearchFileJSON{}, MoreFiles: h.MoreFiles, NextSkip: h.NextSkip, Cut: h.Cut, Partial: h.Partial}
 		for _, f := range h.Files {
 			file := codeSearchFileJSON{Path: f.Path, Matches: f.Found.Matches, Lines: []codeSearchLineJSON{}}
 			if c, ok := h.Last[f.LastTx]; ok {

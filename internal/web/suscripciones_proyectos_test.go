@@ -29,8 +29,11 @@ func TestMisSuscripcionesProyectos(t *testing.T) {
 	}
 
 	e.sessionFor(t, luis.ID)
+	e.sql(t, `INSERT INTO release_watches (project_id, user_id, marker, tx) VALUES ($1, $2, '', 0), ($1, $2, 'produccion', 1)`, p, luis.ID)
 	if html := body(e.get(t, page)); !strings.Contains(html, "equipo/jig") || !strings.Contains(html, "Nivel: Solo lo importante") {
 		t.Errorf("luis no ve lo que observa: %s", html)
+	} else if !strings.Contains(html, "versiones nuevas, @produccion") {
+		t.Errorf("luis no ve las versiones que vigila: %s", html)
 	}
 	if code := do("nivel", "todo"); code != http.StatusSeeOther {
 		t.Fatalf("cambiar nivel: %d", code)

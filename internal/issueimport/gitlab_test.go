@@ -103,6 +103,8 @@ func (f *fakeGitLab) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Link", `<https://publico.invalid/x?page=`+strconv.Itoa(page+1)+`>; rel="next"`)
 		}
 		_ = json.NewEncoder(w).Encode(all[from:to])
+	case strings.HasPrefix(esc, root+"/issues/") && strings.HasSuffix(esc, "/links"):
+		_, _ = w.Write([]byte("[]"))
 	case strings.HasPrefix(esc, root+"/issues/") && strings.HasSuffix(esc, "/notes"):
 		if f.private && r.Header.Get("PRIVATE-TOKEN") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -380,7 +382,7 @@ func TestGitLabRateLimitStopsAndResumes(t *testing.T) {
 	e := setup(t)
 	f := newFakeGL(t)
 	seedGL(f)
-	f.budget = 5 // proyecto, estadísticas, una página y las notas y reacciones de su primer issue
+	f.budget = 6 // proyecto, estadísticas, una página y las notas, reacciones y enlaces de su primer issue
 	r := e.runGL(t, f, issueimport.StartInput{IncludeClosed: true})
 	if r.Status != issueimport.RateLimited || !strings.HasPrefix(r.Message, "GitLab agotó el límite") || !strings.Contains(r.Message, "Se libera a las") || r.ResetAt.IsZero() {
 		t.Fatalf("debía parar por el límite: %+v", r)
@@ -447,6 +449,8 @@ func TestParseGitLab(t *testing.T) {
 		{"http://localhost:8080", "eq/app", "http://localhost:8080", "eq/app"},
 		{"http://127.0.0.1:9", "eq/app", "http://127.0.0.1:9", "eq/app"},
 		{"https://git.empresa.com/gitlab", "eq/app", "https://git.empresa.com/gitlab", "eq/app"},
+		{"https://git.empresa.com/gitlab", "https://git.empresa.com/gitlab/eq/sub/app", "https://git.empresa.com/gitlab", "eq/sub/app"},
+		{"", "https://git.empresa.com/gitlab//eq/app", "https://git.empresa.com/gitlab", "eq/app"},
 	} {
 		got, err := issueimport.ParseGitLab(c.server, c.in)
 		if err != nil || got.Server != c.wantServer || got.Path != c.wantPath {
@@ -513,5 +517,24 @@ func TestRedirectToPlainHTTPIsNotFollowed(t *testing.T) {
 	to, _ := http.NewRequest(http.MethodGet, "http://gitlab.example/api/v4/x", nil)
 	if err := g.HTTP.CheckRedirect(to, []*http.Request{from}); !errors.Is(err, http.ErrUseLastResponse) {
 		t.Fatalf("redirección a http: %v", err)
+	}
+}
+
+// Bajo una subruta, Ref vuelve a dar el mismo proyecto y una redirección fuera de ella no se sigue.
+func TestGitLabSubpath(t *testing.T) {
+	p := issueimport.GitLabProject{Server: "https://empresa.example/gitlab", Path: "eq/app"}
+	if got, err := issueimport.ParseGitLab("", p.Ref()); err != nil || got != p {
+		t.Fatalf("Ref %q -> %+v %v", p.Ref(), got, err)
+	}
+	for _, bad := range []string{"https://h.example/a/b/c/d/e", "https://h.example/a%2Fb", "https://h.example/../x"} {
+		if _, err := issueimport.ParseGitLabServer(bad); err == nil {
+			t.Errorf("se admitió %s", bad)
+		}
+	}
+	g := issueimport.NewGitLab("glpat-x", p)
+	from, _ := http.NewRequest(http.MethodGet, "https://empresa.example/gitlab/api/v4/x", nil)
+	to, _ := http.NewRequest(http.MethodGet, "https://empresa.example/otra/x", nil)
+	if err := g.HTTP.CheckRedirect(to, []*http.Request{from}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("redirección fuera de la subruta: %v", err)
 	}
 }

@@ -100,3 +100,32 @@ func (g *GitLab) IssueReactions(ctx context.Context, i Issue) (Reactions, error)
 	}
 	return r, nil
 }
+
+// gtReaction son los nombres de Gitea y Forgejo que tienen equivalente aquí.
+var gtReaction = map[string]string{
+	"+1": "+1", "-1": "-1", "laugh": "risa", "hooray": "celebrar", "confused": "confuso", "heart": "corazon", "rocket": "cohete", "eyes": "ojos",
+}
+
+// IssueReactions implementa issueReactor: una petición por issue nuevo. Las de los comentarios no se piden.
+func (g *Gitea) IssueReactions(ctx context.Context, i Issue) (Reactions, error) {
+	var r Reactions
+	err := g.Items(ctx, "/issues/"+strconv.Itoa(i.Number)+"/reactions", nil, func(raw json.RawMessage) error {
+		var a struct {
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return g.unreadable(err)
+		}
+		if key, ok := gtReaction[a.Content]; ok {
+			r = r.set(key, r[key]+1)
+		}
+		return nil
+	})
+	if errors.Is(err, ErrNotFound) { // una instalación sin esa ruta
+		return i.Reactions, nil
+	}
+	if err != nil {
+		return i.Reactions, err
+	}
+	return r, nil
+}

@@ -35,15 +35,26 @@ type Watcher struct {
 	Hub     *notify.Hub
 	Bus     *Bus
 	OrgSlug string // respaldo si no se puede leer la organización de un proyecto
-	// OnLand se llama con el agente de cada cambio nuevo del tronco (topes por agente).
-	OnLand func(ctx context.Context, agent string)
+	// OnLand se llama con el proyecto y el agente de cada cambio nuevo del tronco (topes por agente).
+	OnLand func(ctx context.Context, p store.Project, agent string)
+	// OnTrunkLand se llama con cada cambio nuevo del tronco principal y la hora a la que entró (lo que se salta una congelación).
+	OnTrunkLand func(ctx context.Context, p store.Project, tx uint64, agent string, at time.Time)
+	// OtherTrunksFrozen dice si algún tronco que no es principal está congelado y desde cuándo, y OnOtherTrunkLand se llama con
+	// cada cambio que entra en ellos entretanto (congelado_troncos.go). Sin las dos, esos troncos no se leen.
+	OtherTrunksFrozen func(ctx context.Context, projectID uuid.UUID) (time.Time, bool, error)
+	OnOtherTrunkLand  func(ctx context.Context, p store.Project, trunk string, tx uint64, agent string, at time.Time)
 	// OnVerify se llama con cada lectura de verify_status que salió bien (issues cierra los `fixes` y reabre al revertir).
 	OnVerify func(ctx context.Context, p store.Project, v jigd.VerifyFull)
+	// OnTrunkVerify, lo mismo de cada tronco de versión que se conserva (issues cierra los de sus incidentes).
+	OnTrunkVerify func(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull)
 	// OnState se llama cuando algo del proyecto cambió (o cada 15 s) con tipMoved = el tronco avanzó desde la última vez (o es la
 	// primera pasada). Propuestas lo usa para resolver las aprobaciones de zona pendientes y recalcular sus comprobaciones.
 	OnState func(ctx context.Context, p store.Project, tipMoved bool)
 	// OnRun se llama con cada corrida nueva del verificador (verde o rojo) vista por primera vez y reciente.
 	OnRun func(ctx context.Context, p store.Project, ok bool, scope string, tip uint64, durationMs int64)
+	// OnNow, si no es nil, recibe en cada paso del líder cómo está el proyecto ahora (internal/panorama): `folders`, el
+	// incidente abierto, las aprobaciones pendientes en principal y los cambios en rojo sin revertir.
+	OnNow func(ctx context.Context, p store.Project, f jigd.Folders, in *jigd.Incident, approvals, held int)
 	Fast  time.Duration
 	Slow  time.Duration
 	// HistoryQuiet es cuánto se espera a que una subida de historia deje de crecer antes de anunciarla; 0: historyQuiet.
@@ -100,6 +111,10 @@ func (w *Watcher) takeForced(id uuid.UUID) bool {
 }
 
 type projState struct {
+	// Lo último leído del verificador y del tablero, para OnNow.
+	nowIncident           *jigd.Incident
+	nowApprovals, nowHeld int
+
 	started    bool
 	lastTip    uint64
 	sig        string
@@ -110,8 +125,8 @@ type projState struct {
 	concerns   map[string]bool
 	// Avisos de reparación abiertos, las reversiones que cubren y hasta cuándo no preguntar a un jigd que no los tiene.
 	repairs        map[string]bool
-	covered        map[uint64]bool
-	byVerifier     map[uint64]bool // @N de reversión -> la hizo el verificador (jigd.Show.ByVerifier); se pregunta una vez
+	covered        map[trunkTx]bool
+	byVerifier     map[trunkTx]bool // reversión -> la hizo el verificador (jigd.Show.ByVerifier); se pregunta una vez
 	noRepairsUntil time.Time
 	stalled        map[string]bool // carpetas con aviso de agente parado abierto
 	stalledSet     bool            // ya se cerraron los avisos de paradas que terminaron antes de este arranque
@@ -122,13 +137,17 @@ type projState struct {
 	lastEvent      int64  // suplente: último evento durable repetido al Bus
 	link           string // el nombre de jig con el que se armó
 	incSet         bool   // ya se cerraron los avisos de incidentes que terminaron antes de este arranque
-	// Incidentes `frozen` de los demás troncos (congelado.go): el abierto de cada uno, si jig aplica ventanas y si ya se leyeron.
-	frozen               map[string]int64
-	frozenOn, frozenRead bool
-	diary                *int64 // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
-	diarySeeded          bool   // ya se miró desde dónde seguir según lo guardado
-	brought              uint64 // último @N de historia subida sin anunciar (historia.go)
-	broughtSeen          time.Time
+	// Incidentes de los demás troncos (congelado.go): el avisado de cada uno y si ya se leyeron.
+	trunkIncident map[string]int64
+	trunksRead    bool
+	// Lo congelado fuera de principal (congelado_troncos.go): desde cuándo mira este proceso y el último @N visto de cada tronco.
+	otherBorn   time.Time
+	otherSeen   map[string]uint64
+	diary       *int64 // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
+	diarySeeded bool   // ya se miró desde dónde seguir según lo guardado
+	diarySaved  int64  // el cursor que ya está guardado
+	brought     uint64 // último @N de historia subida sin anunciar (historia.go)
+	broughtSeen time.Time
 }
 
 // Touch anota que alguien mira el proyecto: el sondeo pasa a ser rápido unos segundos.
@@ -595,12 +614,18 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 			}
 			slog.Debug("vivo: notices", "proyecto", p.Slug, "error", err)
 		}
-		// Antes que el verificador, que al arrancar cierra los avisos de incidentes que ya no están.
-		if err := w.frozenEvents(ctx, p, st); err != nil {
+		if err := w.otherTrunkLands(ctx, p, st); err != nil {
 			if errors.Is(err, errChanged) {
 				return err
 			}
-			slog.Debug("vivo: incidentes por congelación", "proyecto", p.Slug, "error", err)
+			slog.Debug("vivo: troncos congelados", "proyecto", p.Slug, "error", err)
+		}
+		// Antes que el verificador, que al arrancar cierra los avisos de incidentes que ya no están.
+		if err := w.trunkEvents(ctx, p, st); err != nil {
+			if errors.Is(err, errChanged) {
+				return err
+			}
+			slog.Debug("vivo: incidentes de otros troncos", "proyecto", p.Slug, "error", err)
 		}
 		if err := w.verifyEvents(ctx, p, st); err != nil {
 			if errors.Is(err, errChanged) {
@@ -629,6 +654,9 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 		if w.OnState != nil && w.still(ctx, p) == nil {
 			w.OnState(ctx, p, tipMoved)
 		}
+	}
+	if w.OnNow != nil {
+		w.OnNow(ctx, p, f, st.nowIncident, st.nowApprovals, st.nowHeld)
 	}
 	if changed && w.Bus != nil {
 		w.Bus.Send(Signal{Project: p.ID, Kind: "estado", Tx: f.Tip})
@@ -709,7 +737,10 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 			return fmt.Errorf("evento de land @%d: %w", tx, err) // st.lastTip no avanza: se reintenta, y la Key no repite los ya avisados
 		}
 		if w.OnLand != nil {
-			w.OnLand(ctx, r.Agent)
+			w.OnLand(ctx, p, r.Agent)
+		}
+		if w.OnTrunkLand != nil && r.LandedAt.Valid {
+			w.OnTrunkLand(ctx, p, tx, r.Agent, r.LandedAt.Time)
 		}
 	}
 	st.lastTip = tip
@@ -742,19 +773,18 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 			w.OnRun(ctx, p, v.LastRun.OK, v.LastRun.Scope, v.LastRun.Tip, v.LastRun.DurationMs)
 		}
 	}
+	st.nowIncident, st.nowHeld = v.Incident, len(v.Held)
 	if w.OnVerify != nil {
 		defer w.OnVerify(ctx, p, v)
 	}
-	if !st.incSet && (!st.frozenOn || st.frozenRead) { // sin saber qué hay en los demás troncos no se cierra nada
+	if !st.incSet && st.trunksRead { // sin saber qué hay en los demás troncos no se cierra nada
 		// Primera lectura: un incidente que se cerró mientras nadie miraba ya no vuelve a salir por ningún sitio.
 		st.incSet = true
-		keep := st.frozenSubjects()
+		keep := st.trunkSubjects()
 		if v.Incident != nil {
 			keep = append(keep, "incidente "+strconv.FormatInt(v.Incident.ID, 10))
 		}
-		if v.Incident == nil || st.frozenOn {
-			w.Hub.ResolveExcept(ctx, p, notify.KindIncident, keep)
-		}
+		w.Hub.ResolveExcept(ctx, p, notify.KindIncident, keep)
 	}
 	// El cierre se olvida solo cuando quedó guardado: si falla, sus avisos seguirían abiertos, así que se reintenta.
 	if id := st.incidentID; id != 0 && (v.Incident == nil || v.Incident.ID != id) {
@@ -786,40 +816,7 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 			Data: map[string]any{"human": human, "tests": in.Tests, "suspects": in.Suspects}, Key: fmt.Sprintf("incidente:%s:%d", p.ID, in.ID),
 		})
 	}
-	for _, r := range v.Reverts {
-		// Una reversión de hace más de un día, vista por primera vez, es historia, no una novedad que avisar.
-		if time.Since(time.UnixMilli(r.TimeMs)) > 24*time.Hour {
-			continue
-		}
-		// El aviso dice «el servidor revirtió»: lo que alguien pidió revertir no se le atribuye.
-		mine, known := st.byVerifier[r.RevertTx]
-		if !known {
-			show, err := w.JD.Show(ctx, p.JigdProject, r.RevertTx)
-			if err != nil {
-				continue // se vuelve a preguntar en la próxima lectura
-			}
-			if st.byVerifier == nil {
-				st.byVerifier = map[uint64]bool{}
-			}
-			mine = show.ByVerifier()
-			st.byVerifier[r.RevertTx] = mine
-		}
-		if !mine {
-			continue
-		}
-		txs := strconv.FormatUint(r.Tx, 10)
-		ok, _ := w.Hub.Publish(ctx, notify.Event{
-			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindRevert, Tx: r.RevertTx, Actor: r.Agent, Task: "", Subject: "@" + txs,
-			Title: "El servidor revirtió @" + txs + " en " + w.fullName(p), Body: short(r.Motive+"\n"+r.Summary, 400),
-			Href: w.base(p) + "/cambio/" + strconv.FormatUint(r.RevertTx, 10), Data: map[string]any{"revierte": r.Tx, "recuperar": r.Recover, "responsible": w.responsibleOf(ctx, p, r.Tx), "repair": st.covered[r.RevertTx]},
-			Key: fmt.Sprintf("reversion:%s:%d", p.ID, r.RevertTx),
-		})
-		if ok {
-			if rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(r.Tx)}); err == nil {
-				w.Hub.MarkRevertedInDigests(ctx, p, rec.Task, rec.Agent)
-			}
-		}
-	}
+	w.revertNotices(ctx, p, st, "", v.Reverts)
 	return nil
 }
 
@@ -831,6 +828,7 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
+	st.nowApprovals = b.Approvals.Pending
 	// Reparos de revisión abiertos.
 	now := map[string]bool{}
 	for _, c := range b.Concerns {

@@ -16,7 +16,7 @@ func TestHoyYPreguntas(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/today") {
 			_, _ = w.Write([]byte(`{"changes":3,"agents":[{"agent":"bot","changes":3,"reverted":1,"projects":["o/p"]}],
 				"reverts":[{"project":"o/p","tx":9,"reverted_tx":7,"agent":"bot"}],
-				"questions":[{"project":"o/p","agent":"bot","question":"¿Cuál?\u001b[2J","blocked":true}],"pending":[{"kind":"reply","count":2}]}`))
+				"questions":[{"project":"o/p","agent":"bot","question":"¿Cuál?\u001b[2J","blocked":true,"url":"https://x/o/p/preguntas#p-9"}],"pending":[{"kind":"reply","count":2}]}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"data":[{"agent":"bot","question":"¿Cuál?","options":["a","b"],"state":"waiting","url":"https://x/preguntas#p-1"}],"next_cursor":null}`))
@@ -29,7 +29,7 @@ func TestHoyYPreguntas(t *testing.T) {
 		t.Fatalf("hoy: %d %s", code, errs)
 	}
 	sinOrdenes(t, "hoy", out)
-	for _, want := range []string{"24 horas: 3", "@9 deshizo @7", "el agente está parado", "Avisos sin ver: 2"} {
+	for _, want := range []string{"24 horas: 3", "@9 deshizo @7", "el agente está parado", "https://x/o/p/preguntas#p-9", "Avisos sin ver: 2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("hoy sin %q:\n%s", want, out)
 		}

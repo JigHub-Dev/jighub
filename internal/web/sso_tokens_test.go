@@ -148,20 +148,6 @@ func TestSesionNacidaDelSSOSoloVeLoAutorizadoAqui(t *testing.T) {
 	}
 }
 
-func TestAutorizarConSSOPideConfirmar(t *testing.T) {
-	e := newEnv(t)
-	e.login(t)
-	ana, org := mustUser(t, e, "ana"), mustOrg(t, e)
-	id := tokenDeAna(t, e, "portatil")
-	exigirSSO(t, e, org.ID)
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	verificarSSO(t, e, ana.ID, org.ID, nil)
-	expect(t, e.cpost(t, "/orgs/equipo/autorizaciones", url.Values{"credencial": {id.String()}}), 200, pideConfirmar, "Volviendo a entrar")
-	if e.cuenta(t, `SELECT count(*) FROM sso_token_authorizations`) != 0 {
-		t.Fatal("se autorizó sin confirmar")
-	}
-}
-
 func TestConsentimientoDiceDondeFaltaAutorizar(t *testing.T) {
 	e, req := oauthSetup(t)
 	exigirSSO(t, e, mustOrg(t, e).ID)

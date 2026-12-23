@@ -1,0 +1,104 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Cambiar varios archivos en un solo cambio (code_varios.go). Aquí va el marcado fijo; la lista, el editor, los cambios y los
+// choques los pinta web/src/islands/varios.js, siempre como texto.
+templ variosPage(vm VariosVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Cambiar varios archivos</h1>
+					<p>
+						if vm.Direct {
+							Todo entra al tronco como un solo cambio, o no entra nada.
+						} else {
+							Aquí no entras directo al tronco: todo va en una sola propuesta.
+						}
+						Lo que aún no guardaste se queda en este navegador hasta 7 días y se borra al cerrar sesión.
+					</p>
+				</div>
+			</header>
+			<noscript>
+				<p class="prop-alerta">Esta página necesita JavaScript. Sin él, edita los archivos de uno en uno.</p>
+			</noscript>
+			<div class="va-zona" data-varios data-proyecto={ vm.RefBase } data-usuario={ vm.Handle } data-punta={ strconv.FormatUint(vm.Tip, 10) } data-abrir={ vm.Open } hidden>
+				<form class="va-zona" data-anadir>
+					<div class="campo ed-ruta">
+						<label for="va-ruta">Ruta del archivo</label>
+						<input class="entrada mono" id="va-ruta" type="text" name="ruta" required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+					</div>
+					<div class="va-acciones">
+						<button class="btn" type="submit" value="editar">
+							@ui.Icon("pencil")
+							<span>Editar</span>
+						</button>
+						<button class="btn" type="submit" value="crear">
+							@ui.Icon("file-plus")
+							<span>Crear</span>
+						</button>
+						<button class="btn" type="submit" value="borrar">
+							@ui.Icon("trash-2")
+							<span>Eliminar</span>
+						</button>
+					</div>
+				</form>
+				<p class="prop-alerta" role="alert" data-aviso hidden></p>
+				<ul class="va-lista" data-lista aria-label="Archivos de este cambio"></ul>
+				<div class="va-zona" data-editor hidden>
+					<div class="campo ed-ruta">
+						<label for="va-destino">Se guarda en</label>
+						<input class="entrada mono" id="va-destino" type="text" maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="va-destino-ayuda"/>
+						<p id="va-destino-ayuda" class="campo-ayuda">Cambiar la ruta renombra o mueve el archivo en el mismo cambio.</p>
+					</div>
+					<div class="campo">
+						<label for="va-texto">Contenido</label>
+						<textarea class="entrada ed-texto" id="va-texto" spellcheck="false" autocapitalize="off" aria-describedby="va-teclas"></textarea>
+						<p id="va-teclas" class="campo-ayuda">Tab sangra. Esc y después Tab sale del cuadro.</p>
+					</div>
+				</div>
+				<div class="va-zona" data-choques></div>
+				<div class="va-zona" data-cambios></div>
+				<form class="va-zona" data-guardar>
+					<fieldset class="ed-guardar">
+						<legend>Guardar el cambio</legend>
+						<div class="campo">
+							<label for="va-motivo">
+								if vm.Direct {
+									Motivo del cambio
+								} else {
+									Título de la propuesta
+								}
+							</label>
+							<input class="entrada" id="va-motivo" type="text" name="motivo" required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase"/>
+						</div>
+						<div class="campo">
+							<label for="va-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+							<textarea class="entrada" id="va-notas" name="notas" rows="3" maxlength="20000"></textarea>
+						</div>
+						<div class="form-acciones">
+							<button class="btn btn-primario" type="submit">
+								if vm.Direct {
+									Guardar en el tronco
+								} else {
+									Proponer el cambio
+								}
+							</button>
+							if vm.Direct {
+								<button class="btn" type="button" data-proponer>Proponer para revisión</button>
+							}
+							<button class="btn" type="button" data-ver>Ver cambios</button>
+						</div>
+						<p class="campo-ayuda" role="status" data-estado></p>
+					</fieldset>
+				</form>
+			</div>
+			<span data-island="varios" hidden></span>
+		</div>
+	}
+}

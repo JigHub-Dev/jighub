@@ -33,6 +33,8 @@ func init() {
 		audit.TaskRunRequested:     "Pidió ejecutar una tarea",
 		audit.TaskRunCanceled:      "Canceló la ejecución de una tarea",
 		audit.TaskRunDeleted:       "Borró una ejecución de una tarea",
+		audit.TaskRetentionSet:     "Cambió cuánto se guardan las ejecuciones de tareas",
+		audit.TaskRunsFreed:        "Liberó espacio borrando ejecuciones de tareas antiguas o sus archivos",
 	} {
 		auditLabels[k] = v
 	}
@@ -46,6 +48,7 @@ func (s *Server) registerTareas(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/tareas/maquinas", s.project(s.tareaMaquina))
 	p.HandleFunc("POST /{org}/{proj}/tareas/aceptar", s.project(s.tareaAceptar))
 	p.HandleFunc("POST /{org}/{proj}/tareas/retirar", s.project(s.tareaRetirar))
+	p.HandleFunc("POST /{org}/{proj}/tareas/retencion", s.project(s.tareaRetencion))
 }
 
 // Estado de la aceptación de una tarea con secretos o que corre sola.
@@ -53,6 +56,7 @@ const (
 	acceptNone    = "falta"
 	acceptChanged = "cambio"
 	acceptCurrent = "vigente"
+	acceptStale   = "codigo" // la definición es la aceptada, pero el código que ejecuta donde hay secretos, no
 )
 
 // TareaRow es una tarea en la pestaña.
@@ -60,10 +64,12 @@ type TareaRow struct {
 	Def         tasks.Definition
 	When        string
 	Fingerprint string
-	Accept      string // "" si la tarea no usa secretos ni corre sola; si no, acceptNone, acceptChanged o acceptCurrent
+	Accept      string     // acceptNone, acceptChanged, acceptStale o acceptCurrent: toda tarea se puede aceptar
+	Hold        tasks.Hold // lo que espera aprobación donde hay secretos
 	Accepted    tasks.Acceptance
 	Last        *tasks.LastRun // solo para miembros
 	CanRun      bool
+	Badge       string // lo que se pega en un README; solo en un proyecto público
 }
 
 // TareasVM es la pestaña «Tareas».
@@ -86,6 +92,7 @@ type TareasSecretosVM struct {
 	Machines  []tasks.RunnerInfo
 	Missing   []string // nombrados por alguna tarea y sin guardar
 	NoSupport bool
+	Retention tasks.Retention
 }
 
 // loadTasks lee las tareas de la punta. problem es la frase que se enseña si no se puede.
@@ -107,6 +114,21 @@ func (s *Server) loadTasks(ctx context.Context, p store.Project) (defs tasks.Def
 	}
 	slog.WarnContext(ctx, "tareas: no se pudieron leer", "proyecto", p.Slug, "error", err)
 	return defs, false, "No podemos leer las tareas ahora. Vuelve a cargar en unos segundos."
+}
+
+// groupText dice qué pasa con la segunda del grupo de concurrencia.
+func groupText(d tasks.Definition) string {
+	then := "la segunda espera su turno"
+	if d.ReplaceWaiting {
+		then = "la nueva sustituye a la que espera turno"
+	}
+	return "Grupo «" + d.Group() + "»: " + then + "."
+}
+
+// taskBadgeMarkdown es la insignia de una tarea enlazada a sus ejecuciones.
+func taskBadgeMarkdown(baseURL string, ref ProjectRef, task string) string {
+	base := strings.TrimRight(baseURL, "/") + ref.Base()
+	return "[![" + task + "](" + base + "/insignia/tarea/" + task + ".svg)](" + base + "/tareas/ejecuciones?tarea=" + task + ")"
 }
 
 // whenText dice en una frase cuándo corre una tarea.
@@ -168,23 +190,34 @@ func (s *Server) tareasPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 			}
 		}
 	}
+	public := s.canView(ctx, ref.Project, nil)
 	for _, d := range defs.Tasks {
 		row := TareaRow{Def: d, When: whenText(d), Fingerprint: d.Fingerprint()}
-		if d.HasSecrets() || d.Automatic() {
-			a, ok := accepts[d.Name]
-			switch {
-			case !ok:
-				row.Accept = acceptNone
-			case a.Covers(d):
-				row.Accept, row.Accepted = acceptCurrent, a
-			default:
-				row.Accept, row.Accepted = acceptChanged, a
+		if public && tasks.ValidName(d.Name) {
+			row.Badge = taskBadgeMarkdown(s.cfg.BaseURL, ref, d.Name)
+		}
+		a, ok := accepts[d.Name]
+		switch {
+		case !ok:
+			row.Accept = acceptNone
+		case a.Covers(d):
+			row.Accept, row.Accepted = acceptCurrent, a
+		default:
+			row.Accept, row.Accepted = acceptChanged, a
+		}
+		if runs := s.TaskRuns(); runs != nil && d.Problem == "" {
+			if row.Hold, err = runs.Clearance(ctx, ref.Project, d, defs.Tx); err != nil {
+				s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir las tareas", "No pudimos comprobar qué está aprobado; vuelve a cargar.")
+				return
+			}
+			if row.Hold.Waiting() && row.Accept == acceptCurrent {
+				row.Accept = acceptStale
 			}
 		}
 		if l, ok := last[d.Name]; ok {
 			row.Last = &l
 		}
-		row.CanRun = s.taskRuns != nil && !ref.Project.ArchivedAt.Valid && d.Problem == "" && (!d.HasSecrets() || row.Accept == acceptCurrent) &&
+		row.CanRun = s.taskRuns != nil && !ref.Project.ArchivedAt.Valid && d.Problem == "" && !row.Hold.Waiting() && (!d.HasSecrets() || row.Accept == acceptCurrent) &&
 			s.taskSecrets.CanRun(ctx, actor, ref.Project, d)
 		vm.Rows = append(vm.Rows, row)
 	}
@@ -194,6 +227,8 @@ func (s *Server) tareasPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 // Lo que la tarea no hace mientras nadie que administra la acepte.
 func acceptMissing(d tasks.Definition) string {
 	switch {
+	case !d.HasSecrets() && !d.Automatic():
+		return "Un agente (o quien use jh o la API) no la ejecuta hasta que alguien que administra la acepte."
 	case !d.HasSecrets():
 		return "Corre sola: no se lanza hasta que alguien que administra la acepte."
 	case d.Automatic():
@@ -205,15 +240,33 @@ func acceptMissing(d tasks.Definition) string {
 // acceptGrants es lo que se concede al aceptar.
 func acceptGrants(d tasks.Definition) string {
 	switch {
+	case !d.HasSecrets() && !d.Automatic():
+		return "Al aceptar, un agente que pueda entrar cambios podrá ejecutarla en las máquinas del proyecto, sobre la punta y con los parámetros que declara."
 	case !d.HasSecrets():
-		return "Al aceptar, se lanzará sola en las máquinas del proyecto."
+		return "Al aceptar, se lanzará sola en las máquinas del proyecto, y un agente que pueda entrar cambios podrá ejecutarla."
 	case d.Automatic():
 		return "Al aceptar, se lanzará sola, y esta orden y todo lo que ejecute podrá leer esos secretos en una máquina autorizada."
 	}
 	return "Al aceptar, esta orden y todo lo que ejecute podrá leer esos secretos en una máquina autorizada."
 }
 
-const acceptScripts = "La aceptación cubre lo escrito en jig.toml, no los guiones ni los archivos que la orden llame: un cambio en ellos corre sin volver a pedirla."
+const acceptScripts = "Sin secretos en las máquinas, la aceptación cubre lo escrito en jig.toml, no los guiones ni los archivos que la orden llame: un cambio en ellos corre sin volver a pedirla."
+
+// watchText dice qué se vigila de una tarea que corre donde hay secretos.
+func watchText(d tasks.Definition) string {
+	if len(d.Paths) == 0 {
+		return "Se vigila todo el árbol: cualquier cambio en el proyecto vuelve a pedir la aprobación."
+	}
+	return "Se vigilan jig.toml (esta tarea) y estas rutas: " + strings.Join(d.Paths, ", ") + ". Lo demás que la orden llame corre sin volver a pedirla."
+}
+
+// holdDiff es la comparación entre lo último aprobado y lo que se ve.
+func holdDiff(vm TareasVM, row TareaRow) string {
+	return vm.Ref.Base() + "/comparar/@" + strconv.FormatUint(row.Hold.Since, 10) + "..@" + strconv.FormatUint(vm.Tx, 10)
+}
+
+// gatedTask dice si la tarea se aprueba con su código.
+func gatedTask(row TareaRow) bool { return row.Def.HasSecrets() || row.Hold.Waiting() }
 
 // tareaAdmin comprueba que quien pide administra el proyecto. Si no, ya respondió.
 func (s *Server) tareaAdmin(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) (authz.Actor, bool) {
@@ -248,6 +301,9 @@ func (s *Server) tareasSecretos(w http.ResponseWriter, r *http.Request, ref Proj
 	if vm.Secrets, err = s.taskSecrets.List(ctx, actor, ref.Project); err == nil {
 		vm.Machines, err = s.taskSecrets.Runners(ctx, actor, ref.Project)
 	}
+	if err == nil {
+		vm.Retention, err = s.taskSecrets.Retention(ctx, ref.Project.ID)
+	}
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir los secretos", err.Error())
 		return
@@ -273,7 +329,7 @@ func (s *Server) tareasSecretos(w http.ResponseWriter, r *http.Request, ref Proj
 // tareaError pasa los errores que la persona puede resolver a avisos; el resto queda como fallo nuestro (finish).
 func tareaError(err error) error {
 	for _, e := range []error{tasks.ErrAdminOnly, tasks.ErrSecretName, tasks.ErrSecretValue, tasks.ErrTooManySecrets, tasks.ErrNoSuchSecret,
-		tasks.ErrDefinitionChanged, tasks.ErrNoSuchRunner} {
+		tasks.ErrDefinitionChanged, tasks.ErrNoSuchRunner, tasks.ErrRetention} {
 		if errors.Is(err, e) {
 			return errString(capitalize(e.Error()) + ".")
 		}
@@ -308,16 +364,26 @@ func (s *Server) tareaSecretoBorrar(w http.ResponseWriter, r *http.Request, ref 
 	s.finish(w, r, ref.Base()+"/tareas/secretos", tareaError(err), "Secreto borrado.")
 }
 
+func (s *Server) tareaRetencion(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	actor, ok := s.tareaAdmin(w, r, ref, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	runDays, errRuns := strconv.Atoi(formVal(r, "ejecuciones"))
+	fileDays, errFiles := strconv.Atoi(formVal(r, "archivos"))
+	err := tasks.ErrRetention
+	if errRuns == nil && errFiles == nil {
+		err = s.taskSecrets.SetRetention(r.Context(), actor, ref.Project, tasks.Retention{RunDays: runDays, FileDays: fileDays}, clientIP(r))
+	}
+	s.finish(w, r, ref.Base()+"/tareas/secretos", tareaError(err), "Guardado. Lo que ya pasó del plazo se borra en menos de una hora.")
+}
+
 func (s *Server) tareaMaquina(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	actor, ok := s.tareaAdmin(w, r, ref, u)
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
 	allow := formVal(r, "secretos") == "si"
-	// Ampliar quién recibe secretos pide confirmar que sigues siendo tú; quitarlo, no.
-	if allow && !s.requireConfirmed(w, r, *u) {
-		return
-	}
 	id, err := uuid.Parse(formVal(r, "maquina"))
 	if err != nil {
 		err = tasks.ErrNoSuchRunner
@@ -333,7 +399,7 @@ func (s *Server) tareaMaquina(w http.ResponseWriter, r *http.Request, ref Projec
 
 func (s *Server) tareaAceptar(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	actor, ok := s.tareaAdmin(w, r, ref, u)
-	if !ok || !s.formOrFail(w, r) || !s.requireConfirmed(w, r, *u) {
+	if !ok || !s.formOrFail(w, r) {
 		return
 	}
 	to := ref.Base() + "/tareas"
@@ -347,12 +413,15 @@ func (s *Server) tareaAceptar(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	d, found := defs.Find(formVal(r, "tarea"))
-	if !found || d.Problem != "" {
+	runs := s.TaskRuns()
+	seen, err := strconv.ParseUint(formVal(r, "tx"), 10, 64)
+	if !found || d.Problem != "" || runs == nil || err != nil {
 		s.finish(w, r, to, tareaError(tasks.ErrDefinitionChanged), "")
 		return
 	}
-	err := s.taskSecrets.Accept(ctx, actor, ref.Project, d, defs.Tx, formVal(r, "huella"), clientIP(r))
-	s.finish(w, r, to, tareaError(err), "Aceptaste «"+d.Name+"» como está en @"+strconv.FormatUint(defs.Tx, 10)+". Si cambia, se vuelve a pedir.")
+	// Se aprueba el @N que la persona tenía delante, no el de ahora.
+	err = runs.Approve(ctx, actor, ref.Project, d.Name, seen, formVal(r, "huella"), clientIP(r))
+	s.finish(w, r, to, tareaError(err), "Aceptaste «"+d.Name+"» como está en @"+strconv.FormatUint(seen, 10)+". Si cambia, se vuelve a pedir.")
 }
 
 func (s *Server) tareaRetirar(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -360,6 +429,10 @@ func (s *Server) tareaRetirar(w http.ResponseWriter, r *http.Request, ref Projec
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	err := s.taskSecrets.Unaccept(r.Context(), actor, ref.Project, formVal(r, "tarea"), clientIP(r))
+	unaccept := s.taskSecrets.Unaccept
+	if runs := s.TaskRuns(); runs != nil {
+		unaccept = runs.Unaccept // además se lo cuenta a quien la estaba esperando
+	}
+	err := unaccept(r.Context(), actor, ref.Project, formVal(r, "tarea"), clientIP(r))
 	s.finish(w, r, ref.Base()+"/tareas", tareaError(err), "Retiraste la aceptación: la tarea ya no corre sola ni recibe secretos.")
 }

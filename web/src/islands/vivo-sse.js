@@ -5,7 +5,7 @@
 // espera 300 ms (para juntar ráfagas) y a cada uno de esos elementos se le manda el evento `vivo`, que su hx-trigger
 // convierte en la misma petición htmx de siempre (mismo fragmento, mismo destino). Con la pestaña oculta se cierra el flujo y no se pide nada;
 // al volver a verse se refresca una vez. Con el menú «Posponer» abierto tampoco (el morph lo cerraría): la señal queda
-// pendiente y se aplica al cerrarse.
+// pendiente y se aplica al cerrarse. Igual con una respuesta a medias en un formulario `data-responder` (el morph la borraría).
 //
 // El sondeo htmx (`every 30s`) queda de respaldo: solo se deja pasar mientras el flujo no está conectado.
 // Si el flujo se cae se reconecta con retroceso exponencial y la franja lo dice («Reconectando…»).
@@ -18,6 +18,9 @@
 export const ESPERA_MS = 300
 export const TOPE_RETROCESO_MS = 30000
 const MENU_ABIERTO = '[data-posponer][open]'
+// Un formulario con el foco, con texto escrito o con una opción marcada. El campo lleva placeholder=" " para saber si está vacío.
+export const RESPONDIENDO =
+  '[data-responder]:focus-within, [data-responder] textarea:not(:placeholder-shown), [data-responder] input:checked'
 
 // Retroceso exponencial con algo de azar (±25 %) para que varias pestañas no vuelvan a la vez.
 export const retroceso = (intento, azar = Math.random) =>
@@ -52,7 +55,7 @@ export function creaVivo({
   const refresca = () => {
     tAntirrebote = 0
     if (doc.hidden) return // al volver a verse se refresca una vez (visibilitychange)
-    pendiente = !!doc.querySelector(MENU_ABIERTO)
+    pendiente = !!(doc.querySelector(MENU_ABIERTO) || doc.querySelector(RESPONDIENDO))
     if (pendiente) return
     for (const el of doc.querySelectorAll('[data-vivo-sse]')) el.dispatchEvent(new Evento('vivo'))
     if (doc.dispatchEvent) doc.dispatchEvent(new Evento('jighub:vivo')) // las cifras de la cabecera

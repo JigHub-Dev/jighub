@@ -84,7 +84,7 @@ func TestEscribirMandaUnSoloCambio(t *testing.T) {
 	}
 
 	estado, respuesta = http.StatusCreated, `{"base_tx":3,"files":1,"proposal":8,"url":"https://j/propuestas/8"}`
-	if code, out, errs = correr(dir, "escribir", "o/p", "--base", "3", "--motivo", "m", "--borrar", "a"); code != 0 || !strings.Contains(out, "propuesta #8") {
+	if code, out, errs = correr(dir, "escribir", "o/p", "--base", "3", "--motivo", "m", "--borrar", "a"); code != 0 || !strings.Contains(out, "propuesta #8") || !strings.Contains(out, "propuesta version o/p 8 --de 1") {
 		t.Errorf("propuesta: %d %q %q", code, out, errs)
 	}
 	estado, respuesta = http.StatusConflict, `{"error":{"code":"conflict","message":"Cambió.","details":{"base_tx":3,"tip":9,"conflicts":[{"path":"a\u001b]52;c;x","why":"cambiado"}]}}}`

@@ -111,8 +111,8 @@ func (s *Service) DeleteImage(ctx context.Context, p store.Project, who Who, id 
 	if who.Actor.IsAnonymous() || who.User.ID == uuid.Nil || who.User.ID != who.Actor.ID {
 		return ErrLogin
 	}
-	if p.ArchivedAt.Valid {
-		return ErrArchived
+	if err := frozen(p); err != nil {
+		return err
 	}
 	row, err := s.q.GetWikiImageUploader(ctx, store.GetWikiImageUploaderParams{ProjectID: p.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -123,6 +123,9 @@ func (s *Service) DeleteImage(ctx context.Context, p store.Project, who Who, id 
 	}
 	own := row.UploadedBy != nil && *row.UploadedBy == who.User.ID
 	mod := s.moderator(ctx, p, who)
+	if row.Hidden && !mod { // lo oculto no lo borra quien lo subió: quien modera tiene que poder verlo
+		return ErrNotFound
+	}
 	if who.Actor.Token != nil && !s.authz.Can(ctx, who.Actor, authz.ProjectWiki, authz.ProjectRes(p)) || !own && !mod {
 		return &Error{http.StatusForbidden, "Una imagen la borra quien la subió o quien mantiene el proyecto."}
 	}

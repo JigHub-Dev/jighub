@@ -27,6 +27,11 @@ SELECT * FROM projects WHERE id = $1;
 UPDATE projects SET issues_off = sqlc.arg(issues_off), wiki_off = sqlc.arg(wiki_off), discussions_on = sqlc.arg(discussions_on)
 WHERE id = sqlc.arg(id) RETURNING *;
 
+-- name: SetProjectReadOnly :one
+-- La wiki y las discusiones en solo lectura (docs/diseno/secciones-del-proyecto.md): se ven, no se escriben. No borra nada.
+UPDATE projects SET wiki_read_only = sqlc.arg(wiki_read_only), discussions_read_only = sqlc.arg(discussions_read_only)
+WHERE id = sqlc.arg(id) RETURNING *;
+
 -- name: ListAllProjects :many
 SELECT * FROM projects ORDER BY created_at;
 

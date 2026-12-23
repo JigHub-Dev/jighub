@@ -37,13 +37,15 @@ var erasingQueries = []string{"PurgeRevision", "EmptyDeletedBody", "PurgeComment
 	"ScrubCommentNotices", "ScrubCommentInbox", "ScrubCommentEvents", "ScrubCommentDeliveries",
 	"ScrubIssueTitleDeliveries", "ScrubSubjectTitleDeliveries",
 	// La copia del título que se llevó la discusión nacida de un issue.
-	"ScrubDiscussionIssueTitle",
-	"ScrubProposalTitleNotices", "ScrubProposalTitleEvents", "ScrubProposalTitleMarks", "ScrubProposalTitleDeliveries",
+	"ScrubDiscussionIssueTitle", "ScrubTransferredDiscussionIssueTitle",
+	"ScrubProposalTitleNotices", "ScrubProposalTitleEvents", "ScrubProposalTitleMarks", "ScrubProposalTitleDeliveries", "ScrubProposalTitleBatches",
 	"ScrubProposalSubjectTitleDeliveries", "ScrubRevertedNotices", "ScrubRevertedEvents", "ScrubRevertedDeliveries", "SetTrunkMotive",
 	"ScrubProposalMotiveIndex", "ScrubProposalMotiveEvents", "ScrubProposalMotiveNotices", "ScrubProposalMotiveDeliveries",
 	"ScrubProposalMotiveReleases",
 	// Los textos de revisión y sus copias.
 	"PurgeReviewBody", "PurgeReviewResolution", "ScrubReviewEvents", "ScrubReviewNotices",
+	// Quien citaba lo que se vuelve a eliminar tras un respaldo.
+	"UnquoteCommentBody", "UnquoteRevisionBody", "UnquoteReviewEvents",
 	// La copia que deja convertir una discusión en issue.
 	"ReplaceCopiedBody", "ReplaceCopiedRevision"}
 
@@ -60,7 +62,10 @@ var otherTextQueries = map[string]string{
 	"UpdateDescription":         "edición: lo anterior queda en el historial",
 	"SetImportedDescription":    "llena la descripción de lo que se importa",
 	"SetTransferredDescription": "llena la descripción del issue trasladado",
+	"SetImportedText":           "enlaces e imágenes de un texto importado sin eliminar y sin tocar desde que se leyó: lo eliminado no casa",
+	"SetImportedWikiText":       "lo mismo en una página de wiki que nadie ha tocado desde que vino",
 	"DeleteConvEvent":           "undoLabel: poner y quitar la misma etiqueta borra la entrada propia anterior; solo lleva la etiqueta",
+	"DeleteRemovalRevision":     "al restaurar sobra la copia que guardó el borrado: el texto vuelve a su sitio",
 }
 
 // erasingCallers son las funciones que llaman a erasingQueries sin la segunda persona, y lo que tienen que usar en su lugar.
@@ -68,6 +73,8 @@ var erasingCallers = map[string]struct{ must, why string }{
 	"proposals.purge": {"ListChargedRevisions", "Ajustes → Espacio: borra solo el contenido que paga quien lo pide"},
 	// Volver a eliminar al restaurar un respaldo: solo lo que dice la lista, que se firmó al eliminarlo (purgados.go).
 	"conv.ReapplyPurge":        {"purgados", "conversación y revisiones"},
+	"web.cleanQuoter":          {"withoutQuote", "tras un respaldo: solo cambia la cita de lo que se vuelve a eliminar"},
+	"web.cleanReviews":         {"withoutQuote", "tras un respaldo: solo cambia la cita de lo que se vuelve a eliminar"},
 	"issues.ReapplyTitle":      {"purgados", "título de issue"},
 	"proposals.ReapplyTitle":   {"purgados", "título de propuesta"},
 	"proposals.ReapplyContent": {"purgados", "contenido de una propuesta"},

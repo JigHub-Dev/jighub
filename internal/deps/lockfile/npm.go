@@ -25,6 +25,7 @@ type npmPackage struct {
 	Version              string                     `json:"version"`
 	Dev                  bool                       `json:"dev"`
 	Link                 bool                       `json:"link"`
+	License              any                        `json:"license"`
 	Dependencies         map[string]json.RawMessage `json:"dependencies"`
 	DevDependencies      map[string]json.RawMessage `json:"devDependencies"`
 	OptionalDependencies map[string]json.RawMessage `json:"optionalDependencies"`
@@ -68,6 +69,7 @@ func npmTree(ctx context.Context, b *builder, packages map[string]*npmPackage) e
 			name = k[strings.LastIndex(k, "node_modules/")+len("node_modules/"):]
 		}
 		if i := b.add(name, p.Version, p.Dev); i >= 0 {
+			b.license(i, npmLicense(p.License))
 			res.ids[k] = i
 		}
 	}

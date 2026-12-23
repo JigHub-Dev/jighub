@@ -54,10 +54,10 @@ func TestSubidaNoEsperaElCerrojoConMemoria(t *testing.T) {
 	// Entre intento e intento no retiene nada: en unos segundos la memoria vuelve a su sitio con el cerrojo aún tomado.
 	free := false
 	for end := time.Now().Add(20 * time.Second); !free && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		free = tope.Heavy.Used() == before
+		free = tope.Heavy.Used() <= before // lo que quedara de antes puede soltarse entretanto
 	}
 	if !free {
-		t.Error("espera el cerrojo con la memoria apartada")
+		t.Errorf("espera el cerrojo con la memoria apartada (antes %d, ahora %d)", before, tope.Heavy.Used())
 	}
 	unlock()
 	e.svc.Wait()

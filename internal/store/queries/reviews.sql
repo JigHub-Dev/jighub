@@ -11,11 +11,30 @@ SELECT * FROM land_reviews WHERE project_id = $1 AND tx = $2 ORDER BY created_at
 -- name: ResolveReview :one
 UPDATE land_reviews SET resolved_at = now(), resolved_by = $2, resolution = $3 WHERE id = $1 AND state = 'concern' AND resolved_at IS NULL RETURNING *;
 
+-- name: WithdrawOkReviews :many
+-- Retira los vistos buenos vigentes de una cuenta en ese @N; la fila queda. only_agent: lo que actúa como agente no retira
+-- los que se dieron como persona. Un reparo no se retira: se resuelve (ResolveReview).
+UPDATE land_reviews SET withdrawn_at = now()
+WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint AND reviewer_id = sqlc.arg(reviewer_id)::uuid
+  AND state = 'ok' AND withdrawn_at IS NULL AND (NOT sqlc.arg(only_agent)::boolean OR reviewer_kind = 'agent')
+RETURNING *;
+
+-- name: ReopenReviewRequests :exec
+-- Las solicitudes que se dieron por hechas con un visto bueno ya retirado vuelven a esperar, salvo que ya haya otra pendiente
+-- o que a quien se pidió le quede otra revisión vigente en ese cambio.
+UPDATE review_requests q SET state = 'pending', closed_at = NULL, closed_by = NULL, review_id = NULL
+WHERE q.project_id = sqlc.arg(project_id)::uuid AND q.state = 'done' AND q.review_id = ANY(sqlc.arg(review_ids)::uuid[])
+  AND NOT EXISTS (SELECT 1 FROM review_requests o WHERE o.project_id = q.project_id AND o.tx = q.tx
+      AND lower(o.requested_name) = lower(q.requested_name) AND o.state = 'pending')
+  AND NOT EXISTS (SELECT 1 FROM land_reviews r WHERE r.project_id = q.project_id AND r.tx = q.tx
+      AND lower(r.reviewer_name) = lower(q.requested_name) AND r.withdrawn_at IS NULL);
+
 -- name: ReviewSummary :many
 SELECT tx,
-       count(*) FILTER (WHERE state = 'ok')::bigint AS ok,
+       count(*) FILTER (WHERE state = 'ok' AND reviewer_kind <> 'agent' AND withdrawn_at IS NULL)::bigint AS ok,
        count(*) FILTER (WHERE state = 'concern' AND resolved_at IS NULL)::bigint AS open_concerns,
-       count(*) FILTER (WHERE state = 'concern' AND resolved_at IS NOT NULL AND NOT by_party)::bigint AS resolved_concerns
+       count(*) FILTER (WHERE state = 'concern' AND resolved_at IS NOT NULL AND NOT by_party AND reviewer_kind <> 'agent')::bigint AS resolved_concerns,
+       count(*) FILTER (WHERE state = 'ok' AND reviewer_kind = 'agent' AND withdrawn_at IS NULL)::bigint AS agent_ok
 FROM land_reviews WHERE project_id = $1 AND tx = ANY($2::bigint[]) GROUP BY tx;
 
 -- name: ListOpenConcerns :many
@@ -64,9 +83,12 @@ UPDATE conv_notices SET read_at = now() WHERE request_id = $1 AND read_at IS NUL
 -- name: ReviewCandidates :many
 SELECT u.id, u.handle, u.display_name, u.kind, u.responsible_user_id, COALESCE(r.handle, '')::text AS responsible_handle
 FROM users u LEFT JOIN users r ON r.id = u.responsible_user_id
-WHERE u.disabled_at IS NULL AND (
-    EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = $1 AND m.user_id = u.id)
-    OR (u.kind = 'agent' AND (u.responsible_org_id = $1 OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = $1 AND m.user_id = u.responsible_user_id))))
+WHERE u.disabled_at IS NULL
+  -- Se parte de los identificadores de la organización (índices) y no de todas las cuentas del sitio.
+  AND u.id IN (
+    SELECT m.user_id FROM org_members m WHERE m.org_id = $1
+    UNION ALL SELECT a.id FROM users a WHERE a.responsible_org_id = $1 AND a.kind = 'agent'
+    UNION ALL SELECT a.id FROM org_members m JOIN users a ON a.responsible_user_id = m.user_id AND a.kind = 'agent' WHERE m.org_id = $1)
 ORDER BY u.kind, u.handle;
 
 -- name: UpsertFileView :exec
@@ -116,7 +138,7 @@ ORDER BY created_at, id;
 
 -- name: ReviewerNames :many
 SELECT DISTINCT lower(reviewer_name)::text AS name FROM land_reviews
-WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint;
+WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint AND withdrawn_at IS NULL;
 
 -- name: ReviewCopies :many
 -- Las revisiones que ya tienen copia en esas notas de jig, o que ids nombra, sin sus textos.
@@ -128,9 +150,9 @@ WHERE project_id = sqlc.arg(project_id)::uuid AND tx = sqlc.arg(tx)::bigint
 -- Los @N hasta upto en ese estado de revisión (review.Summary.State), los más nuevos primero.
 SELECT t.tx FROM trunk_index t
 LEFT JOIN LATERAL (
-    SELECT count(*) FILTER (WHERE r.state = 'ok') AS ok,
+    SELECT count(*) FILTER (WHERE r.state = 'ok' AND r.reviewer_kind <> 'agent' AND r.withdrawn_at IS NULL) AS ok,
            count(*) FILTER (WHERE r.state = 'concern' AND r.resolved_at IS NULL) AS open,
-           count(*) FILTER (WHERE r.state = 'concern' AND r.resolved_at IS NOT NULL AND NOT r.by_party) AS resolved
+           count(*) FILTER (WHERE r.state = 'concern' AND r.resolved_at IS NOT NULL AND NOT r.by_party AND r.reviewer_kind <> 'agent') AS resolved
     FROM land_reviews r WHERE r.project_id = t.project_id AND r.tx = t.tx
 ) s ON true
 WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.tx <= sqlc.arg(upto)::bigint
@@ -142,3 +164,25 @@ WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.tx <= sqlc.arg(upto)::bigi
       END
 ORDER BY t.tx DESC
 LIMIT sqlc.arg(n)::int;
+
+-- name: ReviewLoad :many
+-- Cuánto tiene cada cuenta por revisar (solicitudes de @N pendientes y propuestas abiertas sin comentar) y cuándo se le
+-- pidió por última vez (review.ByLoad). away es su disponibilidad vigente del perfil: 2 fuera, 1 ocupada, 0 lo demás.
+SELECT u.id::uuid AS user_id,
+    COALESCE((SELECT CASE s.availability WHEN 'fuera' THEN 2 WHEN 'ocupada' THEN 1 ELSE 0 END FROM profile_status s
+      WHERE s.user_id = u.id AND (s.expires_at IS NULL OR s.expires_at > now())), 0)::int AS away,
+    ((SELECT count(*) FROM review_requests q WHERE q.requested_user_id = u.id AND q.state = 'pending')
+   + (SELECT count(*) FROM proposal_review_requests r
+      JOIN proposals p ON p.project_id = r.project_id AND p.number = r.number AND p.state = 'open'
+      WHERE r.user_id = u.id AND NOT EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = r.project_id AND c.subject_kind = 'proposal'
+          AND c.subject_key = r.number::text AND c.author_id = r.user_id AND c.role = 'comment' AND c.pending_by IS NULL
+          AND c.deleted_at IS NULL AND c.created_at > r.created_at)))::bigint AS pending,
+    GREATEST((SELECT max(q.created_at) FROM review_requests q WHERE q.requested_user_id = u.id),
+             (SELECT max(r.created_at) FROM proposal_review_requests r WHERE r.user_id = u.id))::timestamptz AS last_asked
+FROM users u WHERE u.id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: CountOpenLandThreads :one
+-- Hilos sobre líneas de un cambio que nadie dio por resueltos.
+SELECT count(*)::bigint FROM conv_comments
+WHERE project_id = sqlc.arg(project_id)::uuid AND subject_kind = 'land' AND subject_key = sqlc.arg(subject_key)::text
+  AND thread_id IS NULL AND role = 'comment' AND anchor_path IS NOT NULL AND resolved_at IS NULL AND pending_by IS NULL AND deleted_at IS NULL;

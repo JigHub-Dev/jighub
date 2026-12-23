@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"jighub/internal/codesearch"
 	"jighub/internal/histtexto"
@@ -26,6 +27,9 @@ type TextHistoryVM struct {
 	L        codeLinks
 	Q, Path  string
 	Regex    bool // Q es una expresión regular
+	Agent    string
+	Since    string // AAAA-MM-DD, como se escribió
+	Until    string
 	Hits     []TextHitRow
 	Ran      bool // hubo recorrido
 	Looked   int
@@ -74,6 +78,21 @@ func (l codeLinks) TextHistory(q, ruta string) string {
 	return h
 }
 
+// lineValue y blockValue son lo que se escribe en cada cuadro: uno de una línea no puede llevar saltos.
+func (vm TextHistoryVM) lineValue() string {
+	if histtexto.MultiLine(vm.Q) {
+		return ""
+	}
+	return vm.Q
+}
+
+func (vm TextHistoryVM) blockValue() string {
+	if histtexto.MultiLine(vm.Q) {
+		return vm.Q
+	}
+	return ""
+}
+
 // action es adonde va el formulario: la misma dirección sin consulta (un formulario GET la reemplaza).
 func (vm TextHistoryVM) action() string { return vm.L.TextHistory("", "") }
 
@@ -109,7 +128,11 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	p := ref.Project
-	vm := TextHistoryVM{Page: pg, L: codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}, Q: query.Get("q"), Path: rel, Regex: query.Get("re") == "1"}
+	vm := TextHistoryVM{Page: pg, L: codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}, Q: query.Get("q"), Path: rel, Regex: query.Get("re") == "1",
+		Agent: strings.TrimSpace(query.Get("agente")), Since: query.Get("desde"), Until: query.Get("hasta")}
+	if block := query.Get("bloque"); strings.TrimSpace(block) != "" { // el cuadro de varias líneas manda sobre el de una
+		vm.Q = strings.ReplaceAll(block, "\r\n", "\n")
+	}
 	vm.Title = "Quién puso o quitó un texto · " + p.Name
 	vm.Crumbs = append(vm.Crumbs, Crumb{Label: "historia", Href: vm.L.History(rel)}, Crumb{Label: "buscar un texto"})
 	ask := func(status int, why string) {
@@ -121,8 +144,22 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	if err := histtexto.Check(vm.Q); err != nil {
-		ask(http.StatusBadRequest, "Escribe de 3 caracteres a 200 bytes, en una sola línea.")
+		ask(http.StatusBadRequest, "Escribe de 3 caracteres a 200 bytes en una línea, o un bloque de hasta 40 líneas y 2000 bytes con alguna de 3 caracteres o más.")
 		return
+	}
+	var since, until time.Time
+	if vm.Since != "" {
+		if since, err = time.Parse(time.DateOnly, vm.Since); err != nil {
+			ask(http.StatusBadRequest, "«Desde» es una fecha AAAA-MM-DD.")
+			return
+		}
+	}
+	if vm.Until != "" {
+		if until, err = time.Parse(time.DateOnly, vm.Until); err != nil {
+			ask(http.StatusBadRequest, "«Hasta» es una fecha AAAA-MM-DD.")
+			return
+		}
+		until = until.AddDate(0, 0, 1)
 	}
 	var re *regexp.Regexp
 	if vm.Regex {
@@ -131,6 +168,8 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 			switch {
 			case errors.As(err, &bad):
 				ask(http.StatusBadRequest, strings.TrimSpace(bad.Reason+" "+bad.Hint))
+			case errors.Is(err, histtexto.ErrRegexLines):
+				ask(http.StatusBadRequest, "La expresión regular se busca línea a línea: escríbela en una sola.")
 			case errors.Is(err, histtexto.ErrEmptyMatch):
 				ask(http.StatusBadRequest, "La expresión no puede coincidir con el texto vacío.")
 			default:
@@ -147,7 +186,7 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	defer release()
-	q := histtexto.Query{Text: vm.Q, Path: rel, Tx: rf.Tx, Re: re}
+	q := histtexto.Query{Text: vm.Q, Path: rel, Tx: rf.Tx, Re: re, Agent: vm.Agent, Since: since, Until: until}
 	if rel != "" {
 		info, err := s.catMemo(ctx, p, rf.Tx, rel)
 		switch {
@@ -173,8 +212,14 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref Pro
 		if vm.Regex {
 			vm.Next += "&re=1"
 		}
+		for k, v := range map[string]string{"agente": vm.Agent, "desde": vm.Since, "hasta": vm.Until} {
+			if v != "" {
+				vm.Next += "&" + k + "=" + url.QueryEscape(v)
+			}
+		}
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
+	vm.MotiveRefs = s.conv.Autolinks(ctx, p.ID)
 	s.render(w, r, http.StatusOK, textHistoryPage(vm))
 }
 

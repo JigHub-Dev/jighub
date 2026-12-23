@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/novedad"
 	"jighub/internal/quota"
+	"jighub/internal/salud"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 )
@@ -27,7 +29,7 @@ func init() {
 		g.HandleFunc("GET /admin/cuentas", s.adminOnly(s.adminAccounts))
 		g.HandleFunc("POST /admin/cuentas/{handle}/desactivar", s.adminOnly(s.adminDisable(true)))
 		g.HandleFunc("POST /admin/cuentas/{handle}/reactivar", s.adminOnly(s.adminDisable(false)))
-		g.HandleFunc("POST /admin/cuentas/{handle}/administrador", s.adminOnly(s.fresh(s.adminSetAdmin)))
+		g.HandleFunc("POST /admin/cuentas/{handle}/administrador", s.adminOnly(s.adminSetAdmin))
 		g.HandleFunc("POST /admin/cuentas/{handle}/correo", s.adminOnly(s.fresh(s.adminSetEmail)))
 		g.HandleFunc("GET /admin/organizaciones", s.adminOnly(s.adminOrgs))
 		g.HandleFunc("GET /admin/organizaciones/{org}", s.adminOnly(s.adminOrg))
@@ -49,6 +51,8 @@ type AdminHomeVM struct {
 	Update         AdminUpdateVM
 	Install        *InstallNotice // lo que falta por configurar; nil: nada, o se ocultó
 	Unapplied      string         // recuento de lo anotado como eliminado y sin aplicar a esta base (purgados.go)
+	Health         []salud.Senal  // comprobaciones de la instalación (internal/salud)
+	Channels       []string       // por dónde llegan los avisos; vacío: nadie los recibe
 }
 
 // AdminCopiesVM son las copias de proyectos borrados que jig guarda y que no paga nadie (espacio/copias.go).
@@ -112,7 +116,7 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 		s.adminFail(w, r, err)
 		return
 	}
-	vm := AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(s.cfg.Signup), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
+	vm := AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(s.signupPolicy(r.Context())), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
 	vm.DBOK, vm.DBMs, vm.JigdOK, vm.JigdMs = s.pingBackends(r.Context())
 	vm.Install = installNotice(r, s.installSteps(r.Context(), u, ov.Projects, ov.Persons, vm.JigdOK))
 	vm.OAuthReg = s.oauthRegistrationVM(r.Context())
@@ -122,6 +126,11 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 		vm.HasKey, vm.KeyAge, vm.KeyOld = true, durationEs(age), age > tokens.KeyMaxAge
 	}
 	vm.Update = s.publishedVersion(r.Context())
+	if s.vigia != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		defer cancel()
+		vm.Health, vm.Channels = s.vigia.Mirar(ctx), s.vigia.Canales()
+	}
 	if v, err := s.q.GetInstanceSetting(r.Context(), unappliedKey); err == nil {
 		_, vm.Unapplied, _ = strings.Cut(v, " ")
 	}
@@ -162,6 +171,13 @@ func (s *Server) pingBackends(ctx context.Context) (dbOK bool, dbMs int64, jigdO
 	return
 }
 
+func adminChannels(channels []string) string {
+	if len(channels) == 0 {
+		return "Nadie recibe estos avisos: configura el correo saliente o JIGHUB_ALERT_WEBHOOK_URL."
+	}
+	return "Cuando algo sigue mal, el aviso llega por: " + strings.Join(channels, ", ") + "."
+}
+
 func durationEs(d time.Duration) string {
 	days := int(d.Hours() / 24)
 	switch {
@@ -178,7 +194,7 @@ func (s *Server) adminRotateKeys(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	_, err := s.accounts.AdminRotateKeys(r.Context(), c, s.keys.Rotate)
-	s.finish(w, r, "/admin", err, "Clave de firma rotada. La anterior sigue publicada 24 horas para que jigd valide lo que ya firmó.")
+	s.finish(w, r, "/admin", err, "Clave de firma nueva publicada: se firma con ella dentro de 10 minutos. La anterior sigue publicada 24 horas para que jigd valide lo que ya firmó.")
 }
 
 // ---- cuentas ----
@@ -289,6 +305,9 @@ func (s *Server) adminSetAdmin(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	grant := r.PostFormValue("cargo") == "dar"
+	if grant && !s.requireConfirmed(w, r, u) {
+		return
+	}
 	t, err := s.accounts.AdminSetInstanceAdmin(r.Context(), c, r.PathValue("handle"), grant)
 	msg := "@" + t.Handle + " ya no administra la instalación."
 	if grant {
@@ -325,6 +344,8 @@ type AdminOrgsVM struct {
 	Page
 	Rows []store.AdminListOrgsRow
 	Q    string
+	// Ownerless deja solo las que no tienen ningún dueño activo.
+	Ownerless bool
 }
 
 func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -334,7 +355,11 @@ func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request, u store.User,
 		s.adminFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, adminOrgsPage(AdminOrgsVM{Page: s.adminPage(w, r, u, "Organizaciones", "Organizaciones"), Rows: rows, Q: q}))
+	ownerless := r.URL.Query().Get("sin-dueno") != ""
+	if ownerless {
+		rows = slices.DeleteFunc(rows, func(o store.AdminListOrgsRow) bool { return o.Owners != "" })
+	}
+	s.render(w, r, http.StatusOK, adminOrgsPage(AdminOrgsVM{Page: s.adminPage(w, r, u, "Organizaciones", "Organizaciones"), Rows: rows, Q: q, Ownerless: ownerless}))
 }
 
 // AdminOrgVM es una organización con todos sus miembros.
@@ -347,6 +372,8 @@ type AdminOrgVM struct {
 	Plan, InUse string
 	// Networks son las redes desde las que se usa lo suyo (redes.go); ninguna, sin límite.
 	Networks []string
+	// Space es lo que ocupa contra su tope (admin_orgs.go).
+	Space AdminOrgSpace
 }
 
 func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -361,6 +388,7 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.adminFail(w, r, err)
 		return
 	}
+	vm.Space = s.adminOrgSpace(r.Context(), org.ID)
 	if s.billing.Enabled() {
 		sum, plans, err := s.billing.AdminPlan(r.Context(), c, org)
 		if err != nil {

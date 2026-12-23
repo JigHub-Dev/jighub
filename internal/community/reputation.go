@@ -142,6 +142,17 @@ func (s *Service) QuotasOf(ctx context.Context, u store.User) (Quotas, Rep, erro
 	return QuotasFor(rep.Level), rep, nil
 }
 
+// RemoveProposalSpamMark quita la marca de una propuesta que se reabrió tras cerrarla como spam y recalcula.
+func (s *Service) RemoveProposalSpamMark(ctx context.Context, root, project uuid.UUID, ref string) error {
+	if _, err := (db.Joined{Pool: s.pool}).Exec(ctx,
+		`DELETE FROM reputation_marks WHERE user_id = $1 AND kind = 'propuesta-spam' AND project_id = $2 AND ref = $3`,
+		root, project, ref); err != nil {
+		return err
+	}
+	_, err := s.RecomputeReputation(ctx, root)
+	return err
+}
+
 // AddMark anota una marca de reputación a mano (por ejemplo «propuesta unida», que la sesión de Propuestas llama al unir).
 func (s *Service) AddMark(ctx context.Context, root uuid.UUID, kind string, weight int, project *uuid.UUID, ref, note string, by *uuid.UUID) error {
 	if err := s.q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: root, Kind: kind, Weight: int32(weight), ProjectID: project, Ref: ref, Note: clip(note, 300), CreatedBy: by}); err != nil {

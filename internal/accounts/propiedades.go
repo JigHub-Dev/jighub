@@ -20,6 +20,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
+	"jighub/internal/db"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -47,6 +50,12 @@ type PropertyInput struct {
 }
 
 var errNoProperty = notFound("Esa propiedad ya no existe. Vuelve a cargar la página.")
+
+// ErrPropertyValuesPeople: quitar de la lista un valor que hay puesto borra ese valor de los proyectos sin vuelta.
+var ErrPropertyValuesPeople = forbidden("Quitar un valor que hay puesto en proyectos no se deshace y lo hace una persona: pídeselo a quien responde por ti, o deja el valor en la lista.")
+
+// ErrPropertyRequiredPeople: dejar de exigir una propiedad afloja lo que todo proyecto tiene que declarar.
+var ErrPropertyRequiredPeople = forbidden("Dejar de exigir una propiedad, o borrar una obligatoria, lo hace una persona: pídeselo a quien responde por ti.")
 
 // propertyText limpia un texto de una línea que se enseña a otros: sin controles ni marcas invisibles y con tope.
 func propertyText(raw, what string, limit int) (string, error) {
@@ -105,7 +114,8 @@ func propertyValue(def store.OrgProperty, raw string) (string, error) {
 	}
 	i := slices.IndexFunc(def.Options, func(o string) bool { return strings.EqualFold(o, v) })
 	if i < 0 {
-		return "", invalid("«%s» no está entre los valores de «%s».", v, def.Name)
+		return "", atField(invalid("«%s» no está entre los valores de «%s»: %s.", v, def.Name, strings.Join(def.Options, ", ")),
+			campoerr.Dato{Field: "values", Allowed: def.Options})
 	}
 	return def.Options[i], nil
 }
@@ -161,17 +171,19 @@ func MatchProperties(have, want map[uuid.UUID]string) bool {
 	return true
 }
 
-// defineProperties corre fn si c es una persona dueña de la organización, con la organización bloqueada: los topes y el
+// defineProperties corre fn si c es dueño de la organización (un token, con org.properties marcado), con la organización bloqueada: los topes y el
 // borrado de valores no se cruzan con quien los está poniendo.
 func (s *Service) defineProperties(ctx context.Context, c Caller, org store.Organization, fn func(ctx context.Context, q *store.Queries) error) error {
-	res := authz.OrgRes(org.ID)
-	if err := s.must(ctx, c, authz.OrgSettings, res, &org.ID, "org", org.Slug); err != nil {
+	res, act := authz.OrgRes(org.ID), authz.OrgSettings
+	if c.Actor.Token != nil {
+		act = authz.OrgProperties
+	} else if !c.Actor.IsHuman() {
+		return forbidden("No puedes definir propiedades.")
+	}
+	if err := s.must(ctx, c, act, res, &org.ID, "org", org.Slug); err != nil {
 		return err
 	}
-	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Las propiedades se definen con tu sesión en la web, no con un token.")
-	}
-	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
+	can := s.allowed(c, act, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
 		if _, err := q.LockOrgForQuota(ctx, org.ID); err != nil {
 			return err
@@ -240,6 +252,9 @@ func (s *Service) UpdateProperty(ctx context.Context, c Caller, org store.Organi
 		if err != nil {
 			return err
 		}
+		if before.Required && !in.Required && !c.Actor.IsHuman() {
+			return ErrPropertyRequiredPeople
+		}
 		clean, err := propertyName(in.Name)
 		if err != nil {
 			return err
@@ -261,6 +276,10 @@ func (s *Service) UpdateProperty(ctx context.Context, c Caller, org store.Organi
 			}
 			if removed, err = q.DeletePropertyValuesNotIn(ctx, store.DeletePropertyValuesNotInParams{PropertyID: id, Keep: next}); err != nil {
 				return err
+			}
+			// La transacción se deshace entera: no se borró nada.
+			if removed > 0 && !c.Actor.IsHuman() {
+				return ErrPropertyValuesPeople
 			}
 		}
 		if def, err = propertyDefault(store.OrgProperty{Name: clean, Kind: before.Kind, Options: next}, in.Default); err != nil {
@@ -289,6 +308,19 @@ func (s *Service) DeleteProperty(ctx context.Context, c Caller, org store.Organi
 		if err != nil {
 			return err
 		}
+		if before.Required && !c.Actor.IsHuman() {
+			return ErrPropertyRequiredPeople
+		}
+		// Lo que borra un agente queda en la papelera de la organización, con los valores de cada proyecto.
+		if !c.Actor.IsHuman() {
+			tx, open := db.TxFrom(ctx)
+			if !open {
+				return errors.New("propiedades: sin transacción para la papelera")
+			}
+			if err := papelera.Keep(ctx, tx, c.Actor, papelera.What{Kind: papelera.OrgProperty, ID: id, Org: org.ID}); err != nil {
+				return err
+			}
+		}
 		if _, err := q.DeleteOrgProperty(ctx, store.DeleteOrgPropertyParams{ID: id, OrgID: org.ID}); err != nil {
 			return err
 		}
@@ -297,29 +329,48 @@ func (s *Service) DeleteProperty(ctx context.Context, c Caller, org store.Organi
 	})
 }
 
+// PropertyValues son valores por propiedad; "" quita el valor.
+type PropertyValues = map[uuid.UUID]string
+
 // SetProjectProperties pone los valores que se nombran; los demás quedan como están y "" quita el suyo, salvo en una
 // obligatoria, que no admite quedar vacía. Pide project.settings y pertenecer a la organización. O entran todos o ninguno.
-func (s *Service) SetProjectProperties(ctx context.Context, c Caller, p store.Project, values map[uuid.UUID]string) error {
-	res := authz.ProjectRes(p)
-	may := func(ctx context.Context, az *authz.Authorizer) bool {
-		if !az.Can(ctx, c.Actor, authz.ProjectSettings, res) {
-			return false
+func (s *Service) SetProjectProperties(ctx context.Context, c Caller, p store.Project, values PropertyValues) error {
+	return s.setProperties(ctx, c, p.OrgID, []store.Project{p}, values)
+}
+
+// setProperties pone values en todos los proyectos de org en una sola transacción.
+func (s *Service) setProperties(ctx context.Context, c Caller, org uuid.UUID, projects []store.Project, values PropertyValues) error {
+	// refused es el primero que quien actúa no puede cambiar; nil: puede con todos.
+	refused := func(ctx context.Context, az *authz.Authorizer) *store.Project {
+		role, err := az.OrgRole(ctx, c.Actor, org)
+		for i, p := range projects {
+			if err != nil || role == authz.RoleNone || !az.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
+				return &projects[i]
+			}
 		}
-		role, err := az.OrgRole(ctx, c.Actor, p.OrgID)
-		return err == nil && role != authz.RoleNone
+		return nil
 	}
+	may := func(ctx context.Context, az *authz.Authorizer) bool { return refused(ctx, az) == nil }
 	deny := func(ctx context.Context) error {
-		return s.denied(ctx, c, &p.OrgID, authz.ProjectSettings, "project", p.Slug)
+		p := refused(ctx, s.az)
+		if p == nil {
+			p = &projects[0]
+		}
+		err := s.denied(ctx, c, &org, authz.ProjectSettings, "project", p.Slug)
+		if len(projects) > 1 {
+			return forbidden("No se cambió ningún proyecto: no puedes cambiar las propiedades de «" + p.Slug + "».")
+		}
+		return err
 	}
 	if !may(ctx, s.az) {
 		return deny(ctx)
 	}
 	can := permit{actor: c.Actor.ID, may: may, deny: deny}
-	return s.locked(ctx, p.OrgID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
-		if _, err := q.LockOrgForQuota(ctx, p.OrgID); err != nil { // contra un cambio de las definiciones
+	return s.locked(ctx, org, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
+		if _, err := q.LockOrgForQuota(ctx, org); err != nil { // contra un cambio de las definiciones
 			return err
 		}
-		defs, err := q.ListOrgProperties(ctx, p.OrgID)
+		defs, err := q.ListOrgProperties(ctx, org)
 		if err != nil {
 			return err
 		}
@@ -327,49 +378,59 @@ func (s *Service) SetProjectProperties(ctx context.Context, c Caller, p store.Pr
 		for _, d := range defs {
 			byID[d.ID] = d
 		}
-		all, err := ProjectPropertyValues(ctx, q, p.OrgID, []uuid.UUID{p.ID})
-		if err != nil {
-			return err
+		for _, p := range projects {
+			if err := applyProperties(ctx, q, c, p, byID, values); err != nil {
+				return err
+			}
 		}
-		current := all[p.ID]
-		changes := map[string]any{}
-		for id, raw := range values {
-			def, found := byID[id]
-			if !found {
+		return nil
+	})
+}
+
+// applyProperties cambia los valores de un proyecto y lo anota en la auditoría.
+func applyProperties(ctx context.Context, q *store.Queries, c Caller, p store.Project, byID map[uuid.UUID]store.OrgProperty, values PropertyValues) error {
+	all, err := ProjectPropertyValues(ctx, q, p.OrgID, []uuid.UUID{p.ID})
+	if err != nil {
+		return err
+	}
+	current := all[p.ID]
+	changes := map[string]any{}
+	for id, raw := range values {
+		def, found := byID[id]
+		if !found {
+			return errNoProperty
+		}
+		v := strings.TrimSpace(raw)
+		switch {
+		case v != "":
+			if v, err = propertyValue(def, v); err != nil {
+				return err
+			}
+		case def.Required:
+			return invalid("«%s» es obligatoria: no se puede dejar vacía.", def.Name)
+		}
+		old := current[id]
+		if v == old {
+			continue
+		}
+		if v == "" {
+			if _, err := q.DeleteProjectPropertyValue(ctx, store.DeleteProjectPropertyValueParams{ProjectID: p.ID, PropertyID: id}); err != nil {
+				return err
+			}
+		} else {
+			n, err := q.SetProjectPropertyValue(ctx, store.SetProjectPropertyValueParams{ProjectID: p.ID, PropertyID: id, Value: v})
+			if err != nil {
+				return err
+			}
+			if n == 0 { // el proyecto ya no es de la organización
 				return errNoProperty
 			}
-			v := strings.TrimSpace(raw)
-			switch {
-			case v != "":
-				if v, err = propertyValue(def, v); err != nil {
-					return err
-				}
-			case def.Required:
-				return invalid("«%s» es obligatoria: no se puede dejar vacía.", def.Name)
-			}
-			old := current[id]
-			if v == old {
-				continue
-			}
-			if v == "" {
-				if _, err := q.DeleteProjectPropertyValue(ctx, store.DeleteProjectPropertyValueParams{ProjectID: p.ID, PropertyID: id}); err != nil {
-					return err
-				}
-			} else {
-				n, err := q.SetProjectPropertyValue(ctx, store.SetProjectPropertyValueParams{ProjectID: p.ID, PropertyID: id, Value: v})
-				if err != nil {
-					return err
-				}
-				if n == 0 { // el proyecto ya no es de la organización
-					return errNoProperty
-				}
-			}
-			changes[def.Name] = map[string]any{"antes": old, "después": v}
 		}
-		if len(changes) == 0 {
-			return nil
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectPropertiesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"propiedades": changes}}.By(c.Actor))
-	})
+		changes[def.Name] = map[string]any{"antes": old, "después": v}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectPropertiesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
+		Detail: map[string]any{"propiedades": changes}}.By(c.Actor))
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,8 +19,8 @@ import (
 	"jighub/internal/store"
 )
 
-// Acciones de la cola de moderación de la instalación: ocultar un proyecto, vaciar los datos públicos de un perfil y retirar
-// el diseño propio de la página de una organización. No borran
+// Acciones de la cola de moderación de la instalación: ocultar un proyecto o retirar sus textos (moderacion_textos_proyecto.go), vaciar los datos públicos de un perfil, y retirar
+// el diseño propio, o lo que escribe en su página (moderacion_pagina_org.go), de una organización. No borran
 // nada: lo que había queda en moderation_actions, con quién y por qué, y deshacer lo devuelve. Mientras la acción siga vigente,
 // el proyecto no se puede volver a abrir (setVisibility) y el perfil no se vuelve a llenar (disparadores de la base).
 
@@ -268,6 +269,17 @@ func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) er
 			}
 		}
 	}
+	// Solo hacen algo si la acción era de la página de una organización, de una lista o de una colección.
+	for _, q := range slices.Concat(restoreOrgPage, restoreLists) {
+		if _, err := tx.Exec(all, q, id); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{restoreProjectText, restoreProjectNotice} {
+		if _, err := tx.Exec(all, q, id); err != nil {
+			return err
+		}
+	}
 	if err := audit.Write(all, store.New(tx), audit.Event{Action: "moderation.undo", ResourceKind: "moderation", ResourceID: id.String(), IP: c.IP}.By(c.Actor)); err != nil {
 		return err
 	}
@@ -321,15 +333,29 @@ func (s *Service) ModerationActions(ctx context.Context, c Caller) ([]Moderation
 		return nil, err
 	}
 	rows, err := s.pool.Query(moderationCtx(ctx), `
-		SELECT a.id, CASE WHEN a.organization_id IS NOT NULL THEN 'diseño de ' || m.slug
+		SELECT a.id, CASE WHEN a.list_id IS NOT NULL THEN 'lista de ' || coalesce(lo.slug, '@' || lu.handle)
+				WHEN a.collection_id IS NOT NULL THEN 'colección ' || col.slug
+				WHEN a.text_project_id IS NOT NULL THEN 'textos de ' || xo.slug || '/' || x.slug
+				WHEN a.page_org_id IS NOT NULL THEN 'página de ' || n.slug
+				WHEN a.organization_id IS NOT NULL THEN 'diseño de ' || m.slug
 				WHEN a.user_id IS NULL THEN o.slug || '/' || p.slug ELSE '@' || t.handle END,
-			CASE WHEN a.organization_id IS NOT NULL THEN '/' || m.slug
+			CASE WHEN a.list_id IS NOT NULL THEN coalesce('/orgs/' || lo.slug, '/u/' || lu.handle) || '/listas/' || li.slug
+				WHEN a.collection_id IS NOT NULL THEN '/colecciones/' || col.slug
+				WHEN a.text_project_id IS NOT NULL THEN '/' || xo.slug || '/' || x.slug
+				WHEN a.page_org_id IS NOT NULL THEN '/' || n.slug WHEN a.organization_id IS NOT NULL THEN '/' || m.slug
 				WHEN a.user_id IS NULL THEN '/' || o.slug || '/' || p.slug ELSE '/u/' || t.handle END,
 			a.reason, coalesce(b.handle, ''), a.created_at
 		FROM moderation_actions a
 		LEFT JOIN projects p ON p.id = a.project_id
 		LEFT JOIN organizations o ON o.id = p.org_id
 		LEFT JOIN organizations m ON m.id = a.organization_id
+		LEFT JOIN organizations n ON n.id = a.page_org_id
+		LEFT JOIN project_lists li ON li.id = a.list_id
+		LEFT JOIN users lu ON lu.id = li.user_id
+		LEFT JOIN organizations lo ON lo.id = li.org_id
+		LEFT JOIN collections col ON col.id = a.collection_id
+		LEFT JOIN projects x ON x.id = a.text_project_id
+		LEFT JOIN organizations xo ON xo.id = x.org_id
 		LEFT JOIN users t ON t.id = a.user_id
 		LEFT JOIN users b ON b.id = a.by_id
 		WHERE a.undone_at IS NULL ORDER BY a.created_at DESC LIMIT 200`)

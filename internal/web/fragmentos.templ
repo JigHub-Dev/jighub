@@ -229,6 +229,7 @@ templ fragmentFile(f FragmentFileVM) {
 						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(f.Href + "?fuente=1") }>Código</a>
 					}
 				}
+				<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar-archivo={ f.Raw } data-copiado="Archivo copiado" title="Copiar el contenido del archivo">Copiar</button>
 				<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(f.Raw) } target="_blank" rel="noopener" hx-boost="false">Crudo</a>
 				<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(f.Download) } hx-boost="false">Descargar</a>
 			</div>

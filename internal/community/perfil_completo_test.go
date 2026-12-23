@@ -302,6 +302,8 @@ func TestVencimientoDelEstado(t *testing.T) {
 		community.ExpiryToday: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
 		community.ExpiryWeek:  time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC),
 		community.KeepExpiry(now.Add(2 * time.Hour)): now.Add(2 * time.Hour),
+		"2026-12-21": time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
+		"2027-01-05": time.Date(2027, 1, 6, 0, 0, 0, 0, time.UTC),
 	} {
 		got, err := community.StatusExpiry(choice, now)
 		if err != nil || !got.Equal(want) {
@@ -312,7 +314,7 @@ func TestVencimientoDelEstado(t *testing.T) {
 	if got, _ := community.StatusExpiry(community.ExpiryWeek, sunday); !got.Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("un domingo la semana acaba esa medianoche: %v", got)
 	}
-	for _, bad := range []string{"siempre", "hasta-x", community.KeepExpiry(now.AddDate(1, 0, 0))} {
+	for _, bad := range []string{"siempre", "hasta-x", community.KeepExpiry(now.AddDate(2, 0, 0)), "2026-12-20", "2029-01-01", "2026-13-01"} {
 		if _, err := community.StatusExpiry(bad, now); !community.IsUser(err) {
 			t.Errorf("%q no debería aceptarse: %v", bad, err)
 		}

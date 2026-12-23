@@ -217,9 +217,13 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 		}
 		back := ref.Base() + "/aprobaciones"
 		svc := approvals.Service{Q: s.q, Authz: s.authz, JD: s.jd, OnDecided: s.approvalDecided}
+		if s.props != nil {
+			svc.Gate = s.props.BeforeApproval
+		}
 		ctx := jigd.WithTrunk(r.Context(), strings.TrimSpace(r.PostFormValue("destino"))) // vacío es principal
 		res, err := svc.Decide(ctx, actorOf(u), ref.Project, r.PathValue("id"), approve, r.PostFormValue("motivo"), clientIP(r))
-		if err == nil {
+		var stale *approvals.StaleError
+		if err == nil || errors.As(err, &stale) {
 			s.cache.drop("approvals:" + jigKey(ref.Project))
 		}
 		switch {
@@ -227,6 +231,10 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 			s.fail(w, r, http.StatusForbidden, "No puedes decidir esta aprobación", "Las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto.")
 		case errors.Is(err, approvals.ErrOwnChange):
 			s.fail(w, r, http.StatusForbidden, "No puedes decidir tu propio cambio", capitalize(err.Error())+".")
+		case stale != nil:
+			s.fail(w, r, http.StatusConflict, "No entró al tronco", capitalize(err.Error())+".")
+		case errors.Is(err, approvals.ErrBusy):
+			s.fail(w, r, http.StatusConflict, "Prueba otra vez", capitalize(err.Error())+".")
 		case errors.Is(err, approvals.ErrTrunkClosed):
 			s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", capitalize(err.Error())+".")
 		case errors.Is(err, approvals.ErrReason):

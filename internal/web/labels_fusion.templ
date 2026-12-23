@@ -42,6 +42,9 @@ templ labelMergeView(vm LabelMergeVM) {
 						if vm.Plan.Already > 0 {
 							<li>{ countLabel(vm.Plan.Already, "ya tenía las dos y se queda", "ya tenían las dos y se quedan") } con la de destino.</li>
 						}
+						if vm.Plan.Doubles.Issues > 0 {
+							<li>{ countLabel(vm.Plan.Doubles.Issues, "issue quedará con dos etiquetas del mismo grupo", "issues quedarán con dos etiquetas del mismo grupo") }. No se les quita ninguna: se quedará una sola cuando alguien les ponga otra vez una de ese grupo.</li>
+						}
 						<li>Se actualizan { countLabel(vm.Plan.Rules, "regla", "reglas") }, { countLabel(vm.Plan.Webhooks, "webhook", "webhooks") } y { countLabel(vm.Plan.Filters, "filtro guardado", "filtros guardados") } del proyecto.</li>
 						if vm.Plan.LongFilter > 0 {
 							<li>{ countLabel(vm.Plan.LongFilter, "filtro guardado no cabe", "filtros guardados no caben") } con el nombre nuevo y se queda como está: cámbialo a mano.</li>

@@ -33,7 +33,7 @@ func TestIssuesRelationsWeb(t *testing.T) {
 		t.Fatal("el hijo muestra su padre")
 	}
 	b := body(e.get(t, base+"/1"))
-	for _, want := range []string{"id=\"sub-issues\"", "Pieza uno", "Pieza dos", "0/2", "role=\"progressbar\"", "Abrir sub-issue"} {
+	for _, want := range []string{"id=\"sub-issues\"", "Pieza uno", "Pieza dos", "0/2", "role=\"progressbar\"", "Abrir sub-issue", "id=\"plan-avance\"", "2 sin empezar"} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("la ficha del padre no tiene %q", want)
 		}

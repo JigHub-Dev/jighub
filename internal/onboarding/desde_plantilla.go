@@ -26,9 +26,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/claves"
 	"jighub/internal/copiarajustes"
 	"jighub/internal/jigd"
+	"jighub/internal/llaves"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -66,6 +68,12 @@ func (s *Service) templates() (templateJigd, error) {
 
 // errNoTemplate es la única respuesta para lo que no existe, no es plantilla o la persona no puede leer: así una plantilla ajena
 // no se distingue de una que no hay.
+// El campo de `error.details` cuando lo que no vale es la plantilla o la visibilidad pedida para su copia.
+var (
+	badTemplate      = campoerr.Dato{Field: "template", Expected: "una plantilla que se pueda copiar entera"}
+	badAboveTemplate = campoerr.Dato{Field: "visibility", Expected: "como mucho la de la plantilla"}
+)
+
 var errNoTemplate = &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa plantilla no existe o no puedes leerla."}
 
 // errTemplateWrite solo se le dice a quien ya la lee, así que no descubre nada.
@@ -216,12 +224,20 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 		if err != nil {
 			return out, err
 		}
-		if in.Visibility = def; def == "" {
+		if in.Visibility = def; def == "" || def == authz.VisPublic && c.Actor.Token != nil { // con un token no se publica sin decirlo
 			in.Visibility = authz.VisPrivate
+		}
+		if in.Visibility, err = accounts.ClampMemberVisibility(rls.WithOrg(ctx, in.Org.ID), s.Q, c.Actor, in.Org.ID, in.Visibility); err != nil {
+			return out, err
 		}
 	}
 	if err := checkVisibility(in.Visibility); err != nil {
 		return out, err
+	}
+	if c.Actor.Token != nil && in.Visibility == authz.VisPublic {
+		if err := s.publishWithToken(ctx, c, in.Org); err != nil {
+			return out, err
+		}
 	}
 	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil {
 		return out, err
@@ -239,7 +255,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 		in.Visibility = src.Visibility
 	}
 	if visibilityRank[in.Visibility] > visibilityRank[src.Visibility] {
-		return out, invalid("El proyecto no puede ser más visible que la plantilla, que es %s.", visibilityName[src.Visibility])
+		return out, campoerr.Con(invalid("El proyecto no puede ser más visible que la plantilla, que es %s.", visibilityName[src.Visibility]), badAboveTemplate)
 	}
 	slug, jigdName, err := s.checkFree(ctx, in.Org, in.Name)
 	if err != nil {
@@ -260,9 +276,12 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 		return out, err
 	}
 	var notCopied []string
-	if tpl.cover != nil && !c.Actor.IsHuman() { // como al subirla: la presentación la pone una persona
+	// Como al subirla: un agente la pone solo con authz.ProjectImage. Sin la marca ni se cuenta su peso; con ella se decide sobre el
+	// proyecto ya registrado.
+	const noImage = "La imagen de la plantilla no se copió: un agente necesita project.image en su token, trabajar en el proyecto nuevo y que quien responde por él también pueda."
+	if tpl.cover != nil && !c.Actor.IsHuman() && (c.Actor.Token == nil || !c.Actor.Token.Permissions[authz.ProjectImage]) {
 		tpl.cover = nil
-		notCopied = append(notCopied, "La imagen de la plantilla no se copió: la presentación de un proyecto la pone una persona.")
+		notCopied = append(notCopied, noImage)
 	}
 	size := tpl.bytes
 	if tpl.cover != nil { // la copia es otra fila y cuenta en el espacio de quien crea
@@ -272,6 +291,9 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 		return out, err
 	}
 	res, err := reservas.Take(ctx, s.Pool, s.Quota, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: jigdName, By: c.Actor.ID})
+	if errors.Is(err, reservas.ErrCooling) {
+		return out, conflict("%s", err)
+	}
 	if errors.Is(err, reservas.ErrTaken) {
 		return out, conflict("Ya hay un proyecto llamado «%s» en %s (o se está creando uno con ese nombre).", slug, in.Org.Name)
 	}
@@ -331,7 +353,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 			in.Visibility = limit
 		}
 		if visibilityRank[in.Visibility] > visibilityRank[limit] {
-			return invalid("La plantilla pasó a ser %s mientras se creaba el proyecto, que no puede ser más visible que ella.", visibilityName[limit])
+			return campoerr.Con(invalid("La plantilla pasó a ser %s mientras se creaba el proyecto, que no puede ser más visible que ella.", visibilityName[limit]), badAboveTemplate)
 		}
 		if err = reservas.Claim(ctx, q, s.Quota, res); err != nil {
 			return accounts.AsQuotaError(err)
@@ -342,6 +364,15 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 			"tx": tpl.tx, "archivos": len(tpl.files), "omitidos": len(tpl.skipped), "imagen": tpl.cover != nil})
 		if err != nil {
 			return err
+		}
+		if tpl.cover != nil && !c.Actor.IsHuman() {
+			if !authz.New(q).Can(ctx, c.Actor, authz.ProjectImage, authz.ProjectRes(p)) {
+				tpl.cover = nil
+				notCopied = append(notCopied, noImage)
+			} else if err = audit.Write(ctx, q, audit.Event{OrgID: &in.Org.ID, Action: "project.cover.set", ResourceKind: "project",
+				ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"origen": "plantilla"}}.By(c.Actor)); err != nil {
+				return err
+			}
 		}
 		if err = copyTemplateSettings(ctx, q, c.Actor.ID, p, now, tpl); err != nil {
 			return err
@@ -369,8 +400,10 @@ func (s *Service) copyOrgSettings(ctx context.Context, c accounts.Caller, org st
 		return nil
 	}
 	const later = "Cópialos después en «Copiar ajustes», desde la lista de proyectos de la organización."
-	if !c.Actor.IsHuman() {
-		return []string{"Las referencias automáticas y las propiedades las copia una persona, no un agente."}
+	// Como en «Copiar ajustes»: un agente necesita poder ajustar la plantilla y el proyecto nuevo, él y quien responde por él.
+	if !c.Actor.IsHuman() && !(s.Authz.CanBacked(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(src)) &&
+		s.Authz.CanBacked(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p))) {
+		return []string{"No se copiaron las referencias automáticas ni las propiedades: un agente necesita project.settings en la plantilla y en el proyecto nuevo, y que quien responde por él también pueda."}
 	}
 	failed := []string{"No se pudieron copiar las referencias automáticas ni las propiedades. " + later}
 	role, err := s.Authz.OrgRole(ctx, c.Actor, org.ID)
@@ -544,7 +577,7 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 	out.tx = info.Tip
 	entries, err := walkTree(ctx, tj, src.JigdProject, out.tx)
 	if errors.Is(err, errTooManyEntries) {
-		return out, invalid(templateTooBig, TemplateMaxFiles)
+		return out, campoerr.Con(invalid(templateTooBig, TemplateMaxFiles), badTemplate)
 	}
 	if err != nil {
 		return out, jigdFailure(err)
@@ -567,14 +600,17 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 	}
 	switch {
 	case len(links) > 0:
-		return out, invalid("La plantilla tiene enlaces simbólicos (%s) y no se pueden copiar. Quítalos de la plantilla.", some(links))
+		return out, campoerr.Con(invalid("La plantilla tiene enlaces simbólicos (%s) y no se pueden copiar. Quítalos de la plantilla.", some(links)), badTemplate)
 	case len(keep) == 0:
-		return out, invalid("La plantilla no tiene archivos que copiar.")
+		return out, campoerr.Con(invalid("La plantilla no tiene archivos que copiar."), badTemplate)
 	case request > templateMaxRequest:
-		return out, invalid(templateTooBig, TemplateMaxFiles)
+		return out, campoerr.Con(invalid(templateTooBig, TemplateMaxFiles), badTemplate)
 	}
 	var leaked []string
-	key := claves.Key(s.MasterKey)
+	key, err := llaves.Cargar(ctx, s.Pool, s.MasterKey, llaves.Huellas, func(m []byte) ([]byte, error) { return claves.Key(m), nil })
+	if err != nil {
+		return out, err
+	}
 	for _, e := range keep {
 		data, _, err := tj.ReadFile(ctx, src.JigdProject, out.tx, e.Path, max(e.Size, 1))
 		if err != nil {
@@ -590,7 +626,7 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 		out.files = append(out.files, jigd.SourceFile{Path: e.Path, Content: data, Executable: executable(e.Mode)})
 	}
 	if len(leaked) > 0 {
-		return out, invalid("No se creó: la plantilla tiene lo que parece una clave en %s. Quítala de la plantilla o, si no lo es, márcala como falso positivo en sus claves.", some(leaked))
+		return out, campoerr.Con(invalid("No se creó: la plantilla tiene lo que parece una clave en %s. Quítala de la plantilla o, si no lo es, márcala como falso positivo en sus claves.", some(leaked)), badTemplate)
 	}
 	out.digest = treeDigest(keep)
 	// Borrado y vuelto a crear mientras se leía: lo leído no vale.
@@ -671,6 +707,10 @@ func copyTemplateSettings(ctx context.Context, q *store.Queries, by uuid.UUID, p
 	if x := tpl.interaction; x != nil {
 		if _, err := q.SetProjectInteraction(ctx, store.SetProjectInteractionParams{ProjectID: p.ID, ProposalsWho: x.ProposalsWho, RequiresAcceptedIssue: x.RequiresAcceptedIssue,
 			DiscussionsNonMembers: x.DiscussionsNonMembers, CommentsNonMembers: x.CommentsNonMembers, UpdatedBy: &by}); err != nil {
+			return err
+		}
+		if err := q.SetProjectOpenCaps(ctx, store.SetProjectOpenCapsParams{ProjectID: p.ID, OpenIssuesMax: x.OpenIssuesMax,
+			OpenProposalsMax: x.OpenProposalsMax, OpenDiscussionsMax: x.OpenDiscussionsMax, UpdatedBy: &by}); err != nil {
 			return err
 		}
 	}

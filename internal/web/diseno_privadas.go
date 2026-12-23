@@ -28,7 +28,11 @@ func newDesignKey(master []byte) []byte {
 }
 
 func (s *Server) designSign(user uuid.UUID, hash string, expires int64) string {
-	m := hmac.New(sha256.New, s.designKey)
+	return designSignWith(s.designKey, user, hash, expires)
+}
+
+func designSignWith(key []byte, user uuid.UUID, hash string, expires int64) string {
+	m := hmac.New(sha256.New, key)
 	m.Write(user[:])
 	m.Write([]byte(hash + "." + strconv.FormatInt(expires, 10)))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:16])
@@ -43,7 +47,15 @@ func (s *Server) designPass(user uuid.UUID, hash string, now time.Time) string {
 func (s *Server) designPassOK(user uuid.UUID, hash, pass string, now time.Time) bool {
 	at, sig, _ := strings.Cut(pass, ".")
 	expires, err := strconv.ParseInt(at, 10, 64)
-	return err == nil && now.Unix() < expires && hmac.Equal([]byte(sig), []byte(s.designSign(user, hash, expires)))
+	if err != nil || now.Unix() >= expires {
+		return false
+	}
+	for _, key := range append([][]byte{s.designKey}, s.designKeyOld...) {
+		if hmac.Equal([]byte(sig), []byte(designSignWith(key, user, hash, expires))) {
+			return true
+		}
+	}
+	return false
 }
 
 // publishDesign publica el borrador y deja a la vista solo sus imágenes. Si algo falla a medias, quedan privadas.

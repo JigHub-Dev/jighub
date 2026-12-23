@@ -22,15 +22,20 @@ type Query struct {
 	Draft      string   // borrador | lista | "" (las dos). «lista» = abierta, ni borrador ni esperando una aprobación
 	Author     string   // nombre de quien la subió; `yo` se cambia por Me al buscar
 	AuthorKind string   // user | agent
-	Review     string   // sin-revisar (nadie más que la autora comentó) | comentada
+	Review     string   // sin-revisar (solo comentó la autora) | comentada | cambios-pedidos | aprobada (de la versión actual)
 	Stale      bool     // la comprobación «aplica» falla: necesita ponerse al día
 	Waiting    bool     // abierta con la unión pedida: se une sola cuando pase la verificación
 	Labels     []string // todas deben estar puestas
 	NotLabels  []string // ninguna puede estarlo (`-etiqueta:`)
 	Reviewer   string   // revisor:<nombre>: se le pidió revisar y no ha comentado desde entonces
+	Assignee   string   // asignado:<nombre>: la tiene asignada; «ninguno» (o sin:responsable): no tiene a nadie
+	ReviewedBy string   // revisado-por:<nombre>: dejó un veredicto
 	Commenter  string   // comenta:<nombre>
 	Involves   string   // participa:<nombre>: la subió, se le pidió revisar, comentó o la mencionaron
 	NoLabel    bool
+	Milestone  string // hito:<título>
+	NoHito     bool   // no:hito
+	Path       string // ruta:<archivo o carpeta>: su versión actual lo toca
 	Text       string
 	Sort       string // recientes (por defecto) | antiguas | comentadas | actividad
 	Page       int
@@ -64,12 +69,20 @@ func ParseQuery(q string) Query {
 			}
 		case "etiqueta", "label":
 			out.Labels = append(out.Labels, v)
+		case "hito", "milestone":
+			out.Milestone = v
+		case "ruta", "path":
+			out.Path = strings.Trim(v, "/")
 		case "autor", "author":
 			out.Author = strings.TrimPrefix(v, "@")
 		case "-etiqueta", "-label":
 			out.NotLabels = append(out.NotLabels, v)
 		case "revisor", "review-requested":
 			out.Reviewer = strings.TrimPrefix(v, "@")
+		case "asignado", "assignee":
+			out.Assignee = strings.TrimPrefix(v, "@")
+		case "revisado-por", "reviewed-by":
+			out.ReviewedBy = strings.TrimPrefix(v, "@")
 		case "comenta", "commenter":
 			out.Commenter = strings.TrimPrefix(v, "@")
 		case "participa", "involves":
@@ -78,6 +91,10 @@ func ParseQuery(q string) Query {
 			switch strings.ToLower(v) {
 			case "label", "etiqueta":
 				out.NoLabel = true
+			case "milestone", "hito":
+				out.NoHito = true
+			case "assignee", "asignado", "responsable":
+				out.Assignee = "ninguno"
 			default:
 				rest = append(rest, tok)
 			}
@@ -118,6 +135,10 @@ func (q *Query) applyIs(v string) bool {
 		q.Review = "sin-revisar"
 	case "commented", "comentada", "comentadas":
 		q.Review = "comentada"
+	case "changes-requested", "cambios-pedidos":
+		q.State, q.Review = StateOpen, "cambios-pedidos"
+	case "approved", "aprobada", "aprobadas":
+		q.State, q.Review = StateOpen, "aprobada"
 	case "stale", "desactualizada", "desactualizadas", "atrasada", "atrasadas":
 		q.State, q.Stale = StateOpen, true
 	case "waiting", "auto-merge", "esperando", "unir-cuando-pase":
@@ -156,8 +177,8 @@ func (q Query) String() string {
 	switch q.Review {
 	case "sin-revisar":
 		p = append(p, "is:sin-revisar")
-	case "comentada":
-		p = append(p, "is:comentada")
+	case "comentada", "cambios-pedidos", "aprobada":
+		p = append(p, "is:"+q.Review)
 	}
 	for _, l := range q.Labels {
 		p = append(p, "etiqueta:"+quote(l))
@@ -168,10 +189,19 @@ func (q Query) String() string {
 	for _, l := range q.NotLabels {
 		p = append(p, "-etiqueta:"+quote(l))
 	}
-	for _, f := range [...]struct{ name, v string }{{"autor", q.Author}, {"revisor", q.Reviewer}, {"comenta", q.Commenter}, {"participa", q.Involves}} {
+	for _, f := range [...]struct{ name, v string }{{"autor", q.Author}, {"revisor", q.Reviewer}, {"revisado-por", q.ReviewedBy}, {"asignado", q.Assignee}, {"comenta", q.Commenter}, {"participa", q.Involves}} {
 		if f.v != "" {
 			p = append(p, f.name+":"+quote(f.v))
 		}
+	}
+	if q.Milestone != "" {
+		p = append(p, "hito:"+quote(q.Milestone))
+	}
+	if q.NoHito {
+		p = append(p, "no:hito")
+	}
+	if q.Path != "" {
+		p = append(p, "ruta:"+quote(q.Path))
 	}
 	switch q.AuthorKind {
 	case "agent":
@@ -252,9 +282,9 @@ func (s *Service) params(ctx context.Context, p store.Project, q Query) (store.S
 		return antes.Now(ctx, s.q, v) // con un nombre de antes se busca lo de la misma cuenta
 	}
 	pr := store.SearchProposalsParams{
-		ProjectID: p.ID, State: q.State, Draft: q.Draft, Author: self(q.Author), Reviewer: self(q.Reviewer), Commenter: self(q.Commenter), Involves: self(q.Involves),
+		ProjectID: p.ID, State: q.State, Draft: q.Draft, Author: self(q.Author), Reviewer: self(q.Reviewer), Assignee: self(q.Assignee), ReviewedBy: self(q.ReviewedBy), Commenter: self(q.Commenter), Involves: self(q.Involves),
 		NotLabelIds: []uuid.UUID{}, AuthorKind: q.AuthorKind, Review: q.Review, Stale: q.Stale, Waiting: q.Waiting,
-		NoLabel: q.NoLabel, Text: q.Text, Sort: q.Sort, LabelIds: []uuid.UUID{}, MaxRows: int32(per),
+		NoLabel: q.NoLabel, Milestone: q.Milestone, NoMilestone: q.NoHito, Path: q.Path, Text: q.Text, Sort: q.Sort, LabelIds: []uuid.UUID{}, MaxRows: int32(per),
 	}
 	if pr.Involves != "" { // sin cuenta con ese nombre (un agente) quedan la autoría, los comentarios y las menciones por nombre
 		if u, err := s.q.AssigneeUser(ctx, pr.Involves); err == nil {
@@ -342,9 +372,10 @@ func (s *Service) Search(ctx context.Context, p store.Project, q Query) (Result,
 		pr := fromRow(store.Proposal{
 			ID: r.ID, ProjectID: r.ProjectID, Number: r.Number, Title: r.Title, State: r.State, Trunk: r.Trunk, Rev: r.Rev, BaseTx: r.BaseTx,
 			AuthorKind: r.AuthorKind, AuthorID: r.AuthorID, AuthorName: r.AuthorName, AuthorDisplay: r.AuthorDisplay, SourceProjectID: r.SourceProjectID,
-			SourceFromTx: r.SourceFromTx, SourceToTx: r.SourceToTx, MergedTx: r.MergedTx, MergedByName: r.MergedByName, MergedAt: r.MergedAt,
+			SourceFromTx: r.SourceFromTx, SourceToTx: r.SourceToTx, SourceTrunk: r.SourceTrunk, MergedTx: r.MergedTx, MergedByName: r.MergedByName, MergedAt: r.MergedAt,
 			Authorship: r.Authorship, ClosedBy: r.ClosedBy, CloseReason: r.CloseReason, ClosedAt: r.ClosedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 			Draft: r.Draft, PendingApproval: r.PendingApproval, PendingByName: r.PendingByName, PendingAt: r.PendingAt,
+			BelowNumber: r.BelowNumber, BelowRev: r.BelowRev, MilestoneID: r.MilestoneID,
 		})
 		pr.Files, pr.Added, pr.Removed = int(r.Files), int(r.Added), int(r.Removed)
 		pr.Comments = int(r.CommentCount)
@@ -352,4 +383,23 @@ func (s *Service) Search(ctx context.Context, p store.Project, q Query) (Result,
 		res.Items = append(res.Items, pr)
 	}
 	return res, nil
+}
+
+// OpenOnPath son las propuestas abiertas, borradores incluidos, cuya versión actual toca ese archivo o carpeta, las más nuevas
+// primero, hasta limit; total es cuántas hay. Es la búsqueda `ruta:` en una sola consulta, sin las cuentas por estado.
+func (s *Service) OpenOnPath(ctx context.Context, p store.Project, path string, limit int) ([]Proposal, int, error) {
+	params, _, err := s.params(ctx, p, Query{State: StateOpen, Path: path, Limit: limit})
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.q.SearchProposals(ctx, params)
+	if err != nil || len(rows) == 0 {
+		return nil, 0, err
+	}
+	out := make([]Proposal, len(rows))
+	for i, r := range rows {
+		out[i] = Proposal{Number: int(r.Number), Title: r.Title, State: r.State, Draft: r.Draft, Rev: int(r.Rev),
+			Author: Person{Kind: r.AuthorKind, Handle: r.AuthorName}, UpdatedAt: r.UpdatedAt.Time}
+	}
+	return out, int(rows[0].TotalCount), nil
 }

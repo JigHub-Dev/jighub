@@ -15,13 +15,11 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"jighub/internal/accounts"
-	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
 	"jighub/internal/onboarding"
-	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -41,35 +39,15 @@ func queuedIfBusy(err error) (copyQueued, bool) {
 }
 
 // copyNow hace la copia si hay turno; copyQueued si hay que esperar. dest es el contexto de la organización destino.
-func (s *Server) copyNow(dest context.Context, ref ProjectRef, u store.User, org store.Organization, in community.DeriveInput, noNotes bool, ip string) (store.Project, error) {
-	release, ok := s.com.CopySlot(u.ID)
-	if !ok {
-		return store.Project{}, copyQueued{}
+func (s *Server) copyNow(dest context.Context, _ ProjectRef, u store.User, _ store.Organization, in community.DeriveInput, noNotes bool, ip string) (store.Project, error) {
+	p, err := s.com.ForkNow(dest, s.jd, u, authz.ActorOf(u), in, noNotes, ip, s.forkHooks()) // derivados_api.go
+	if errors.Is(err, community.ErrCopyTurn) {
+		return p, copyQueued{}
 	}
-	defer release()
-	// jig copia el proyecto con su historia, notas, enlaces y manifiestos (P6). Nace privado y sin verificar.
-	p, err := s.com.Fork(dest, s.jd, in, noNotes, u.Handle)
 	if q, busy := queuedIfBusy(err); busy {
 		return p, q
 	}
-	var full *quota.Exceeded
-	if errors.As(err, &full) {
-		qe := accounts.AsQuotaError(full)
-		accounts.QuotaRejected(dest, s.q, qe, audit.Event{IP: ip}.By(authz.ActorOf(u)))
-		var ae *accounts.Error
-		if full.Resource == quota.StorageMB && errors.As(qe, &ae) {
-			if why := s.space.Explain(dest, org.ID, u.ID, int64(full.Add)<<20); why != "" {
-				ae.Msg = why
-			}
-		}
-		return p, qe
-	}
-	if err != nil {
-		return p, err
-	}
-	s.accounts.ConfirmClosed(dest, p.JigdProject) // nace privado: si jig lo confirma ya, no se avisa de nada
-	s.audit.Log(context.WithoutCancel(dest), audit.Event{OrgID: &org.ID, Action: "project.derive", ResourceKind: "project", ResourceID: p.ID.String(), Detail: map[string]any{"origin": ref.Project.ID.String(), "tx": in.OriginTx}, IP: ip}.By(authz.ActorOf(u)))
-	return p, nil
+	return p, err
 }
 
 // queueCopy pone la copia en la cola y devuelve la ruta donde se sigue.

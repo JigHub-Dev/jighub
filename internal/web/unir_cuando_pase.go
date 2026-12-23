@@ -20,7 +20,7 @@ import (
 	"jighub/internal/store"
 )
 
-// «Unir cuando pase» (docs/diseno/UNIR-CUANDO-PASE.md): lo que la web pone a proposals (cola, sesiones, issues) y sus formularios.
+// «Unir cuando pase» (docs/diseno/UNIR-CUANDO-PASE.md): lo que la web pone a proposals (cola, sesiones, aplicaciones, issues) y sus formularios.
 
 // wireAutoMerge conecta la petición de unión con la cola, las sesiones y los issues.
 func (s *Server) wireAutoMerge() {
@@ -32,6 +32,7 @@ func (s *Server) wireAutoMerge() {
 	})
 	s.props.SetAutoMergeSession(s.autoMergeSession)
 	s.props.SetAutoMergeCloses(s.autoMergeCloses)
+	s.props.SetAutoMergeApp(s.oauth.LiveScope)
 }
 
 // RunAutoMerge es el trabajo de la cola (jobs.AutoMerger).
@@ -201,11 +202,17 @@ func (s *Server) autoMergeVM(ctx context.Context, p store.Project, u *store.User
 		vm.AutoCancel = u != nil && (auto.By == u.ID || vm.CV.X.CanWrite || s.props.ActsForAuthor(ctx, u.ID, vm.P))
 		return
 	}
-	if !vm.CanMerge || vm.MergeWhy != "" || vm.P.Draft {
+	if !vm.CanMerge || vm.MergeWhy != "" || vm.NoAuto || vm.P.Draft {
 		return
 	}
 	for _, c := range vm.Checks {
 		if c.Name == "verde" && c.State != "ok" && c.State != "fail" {
+			vm.AutoOffer = s.props.AutoMergeBlocked(ctx, p, vm.P) == ""
+		}
+	}
+	// En verde pero sin los vistos buenos que pide el proyecto: también se puede dejar pedida.
+	if !vm.AutoOffer {
+		if st, err := s.props.ReviewState(ctx, p, vm.P); err == nil && st.AwaitsApproval() {
 			vm.AutoOffer = s.props.AutoMergeBlocked(ctx, p, vm.P) == ""
 		}
 	}

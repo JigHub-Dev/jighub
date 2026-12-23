@@ -13,6 +13,8 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,9 +47,36 @@ var ErrSettings = errors.New("la gravedad es critical, high, medium, low o vací
 // su nivel: error como alta, warning como media y note como baja (sarif.go).
 var gateRank = map[string]int16{"critical": 0, "high": 1, "medium": 2, "low": 3}
 
+// AgentError es la negativa a un agente que relajaría lo que el proyecto pide a sus informes.
+type AgentError struct{ Msg string }
+
+func (e *AgentError) Error() string { return e.Msg }
+
+// relaxed dice qué relaja next frente a old; vacío si no relaja nada.
+func relaxed(old, next Settings) string {
+	var out []string
+	if old.GateSeverity != "" && (next.GateSeverity == "" || gateRank[next.GateSeverity] < gateRank[old.GateSeverity]) {
+		out = append(out, "el umbral de gravedad («"+old.GateSeverity+"»)")
+	}
+	if next.GateCoverage < old.GateCoverage {
+		out = append(out, "la cobertura mínima ("+strconv.Itoa(old.GateCoverage)+")")
+	}
+	if old.GateAll && !next.GateAll {
+		out = append(out, "contar todo lo abierto")
+	}
+	if old.Notify && !next.Notify {
+		out = append(out, "el aviso de resultados graves")
+	}
+	return strings.Join(out, ", ")
+}
+
 // Settings lee los ajustes; sin ellos, sin umbrales y con aviso.
 func (s *Service) Settings(ctx context.Context, project uuid.UUID) (Settings, error) {
-	r, err := s.Q.GetAnalysisSettings(ctx, project)
+	return settingsOf(ctx, s.Q, project)
+}
+
+func settingsOf(ctx context.Context, q store.Querier, project uuid.UUID) (Settings, error) {
+	r, err := q.GetAnalysisSettings(ctx, project)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Settings{Notify: true}, nil
 	}
@@ -58,13 +87,23 @@ func (s *Service) Settings(ctx context.Context, project uuid.UUID) (Settings, er
 }
 
 // SaveSettings guarda los ajustes y pone al día los checks de los @N con informes vigentes. Quien llama comprueba que by
-// mantiene el proyecto.
+// mantiene el proyecto. Un agente solo puede endurecerlos; la regla vale para todas las rutas.
 func (s *Service) SaveSettings(ctx context.Context, p store.Project, in Settings, by authz.Actor, ip string) error {
 	if _, known := gateRank[in.GateSeverity]; !known && in.GateSeverity != "" || in.GateCoverage < 0 || in.GateCoverage > 100 {
 		return ErrSettings
 	}
 	detail := map[string]any{"gravedad": in.GateSeverity, "cobertura": in.GateCoverage, "aviso": in.Notify, "todo_lo_abierto": in.GateAll}
 	err := s.change(ctx, p, by, ip, audit.AnalysisSettings, detail, func(q *store.Queries, _ map[string]any) error {
+		if by.Kind == "agent" {
+			// Con el cerrojo del proyecto puesto (change): lo que se compara es lo que se va a sustituir.
+			old, err := settingsOf(ctx, q, p.ID)
+			if err != nil {
+				return err
+			}
+			if what := relaxed(old, in); what != "" {
+				return &AgentError{Msg: "Un agente puede endurecer lo que el proyecto pide a sus informes, pero nunca relajarlo, y este cambio relaja " + what + ": eso lo hace una persona que mantenga el proyecto. Pídeselo o envía los ajustes sin relajar ninguno. No se cambió nada."}
+			}
+		}
 		return q.UpsertAnalysisSettings(ctx, store.UpsertAnalysisSettingsParams{ProjectID: p.ID, GateSeverity: in.GateSeverity,
 			GateCoverage: int16(in.GateCoverage), Notify: in.Notify, GateAll: in.GateAll})
 	})
@@ -168,25 +207,63 @@ func (s *Service) verdicts(ctx context.Context, project uuid.UUID, tx uint64) ([
 		}
 		return nil
 	}
-	if set.GateSeverity != "" && sarif > 0 {
-		var base int64 // el @N con el que se compara; 0, con ninguno: todo es nuevo
-		if !set.GateAll {
-			if base, err = s.Q.LastGreenBefore(ctx, store.LastGreenBeforeParams{ProjectID: project, Tx: int64(tx)}); err != nil {
-				return nil, err
-			}
+	thresholds, err := s.Thresholds(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	var base int64 // el @N con el que se compara; 0, con ninguno: todo es nuevo
+	if !set.GateAll {
+		if base, err = s.Q.LastGreenBefore(ctx, store.LastGreenBeforeParams{ProjectID: project, Tx: int64(tx)}); err != nil {
+			return nil, err
 		}
-		n, err := s.Q.CountAnalysisAtRank(ctx, store.CountAnalysisAtRankParams{ProjectID: project, Tx: int64(tx), MaxRank: gateRank[set.GateSeverity],
-			AllOpen: set.GateAll, BaseTx: base})
+	}
+	failing := func(maxRank int16, tool string) (int64, error) {
+		return s.Q.CountAnalysisAtRank(ctx, store.CountAnalysisAtRankParams{ProjectID: project, Tx: int64(tx), MaxRank: maxRank,
+			Tool: tool, AllOpen: set.GateAll, BaseTx: base})
+	}
+	var asked, cut bool // algún umbral mira resultados de este @N; alguno de los que mira no cupo entero
+	var bad int64
+	var cov verdict
+	var trunkFindings, trunkCoverage bool // hay umbrales de esa clase marcados para el principal
+	if set.GateSeverity != "" && sarif > 0 {
+		n, err := failing(gateRank[set.GateSeverity], "")
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, judgeResults(n, partial))
-	} else if err := stale(CheckResults, set.GateSeverity == ""); err != nil {
-		return nil, err
+		asked, bad, cut = true, n, partial
 	}
 	if set.GateCoverage > 0 && coverage > 0 {
-		out = append(out, judgeCoverage(set.GateCoverage, covered, total))
-	} else if err := stale(CheckCoverage, set.GateCoverage == 0); err != nil {
+		cov = judgeCoverage(set.GateCoverage, covered, total)
+	}
+	for _, t := range thresholds {
+		if !t.Trunk {
+			continue
+		}
+		n, short, hit, lines := trunkReports(t, all, tx)
+		if t.Kind == ThresholdCoverage {
+			trunkCoverage = true
+			if n > 0 {
+				cov = worse(cov, judgeCoverage(t.Min, hit, lines))
+			}
+			continue
+		}
+		trunkFindings = true
+		if n > 0 {
+			count, err := failing(findingRank[t.Level], t.Tool)
+			if err != nil {
+				return nil, err
+			}
+			asked, bad, cut = true, bad+count, cut || short
+		}
+	}
+	if asked {
+		out = append(out, judgeResults(bad, cut))
+	} else if err := stale(CheckResults, set.GateSeverity == "" && !trunkFindings); err != nil {
+		return nil, err
+	}
+	if cov.name != "" {
+		out = append(out, cov)
+	} else if err := stale(CheckCoverage, set.GateCoverage == 0 && !trunkCoverage); err != nil {
 		return nil, err
 	}
 	return out, nil

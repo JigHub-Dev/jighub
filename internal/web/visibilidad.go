@@ -144,18 +144,23 @@ func (s *Server) syncVisibility(ctx context.Context) {
 		return
 	}
 	for _, p := range projects {
+		if ctx.Err() != nil {
+			return
+		}
 		if accounts.Replaced(p.JigdProject) || p.JigdDoubtMs != nil { // desligada o en duda: no hay nada que abrir
 			continue
 		}
+		// En cuarentena o cerrado al restaurar es privado en jig aunque la fila diga otra cosa (ListJigdProjectVisibility).
+		want := p.Visibility == authz.VisPublic && !authz.ProjectRes(p).Closed
 		got, err := s.jd.ProjectPublic(ctx, p.JigdProject)
 		if err != nil {
 			slog.Warn("visibilidad: no se pudo leer project_access", "proyecto", p.JigdProject, "error", err)
-			if p.Visibility != authz.VisPublic { // sin saber cómo está jig, no se da por cerrado
+			if !want { // sin saber cómo está jig, no se da por cerrado
 				s.accounts.CheckLater(ctx, p.JigdProject)
 			}
 			continue
 		}
-		if got == (p.Visibility == authz.VisPublic) {
+		if got == want {
 			continue
 		}
 		now, err := s.accounts.ApplyVisibility(ctx, "", p.JigdProject)

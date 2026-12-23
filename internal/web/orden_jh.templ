@@ -1,0 +1,13 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// copiarOrden es el botón que copia una orden para la terminal; sin orden no sale.
+templ copiarOrden(orden string) {
+	if orden != "" {
+		<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar={ orden } data-copiado="Orden copiada" title={ orden }>
+			@ui.Icon("copy")
+			<span>Copiar orden jh</span>
+		</button>
+	}
+}

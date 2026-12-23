@@ -41,8 +41,12 @@ import (
 //	GET    …/wiki/pages/{slug}/versions/{rev}    una versión, con su texto
 //	GET    …/wiki/pages/{slug}/compare?from=&to= diff entre dos
 //	POST   …/wiki/pages/{slug}/restore           vuelve a una (crea una versión nueva)
+//	POST   …/wiki/pages/{slug}/relink            cambia en las demás los enlaces a sus direcciones anteriores (wiki_actualizar.go)
+//	GET/POST …/wiki/deleted[/{id}/restore]       las borradas (wiki_borradas.go)
 //	GET    …/wiki/search?q=                      busca en títulos y textos
-//	GET/POST …/wiki/images, DELETE …/wiki/images/{id}
+//	GET/POST …/wiki/images, GET/DELETE …/wiki/images/{id}
+//	PUT/DELETE …/wiki/pages/{slug}/pin           fijarla al principio del índice (wiki_fijadas.go)
+//	POST   …/wiki/import, GET …/wiki/zip         traerla de un zip y llevársela entera (wiki_zip.go)
 
 const wikiPath = "/api/v1/projects/{org}/{project}/wiki"
 
@@ -57,14 +61,28 @@ func (a *API) SetWiki(t WikiTools) {
 	a.handle("GET "+wikiPath+"/pages/{slug}", a.any(a.wikiGet))
 	a.handle("PATCH "+wikiPath+"/pages/{slug}", a.need(a.wikiEdit))
 	a.handle("DELETE "+wikiPath+"/pages/{slug}", a.need(a.wikiDelete))
+	a.handle("GET "+wikiPath+"/pages/{slug}/backlinks", a.any(a.wikiBacklinks)) // wiki_enlazan.go
 	a.handle("GET "+wikiPath+"/pages/{slug}/history", a.any(a.wikiHistory))
 	a.handle("GET "+wikiPath+"/pages/{slug}/versions/{rev}", a.any(a.wikiVersion))
 	a.handle("GET "+wikiPath+"/pages/{slug}/compare", a.any(a.wikiCompare))
 	a.handle("POST "+wikiPath+"/pages/{slug}/restore", a.need(a.wikiRestore))
+	a.handle("POST "+wikiPath+"/pages/{slug}/relink", a.need(a.wikiRelink)) // wiki_actualizar.go
+	a.handle("PUT "+wikiPath+"/pages/{slug}/pin", a.need(a.wikiPin))        // wiki_fijadas.go
+	a.handle("DELETE "+wikiPath+"/pages/{slug}/pin", a.need(a.wikiUnpin))   // wiki_fijadas.go
+	a.handle("GET "+wikiPath+"/deleted", a.need(a.wikiDeleted))
+	a.handle("POST "+wikiPath+"/deleted/{id}/restore", a.need(a.wikiUndelete))
 	a.handle("GET "+wikiPath+"/search", a.any(a.wikiSearch))
+	a.handle("GET /api/v1/search/wiki", a.need(a.wikiSearchAll))        // busqueda_wiki.go
+	a.handle("GET "+wikiPath+"/broken-links", a.any(a.wikiBrokenLinks)) // wiki_enlaces.go
+	a.handle("GET "+wikiPath+"/changes", a.any(a.wikiChanges))          // wiki_cambios.go
+	a.handle("POST "+wikiPath+"/import", a.need(a.wikiImport))          // wiki_zip.go
+	a.handle("GET "+wikiPath+"/zip", a.any(a.wikiZip))                  // wiki_zip.go
 	a.handle("GET "+wikiPath+"/images", a.any(a.wikiImages))
+	a.handle("GET "+wikiPath+"/images/{id}", a.any(a.wikiImageGet))
 	a.handle("POST "+wikiPath+"/images", a.need(a.wikiImageUpload))
 	a.handle("DELETE "+wikiPath+"/images/{id}", a.need(a.wikiImageDelete))
+	a.registerWikiSettings()    // wiki_ajustes.go
+	a.registerWikiSuggestions() // wiki_sugerencias.go
 }
 
 const (
@@ -82,10 +100,12 @@ var wikiUploads = tope.New(8, 1, 2*time.Second)
 type wikiEntryJSON struct {
 	Slug      string    `json:"slug"`
 	Title     string    `json:"title"`
+	Folder    string    `json:"folder,omitempty"` // lo que va delante del último « / » del título
 	UpdatedAt time.Time `json:"updated_at"`
 	By        string    `json:"by"`
 	ByKind    string    `json:"by_kind"` // user | agent
 	Hidden    bool      `json:"hidden,omitempty"`
+	Pinned    bool      `json:"pinned,omitempty"`
 	URL       string    `json:"url"`
 }
 
@@ -103,6 +123,10 @@ type wikiDocJSON struct {
 	// HiddenText: el título, el motivo o el texto llevan algo que la web no enseña.
 	HiddenText bool   `json:"hidden_text,omitempty"`
 	URL        string `json:"url"`
+	// Headings es el índice de títulos («En esta página» de la web), con tres apartados o más; solo al leer la página.
+	Headings []md.PageSection `json:"headings,omitempty"`
+	// Section es el título del apartado cuando se pidió uno: `body` es solo ese.
+	Section string `json:"section,omitempty"`
 }
 
 type wikiHitJSON struct {
@@ -165,7 +189,12 @@ type wikiEditIn struct {
 	PageID  string  `json:"page_id"`
 	Title   *string `json:"title,omitempty"`
 	Body    *string `json:"body,omitempty"`
-	Note    string  `json:"note,omitempty"`
+	Append  *string `json:"append,omitempty"` // se añade al final, sin mandar el resto; no va junto a body
+	// Edits cambia trozos de la página sin mandarla entera (como en POST …/commits); no va junto a body ni append.
+	Edits []commitEdit `json:"edits,omitempty"`
+	// Section cambia solo ese apartado (su título o «#ancla») por `body`.
+	Section string `json:"section,omitempty"`
+	Note    string `json:"note,omitempty"`
 }
 
 type wikiRestoreIn struct {
@@ -250,14 +279,7 @@ func (a *API) wikiNow(w http.ResponseWriter, r *http.Request, c caller, wc wikiC
 
 // readWiki lee el cuerpo y rechaza los campos que la ruta no acepta.
 func readWiki(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxWikiBody)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido, sin campos de más (hasta 2 MiB).")
-		return false
-	}
-	return true
+	return readBody(w, r, v, bodyRules{max: maxWikiBody, strict: true})
 }
 
 // failWiki traduce un rechazo de la wiki, de los topes de texto o de la cuota.
@@ -271,10 +293,15 @@ func (a *API) failWiki(w http.ResponseWriter, err error) {
 		switch {
 		case we == wiki.ErrStale:
 			code = "version_changed"
+		case we == wiki.ErrBusy:
+			code = "server_busy"
+			w.Header().Set("Retry-After", "5")
 		case we == wiki.ErrBlocked:
 			code = community.CodeBlockedInProject
 		case we == wiki.ErrArchived:
 			code = codeArchived
+		case we == wiki.ErrReadOnly:
+			code = codeSectionReadOnly
 		case we == wiki.ErrGone:
 			code = "version_gone"
 		case we.Status == http.StatusNotFound:
@@ -291,7 +318,7 @@ func (a *API) failWiki(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "not_found", wiki.ErrNotFound.Msg)
 	case failLimit(w, err):
 	case errors.As(err, &full):
-		fail(w, http.StatusPaymentRequired, "quota_exceeded", full.Error())
+		failQuota(w, full, full.Error())
 	case errors.As(err, &ae):
 		a.failAccounts(w, err)
 	default:
@@ -313,8 +340,13 @@ func (a *API) wikiList(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	out := make([]wikiEntryJSON, 0, len(items))
+	only := strings.TrimSpace(r.URL.Query().Get("folder"))
 	for _, i := range items {
-		out = append(out, wikiEntryJSON{Slug: i.Slug, Title: i.Title, UpdatedAt: i.UpdatedAt, By: i.By, ByKind: i.ByKind, Hidden: i.Hidden,
+		if only != "" && !wiki.UnderFolder(i.Title, only) {
+			continue
+		}
+		folder, _ := wiki.SplitFolder(i.Title)
+		out = append(out, wikiEntryJSON{Slug: i.Slug, Title: i.Title, Folder: folder, Pinned: i.Pinned, UpdatedAt: i.UpdatedAt, By: i.By, ByKind: i.ByKind, Hidden: i.Hidden,
 			URL: a.webURL(wc.base + "/wiki/" + i.Slug)})
 	}
 	if pg, good := paginate(w, r, out, func(e wikiEntryJSON) string { return e.Slug }, seqKey); good {
@@ -389,6 +421,17 @@ func (a *API) wikiGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if out, good := a.wikiDoc(w, r, wc, pg); good {
+		// Se pinta como en la web para que las anclas sean las mismas; si no se pudo, va sin índice.
+		if html, err := md.RenderRichWith([]byte(pg.Body), nil, md.RichOptions{Ctx: r.Context(), Wiki: &md.WikiLinks{}}); err == nil {
+			out.Headings = md.PageSections(html)
+		}
+		if name := r.URL.Query().Get("section"); name != "" {
+			sec, good := wikiSectionOf(w, pg.Body, name)
+			if !good {
+				return
+			}
+			out.Body, out.Section = pg.Body[sec.Start:sec.End], sec.Title
+		}
 		okDiff(w, out)
 	}
 }
@@ -466,39 +509,37 @@ func (a *API) wikiVersion(w http.ResponseWriter, r *http.Request, c caller) {
 	okDiff(w, wikiVersionDocJSON{wikiRevisionJSON: wikiRevisionView(v), Body: v.Body, HiddenText: wikiHidden(r, v.Body, v.Title, v.Note)})
 }
 
+// wikiCompare: sin `to`, la vigente; sin `from`, la anterior a `to`.
 func (a *API) wikiCompare(w http.ResponseWriter, r *http.Request, c caller) {
 	wc, who, good := a.wikiRead(w, r, c)
 	if !good {
 		return
 	}
-	from, to := wikiRevNumber(r.URL.Query().Get("from")), wikiRevNumber(r.URL.Query().Get("to"))
-	if from == 0 || to == 0 {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "`from` y `to` son números de versión de la página.")
-		return
+	var revs [2]int32
+	for i, k := range []string{"from", "to"} {
+		v := r.URL.Query().Get(k)
+		if v == "" {
+			continue
+		}
+		if revs[i] = wikiRevNumber(v); revs[i] == 0 {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "`from` y `to` son números de versión de la página.")
+			return
+		}
 	}
-	slug := r.PathValue("slug")
-	page, older, err := a.wiki.Version(r.Context(), wc.p, who, slug, from)
+	cmp, err := a.wiki.Compare(r.Context(), wc.p, who, r.PathValue("slug"), revs[0], revs[1])
 	if err != nil {
 		a.failWiki(w, err)
 		return
 	}
-	_, newer, err := a.wiki.Version(r.Context(), wc.p, who, slug, to)
-	if err != nil {
-		a.failWiki(w, err)
-		return
-	}
-	if !older.Kept || !newer.Kept {
-		a.failWiki(w, wiki.ErrGone)
-		return
-	}
-	d := udiff.Make(r.Context(), older.Body, newer.Body)
+	d := udiff.Make(r.Context(), cmp.From.Body, cmp.To.Body)
 	if d.Busy {
 		w.Header().Set("Retry-After", "5")
 		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas comparaciones a la vez. Vuelve a pedirla en unos segundos.")
 		return
 	}
 	_, hidden := md.CopyableText(d.Text)
-	okDiff(w, wikiCompareJSON{Slug: page.Slug, From: int(from), To: int(to), Diff: d.Text, Added: d.Added, Removed: d.Removed, Compared: d.Compared(), HiddenText: hidden})
+	okDiff(w, wikiCompareJSON{Slug: cmp.Page.Slug, From: int(cmp.From.Rev), To: int(cmp.To.Rev), Diff: d.Text, Added: d.Added, Removed: d.Removed,
+		Compared: d.Compared(), HiddenText: hidden})
 }
 
 // ---- escritura ----
@@ -526,7 +567,7 @@ func (a *API) wikiCurrent(w http.ResponseWriter, r *http.Request, p store.Projec
 		return pg, false
 	}
 	if int(pg.Rev) != base {
-		failDetails(w, http.StatusConflict, "version_changed", wiki.ErrStale.Msg, map[string]any{"rev": pg.Rev})
+		failDetails(w, http.StatusConflict, "version_changed", wiki.ErrStale.Msg+" Ahora va por la revisión "+strconv.Itoa(int(pg.Rev))+": léela y repite sobre ella con ese `base_rev`.", map[string]any{"rev": pg.Rev})
 		return pg, false
 	}
 	return pg, true
@@ -538,13 +579,13 @@ func (a *API) wikiElsewhere(w http.ResponseWriter, r *http.Request, p store.Proj
 	now, err := a.wiki.SlugOfID(r.Context(), p, who, id)
 	switch {
 	case err == nil && now != r.PathValue("slug"):
-		failDetails(w, http.StatusConflict, "page_moved", "La página cambió de dirección. No se guardó nada.", map[string]any{"slug": now})
+		failDetails(w, http.StatusConflict, "page_moved", "La página cambió de dirección. No se guardó nada. Ahora está en «"+now+"»: léela allí y repite.", map[string]any{"slug": now})
 	case err != nil && !errors.Is(err, wiki.ErrNotFound):
 		a.failWiki(w, err)
 	case gone != nil:
 		a.failWiki(w, gone)
 	default:
-		failDetails(w, http.StatusConflict, "page_changed", "En esa dirección hay ahora otra página. No se guardó nada.", nil)
+		failDetails(w, http.StatusConflict, "page_changed", "En esa dirección hay ahora otra página. No se guardó nada. Busca la tuya en la lista de la wiki y léela antes de repetir.", nil)
 	}
 }
 
@@ -620,6 +661,29 @@ func (a *API) wikiEdit(w http.ResponseWriter, r *http.Request, c caller) {
 	if in.Body != nil {
 		d.Body = *in.Body
 	}
+	if in.Append != nil {
+		if in.Body != nil || strings.TrimSpace(*in.Append) == "" {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "`append` es el texto que se añade al final: va solo, sin `body`.")
+			return
+		}
+		d.Body = strings.TrimRight(cur.Body, "\n") + "\n\n" + *in.Append
+	}
+	if in.Section != "" {
+		if in.Body == nil || in.Append != nil || len(in.Edits) > 0 {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "Con `section`, el texto nuevo del apartado va en `body`, sin `append` ni `edits`.")
+			return
+		}
+		sec, good := wikiSectionOf(w, cur.Body, in.Section)
+		if !good {
+			return
+		}
+		d.Body = wikiReplaceSection(cur.Body, sec, *in.Body)
+	}
+	if len(in.Edits) > 0 {
+		if d.Body, good = wikiEdited(w, cur.Body, in); !good {
+			return
+		}
+	}
 	slug, err := a.wiki.Save(r.Context(), wc.p, who, cur.Slug, wikiSeenOf(cur), d)
 	if err != nil {
 		a.failWiki(w, err)
@@ -677,6 +741,60 @@ func (a *API) wikiDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// wikiEdited es el texto que queda tras los edits de in sobre body. Con falso ya contestó.
+func wikiEdited(w http.ResponseWriter, body string, in wikiEditIn) (string, bool) {
+	switch {
+	case in.Body != nil || in.Append != nil:
+		fail(w, http.StatusUnprocessableEntity, "invalid", "`edits` cambia trozos de la página: va sin `body` y sin `append`.")
+		return "", false
+	case len(in.Edits) > maxCommitEdits:
+		fail(w, http.StatusUnprocessableEntity, "too_many_edits", "Un guardado admite hasta "+strconv.Itoa(maxCommitEdits)+" cambios de texto: repártelos o manda la página entera en `body`.")
+		return "", false
+	}
+	out, no := applyEditsIn(editInPage, body, in.Edits, wiki.MaxBody)
+	if no != nil {
+		fail(w, http.StatusUnprocessableEntity, no.code, no.msg+" No se guardó nada.")
+		return "", false
+	}
+	return out, true
+}
+
+// wikiSectionOf es el apartado de body que se llama name. Con falso ya contestó.
+func wikiSectionOf(w http.ResponseWriter, body, name string) (md.SourceSection, bool) {
+	all := md.SourceSections(body)
+	switch found := md.FindSection(all, name); len(found) {
+	case 1:
+		return found[0], true
+	case 0:
+		titles := []string{}
+		for _, s := range all[:min(len(all), 40)] {
+			titles = append(titles, s.Title)
+		}
+		msg := "La página no tiene ese apartado: di el texto de un encabezado con «#» o su ancla."
+		if len(titles) == 0 {
+			msg = "La página no tiene encabezados con «#»: no se puede ir por apartados."
+		}
+		failDetails(w, http.StatusNotFound, "section_not_found", msg, map[string]any{"sections": titles})
+	default:
+		fail(w, http.StatusUnprocessableEntity, "section_ambiguous", "Hay "+strconv.Itoa(len(found))+" apartados con ese título: di cuál con su ancla (el segundo acaba en «-1») o usa `edits`.")
+	}
+	return md.SourceSection{}, false
+}
+
+// wikiReplaceSection cambia el apartado sec de body por text. Si text no empieza con un encabezado de su nivel o superior,
+// el que había se queda.
+func wikiReplaceSection(body string, sec md.SourceSection, text string) string {
+	text = strings.Trim(text, "\r\n")
+	if h := md.SourceSections(text); len(h) == 0 || h[0].Start != 0 || h[0].Level > sec.Level {
+		heading, _, _ := strings.Cut(body[sec.Start:sec.End], "\n")
+		text = strings.TrimSuffix(strings.TrimRight(heading, "\r")+"\n\n"+text, "\n\n")
+	}
+	if rest := body[sec.End:]; rest != "" {
+		return body[:sec.Start] + text + "\n\n" + rest
+	}
+	return body[:sec.Start] + text
+}
+
 // wikiSeenOf es la página ya comprobada por wikiCurrent, para que el servicio la vuelva a mirar con la fila bloqueada.
 func wikiSeenOf(pg wiki.Page) wiki.Seen {
 	return wiki.Seen{Page: pg.ID, Rev: pg.Rev, Title: pg.Title}
@@ -707,6 +825,36 @@ func (a *API) wikiImages(w http.ResponseWriter, r *http.Request, c caller) {
 	if pg, good := paginate(w, r, out, func(i wikiImageJSON) string { return i.ID }, seqKey); good {
 		ok(w, pg)
 	}
+}
+
+// wikiImageGet devuelve los bytes de una imagen a quien puede leer la wiki; una oculta no sale, como si no existiera.
+func (a *API) wikiImageGet(w http.ResponseWriter, r *http.Request, c caller) {
+	wc, who, good := a.wikiRead(w, r, c)
+	if !good {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, "not_found", "No existe esa imagen.")
+		return
+	}
+	mime, data, err := a.wiki.Image(r.Context(), wc.p, who, id)
+	if errors.Is(err, wiki.ErrNotFound) {
+		fail(w, http.StatusNotFound, "not_found", "No existe esa imagen.")
+		return
+	}
+	if err != nil {
+		a.failWiki(w, err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", mime)
+	// Ni cachés compartidas ni copia en el navegador: el permiso se mira cada vez.
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Content-Disposition", "inline")
+	_, _ = w.Write(data)
 }
 
 const badWikiImage = "El cuerpo es JSON con `content_base64`: una imagen de hasta 4 MB."
@@ -766,7 +914,7 @@ func (a *API) wikiPicture(w http.ResponseWriter, r *http.Request) (gallery.Pictu
 		if errors.As(err, &busy) {
 			failMemory(w, err)
 		} else if errors.As(err, &tooLarge) {
-			fail(w, http.StatusRequestEntityTooLarge, "too_large", badWikiImage)
+			failTooBig(w, badWikiImage, "image_body", tooLarge.Limit)
 		} else {
 			fail(w, http.StatusRequestTimeout, "too_slow", "El cuerpo llegaba demasiado despacio. Vuelve a enviarlo.")
 		}
@@ -781,10 +929,7 @@ func (a *API) wikiPicture(w http.ResponseWriter, r *http.Request) (gallery.Pictu
 	}
 	defer release()
 	var in wikiImageIn
-	dec := json.NewDecoder(got)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		fail(w, http.StatusBadRequest, "invalid_request", badWikiImage)
+	if !decodeFrom(w, r, got, &in, bodyRules{strict: true}) {
 		return none, "", false
 	}
 	data, err := base64.StdEncoding.DecodeString(in.ContentBase64)
@@ -837,6 +982,11 @@ func (a *API) wikiImageCreated(w http.ResponseWriter, r *http.Request, wc wikiCt
 func (a *API) wikiImageDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	wc, good := a.wikiMayWrite(w, r, c)
 	if !good {
+		return
+	}
+	// Una imagen no va a la papelera: borrarla no tiene vuelta, y eso es de personas, también para la que subió el agente.
+	if !c.actor.IsHuman() {
+		fail(w, http.StatusForbidden, "people_only", "Borrar una imagen de la wiki no se deshace y lo hace una persona. Un agente puede pedírselo a quien responde por él.")
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))

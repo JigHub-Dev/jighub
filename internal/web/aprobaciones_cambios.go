@@ -2,13 +2,14 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
-	"jighub/internal/claves"
+	"jighub/internal/approvals"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
@@ -83,36 +84,24 @@ func (s *Server) approvalChanges(w http.ResponseWriter, r *http.Request, ref Pro
 		s.jigdFail(w, r, err)
 		return
 	}
-	ctx := jigd.WithTrunk(r.Context(), trunk)
-	a, err := s.jd.Approval(ctx, p.JigdProject, id)
-	if err != nil {
+	held, err := approvals.ReadHeld(jigd.WithTrunk(r.Context(), trunk), s.jd, p.JigdProject, id, one)
+	if errors.Is(err, approvals.ErrNotFound) {
+		s.notFound(w, r)
+		return
+	} else if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	d, ok, err := s.jd.HeldDiff(ctx, p.JigdProject, id, one, false)
-	if err != nil {
-		s.jigdFail(w, r, err)
-		return
-	}
+	a := held.Approval
 	row := approvalRowOf(a)
 	vm := HeldVM{Page: pg, ID: id, Trunk: trunk, Motive: a.Motive, Agent: a.Agent, Task: a.Task, Why: row.Why(), State: a.State,
-		Supported: ok, Added: d.Added, Removed: d.Removed, Hidden: d.Hidden, One: one}
-	for _, f := range d.Files {
-		file := HeldFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Note: f.Note, Similarity: f.Similarity}
-		// Un archivo con `note` no tiene líneas contadas, y un renombre sin cambios no tiene ninguna: «+0 −0» diría otra cosa.
-		moved := f.Op == "rename" && f.Diff == "" && f.Note == "" && !f.Binary && f.Added+f.Removed == 0
-		file.Uncounted = moved || f.Diff == "" && (f.Note != "" || f.Binary)
-		if f.Diff != "" {
-			if text, safe := claves.RedactFile(f.Diff); safe {
-				file.Lines, file.Cut = diffLines(text)
-			} else {
-				file.Note = "Tiene demasiadas cadenas que parecen claves: no se enseña nada de este archivo."
-			}
-		} else if f.Binary && f.Note == "" {
-			file.Note = "Archivo binario: no hay líneas que enseñar."
-		} else if moved {
-			file.Note = "Solo cambió de ruta: el contenido es el mismo."
-		} else if one == "" && f.Added+f.Removed > 0 {
+		Supported: held.Supported, Added: held.Added, Removed: held.Removed, Hidden: held.Hidden, One: one}
+	for _, f := range held.Files {
+		file := HeldFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Note: f.Note, Similarity: f.Similarity, Uncounted: f.Uncounted}
+		switch {
+		case f.Diff != "":
+			file.Lines, file.Cut = diffLines(f.Diff)
+		case f.Note == "" && !f.Withheld && one == "" && f.Added+f.Removed > 0:
 			file.Alone = heldHref(ref.Base(), trunk, id)
 			sep := "?"
 			if trunk != "" {

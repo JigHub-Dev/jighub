@@ -63,10 +63,16 @@ templ pollView(p PollVM) {
 			if p.CanVote {
 				<form class="encuesta-form" method="post" action={ templ.SafeURL(p.Base + "/encuesta") }>
 					<fieldset class="encuesta-campos">
-						<legend class="sr">Elige una opción</legend>
+						<legend class="sr">
+							if p.Multiple {
+								Elige una o varias opciones
+							} else {
+								Elige una opción
+							}
+						</legend>
 						<ul class="encuesta-lista" role="list">
 							for _, o := range p.Options {
-								<li>@pollOption(o, true)</li>
+								<li>@pollOption(o, pollInput(p.Multiple))</li>
 							}
 						</ul>
 					</fieldset>
@@ -88,7 +94,7 @@ templ pollView(p PollVM) {
 			} else {
 				<ul class="encuesta-lista" role="list">
 					for _, o := range p.Options {
-						<li>@pollOption(o, false)</li>
+						<li>@pollOption(o, "")</li>
 					}
 				</ul>
 			}
@@ -119,14 +125,14 @@ templ pollView(p PollVM) {
 	</section>
 }
 
-// pollOption es una opción: su texto (con radio si se puede votar), sus cifras y una barra. La barra es un SVG sin estilos propios:
+// pollOption es una opción: su texto (con su casilla si se puede votar; input vacío: no se puede), sus cifras y una barra. La barra es un SVG sin estilos propios:
 // el ancho va en el atributo y el color en la clase. El texto repite la cifra, así que la barra no es la única señal.
-templ pollOption(o community.PollOption, radio bool) {
+templ pollOption(o community.PollOption, input string) {
 	<div class={ "encuesta-opcion", templ.KV("encuesta-lider", o.Leads) }>
 		<div class="encuesta-linea">
-			if radio {
+			if input != "" {
 				<label class="encuesta-etiqueta">
-					<input type="radio" name="opcion" value={ o.ID.String() } checked?={ o.Mine } required/>
+					<input type={ input } name="opcion" value={ o.ID.String() } checked?={ o.Mine } required?={ input == "radio" }/>
 					<span>{ o.Label }</span>
 				</label>
 			} else {
@@ -196,6 +202,27 @@ templ discussionCategoriesPage(vm DiscussionCategoriesVM) {
 						</li>
 					}
 				</ul>
+			</section>
+			<section class="seccion" aria-labelledby="quietas-t">
+				<h2 id="quietas-t">Discusiones sin actividad</h2>
+				<p class="mut">
+					Apagado como viene. Con días puestos, una discusión abierta que lleve ese tiempo sin que nadie escriba recibe un aviso; si pasan los
+					días de margen y sigue igual, se cierra como desactualizada y quien la abrió puede reabrirla. No toca las fijadas, las bloqueadas,
+					los anuncios ni las ocultas.
+				</p>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/discusiones-inactivas") }>
+					<label class="campo">
+						<span class="campo-etiqueta">Días sin actividad antes del aviso (7 a 365; 0 lo apaga)</span>
+						<input class="entrada" type="number" name="dias" min="0" max="365" value={ itoaC(vm.Quiet.Days) }/>
+					</label>
+					<label class="campo">
+						<span class="campo-etiqueta">Días de margen tras el aviso (1 a 365)</span>
+						<input class="entrada" type="number" name="cierre" min="1" max="365" value={ itoaC(vm.Quiet.CloseDays) }/>
+					</label>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+					</div>
+				</form>
 			</section>
 			<section class="seccion" aria-labelledby="cat-nueva-t">
 				<h2 id="cat-nueva-t">Categoría nueva</h2>

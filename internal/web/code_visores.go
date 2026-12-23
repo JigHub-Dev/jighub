@@ -24,6 +24,8 @@ import (
 	"jighub/internal/imaging"
 	"jighub/internal/md"
 	"jighub/internal/notebook"
+	"jighub/internal/ocultos"
+	"jighub/internal/openapi"
 	"jighub/internal/store"
 	"jighub/internal/tabular"
 )
@@ -58,7 +60,7 @@ type VisorVM struct {
 	Note   string // por qué se muestra el código en vez de la vista
 	Pagina int    // ?pagina= pedida (tabla)
 	Query  tableQuery
-	// Sortable dice que la tabla se puede filtrar y ordenar (la vista de un archivo, no un fragmento).
+	// Sortable dice que la tabla se puede filtrar y ordenar (la vista de un archivo o de un fragmento).
 	Sortable bool
 	ID       string // id de la vista cuando la página pinta varias; vacío: «vista-codigo»
 	Table    *TableVM
@@ -66,6 +68,11 @@ type VisorVM struct {
 	JSON     *JSONVM
 	Geo      *geojson.Map
 	Img      *ImgVM
+	Media    *MediaVM
+	Angle    string // ?angulo= pedido (pieza 3D)
+	STL      *STLVM
+	Archive  *ArchiveVM
+	API      *openapi.Doc
 }
 
 // viewID es el id del bloque de la vista, el destino del conmutador Vista | Código.
@@ -78,7 +85,7 @@ func (vm FileVM) viewID() string {
 
 // hasSwitch dice si la barra lleva el conmutador Vista | Código.
 func (vm FileVM) hasSwitch() bool {
-	return vm.V.Alt || vm.Kind == KindMarkdown || (vm.Kind == KindText && isMarkdown(vm.Path))
+	return vm.V.Alt || vm.Kind == KindMarkdown || (vm.Kind == KindText && (isMarkdown(vm.Path) || isMarkup(vm.Path)))
 }
 
 // ---------- entrada ----------
@@ -95,6 +102,15 @@ func (s *Server) fillVisor(ctx context.Context, vm *FileVM, p store.Project, rel
 		s.visorImage(ctx, vm, p, rel)
 		return true
 	}
+	if openapi.Name(rel) {
+		if vm.Source {
+			vm.V.Alt = vm.Info.Size <= openapi.MaxBytes
+			return false
+		}
+		if s.visorAPI(ctx, vm, p, rel) { // si no lo es, sigue como cualquier JSON o YAML
+			return true
+		}
+	}
 	switch ext {
 	case ".csv", ".tsv":
 		return s.visorTable(ctx, vm, p, rel, ext)
@@ -102,12 +118,19 @@ func (s *Server) fillVisor(ctx context.Context, vm *FileVM, p store.Project, rel
 		return s.visorNotebook(ctx, vm, p, rel)
 	case ".json":
 		return s.visorJSON(ctx, vm, p, rel)
-	case ".geojson":
+	case ".geojson", ".topojson":
 		return s.visorGeo(ctx, vm, p, rel)
+	case ".stl":
+		return s.visorSTL(ctx, vm, p, rel)
 	case ".pdf":
 		return s.visorPDF(ctx, vm, p, rel)
+	case ".mmd", ".mermaid":
+		return s.visorDiagram(ctx, vm, p, rel)
 	}
-	return false
+	if format := archiveFormat(rel); format != "" {
+		return s.visorArchive(ctx, vm, p, rel, format)
+	}
+	return s.visorMedia(ctx, vm, p, rel)
 }
 
 // fall deja el archivo en la vía del código con un aviso que dice por qué no hay vista.
@@ -258,8 +281,9 @@ type JSONVM struct {
 	Shown  int
 	Chunks int
 	Cols   int
-	Busy   bool // salió sin colorear porque no había hueco
-	Slow   bool // o porque no dio tiempo
+	Hidden ocultos.Found // en el texto formateado: sus líneas son las que se ven
+	Busy   bool          // salió sin colorear porque no había hueco
+	Slow   bool          // o porque no dio tiempo
 }
 
 // Degraded dice que no se guarde: otra vez puede salir de color.
@@ -337,7 +361,8 @@ func buildJSON(ctx context.Context, rel string, data []byte) (*JSONVM, error) {
 		return nil, &visorError{"JSON inválido: " + err.Error() + "."}
 	}
 	hl := highlight.Lines(ctx, path.Base(rel), buf.Bytes())
-	out := &JSONVM{Busy: hl.Busy, Slow: hl.Slow, Lines: hl.Lines, Total: len(hl.Lines), Cols: maxCols(buf.Bytes())}
+	out := &JSONVM{Busy: hl.Busy, Slow: hl.Slow, Lines: ocultos.MarkLines(hl.Lines), Total: len(hl.Lines), Cols: maxCols(buf.Bytes()),
+		Hidden: ocultos.Find(buf.Bytes())}
 	if len(out.Lines) > jsonMaxLines {
 		out.Lines = out.Lines[:jsonMaxLines]
 	}
@@ -425,7 +450,7 @@ type TableVM struct {
 	Truncated bool
 	Sep       string
 
-	// Solo en la vista de un archivo, no en un fragmento: filtrar y ordenar (code_tabla.go).
+	// Filtrar y ordenar (code_tabla.go).
 	Query  tableQuery
 	Action string // a dónde va el formulario del filtro; vacío: sin filtro ni orden
 	First  string // la primera página, con el filtro y el orden
@@ -513,10 +538,13 @@ func tablePage(vm *FileVM, td *tableData, page int) *TableVM {
 	if q.Col > t.Cols {
 		q.Col, q.Desc = 0, false
 	}
+	if q.In > t.Cols {
+		q.In = 0
+	}
 	var order []int // nil: todas las filas en el orden del archivo
 	total := len(t.Rows)
 	if q.Filter != "" || q.Col > 0 {
-		order = t.Select(q.Filter, q.Col, q.Desc)
+		order = t.SelectIn(q.Filter, q.In, q.Col, q.Desc)
 		total = len(order)
 	}
 	perPage := max(1, min(tableRowsPerPage, maxPageCells/max(t.Cols, 1)))
@@ -630,9 +658,11 @@ type NBOut struct {
 	Label  string // «Out [3]»
 	Text   string
 	Src    string // data: URI validado
+	HTML   string // markdown o fórmulas de una salida, ya saneados
 	Name   string
 	Value  string
 	Note   string
+	Table  *notebook.Table
 }
 
 func (s *Server) visorNotebook(ctx context.Context, vm *FileVM, p store.Project, rel string) bool {
@@ -746,22 +776,50 @@ func buildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *N
 		}
 		left -= size
 		for _, o := range c.Outputs {
+			// El markdown y las fórmulas de una salida se pintan con los topes de las celdas de texto; si no, salen como texto.
+			rich := ""
+			if o.Rich == "markdown" && written < maxNotebookMarkdownHTML && spentText < maxNotebookHighlight {
+				start := time.Now()
+				html, err := md.RenderWith([]byte(o.Text), mo)
+				spentText += time.Since(start)
+				written += len(html)
+				out.Busy = out.Busy || errors.Is(err, md.ErrBusy)
+				if err == nil {
+					rich = html
+				}
+			}
 			// Se mide antes de armar la salida: el data: URI de una imagen es otra copia entera.
 			size := nbBlockCost + escapedLen(o.Text) + escapedLen(o.Name) + escapedLen(o.Value) + escapedLen(o.Note)
+			if rich != "" {
+				size = nbBlockCost + len(rich) + escapedLen(o.Note)
+			}
 			if o.Kind == notebook.OutImage {
 				size += len(o.B64)
+			}
+			if o.Table != nil {
+				for _, row := range o.Table.Rows {
+					for _, c := range row {
+						size += nbCellCost + escapedLen(c.Text)
+					}
+				}
 			}
 			if size > left {
 				full = true
 				break
 			}
 			left -= size
-			no := NBOut{Kind: o.Kind, Stream: o.Stream, Text: o.Text, Name: o.Name, Value: o.Value, Note: o.Note}
+			no := NBOut{Kind: o.Kind, Stream: o.Stream, Text: o.Text, Name: o.Name, Value: o.Value, Note: o.Note, Table: o.Table}
+			if o.Table != nil && o.Table.Cut {
+				no.Note = strings.TrimSpace(no.Note + " Tabla recortada.")
+			}
 			if o.Exec > 0 {
 				no.Label = "Out [" + strconv.Itoa(o.Exec) + "]"
 			}
 			if o.Kind == notebook.OutImage {
 				no.Src = o.DataURI()
+			}
+			if rich != "" {
+				no.Kind, no.HTML, no.Text = "rico", rich, ""
 			}
 			if o.Kind == notebook.OutHTML {
 				out.HasHTML = true
@@ -806,6 +864,7 @@ const (
 	maxNotebookHTML = 24 << 20
 	nbBlockCost     = 512 // marcado que la página añade a cada celda y a cada salida
 	nbLineCost      = 16  // memoria de cada línea de una celda al partirla
+	nbCellCost      = 64  // marcado de cada celda de una tabla de salida
 )
 
 // attach pone en el HTML de una celda las imágenes pegadas (`attachment:nombre`), sin pasar de budget bytes en todo el
@@ -859,4 +918,12 @@ func imageSize(head []byte) (image.Config, string, error) {
 		return image.Config{Width: w, Height: h}, format, nil
 	}
 	return image.DecodeConfig(bytes.NewReader(head))
+}
+
+// ocultosText es el aviso de los caracteres que no se ven o cambian el orden de lectura.
+func ocultosText(f ocultos.Found) string {
+	if f.Chars == 1 {
+		return "1 carácter de este archivo no se ve o cambia el orden en que se lee. Va marcado con su código."
+	}
+	return thousands(f.Chars) + " caracteres de este archivo no se ven o cambian el orden en que se lee. Van marcados con su código."
 }

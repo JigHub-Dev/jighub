@@ -1,6 +1,7 @@
 package webhooks_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,16 @@ type recv struct {
 	hits []hit
 	code int
 	srv  *httptest.Server
+}
+
+// compacto quita los espacios con los que jsonb devuelve el cuerpo, para buscar `"clave":valor` en él (también cuando
+// se comprueba que algo no está).
+func compacto(b []byte) string {
+	var out bytes.Buffer
+	if json.Compact(&out, b) != nil {
+		return string(b)
+	}
+	return out.String()
 }
 
 type hit struct {
@@ -220,6 +231,33 @@ func TestEmitFiltersByLabel(t *testing.T) {
 	}
 	if _, _, err := e.s.Create(e.ctx, sc, nil, webhooks.Input{Name: "x", URL: r.srv.URL, Events: []string{"*"}, Labels: []string{"a,b"}}); err != webhooks.ErrLabels {
 		t.Fatalf("etiqueta con coma: %v", err)
+	}
+}
+
+func TestEmitFiltraPorRuta(t *testing.T) {
+	e := setup(t)
+	r := newRecv(200)
+	defer r.srv.Close()
+	sc := webhooks.Scope{OrgID: e.org.ID, ProjectID: &e.p.ID}
+	h, _, err := e.s.Create(e.ctx, sc, nil, webhooks.Input{Name: "motor", URL: r.srv.URL, Events: []string{"*"}, Paths: []string{"motor/"}})
+	if err != nil || len(h.Paths) != 1 || h.Paths[0] != "motor/**" {
+		t.Fatalf("crear con rutas: %+v %v", h, err)
+	}
+	if got, err := e.s.Get(e.ctx, h.ID); err != nil || len(got.Paths) != 1 {
+		t.Fatalf("las rutas se guardan: %+v %v", got, err)
+	}
+	ev := func(typ string, paths []string) {
+		e.s.Emit(e.ctx, webhooks.Event{Org: e.org, Project: e.p, Type: typ, Data: map[string]any{"tx": 1}, Paths: paths})
+	}
+	ev(webhooks.LandCreated, []string{"web/a.go", "motor/b.rs"}) // toca lo suyo: llega
+	ev(webhooks.LandCreated, []string{"web/a.go"})               // no lo toca: no llega
+	ev(webhooks.LandCreated, nil)                                // no se sabe qué tocó: llega
+	ev(webhooks.IssueOpened, nil)                                // no es un cambio: llega
+	if n := r.count(); n != 3 {
+		t.Fatalf("entregas: %d, quiero 3", n)
+	}
+	if _, _, err := e.s.Create(e.ctx, sc, nil, webhooks.Input{Name: "x", URL: r.srv.URL, Events: []string{"*"}, Paths: []string{"/a"}}); err != webhooks.ErrPaths {
+		t.Fatalf("ruta con barra inicial: %v", err)
 	}
 }
 

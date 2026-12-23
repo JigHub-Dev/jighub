@@ -148,9 +148,20 @@ const (
 	ProjectSecurityReports Action = "project.security_reports"
 	ProjectSettings        Action = "project.settings"
 	ProjectAccess          Action = "project.access"
-	ProjectVisibility      Action = "project.visibility"
-	ProjectDelete          Action = "project.delete"
-	// ProjectExport: llevarse el proyecto entero en un archivo (internal/projectexport). No va en ningún token.
+	ProjectVisibility      Action = "project.visibility" // quién ve el proyecto, y nada más: en un token solo la lleva `jh` (TerminalOnly)
+	// ProjectArchive (archivar, reabrir y decidir sobre el enlace con jig) y ProjectCredentials (tokens y llaves de los
+	// espejos y el secreto de su webhook) son del dueño. Las credenciales no van en ningún token; archivar, solo en `jh`.
+	ProjectArchive     Action = "project.archive"
+	ProjectCredentials Action = "project.credentials"
+	ProjectDelete      Action = "project.delete"
+	// ProjectTasksRun: lanzar, repetir y cancelar tareas. En un token, solo `jh`.
+	ProjectTasksRun Action = "project.tasks.run"
+	// ProjectSite: encender, cambiar y apagar el sitio web. No es un permiso aparte de token: publica, así que lo da el de
+	// publicar (project.visibility).
+	ProjectSite Action = "project.site"
+	// ProjectRename: cambiar la dirección del proyecto. Lo decide un dueño de la organización.
+	ProjectRename Action = "project.rename"
+	// ProjectExport: llevarse el proyecto entero en un archivo (internal/projectexport). En un token, solo `jh`.
 	ProjectExport Action = "project.export"
 
 	// Alcances propios de los paquetes (internal/packages). El rol que piden es el del proyecto del paquete.
@@ -163,6 +174,7 @@ const (
 	IssuesImport Action = "issues.import"
 
 	OrgRead          Action = "org.read"
+	OrgBoardPublish  Action = "org.board.publish" // hacer público un tablero; en un token lo da project.visibility (tokenAllows)
 	OrgProjectCreate Action = "org.project.create"
 	// ProjectCreate es crear un proyecto nuevo y vacío con un token: se concede aparte de org.project.create (crear.go).
 	ProjectCreate  Action = "project.create"
@@ -178,8 +190,8 @@ const (
 	OrgBilling         Action = "org.billing"      // cambiar de plan, cancelar y elegir el método de pago de prueba
 	OrgSecurity        Action = "org.security"     // la política «exigir 2FA o passkey»; no la frena la propia política (fuerte.go)
 
-	// OrgWebhooks: los webhooks de la organización por la API, lo que en la web pide OrgSettings. Solo en un token personal
-	// (PersonalOnly): reciben lo de todos los proyectos, también de los privados.
+	// OrgWebhooks: los webhooks de la organización por la API, lo que en la web pide OrgSettings. Se marca aparte
+	// (webhooks_org_marcado.go): reciben lo de todos los proyectos, también de los privados.
 	OrgWebhooks Action = "org.webhooks"
 
 	UserRead    Action = "user.read"
@@ -217,8 +229,13 @@ var projectMin = map[Action]struct {
 	ProjectSettings:        {role: RoleMaintainer, needsUser: true},
 	ProjectAccess:          {role: RoleOwner, humanOnly: true, needsUser: true},
 	ProjectVisibility:      {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectArchive:         {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectCredentials:     {role: RoleOwner, humanOnly: true, needsUser: true},
 	ProjectDelete:          {role: RoleOwner, humanOnly: true, needsUser: true, orgOwner: true},
 	ProjectExport:          {role: RoleOwner, humanOnly: true, needsUser: true},
+	ProjectRename:          {role: RoleOwner, humanOnly: true, needsUser: true, orgOwner: true},
+	ProjectTasksRun:        {role: RoleContributor, humanOnly: true, needsUser: true},
+	ProjectSite:            {role: RoleMaintainer, needsUser: true},
 	PackageRead:            {role: RoleReader},
 	PackagePublish:         {role: RoleContributor, needsUser: true},
 	// El mismo rol que project.settings, que es lo que pide la web; y solo una persona.
@@ -232,6 +249,7 @@ var orgMin = map[Action]struct {
 	humanOnly bool
 }{
 	OrgRead:            {role: RoleReader},
+	OrgBoardPublish:    {role: RoleOwner, humanOnly: true},
 	OrgProjectCreate:   {role: RoleMaintainer},
 	ProjectCreate:      {role: RoleMaintainer},
 	OrgTeamsManage:     {role: RoleMaintainer, humanOnly: true},
@@ -253,7 +271,23 @@ var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, Proje
 // PersonalOnly son los permisos que solo puede llevar el token personal que su titular crea para sí. No van en TokenGrantable a
 // propósito: de esa lista salen lo que pide una aplicación OAuth y lo que ofrecen sus metadatos, y estos no los trae ningún
 // otro permiso ni alcance. Un agente, un trabajo de CI, una aplicación y /mcp no los tienen nunca.
-var PersonalOnly = []Action{IssuesExport, IssuesImport, ProjectSecurityReports, OrgWebhooks}
+var PersonalOnly = []Action{ProjectSecurityReports}
+
+// TerminalOnly son los permisos que la sesión de `jh` puede llevar, si la persona los marca al aprobarla, y que ninguna
+// aplicación de terceros lleva: por eso no van en TokenGrantable. Los de TokenMarked los admiten además otros tokens.
+var TerminalOnly = []Action{ProjectVisibility, ProjectRename, ProjectArchive, ProjectExport, ProjectTasksRun,
+	IssuesExport, IssuesImport, OrgCollections, UserProfile, OrgInvites, ProjectInvites, OrgProperties, AccountSessions, OrgTeams, OrgAnnounce}
+
+// TokenMarked son los de TerminalOnly que también lleva un token personal o de agente, si la persona que responde por él los
+// marca al crearlo, o un cliente MCP, si los marca al autorizarlo. A un agente no le basta su rol (nunca es dueño): decide además que quien responde por él pueda hacerlo.
+var TokenMarked = []Action{ProjectVisibility, ProjectRename, ProjectArchive, OrgCollections, UserProfile, OrgInvites, ProjectInvites, OrgProperties,
+	AccountSessions, OrgTeams, OrgAnnounce}
+
+// IsTokenMarked dice si la acción está en TokenMarked.
+func IsTokenMarked(a Action) bool { return slices.Contains(TokenMarked, a) }
+
+// IsTerminalOnly dice si la acción está en TerminalOnly.
+func IsTerminalOnly(a Action) bool { return slices.Contains(TerminalOnly, a) }
 
 // IsPersonalOnly dice si la acción está en PersonalOnly.
 func IsPersonalOnly(a Action) bool { return slices.Contains(PersonalOnly, a) }
@@ -261,6 +295,58 @@ func IsPersonalOnly(a Action) bool { return slices.Contains(PersonalOnly, a) }
 // ActionLabel es la descripción corta de una acción de token.
 func ActionLabel(a Action) string {
 	switch a {
+	case OrgAccessReview:
+		return "Retirar accesos sin usar de tus organizaciones"
+	case OrgSecurityRead:
+		return "Ver el estado de seguridad de tus organizaciones"
+	case OrgAudit:
+		return "Leer la auditoría de tus organizaciones"
+	case OrgExport:
+		return "Descargar los datos de tus organizaciones"
+	case OrgAccessReport:
+		return "Ver quién puede qué en tus organizaciones"
+	case ProjectAccessReport:
+		return "Ver quién puede qué en tus proyectos"
+	case OrgLeave:
+		return "Salir de organizaciones"
+	case ProjectLeave:
+		return "Salir de proyectos"
+	case OrgIssueTypes:
+		return "Definir los tipos de issue de tus organizaciones"
+	case InstanceManage:
+		return "Administrar la instalación"
+	case OrgVisibility:
+		return "Hacer públicas o privadas tus organizaciones"
+	case ProjectTrunks:
+		return "Crear, cerrar y ajustar troncos en tus proyectos"
+	case OrgOutsideRemove:
+		return "Quitar el acceso a colaboradores externos"
+	case OrgProfile:
+		return "Cambiar la página de tus organizaciones"
+	case OrgProperties:
+		return "Definir las propiedades de los proyectos"
+	case OrgAnnounce:
+		return "Publicar el aviso de la organización para sus miembros"
+	case OrgTeams:
+		return "Gestionar los equipos de la organización"
+	case ProjectImage:
+		return "Poner la imagen de un proyecto"
+	case OrgInvites:
+		return "Crear y anular enlaces de invitación a organizaciones"
+	case ProjectInvites:
+		return "Crear y anular enlaces de invitación a proyectos"
+	case OrgCollections:
+		return "Crear, cambiar y borrar colecciones"
+	case UserProfile:
+		return "Cambiar el perfil público y sus listas"
+	case AccountSessions:
+		return "Ver y cerrar sesiones y credenciales de la cuenta"
+	case UserBlocks:
+		return "Ver y cambiar a quién tienes bloqueado"
+	case OrgCreate:
+		return "Crear organizaciones"
+	case UserNotifySettings:
+		return "Cambiar qué avisos te llegan por correo"
 	case ProjectRead:
 		return "Leer código e historia"
 	case PackageRead:
@@ -283,6 +369,14 @@ func ActionLabel(a Action) string {
 		return "Aprobar zonas protegidas"
 	case ProjectSettings:
 		return "Ajustar el proyecto"
+	case ProjectVisibility:
+		return "Publicar proyectos y cambiar quién los ve"
+	case ProjectRename:
+		return "Renombrar proyectos"
+	case ProjectArchive:
+		return "Archivar y reabrir proyectos"
+	case ProjectTasksRun:
+		return "Lanzar, repetir y cancelar tareas"
 	case OrgProjectCreate:
 		return "Crear proyectos"
 	case ProjectCreate:
@@ -305,10 +399,16 @@ func ActionLabel(a Action) string {
 		return "Exportar el proyecto entero"
 	case IssuesImport:
 		return "Importar issues desde un archivo"
+	case ProjectSections:
+		return "Encender y apagar las secciones de un proyecto"
+	case OrgDefaults:
+		return "Cambiar lo que la organización pone a sus proyectos"
+	case OrgFreeze:
+		return "Congelar todos los proyectos de tus organizaciones y quitar esas congelaciones"
 	case OrgWebhooks:
 		return "Manejar los webhooks de tus organizaciones (reciben lo de todos sus proyectos)"
 	}
-	return string(a)
+	return sessionLabel(a)
 }
 
 // IsTokenGrantable dice si una acción puede ir en un token.
@@ -343,12 +443,21 @@ type TokenScope struct {
 	// Issuer es quién emitió un token largo (uuid.Nil: ya no se sabe); nil en los demás tokens. Solo importa en el de un agente
 	// de una organización (agentes.go).
 	Issuer *uuid.UUID
+	// Responsible, en el token de un agente, es quien responde por él: la auditoría lo apunta junto al agente.
+	Responsible *uuid.UUID
+	// DeployEnvironments limita en qué entornos puede apuntar y mover despliegues, por nombre; vacío: en todos. Solo resta.
+	DeployEnvironments []string
 	// Born y Expires son cuándo se emitió la credencial y cuándo vence: con ellos rige el tope de días de una organización o un
 	// proyecto (reglas.go). Expires cero es un permiso que se renueva solo; Born cero, una credencial a la que no se aplica.
 	Born, Expires time.Time
 	// Pending es el alcance que se calcula al aprobar una máquina, antes de que exista la credencial: con él no se firma
 	// nada, así que la autorización por SSO no lo mira (sso_tokens.go).
 	Pending bool
+}
+
+// ReachesEnvironment dice si la credencial deja apuntar despliegues en ese entorno. Sin token (nil), sí.
+func (t *TokenScope) ReachesEnvironment(name string) bool {
+	return t == nil || len(t.DeployEnvironments) == 0 || slices.Contains(t.DeployEnvironments, name)
 }
 
 // Ceiling es lo más que un token puede en una organización.
@@ -376,6 +485,45 @@ func (c Ceiling) allows(act Action, res Resource) bool {
 // organización entera.
 func (t *TokenScope) ProjectBounded(org uuid.UUID) bool {
 	return t != nil && (len(t.ProjectIDs) > 0 || t.Only != nil || t.Ceilings[org].Projects != nil)
+}
+
+// ListsProjects dice si el token está limitado a una lista de proyectos (o de organizaciones enteras), por la vía que sea.
+func (t *TokenScope) ListsProjects() bool {
+	if t == nil {
+		return false
+	}
+	for _, c := range t.Ceilings {
+		if c.Projects != nil {
+			return true
+		}
+	}
+	return len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil
+}
+
+// ReachesProject dice si el proyecto está en la lista del token, sin mirar permisos ni el papel del titular.
+func (t *TokenScope) ReachesProject(org, project uuid.UUID) bool {
+	if t == nil {
+		return true
+	}
+	c := t.Ceilings[org]
+	switch {
+	case t.DenyOrgs[org], c.Projects != nil && !c.Projects[project]:
+		return false
+	case t.Only != nil && !t.Only[project], t.PerProject != nil && t.PerProject[project] == nil:
+		return false
+	}
+	return len(t.ProjectIDs)+len(t.OrgIDs) == 0 || t.ProjectIDs[project] || t.OrgIDs[org]
+}
+
+// ReachesWholeOrg dice si el token llega a todos los proyectos de org, también a los que se creen después.
+func (t *TokenScope) ReachesWholeOrg(org uuid.UUID) bool {
+	if t == nil {
+		return true
+	}
+	if t.DenyOrgs[org] || t.Only != nil || t.PerProject != nil || t.Ceilings[org].Projects != nil {
+		return false
+	}
+	return len(t.ProjectIDs)+len(t.OrgIDs) == 0 || t.OrgIDs[org]
 }
 
 // AllowsOrg dice si el alcance del token cubre act en la organización, sin mirar el papel de su titular: es para escribir
@@ -451,6 +599,12 @@ type Resource struct {
 // ProjectRes es el recurso de un proyecto ya leído.
 func ProjectRes(p store.Project) Resource {
 	return Resource{Kind: KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil, Closed: p.RestoreClosedAt.Valid || p.QuarantinedAt.Valid}
+}
+
+// Hidden dice si el proyecto está apartado aunque su fila diga que es público: en duda, en cuarentena o cerrado al restaurar.
+// No sale en ninguna lista, tarjeta ni recuento. La misma condición en SQL está en community/visibilidad.go (publicProject).
+func Hidden(p store.Project) bool {
+	return p.JigdDoubtMs != nil || p.QuarantinedAt.Valid || p.RestoreClosedAt.Valid
 }
 
 // OrgRes es el recurso de una organización.
@@ -548,12 +702,12 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 		}
 	}
 	if actor.Token != nil && !tokenAllows(actor.Token, act, res) {
-		return deny("el alcance del token no incluye esto")
+		return deny(outOfTokenScope)
 	}
 	if ok, err := a.Usable(ctx, actor); err != nil {
 		return Decision{}, err
 	} else if !ok {
-		return deny("quien responde por este agente ya no tiene acceso")
+		return deny(a.whyUnusable(ctx, actor))
 	}
 	if codeActions[act] && !actor.IsAnonymous() && CodeRestricted() {
 		// No poder comprobarlo es un error, no un no: quien caduca o pausa con un no tiene que distinguirlos.
@@ -582,6 +736,11 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 	if err != nil {
 		return Decision{}, err
 	}
+	if d.Allowed { // privilegios de los miembros (privilegios.go)
+		if why, err := a.createPolicy(ctx, actor, act, res); err != nil || why != "" {
+			return Decision{Reason: why}, err
+		}
+	}
 	if outside && !d.Allowed {
 		d.Reason = NetworkBlocked
 	}
@@ -594,6 +753,9 @@ func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Re
 func tokenAllows(t *TokenScope, act Action, res Resource) bool {
 	if act == ProjectWiki { // no es un permiso aparte de token: lo da el de escribir en el proyecto
 		act = ProjectLand
+	}
+	if act == ProjectSite || act == OrgBoardPublish { // ídem: publican, así que los da el permiso de publicar
+		act = ProjectVisibility
 	}
 	// Quien puede leer el código o publicar paquetes puede instalarlos. Publicar pide su propio alcance: ni `project.land` sirve.
 	perms := t.Permissions
@@ -634,7 +796,7 @@ func tokenAllows(t *TokenScope, act Action, res Resource) bool {
 			return t.ProjectIDs[res.ProjectID] || t.OrgIDs[res.OrgID]
 		case res.Kind == KindOrg:
 			return t.OrgIDs[res.OrgID]
-		case act == UserRead || act == UserReplies || act == UserCommunity || act == UserSnippets || act == UserNotifications:
+		case act == UserRead || act == UserReplies || act == UserCommunity || act == UserSnippets || act == UserNotifications || act == UserProfile:
 			return true
 		default:
 			return false
@@ -655,6 +817,9 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return deny("hay que entrar con una cuenta")
 		}
 		if rule.humanOnly && !actor.IsHuman() {
+			if actor.Token != nil && IsTokenMarked(act) {
+				return a.agentMarked(ctx, actor, act, res)
+			}
 			return deny("solo una persona decide esto")
 		}
 		if rule.orgOwner {
@@ -676,9 +841,21 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 		if role == RoleNone {
 			return deny("sin acceso al proyecto")
 		}
+		if why, err := a.aboveCeiling(ctx, actor, res, rule.role); err != nil || why != "" { // ni un rol propio lo pasa
+			return Decision{Reason: why}, err
+		}
+		// El único sitio donde un rol propio suma permisos (roles_propios.go).
+		if extra, err := a.fromCustomRole(ctx, actor, act, res); err != nil {
+			return Decision{}, err
+		} else if extra {
+			return allow("rol propio sobre "+string(role), role)
+		}
 		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
 	}
 	if act == ProjectCreate && actor.Kind == "agent" && res.Kind == KindOrg {
+		if why, err := a.aboveCeiling(ctx, actor, res, orgMin[ProjectCreate].role); err != nil || why != "" {
+			return Decision{Reason: why}, err
+		}
 		return a.agentMayCreate(ctx, actor, res)
 	}
 	if rule, ok := orgMin[act]; ok {
@@ -689,6 +866,9 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return deny("hay que entrar con una cuenta")
 		}
 		if rule.humanOnly && !actor.IsHuman() {
+			if (act == OrgBoardPublish || IsTokenMarked(act)) && actor.Token != nil {
+				return a.agentMarked(ctx, actor, act, res)
+			}
 			return deny("solo una persona decide esto")
 		}
 		role, err := a.OrgRole(ctx, actor, res.OrgID)
@@ -701,6 +881,15 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 		if role == RoleNone {
 			return deny("no eres de la organización")
 		}
+		if why, err := a.aboveCeiling(ctx, actor, res, rule.role); err != nil || why != "" {
+			return Decision{Reason: why}, err
+		}
+		// Un cargo suma lo suyo sin cambiar el rol (cargos.go).
+		if extra, err := a.fromDuty(ctx, actor, act, res); err != nil {
+			return Decision{}, err
+		} else if extra {
+			return allow("cargo en la organización", role)
+		}
 		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
 	}
 	switch act {
@@ -709,9 +898,17 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return deny("hay que entrar con una cuenta")
 		}
 		return allow("perfil propio", RoleNone)
-	case UserCommunity, UserSnippets, UserNotifications:
+	case UserCommunity, UserSnippets, UserNotifications, UserProfile, AccountSessions:
 		if actor.IsAnonymous() {
 			return deny("hay que entrar con una cuenta")
+		}
+		if res.Kind != KindUser || res.UserID != actor.ID {
+			return deny("solo sobre tu propia cuenta")
+		}
+		return allow("cuenta propia", RoleNone)
+	case UserBlocks, UserNotifySettings, OrgCreate:
+		if actor.IsAnonymous() || !actor.IsHuman() {
+			return deny("esto lo decide una persona")
 		}
 		if res.Kind != KindUser || res.UserID != actor.ID {
 			return deny("solo sobre tu propia cuenta")
@@ -756,6 +953,11 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			}
 		}
 		return deny("no es el responsable del agente")
+	case InstanceManage:
+		if actor.Admin && actor.IsHuman() && res.Kind == KindUser && res.UserID == actor.ID {
+			return allow("administra la instalación", RoleOwner)
+		}
+		return deny("solo la persona que administra la instalación")
 	case InstanceRead:
 		if actor.Admin {
 			return allow("administrador de la instalación", RoleOwner)
@@ -773,11 +975,17 @@ func (a *Authorizer) OrgRole(ctx context.Context, actor Actor, org uuid.UUID) (R
 		return RoleNone, err
 	}
 	role, err := a.ownOrgRole(ctx, actor, org)
-	if err != nil || s.sponsor == nil || role == RoleNone {
+	if err != nil || role == RoleNone {
 		return role, err
 	}
-	top, err := a.ownOrgRole(ctx, *s.sponsor, org)
-	return minRole(role, top), err
+	if s.sponsor != nil {
+		top, err := a.ownOrgRole(ctx, *s.sponsor, org)
+		if err != nil {
+			return RoleNone, err
+		}
+		role = minRole(role, top)
+	}
+	return a.capAgent(ctx, actor, org, role)
 }
 
 // ownOrgRole es el rol que la cuenta tiene por sí misma, sin mirar quién responde por ella.
@@ -811,11 +1019,24 @@ func (a *Authorizer) ProjectRole(ctx context.Context, actor Actor, res Resource)
 		return RoleNone, err
 	}
 	role, err := a.ownProjectRole(ctx, actor, res)
-	if err != nil || s.sponsor == nil || role == RoleNone {
+	if err != nil || role == RoleNone {
 		return role, err
 	}
-	top, err := a.ownProjectRole(ctx, *s.sponsor, res)
-	return minRole(role, top), err
+	if s.sponsor != nil {
+		top, err := a.ownProjectRole(ctx, *s.sponsor, res)
+		if err != nil {
+			return RoleNone, err
+		}
+		role = minRole(role, top)
+	}
+	if actor.Kind != "agent" || actor.Token == nil {
+		return role, nil
+	}
+	org, err := a.resourceOrg(ctx, res)
+	if err != nil {
+		return RoleNone, err
+	}
+	return a.capAgent(ctx, actor, org, role)
 }
 
 // HasRole dice si el actor tiene un rol asignado en el proyecto (directo, de equipo o el base de la organización). El piso
@@ -877,7 +1098,11 @@ func (a *Authorizer) ownProjectRole(ctx context.Context, actor Actor, res Resour
 		return RoleOwner, nil
 	}
 	if vis != VisPrivate && orgRole != RoleNone {
-		best = MaxRole(best, orgRole)
+		priv, err := PrivilegesOf(ctx, a.q, org) // permiso base de los miembros (privilegios.go)
+		if err != nil {
+			return RoleNone, err
+		}
+		best = MaxRole(best, BaseRole(priv, orgRole))
 	}
 	roles, err := a.q.RolesOfUserOnProject(ctx, store.RolesOfUserOnProjectParams{ProjectID: res.ProjectID, UserID: &actor.ID})
 	if err != nil {
@@ -1030,10 +1255,9 @@ type visibility struct {
 func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing, rows []store.Project, v *visibility) ([]store.Project, error) {
 	var err error
 	// En duda no sale en ninguna lista: ni en búsquedas ni en tokens ni en lo que jighub guardó leído de jig. Sus dueños entran
-	// por su dirección, a decidir.
-	hidden := func(p store.Project) bool { return p.JigdDoubtMs != nil || p.QuarantinedAt.Valid } // ni los de cuarentena
-	if slices.ContainsFunc(rows, hidden) {
-		rows = slices.DeleteFunc(slices.Clone(rows), hidden)
+	// por su dirección, a decidir. Tampoco lo que está en cuarentena o cerrado al restaurar.
+	if slices.ContainsFunc(rows, Hidden) {
+		rows = slices.DeleteFunc(slices.Clone(rows), Hidden)
 	}
 	if Narrowed(ctx, actor.ID) && actor.Token == nil { // sesión de una organización: de las demás, solo lo que ve cualquiera
 		rows = slices.DeleteFunc(slices.Clone(rows), func(p store.Project) bool {
@@ -1092,6 +1316,11 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 						return nil, err
 					}
 				}
+				if !b {
+					if b, err = a.SessionTooOld(ctx, actor, p.OrgID); err != nil { // duración de la sesión (duracion_sesion.go)
+						return nil, err
+					}
+				}
 				blocked[p.OrgID] = b
 			}
 			if !b {
@@ -1135,33 +1364,61 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 // organización o un acceso directo o por equipo (un colaborador de solo lectura cuenta). El piso de lector que da la visibilidad
 // pública no cuenta, ni tener cuenta: lo que es «de los miembros» se esconde a quien no lo es.
 func (a *Authorizer) Member(ctx context.Context, actor Actor, res Resource) bool {
-	if actor.IsAnonymous() || !a.Can(ctx, actor, ProjectRead, res) {
+	is, err := a.Membership(ctx, actor, res)
+	if err != nil {
+		slog.Error("authz: no se pudo saber si es miembro; se niega", "recurso", res.Kind, "error", err)
 		return false
+	}
+	return is
+}
+
+// Membership es Member sin confundir «no lo es» con no haber podido saberlo (error). Quien con un no apaga, borra o suelta
+// algo usa esta: ante un error no actúa y reintenta.
+func (a *Authorizer) Membership(ctx context.Context, actor Actor, res Resource) (bool, error) {
+	if actor.IsAnonymous() {
+		return false, nil
+	}
+	if d, err := a.Decide(ctx, actor, ProjectRead, res); err != nil || !d.Allowed {
+		return false, err
 	}
 	if res.OrgID == uuid.Nil {
 		p, err := a.q.GetProjectByID(ctx, res.ProjectID)
-		if err != nil {
-			return false
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		} else if err != nil {
+			return false, err
 		}
 		res.OrgID = p.OrgID
 	}
-	if seenFrom(ctx, actor, res.OrgID).IsAnonymous() || a.fromOutside(ctx, actor, res.OrgID) {
-		return false
+	if seenFrom(ctx, actor, res.OrgID).IsAnonymous() {
+		return false, nil
+	}
+	if _, outside, err := a.fromNetwork(ctx, actor, res.OrgID); err != nil || outside {
+		return false, err
 	}
 	if _, shut, err := a.fromCredential(ctx, actor, res.OrgID); err != nil || shut {
-		return false
+		return false, err
 	}
 	s, err := a.standing(ctx, actor)
-	if err != nil || !s.ok || !a.ownMember(ctx, actor, res) {
-		return false
+	if err != nil || !s.ok {
+		return false, err
 	}
-	return s.sponsor == nil || a.ownMember(ctx, *s.sponsor, res)
+	is, err := a.ownMember(ctx, actor, res)
+	if err != nil || !is || s.sponsor == nil {
+		return is, err
+	}
+	return a.ownMember(ctx, *s.sponsor, res)
 }
 
-func (a *Authorizer) ownMember(ctx context.Context, actor Actor, res Resource) bool {
-	if role, err := a.ownOrgRole(ctx, actor, res.OrgID); err == nil && role != RoleNone {
-		return true
+// ownMember: basta con que una de las dos lecturas diga que sí; sin ningún sí, un fallo de cualquiera no es un no.
+func (a *Authorizer) ownMember(ctx context.Context, actor Actor, res Resource) (bool, error) {
+	role, orgErr := a.ownOrgRole(ctx, actor, res.OrgID)
+	if orgErr == nil && role != RoleNone {
+		return true, nil
 	}
 	roles, err := a.q.RolesOfUserOnProject(ctx, store.RolesOfUserOnProjectParams{ProjectID: res.ProjectID, UserID: &actor.ID})
-	return err == nil && len(roles) > 0
+	if err == nil && len(roles) > 0 {
+		return true, nil
+	}
+	return false, errors.Join(orgErr, err)
 }

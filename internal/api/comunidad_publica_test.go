@@ -60,6 +60,20 @@ func TestAPISeguirPerfilesExplorarYTemas(t *testing.T) {
 	if code, obj, _ := f.send("PUT", "/api/v1/users/ana/follow", ana, ""); code != 422 {
 		t.Fatalf("seguirse a sí misma: %d %v", code, obj)
 	}
+	code, obj, _, _ = f.get("/api/v1/users/ana", "")
+	if code != 200 {
+		t.Fatalf("perfil de ana: %d %v", code, obj)
+	}
+	for _, k := range []string{"links", "pins", "agents", "organizations", "badges"} {
+		if _, is := obj[k].([]any); !is {
+			t.Errorf("el perfil público trae %s como lista: %v", k, obj[k])
+		}
+	}
+	for _, a := range obj["agents"].([]any) {
+		if h := a.(map[string]any)["handle"]; h == "claude-ana" {
+			t.Errorf("un agente sin publicar no sale a quien mira sin cuenta: %v", obj["agents"])
+		}
+	}
 	code, obj, _, _ = f.get("/api/v1/users/beto", "")
 	if code != 200 || obj["handle"] != "beto" || obj["followers"] != float64(1) {
 		t.Fatalf("perfil anónimo: %d %v", code, obj)
@@ -90,7 +104,7 @@ func TestAPISeguirPerfilesExplorarYTemas(t *testing.T) {
 		t.Fatalf("dejar de seguir: %d %v", code, obj)
 	}
 
-	for _, path := range []string{"/api/v1/explore", "/api/v1/explore?orden=nuevos&lenguaje=Go&verde=1", "/api/v1/topics"} {
+	for _, path := range []string{"/api/v1/explore", "/api/v1/explore?orden=nuevos&lenguaje=Go&verde=1", "/api/v1/explore?orden=semana", "/api/v1/topics"} {
 		if code, obj, _, _ := f.get(path, ""); code != 200 {
 			t.Fatalf("%s: %d %v", path, code, obj)
 		}

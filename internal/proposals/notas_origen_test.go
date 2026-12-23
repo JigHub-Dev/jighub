@@ -36,7 +36,10 @@ func TestLasNotasDeJigSoloMencionanUnOrigenPublico(t *testing.T) {
 			e.tj.seed("app-ana", map[string]string{"main.go": "package main // del derivado\n"})
 			e.tj.diffs["app-ana"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "main.go", Op: "modify"}}}
 
-			pr, err := e.svc.Create(e.ctx, e.p, e.ana, proposals.Input{Title: "Del derivado", Source: &proposals.SourceInput{Project: fork, From: 1, To: 2}})
+			if err := e.q.SetProjectUserRole(e.ctx, store.SetProjectUserRoleParams{OrgID: e.p.OrgID, ProjectID: fork.ID, UserID: &e.ana.ID, Role: "maintainer"}); err != nil {
+				t.Fatal(err)
+			}
+			pr, err := e.svc.Create(e.ctx, e.p, e.ana, proposals.Input{Title: "Del derivado", Source: &proposals.SourceInput{Project: fork, From: 1, To: 2, Consent: true}})
 			if err != nil {
 				t.Fatal(err)
 			}

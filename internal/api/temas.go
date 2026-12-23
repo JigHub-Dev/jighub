@@ -74,7 +74,7 @@ func (a *API) setTopicFollow(w http.ResponseWriter, r *http.Request, c caller, f
 	}
 	switch {
 	case errors.Is(err, community.ErrTooManyTopics):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case err != nil:
 		a.failCommunity(w, err)
 	default:

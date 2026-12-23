@@ -329,7 +329,7 @@ func TestFixesNeedPermissionOfWhoEnters(t *testing.T) {
 	if err := e.svc.Lock(ctx, e.cp, 1, ana, "ruido"); err != nil {
 		t.Fatal(err)
 	}
-	e.svc.MayCloseFrom = func(_ context.Context, u store.User, _ uuid.UUID) bool { return u.ID == e.ana.ID }
+	e.svc.MayCloseFrom = func(_ context.Context, u store.User, _ uuid.UUID) (bool, error) { return u.ID == e.ana.ID, nil }
 	sync := func(tip uint64) {
 		t.Helper()
 		if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasAMano, Tip: tip}); err != nil {
@@ -433,7 +433,7 @@ func TestCloseForChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.svc.MayCloseFrom = func(_ context.Context, u store.User, _ uuid.UUID) bool { return u.ID == e.ana.ID }
+	e.svc.MayCloseFrom = func(_ context.Context, u store.User, _ uuid.UUID) (bool, error) { return u.ID == e.ana.ID, nil }
 	sync := func(tip uint64) {
 		t.Helper()
 		if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasAMano, Tip: tip}); err != nil {
@@ -498,4 +498,54 @@ func TestCierresHasACap(t *testing.T) {
 	if err != nil || len(got) != 50 {
 		t.Fatalf("%d %v", len(got), err)
 	}
+}
+
+// Si no se puede comprobar si quien entró podía cerrar, el `fixes` no se queda en mención ni un arreglo repuesto reabre el
+// issue: se vuelve a mirar.
+func TestFixesRetryWhenPermissionCannotBeRead(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.queued(t, 1)
+	down := true
+	e.svc.MayCloseFrom = func(context.Context, store.User, uuid.UUID) (bool, error) {
+		if down {
+			return false, errors.New("base caída")
+		}
+		return true, nil
+	}
+	sync := func() error {
+		return e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasAMano})
+	}
+	open := func(want bool) {
+		t.Helper()
+		if i, err := e.svc.Get(ctx, e.cp, 1); err != nil || i.Open() != want {
+			t.Fatalf("abierto = %v (%v), quería %v", i.Open(), err, want)
+		}
+	}
+	e.land(t, 1, "land", "arreglo, fixes #1", "", nil)
+	later := time.Now().Add(time.Hour) // pasada la espera de la autoría
+	e.svc.Now = func() time.Time { return later }
+	if err := sync(); err == nil {
+		t.Fatal("el fallo tiene que salir")
+	}
+	open(true)
+	down = false
+	if err := sync(); err != nil {
+		t.Fatal(err)
+	}
+	open(false)
+
+	// El arreglo vuelve a entrar antes de mirar la reversión, y no se puede comprobar quién lo entró.
+	e.revertedOf(t, 2, 1)
+	e.land(t, 3, "land", "arreglo, fixes #1", "", nil)
+	down = true
+	if err := sync(); err == nil {
+		t.Fatal("el fallo tiene que salir")
+	}
+	open(false)
+	down = false
+	if err := sync(); err != nil {
+		t.Fatal(err)
+	}
+	e.assertClosedOutOfQueue(t, 1)
 }

@@ -26,6 +26,7 @@ import (
 	"jighub/internal/deployments"
 	"jighub/internal/filtro"
 	"jighub/internal/jigd"
+	"jighub/internal/motivo"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -91,14 +92,27 @@ type Target struct {
 	Purpose  string    `json:"purpose,omitempty"`
 	Tip      uint64    `json:"tip"`
 	Versions []Version `json:"versions,omitempty"`
-	// As es el @K de este tronco con el que un `graft` trajo el cambio; 0 si no consta.
+	// As es el @K de este tronco con el que un `graft` trajo el cambio, directo o en cadena; 0 si no consta.
 	As uint64 `json:"as,omitempty"`
-	// BornFrom es el @M de principal del que nació el tronco cuando ya incluía el cambio; 0 si nació antes.
-	BornFrom uint64 `json:"born_from,omitempty"`
+	// BornFrom es el @M del que nació el tronco cuando ya incluía el cambio; BornTrunk, el tronco de ese @M si no es principal.
+	BornFrom  uint64 `json:"born_from,omitempty"`
+	BornTrunk string `json:"born_trunk,omitempty"`
+	// CameFrom: el cambio llegó a principal desde este tronco.
+	CameFrom bool `json:"came_from,omitempty"`
+	// Undone: entró como As y allí se deshizo. jig solo lo repite con `graft --again`.
+	Undone bool `json:"undone,omitempty"`
 }
 
-// Has dice si el tronco ya trae el cambio.
-func (t Target) Has() bool { return t.As > 0 || t.BornFrom > 0 }
+// Has dice si no hay nada que llevar desde jighub: el tronco ya lo trae, o lo trajo y lo deshizo (Undone).
+func (t Target) Has() bool { return t.As > 0 || t.BornFrom > 0 || t.CameFrom }
+
+// BornOn es el tronco del @N BornFrom.
+func (t Target) BornOn() string {
+	if t.BornTrunk != "" {
+		return t.BornTrunk
+	}
+	return trunks.Principal
+}
 
 // Change es el cambio que se lleva.
 type Change struct {
@@ -131,15 +145,21 @@ type Preview struct {
 	Tip     uint64            // la punta del destino sobre la que jig ensayó
 	Clashes []proposals.Clash // los Txs son del tronco de destino
 	Zones   []string
-	// As: el destino ya lo trajo como @K. BornFrom: nació con él. Nothing: ya tiene su contenido. Pending: ya espera aprobación.
-	As, BornFrom uint64
-	Nothing      bool
-	Pending      string
+	// As: el destino ya lo trajo como @K. BornFrom: nació con él (BornTrunk, de otro tronco). CameFrom y Undone: como en Target.
+	// Nothing: ya tiene su contenido. Pending: ya espera aprobación.
+	As, BornFrom     uint64
+	BornTrunk        string
+	CameFrom, Undone bool
+	Nothing          bool
+	Pending          string
 }
+
+// BornOn es el tronco del @N BornFrom.
+func (p Preview) BornOn() string { return Target{BornTrunk: p.BornTrunk}.BornOn() }
 
 // Ready dice si llevarlo entraría (o quedaría esperando una aprobación).
 func (p Preview) Ready() bool {
-	return p.As == 0 && p.BornFrom == 0 && !p.Nothing && p.Pending == "" && len(p.Clashes) == 0
+	return p.As == 0 && p.BornFrom == 0 && !p.CameFrom && !p.Nothing && p.Pending == "" && len(p.Clashes) == 0
 }
 
 // Outcome es en qué quedó.
@@ -156,6 +176,8 @@ type Service struct {
 	JD   *jigd.Client
 	Q    store.Querier
 	Gate func(context.Context, authz.Actor, store.Project) *tokens.Veto
+	// Again pide repetir lo que entró en el destino y allí se deshizo (`jig graft --again`). No duplica lo que sigue estando.
+	Again bool
 }
 
 // Frozen es el rechazo de la ventana de congelación que rige en el tronco de destino, o vacío. Solo pregunta: al llevar el cambio
@@ -211,23 +233,25 @@ func (s Service) Targets(ctx context.Context, p store.Project, tx uint64, drafts
 		said = *sh.RevertedBy
 	}
 	out.Change.RevertedBy = deployments.Current(reverts, tx, said)
+	// La misma función que «qué le falta» y «dónde está» (trunks.Chain.In).
+	graph := trunks.FromInfos(list.Trunks)
+	into, away := trunks.GraftsOfShow(trunks.Principal, tx, sh)
+	trunks.AddGrafts(graph, append(into, away...))
+	chain := trunks.NewChain(graph, trunks.ProjectReverts(s.JD, s.Q, p))
 	matched := map[string]bool{}
 	for _, t := range list.Trunks {
 		if t.Name == trunks.Principal || trunks.ProposalOf(t.Name) > 0 || t.IsClosed() {
 			continue
 		}
 		target := Target{Trunk: t.Name, Purpose: t.Purpose, Tip: t.Tip}
-		if o := t.Origin; o != nil && o.Trunk == trunks.Principal && o.Tx >= tx {
-			target.BornFrom = o.Tx
+		in, err := chain.In(ctx, t.Name, tx)
+		if err != nil {
+			return Overview{}, err
 		}
-		for _, g := range sh.ServerSaw.GraftedTo {
-			if g.Trunk == t.Name && g.From <= tx && tx <= g.To {
-				target.As = g.Tx
-			}
-		}
+		target.As, target.BornFrom, target.BornTrunk, target.CameFrom, target.Undone = in.As, in.BornFrom, in.BornTrunk, in.CameFrom, in.Undone
 		// Las versiones se cortan en principal: la de un tronco es la del @N en que nació, o la que se llama como él.
 		for _, r := range releases {
-			born := t.Origin != nil && t.Origin.Trunk == trunks.Principal && t.Origin.Tx == uint64(r.Tx)
+			born := r.Trunk == trunks.Principal && t.Origin != nil && t.Origin.Trunk == trunks.Principal && t.Origin.Tx == uint64(r.Tx)
 			if born || r.Trunk == t.Name || r.Tag == t.Name || "v"+r.Tag == t.Name {
 				target.Versions = append(target.Versions, Version{Tag: r.Tag, Tx: uint64(r.Tx), Draft: r.State == "draft"})
 				matched[r.Tag] = true
@@ -263,6 +287,14 @@ func (s Service) pending(ctx context.Context, project, trunk string, tx uint64) 
 	return "", nil
 }
 
+// retry deja llevar otra vez lo que el destino deshizo, si se pidió con Again.
+func (s Service) retry(t Target) Target {
+	if s.Again && t.Undone {
+		t.As, t.Undone = 0, false
+	}
+	return t
+}
+
 // input arma la petición a nombre de quien la hace.
 func (s Service) input(ctx context.Context, project, trunk string, tx uint64, u store.User, motive string) jigd.GraftInput {
 	human := u.Handle
@@ -276,7 +308,7 @@ func (s Service) input(ctx context.Context, project, trunk string, tx uint64, u 
 	}
 	return jigd.GraftInput{
 		Project: project, Trunk: trunk, Source: fmt.Sprintf("principal@%d", tx), Motive: motive,
-		Agent: u.Handle, Human: human, Task: fmt.Sprintf("Llevar @%d a %s", tx, trunk),
+		Agent: u.Handle, Human: human, Task: fmt.Sprintf("Llevar @%d a %s", tx, trunk), Again: s.Again,
 		Notes: fmt.Sprintf("Lo pidió %s desde jighub: lleva principal@%d a %s.", u.Handle, tx, trunk),
 	}
 }
@@ -301,8 +333,9 @@ func alreadyAt(err error) (uint64, bool) {
 
 // Rehearse pregunta a jig qué pasaría al llevar @tx a t.
 func (s Service) Rehearse(ctx context.Context, p store.Project, tx uint64, t Target, u store.User) (Preview, error) {
+	t = s.retry(t)
 	if t.Has() {
-		return Preview{As: t.As, BornFrom: t.BornFrom, Tip: t.Tip}, nil
+		return Preview{As: t.As, BornFrom: t.BornFrom, BornTrunk: t.BornTrunk, CameFrom: t.CameFrom, Undone: t.Undone, Tip: t.Tip}, nil
 	}
 	id, err := s.pending(ctx, p.JigdProject, t.Trunk, tx)
 	if err != nil {
@@ -312,8 +345,9 @@ func (s Service) Rehearse(ctx context.Context, p store.Project, tx uint64, t Tar
 		return Preview{Pending: id, Tip: t.Tip}, nil
 	}
 	r, err := s.JD.GraftRehearsal(signed(ctx, u), s.input(ctx, p.JigdProject, t.Trunk, tx, u, "vista previa"))
+	// Si el tronco no lo tiene y jig dice que ya se injertó, allí se deshizo.
 	if at, ok := alreadyAt(err); ok {
-		return Preview{As: at, Tip: t.Tip}, nil
+		return Preview{As: at, Undone: true, Tip: t.Tip}, nil
 	}
 	if err != nil {
 		return Preview{}, err
@@ -363,11 +397,16 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 	if !ok {
 		return Outcome{}, NoTarget(trunk)
 	}
+	t = s.retry(t)
 	switch {
+	case t.Undone:
+		return Outcome{}, failf(http.StatusConflict, "conflict", "%s", UndoneThere(trunk, t.As, tx))
 	case t.As > 0:
 		return Outcome{Tx: t.As, Already: true}, nil
+	case t.CameFrom:
+		return Outcome{}, failf(http.StatusConflict, "nothing_to_graft", "@%d llegó a principal desde %s. No hay nada que llevar.", tx, trunk)
 	case t.BornFrom > 0:
-		return Outcome{}, failf(http.StatusConflict, "nothing_to_graft", "%s nació de principal@%d, que ya incluye @%d. No hay nada que llevar.", trunk, t.BornFrom, tx)
+		return Outcome{}, failf(http.StatusConflict, "nothing_to_graft", "%s nació de %s@%d, que ya incluye @%d. No hay nada que llevar.", trunk, t.BornOn(), t.BornFrom, tx)
 	}
 	id, err := s.pending(ctx, p.JigdProject, trunk, tx)
 	if err != nil {
@@ -387,8 +426,9 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 	defer cancel()
 	done, err := s.JD.Graft(requestID(ctx, p, u, trunk, tx, key), in)
 	if err != nil {
+		// Arriba se vio que el tronco no lo tiene: si jig dice que ya se injertó, allí se deshizo.
 		if at, ok := alreadyAt(err); ok {
-			return Outcome{Tx: at, Already: true}, nil
+			return Outcome{}, failf(http.StatusConflict, "conflict", "%s", UndoneThere(trunk, at, tx))
 		}
 		if mc, ok := jigd.ConflictOf(err); ok {
 			return Outcome{}, &ClashError{Tx: tx, Tip: mc.Tip, Trunk: trunk, Clashes: clashes(mc.Conflicts)}
@@ -415,9 +455,14 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 	return Outcome{Tx: done.Tx}, nil
 }
 
+// UndoneThere dice que el cambio entró en el destino como @as y allí se deshizo: repetirlo hay que pedirlo (Again).
+func UndoneThere(trunk string, as, tx uint64) string {
+	return fmt.Sprintf("En %s entró como @%d y allí se deshizo. Si lo quieres de nuevo, pídelo: `again` en la API, --otra-vez en «cambio llevar», o desde una máquina con jig: jig graft principal@%d \"por qué\" --again.", trunk, as, tx)
+}
+
 // NoTarget es el error de un destino que no está entre los troncos abiertos del proyecto.
 func NoTarget(trunk string) *Error {
-	return failf(http.StatusNotFound, "not_found", "No hay un tronco abierto llamado %q al que llevar cambios.", trunk)
+	return failf(http.StatusNotFound, "not_found", "No hay un tronco abierto llamado %q al que llevar cambios. GET …/changes/{tx}/graft (en jh, «cambio llevar» sin --a) dice a cuáles puede ir.", trunk)
 }
 
 // Nothing es el error de «el destino ya tiene ese contenido».
@@ -464,21 +509,28 @@ func Explain(err error) *Error {
 	if !errors.As(err, &je) {
 		return nil
 	}
+	var d struct {
+		Reason string `json:"reason"`
+	}
+	// jig no repite sin carpeta lo que se revirtió si el proyecto tiene pruebas: allí no las puede correr.
+	if json.Unmarshal(je.Details, &d) == nil && d.Reason == "reverted_content_needs_test" {
+		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró el cambio: vuelve a poner contenido que se revirtió y sin una carpeta de trabajo no lo puede probar. Desde una máquina con jig: jig start en ese tronco y allí jig graft. %s", je.Message)
+	}
 	switch je.Code {
 	case jigd.CodeOutdated:
-		return failf(http.StatusConflict, "outdated", "%s", je.Message)
+		return failf(http.StatusConflict, "outdated", "%s", motivo.Limpio(je.Message))
 	case "Closed":
-		return failf(http.StatusConflict, "conflict", "Ese tronco está cerrado y no admite cambios.")
+		return failf(http.StatusConflict, "conflict", "Ese tronco está cerrado y no admite cambios, ni se reabre. GET …/changes/{tx}/graft (en jh, «cambio llevar» sin --a) dice a cuáles puede ir.")
 	case "Conflict":
 		return failf(http.StatusConflict, "conflict", "El tronco de destino cambió mientras se llevaba y jig no pudo unirlo. No se guardó nada: vuelve a intentarlo.")
 	case "CheckFailed":
-		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró el cambio: el comando de comprobación del proyecto falló en el tronco de destino. %s", je.Message)
+		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró el cambio: el comando de comprobación del proyecto falló en el tronco de destino. Llévalo desde una carpeta (jig start \"tarea\" --trunk <tronco>, jig graft), arregla allí lo que dice y entra con jig land. %s", je.Message)
 	case "Forbidden":
-		return failf(http.StatusForbidden, "forbidden", "jig no deja entrar este cambio: %s", je.Message)
+		return failf(http.StatusForbidden, "forbidden", "jig no deja entrar este cambio: %s", motivo.Limpio(je.Message))
 	case "Busy":
 		return failf(http.StatusServiceUnavailable, "busy", "jig está ocupado con otros cambios. Espera unos segundos e inténtalo otra vez.")
 	case "InvalidArgument", "BlockedPath", "CaseCollision":
-		return failf(http.StatusUnprocessableEntity, "invalid", "jig rechazó el injerto: %s", je.Message)
+		return failf(http.StatusUnprocessableEntity, "invalid", "jig rechazó el injerto: %s", motivo.Limpio(je.Message))
 	}
 	return nil
 }

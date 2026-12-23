@@ -2,7 +2,7 @@
 
 /* ---------- página ---------- */
 /* La página empieza en el margen izquierdo de la cabecera aunque sea más estrecha que el marco. */
-.pagina { max-width: var(--ancho-marco); margin: 0 auto 0 max(0px, calc(50% - var(--ancho-marco) / 2)); padding: var(--e8) var(--margen) var(--e16) }
+.pagina { overflow-wrap: break-word; max-width: var(--ancho-marco); margin: 0 auto 0 max(0px, calc(50% - var(--ancho-marco) / 2)); padding: var(--e8) var(--margen) var(--e16) }
 .pagina-estrecha { max-width: 720px }
 .pagina-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--e4) var(--e6); flex-wrap: wrap; margin-bottom: var(--e6) }
 .pagina-cab h1 { font: 600 var(--t-pagina)/1.15 var(--f-titulo); letter-spacing: -.022em }
@@ -37,6 +37,10 @@
 .btn-peligro { background: var(--peligro-solido); color: var(--peligro-solido-sobre); border-color: transparent }
 .btn-peligro:hover { background: color-mix(in oklab, var(--peligro-solido) 88%, var(--texto)) }
 .btn-pequeno { height: 28px; padding: 0 var(--e2); font-size: var(--t-pequeno) }
+/* Contestar de un toque: cada opción es un botón, y su texto puede ser largo. */
+.opciones-un-toque { display: flex; flex-wrap: wrap; gap: var(--e2) }
+.btn.btn-opcion { height: auto; min-height: 32px; padding-block: 6px; white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere }
+@media (pointer: coarse) { .btn.btn-opcion { min-height: 44px } }
 .btn:disabled, .btn[aria-disabled='true'] { opacity: .5; cursor: not-allowed; transform: none }
 .btn.htmx-request { opacity: .7; pointer-events: none }
 
@@ -85,7 +89,7 @@
 /* ---------- caja: agrupa contenido con borde y cabecera. Sin sombra, sin anidar. ---------- */
 .caja { border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: clip }
 .caja-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); min-height: 44px; padding: var(--e2) var(--e4); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
-.caja-cab h2, .caja-cab h3 { font: 600 var(--t-cuerpo)/1.3 var(--f-ui); letter-spacing: -.005em }
+.caja-cab h2, .caja-cab h3 { min-width: 0; overflow-wrap: anywhere; font: 600 var(--t-cuerpo)/1.3 var(--f-ui); letter-spacing: -.005em }
 .caja-cuerpo { padding: var(--e4) }
 
 /* ---------- estado vacío: texto y una acción; sin ilustración ni resplandor ---------- */

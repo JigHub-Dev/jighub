@@ -11,8 +11,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"jighub/internal/ajeno"
 	"jighub/internal/conv"
 	"jighub/internal/md"
+	"jighub/internal/yamlguard"
 )
 
 // Plantillas con formulario: `.jighub/ISSUE_TEMPLATE/<nombre>.yml`. Al abrir el issue, la página pinta un campo por cada
@@ -151,8 +153,16 @@ func (o *rawOption) UnmarshalYAML(n *yaml.Node) error {
 
 // ParseForm lee una plantilla con formulario. Si el archivo no vale, devuelve los problemas en español, uno por línea
 // de texto, para mostrarlos a quien mantiene el proyecto; la plantilla no se ofrece.
-func ParseForm(slug string, src []byte) (Template, []string) {
+func ParseForm(slug string, src []byte) (out Template, problems []string) {
+	defer ajeno.Red("formulario", func(error) { out, problems = Template{}, []string{"no se pudo analizar el archivo"} })
+	return parseFormHere(slug, src)
+}
+
+func parseFormHere(slug string, src []byte) (Template, []string) {
 	var raw rawTemplate
+	if _, err := yamlguard.Parse(src, maxYAMLKeys); err != nil {
+		return Template{}, yamlProblems(err)
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(src))
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil {

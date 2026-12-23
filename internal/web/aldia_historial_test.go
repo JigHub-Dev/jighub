@@ -12,13 +12,13 @@ import (
 
 // El historial del derivado no se reescribe y lo lee quien no ve el original: de uno que no es público no dice ni nombre ni rango.
 func TestTraerSoloNombraEnElHistorialUnOriginalPublico(t *testing.T) {
-	motive, notes := pullHistory(store.Project{Visibility: authz.VisPublic}, "equipo/jig", 2, 3)
+	motive, notes := proposals.PullHistory(store.Project{Visibility: authz.VisPublic}, "equipo/jig", 2, 3)
 	if motive != "Trae @2..@3 de equipo/jig" || notes != "Lo nuevo de [equipo/jig](/equipo/jig) entre @2 y @3." {
 		t.Errorf("público: %q %q", motive, notes)
 	}
 	doubt := int64(1)
 	for _, o := range []store.Project{{Visibility: authz.VisPrivate}, {Visibility: authz.VisInternal}, {Visibility: authz.VisPublic, JigdDoubtMs: &doubt}} {
-		if motive, notes := pullHistory(o, "equipo/jig", 2, 3); motive != "Trae lo nuevo del original" || notes != "" {
+		if motive, notes := proposals.PullHistory(o, "equipo/jig", 2, 3); motive != "Trae lo nuevo del original" || notes != "" {
 			t.Errorf("%s: %q %q", o.Visibility, motive, notes)
 		}
 	}

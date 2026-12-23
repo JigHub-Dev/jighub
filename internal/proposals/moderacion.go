@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/store"
@@ -145,9 +146,9 @@ func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, nu
 	if title != nil {
 		switch t = cleanTitle(*title); {
 		case t == "":
-			return Proposal{}, fail("El título no puede quedar vacío.")
+			return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título no puede quedar vacío.")
 		case len([]rune(t)) > MaxTitle:
-			return Proposal{}, fail("El título admite hasta %d caracteres.", MaxTitle)
+			return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
 		}
 	}
 	if err := s.mayEdit(ctx, p, u, cur, t, body); err != nil {

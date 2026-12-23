@@ -58,6 +58,10 @@ func TestAutoriaSaltaElFormatoContraJigd(t *testing.T) {
 		t.Error("sin saltar no hay líneas marcadas")
 	}
 
+	// El motivo por línea del diff salta igual: la línea que puso el formateador es de quien escribió lo que dice.
+	why := body(e.get(t, "/equipo/demo/cambio/"+strconv.FormatUint(formato, 10)+"/motivo.json?archivo=a.go&linea=3&lado=nuevo"))
+	mustContain(t, "motivo saltando", why, `"tx":`+strconv.FormatUint(alta, 10)+",", `"saltado":`+strconv.FormatUint(formato, 10), `"cada":true`, "calcula el total")
+
 	for _, url := range []string{"/equipo/demo/archivo/a.go", "/equipo/demo/archivo/a.go?formato=ver"} {
 		w := httptest.NewRecorder()
 		e.h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:8080"+url, nil))

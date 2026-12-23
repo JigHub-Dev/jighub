@@ -105,8 +105,8 @@ func (a *API) heavy(w http.ResponseWriter, r *http.Request, bytes int64) (*http.
 		var ok bool
 		if turn, ok = tope.VisitorRead(r.Context()); !ok {
 			obs.CountRateLimited(obs.LimiterAPI)
-			w.Header().Set("Retry-After", "5")
-			fail(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Demasiadas lecturas a la vez desde tu dirección (sin token se atienden %d). Espera 5 s.", tope.VisitorReadsPerOrigin))
+			failCap(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Demasiadas lecturas a la vez desde tu dirección (sin token se atienden %d). Espera 5 s.", tope.VisitorReadsPerOrigin),
+				capDetails{Resource: "anonymous_concurrent_reads", Limit: int64(tope.VisitorReadsPerOrigin), RetryAfter: 5})
 			return r, false
 		}
 	}

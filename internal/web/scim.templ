@@ -1,8 +1,10 @@
 package web
 
 import (
+	"fmt"
 	"strconv"
 
+	"jighub/internal/accounts"
 	"jighub/internal/web/ui"
 )
 
@@ -14,6 +16,9 @@ templ scimPage(vm ScimVM) {
 			@orgHeader(vm.OrgVM, "Aprovisionamiento SCIM", "Tu proveedor de identidad crea, actualiza y desactiva a las personas y los equipos de la organización.")
 			if vm.Secret != "" {
 				@secretBox(vm.Secret, "Token «"+vm.SecretName+"»", "Copia el token ahora y pégalo en tu proveedor de identidad: jighub solo guarda su huella y no se vuelve a mostrar.")
+			}
+			if vm.Sync.State != accounts.ScimOff {
+				@scimSyncState(vm.Sync)
 			}
 			<section class="seccion" aria-labelledby="scim-conexion-t">
 				<h2 id="scim-conexion-t">Conectar el proveedor</h2>
@@ -63,7 +68,7 @@ templ scimPage(vm ScimVM) {
 								</div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL(vm.Base + "/tokens/" + t.ID.String() + "/revocar") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Revocar el token " + t.Name}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El proveedor que use este token dejará de sincronizar. ¿Revocarlo?", "aria-label": "Revocar el token " + t.Name}})
 									</form>
 								</div>
 							</li>
@@ -149,5 +154,32 @@ templ scimLink(org string) {
 			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Configurar SCIM", Href: "/orgs/" + org + "/seguridad/scim"})
 			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Levantar una baja", Href: "/orgs/" + org + "/seguridad/scim/bajas"})
 		</div>
+	</section>
+}
+
+templ scimSyncState(sc accounts.IdentitySCIM) {
+	<section class="seccion" aria-labelledby="scim-estado-t">
+		<h2 id="scim-estado-t">
+			Estado de la sincronización
+			switch sc.State {
+				case accounts.ScimInUse:
+					@ui.Pill("ok", "En uso")
+				case accounts.ScimWaiting:
+					@ui.Pill("aviso", "Esperando al proveedor")
+				case accounts.ScimNoToken:
+					@ui.Pill("peligro", "Parada")
+			}
+		</h2>
+		if sc.State == accounts.ScimNoToken {
+			<p>Ningún token vale: el proveedor no puede dar altas ni bajas. Crea uno nuevo y cámbialo allí.</p>
+		}
+		<p class="mut">
+			if sc.LastSync != nil {
+				Última llamada del proveedor: { fechaHora(*sc.LastSync) }.
+			} else {
+				El proveedor todavía no ha llamado.
+			}
+		</p>
+		<p class="mut">Personas activas: { fmt.Sprint(sc.ActiveUsers) } · desactivadas: { fmt.Sprint(sc.Deactivated) } · equipos: { fmt.Sprint(sc.Groups) } · peticiones rechazadas en 30 días: { fmt.Sprint(sc.Rejected) }</p>
 	</section>
 }

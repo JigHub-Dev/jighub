@@ -85,7 +85,14 @@ func (s *Service) PolicyOf(ctx context.Context, projectID uuid.UUID) (Policy, er
 	if err != nil {
 		return Policy{}, err
 	}
-	return Policy{ProposalsWho: r.ProposalsWho, RequiresAcceptedIssue: r.RequiresAcceptedIssue, DiscussionsNonMembers: r.DiscussionsNonMembers, CommentsNonMembers: r.CommentsNonMembers, Customized: true}, nil
+	return Policy{ProposalsWho: r.ProposalsWho, RequiresAcceptedIssue: r.RequiresAcceptedIssue, DiscussionsNonMembers: r.DiscussionsNonMembers, CommentsNonMembers: r.CommentsNonMembers}.marked(), nil
+}
+
+// marked dice si la política se aparta de la de por defecto: la fila puede existir solo por los topes de abiertos.
+func (p Policy) marked() Policy {
+	p.Customized = false
+	p.Customized = p != DefaultPolicy()
+	return p
 }
 
 // SetPolicy guarda la política. Quien llama ya comprobó que es una persona con rol de mantenedor o más.
@@ -103,7 +110,7 @@ func (s *Service) SetPolicy(ctx context.Context, p store.Project, by store.User,
 	if err != nil {
 		return Policy{}, err
 	}
-	return Policy{ProposalsWho: r.ProposalsWho, RequiresAcceptedIssue: r.RequiresAcceptedIssue, DiscussionsNonMembers: r.DiscussionsNonMembers, CommentsNonMembers: r.CommentsNonMembers, Customized: true}, nil
+	return Policy{ProposalsWho: r.ProposalsWho, RequiresAcceptedIssue: r.RequiresAcceptedIssue, DiscussionsNonMembers: r.DiscussionsNonMembers, CommentsNonMembers: r.CommentsNonMembers}.marked(), nil
 }
 
 // checkPolicy aplica la política a quien no es del proyecto.
@@ -162,5 +169,5 @@ func (s *Service) CheckProposalIssue(ctx context.Context, p store.Project, u sto
 			return err
 		}
 	}
-	return userError("Este proyecto pide que la propuesta nombre una issue aceptada por quien lo mantiene. Escribe su número en el título o en la descripción, por ejemplo «Resuelve #12». Si no hay ninguna, abre una issue primero.")
+	return userError("Este proyecto pide que la propuesta nombre una issue aceptada por quien lo mantiene. Escribe su número en el título o en la descripción, por ejemplo «Resuelve #12». Las aceptadas salen marcadas «aceptado» en la lista de issues (búscalas con is:open is:aceptado); si no hay ninguna, abre una y espera a que la acepten.")
 }

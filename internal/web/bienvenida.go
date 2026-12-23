@@ -3,12 +3,16 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"jighub/internal/authz"
 	"jighub/internal/community"
-	"jighub/internal/onboarding"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -84,6 +88,8 @@ func welcomeGroups(w community.Welcome) []WelcomeGroup {
 func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Welcome) []WelcomeGroup {
 	gs := welcomeGroups(w)
 	closed := codeClosed(ctx)
+	// Con las carpetas de jig no hay grupo «Tu primer proyecto»: el de quien es dueño lleva también ese paso.
+	team, owns := s.teamGroup(ctx, u, !closed && s.jigFolders())
 	if closed { // sin proyecto propio no hay cambio que entrar: en vez de esos pasos va la frase (bienvenida.templ)
 		kept := gs[:0]
 		for _, g := range gs {
@@ -91,9 +97,15 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 				kept = append(kept, g)
 			}
 		}
+		if owns {
+			kept = slices.Insert(kept, 1, team)
+		}
 		return kept
 	}
 	if s.jigFolders() {
+		if owns {
+			gs = slices.Insert(gs, 1, team) // detrás de «Tu cuenta»: sin passkey no hay cómo volver a entrar
+		}
 		return gs
 	}
 	s.ensureSpace(ctx, u)
@@ -110,25 +122,75 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 			Check: "Se marca cuando perteneces a una organización.", Action: "Crear una organización", Href: "/orgs"})
 	}
 	first.Steps = append(first.Steps,
-		projectStep(hasProject),
+		projectStep(hasProject, s.cfg.JigdRemoteURL() != ""),
 		WelcomeStep{Title: "Haz tu primer cambio desde la web", Body: "Abre un archivo de tu proyecto y pulsa Editar, o usa Crear archivo. Al guardar, el cambio entra con el motivo que escribas. En cada proyecto también hay issues y discusiones.",
 			Check: "Se marca cuando hay un cambio en algún proyecto con tu nombre.", Done: w.Lands > 0, Action: "Ver tus proyectos", Href: "/proyectos"})
 	kept := []WelcomeGroup{first}
+	if owns {
+		kept = append(kept, team)
+	}
 	for _, g := range gs {
 		if g.Title != cliGroup {
 			kept = append(kept, g)
 		}
 	}
-	return kept
+	// Sin jig en su máquina, a sus agentes se llega por MCP: es el paso que aquí sustituye a los de la CLI.
+	return append(kept, WelcomeGroup{Title: "Tus agentes", Steps: []WelcomeStep{
+		{Title: "Conecta un agente", Body: "Por MCP tu agente lee tus proyectos, coge issues y cambia el código con tu permiso y en tu nombre o en el suyo.",
+			Check: "Se marca cuando algún token tuyo o de un agente tuyo ya se usó.", Done: w.TokensUsed > 0, Action: "Conectar un agente", Href: "/ajustes/conectar"}}})
 }
 
-// projectStep es el paso del primer proyecto. Con importar desde una dirección apagado (JIGHUB_GIT_IMPORT) no se ofrece.
-func projectStep(done bool) WelcomeStep {
+// teamGroup son los pasos de quien es dueño de una organización que no es su espacio personal (quien instala jighub lo es de la
+// de la instalación): sin nadie más, y sin un proyecto, todavía no sirve, y ningún otro paso lo dice. withProject añade el del
+// proyecto. Falso si no es dueño de ninguna o no se pudo saber.
+func (s *Server) teamGroup(ctx context.Context, u store.User, withProject bool) (WelcomeGroup, bool) {
+	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
+	if err != nil {
+		return WelcomeGroup{}, false
+	}
+	own, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "primeros pasos: cuál es el espacio propio"), u.ID)
+	if err != nil {
+		own = uuid.Nil
+	}
+	for _, o := range orgs {
+		if o.Role != string(authz.RoleOwner) || o.ID == own {
+			continue
+		}
+		g := WelcomeGroup{Title: "Tu equipo"}
+		if withProject {
+			ps, err := s.q.ListProjects(ctx, o.ID)
+			g.Steps = append(g.Steps, projectStep(err == nil && len(ps) > 0, s.cfg.JigdRemoteURL() != ""))
+		}
+		invited := false
+		if members, err := s.q.ListOrgMembers(ctx, o.ID); err == nil {
+			people := 0
+			for _, m := range members {
+				if m.Kind == "person" {
+					people++
+				}
+			}
+			invited = people > 1
+		}
+		if !invited {
+			pending, err := s.q.ListInvitations(ctx, store.ListInvitationsParams{OrgID: o.ID})
+			invited = err == nil && len(pending) > 0
+		}
+		g.Steps = append(g.Steps, WelcomeStep{Title: "Invita a tu equipo",
+			Body:  "En Miembros creas un enlace de invitación y se lo mandas a quien quieras sumar. Quien lo abre crea su cuenta y pulsa Aceptar.",
+			Check: "Se marca cuando hay otra persona en la organización o una invitación sin usar.", Done: invited,
+			Action: "Invitar", Href: "/orgs/" + o.Slug + "/miembros"})
+		return g, true
+	}
+	return WelcomeGroup{}, false
+}
+
+// projectStep es el paso del primer proyecto. Traer de git solo se ofrece con jig abierto por red.
+func projectStep(done, canBring bool) WelcomeStep {
 	st := WelcomeStep{Title: "Crea un proyecto", Body: "Empieza vacío o desde una plantilla.",
 		Check: "Se marca cuando tu espacio o tu organización tiene un proyecto.", Done: done, Action: "Crear un proyecto", Href: "/nuevo"}
-	if onboarding.GitImportOpen() {
-		st.Title, st.Body = "Crea un proyecto o trae uno de git", st.Body+" Si ya tienes código en git, impórtalo con su historia."
-		st.Other, st.OtherH = "Importar desde git", "/importar"
+	if canBring {
+		st.Title, st.Body = "Crea un proyecto o trae uno de git", st.Body+" Si ya tienes código en git, súbelo con su historia."
+		st.Other, st.OtherH = "Traer de git", "/nuevo"
 	}
 	return st
 }

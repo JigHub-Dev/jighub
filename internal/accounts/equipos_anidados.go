@@ -52,10 +52,13 @@ func (s *Service) AllowProviderFill(ctx context.Context, c Caller, org store.Org
 // SetTeamParent pone, cambia o quita (parent nil) el equipo padre. Poner uno es dar lo que el padre da a quien está en el
 // equipo y en sus subequipos, así que pide lo mismo que sumar a alguien al padre: tenerlo ya.
 func (s *Service) SetTeamParent(ctx context.Context, c Caller, org store.Organization, teamID uuid.UUID, parent *uuid.UUID) error {
-	if err := s.must(ctx, c, authz.OrgTeamsManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+	if err := s.must(ctx, c, teamPerm(c), authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return err
 	}
-	can := s.allowed(c, authz.OrgTeamsManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
+	if !c.Actor.IsHuman() {
+		return forbidden("Colgar un equipo de otro lo hace una persona.")
+	}
+	can := s.allowed(c, teamPerm(c), authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		t, err := q.GetTeam(ctx, teamID)
 		if err != nil || t.OrgID != org.ID {
@@ -89,7 +92,12 @@ func (s *Service) SetTeamParent(ctx context.Context, c Caller, org store.Organiz
 			if err != nil {
 				return err
 			}
-			if len(fed) > 0 {
+			// Las reglas de grupos del SSO también llenan equipos con quien diga el proveedor.
+			ruled, err := q.CountSSORuleTeamsUnder(ctx, teamID)
+			if err != nil {
+				return err
+			}
+			if len(fed) > 0 || ruled > 0 {
 				role, err := authz.New(q).OrgRole(ctx, c.Actor, org.ID)
 				if err != nil {
 					return err
@@ -120,9 +128,9 @@ func teamParentError(err error) error {
 	if errors.As(err, &pe) {
 		switch pe.ConstraintName {
 		case "teams_parent_cycle":
-			return invalid("Un equipo no puede colgar de sí mismo ni de uno de sus subequipos.")
+			return atField(invalid("Un equipo no puede colgar de sí mismo ni de uno de sus subequipos."), badTeamParent)
 		case "teams_parent_depth":
-			return invalid("Los equipos anidan como mucho %d niveles.", MaxTeamDepth)
+			return atField(invalid("Los equipos anidan como mucho %d niveles.", MaxTeamDepth), badTeamParent)
 		}
 	}
 	return err

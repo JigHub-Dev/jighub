@@ -38,7 +38,7 @@ SELECT count(*) FROM stars WHERE project_id = $1;
 -- name: ListStargazers :many
 SELECT u.id, u.handle, u.display_name, u.kind, u.profile_hidden, u.agent_public, u.responsible_org_id, s.created_at AS starred_at
 FROM stars s JOIN users u ON u.id = s.user_id
-WHERE s.project_id = $1 AND u.disabled_at IS NULL
+WHERE s.project_id = $1 AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
 ORDER BY s.created_at DESC LIMIT $2;
 
 -- name: ListStarredProjectIDs :many
@@ -62,7 +62,7 @@ SELECT count(*) FROM project_subscriptions WHERE project_id = $1 AND explicit AN
 -- name: ListWatchers :many
 SELECT u.id, u.handle, u.display_name, u.kind, u.profile_hidden, u.agent_public, u.responsible_org_id, ps.level
 FROM project_subscriptions ps JOIN users u ON u.id = ps.user_id
-WHERE ps.project_id = $1 AND ps.explicit AND ps.level <> 'silencio' AND u.disabled_at IS NULL
+WHERE ps.project_id = $1 AND ps.explicit AND ps.level <> 'silencio' AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
 ORDER BY ps.updated_at DESC LIMIT $2;
 
 -- ---- seguir ----
@@ -101,12 +101,6 @@ LEFT JOIN users u ON u.id = f.followee_user_id
 LEFT JOIN organizations o ON o.id = f.followee_org_id
 WHERE f.follower_id = $1 AND u.disabled_at IS NULL AND u.profile_hidden IS NOT TRUE AND o.private IS NOT TRUE;
 
--- name: ListFollowersOfUser :many
-SELECT u.id, u.handle, u.display_name, u.kind, u.profile_hidden, u.agent_public, u.responsible_org_id
-FROM follows f JOIN users u ON u.id = f.follower_id
-WHERE f.followee_user_id = $1 AND u.disabled_at IS NULL
-ORDER BY f.created_at DESC LIMIT $2;
-
 -- name: ListFollowedUsers :many
 SELECT u.id, u.handle, u.display_name, u.kind, u.profile_hidden, u.agent_public, u.responsible_org_id
 FROM follows f JOIN users u ON u.id = f.followee_user_id
@@ -132,12 +126,15 @@ WHERE p.origin_project_id = sqlc.arg(origin_id)::uuid
   AND (p.visibility = 'public'
        OR p.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = sqlc.narg(viewer)::uuid)
        OR p.id IN (SELECT r.project_id FROM project_roles_live r WHERE r.user_id = sqlc.narg(viewer)::uuid))
+  -- En cuarentena o cerrado al restaurar no lo ve nadie, aunque la fila siga diciendo «public».
+  AND p.quarantined_at IS NULL AND p.restore_closed_at IS NULL
 ORDER BY p.created_at DESC
 LIMIT 200;
 
 -- name: CountPublicForksOf :one
--- El número que ve cualquiera: solo los derivados públicos (un derivado privado no se cuenta).
-SELECT count(*) FROM projects WHERE origin_project_id = sqlc.arg(origin_id)::uuid AND visibility = 'public';
+-- El número que ve cualquiera: solo los derivados públicos (un derivado privado, en duda, en cuarentena o cerrado no se cuenta).
+SELECT count(*) FROM projects WHERE origin_project_id = sqlc.arg(origin_id)::uuid AND visibility = 'public'
+  AND jigd_doubt_ms IS NULL AND quarantined_at IS NULL AND restore_closed_at IS NULL;
 
 -- ---- bloqueos ----
 
@@ -281,14 +278,30 @@ SELECT * FROM discussions WHERE project_id = $1 AND number = $2 FOR UPDATE;
 
 -- name: ListDiscussions :many
 SELECT d.*, c.slug AS category_slug, c.name AS category_name, c.kind AS category_kind,
-       COALESCE((SELECT count(*) FROM discussion_votes v WHERE v.target_id = d.id), 0)::int AS votes
+       COALESCE((SELECT count(*) FROM discussion_votes v WHERE v.target_id = d.id), 0)::int AS votes,
+       -- Con respuesta aceptada a la vista (community/respuesta.go).
+       EXISTS (SELECT 1 FROM conv_comments a WHERE a.id = d.answer_comment_id AND a.project_id = d.project_id AND a.thread_id IS NULL AND a.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = a.id AND m.kind = 'hidden')) AS answered,
+       -- El trozo del texto o de una respuesta que coincide con lo buscado, si el título no coincide.
+       COALESCE((SELECT regexp_replace(substr(s.body, greatest(strpos(lower(s.body), lower(@needle::text)) - 60, 1), 200), '\s+', ' ', 'g')
+         FROM conv_comments s WHERE @query::text <> '' AND NOT d.hidden AND d.title NOT ILIKE '%' || @query::text || '%'
+           AND s.project_id = d.project_id AND s.subject_kind = 'discussion' AND s.subject_key = (SELECT d.number::text) AND s.pending_by IS NULL
+           AND s.deleted_at IS NULL AND s.body ILIKE '%' || @query::text || '%'
+           AND NOT EXISTS (SELECT 1 FROM conv_moderation sm WHERE sm.comment_id = s.id AND sm.kind = 'hidden')
+         ORDER BY (s.role = 'description') DESC, s.created_at, s.id LIMIT 1), '')::text AS snippet
 FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 WHERE d.project_id = $1
+  AND (@answered::text = '' OR (c.kind = 'pregunta' AND (@answered::text = 'si') = EXISTS (SELECT 1 FROM conv_comments a WHERE a.id = d.answer_comment_id AND a.project_id = d.project_id AND a.thread_id IS NULL AND a.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = a.id AND m.kind = 'hidden'))))
   AND (@category::text = '' OR c.slug = @category::text)
   AND (@state::text = '' OR d.state = @state::text)
   AND (@reason::text = '' OR (d.state = 'cerrada' AND d.close_reason = @reason::text))
   AND (d.hidden = false OR @show_hidden::boolean)
-  AND (@query::text = '' OR d.title ILIKE '%' || @query::text || '%')
+  AND (@author::text = '' OR d.author_id IN (SELECT fu.id FROM users fu WHERE lower(fu.handle) = lower(@author::text)))
+  AND (@query::text = '' OR (NOT d.hidden AND (d.title ILIKE '%' || @query::text || '%'
+       OR EXISTS (SELECT 1 FROM conv_comments s WHERE s.project_id = d.project_id AND s.subject_kind = 'discussion' AND s.subject_key = (SELECT d.number::text) AND s.pending_by IS NULL
+           AND s.deleted_at IS NULL AND s.body ILIKE '%' || @query::text || '%'
+           AND NOT EXISTS (SELECT 1 FROM conv_moderation sm WHERE sm.comment_id = s.id AND sm.kind = 'hidden')))))
   AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'))
   AND (@label::text = '' OR EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
        WHERE la.project_id = d.project_id AND la.subject_kind = 'discussion' AND la.subject_key = (SELECT d.number::text) AND lower(l.name) = lower(@label::text)))
@@ -300,9 +313,15 @@ LIMIT $2 OFFSET $3;
 -- name: CountDiscussions :one
 SELECT count(*) FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 WHERE d.project_id = $1 AND (@category::text = '' OR c.slug = @category::text) AND (@state::text = '' OR d.state = @state::text)
+  AND (@answered::text = '' OR (c.kind = 'pregunta' AND (@answered::text = 'si') = EXISTS (SELECT 1 FROM conv_comments a WHERE a.id = d.answer_comment_id AND a.project_id = d.project_id AND a.thread_id IS NULL AND a.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = a.id AND m.kind = 'hidden'))))
   AND (@reason::text = '' OR (d.state = 'cerrada' AND d.close_reason = @reason::text))
   AND (d.hidden = false OR @show_hidden::boolean)
-  AND (@query::text = '' OR d.title ILIKE '%' || @query::text || '%')
+  AND (@author::text = '' OR d.author_id IN (SELECT fu.id FROM users fu WHERE lower(fu.handle) = lower(@author::text)))
+  AND (@query::text = '' OR (NOT d.hidden AND (d.title ILIKE '%' || @query::text || '%'
+       OR EXISTS (SELECT 1 FROM conv_comments s WHERE s.project_id = d.project_id AND s.subject_kind = 'discussion' AND s.subject_key = (SELECT d.number::text) AND s.pending_by IS NULL
+           AND s.deleted_at IS NULL AND s.body ILIKE '%' || @query::text || '%'
+           AND NOT EXISTS (SELECT 1 FROM conv_moderation sm WHERE sm.comment_id = s.id AND sm.kind = 'hidden')))))
   AND (NOT @hide_agents::boolean OR NOT EXISTS (SELECT 1 FROM users au WHERE au.id = d.author_id AND au.kind = 'agent'))
   AND (@label::text = '' OR EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
        WHERE la.project_id = d.project_id AND la.subject_kind = 'discussion' AND la.subject_key = (SELECT d.number::text) AND lower(l.name) = lower(@label::text)));

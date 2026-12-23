@@ -1,8 +1,11 @@
 package web
 
 import (
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
+	"github.com/google/uuid"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
@@ -86,7 +89,7 @@ type propView struct{ Label, Q, Icon string }
 func propViews(vm PropListVM) []propView {
 	var out []propView
 	if vm.LoggedIn {
-		out = append(out, propView{"Mis propuestas", "autor:yo", "inbox"}, propView{"Me piden revisión", "is:abierta revisor:yo", "eye"})
+		out = append(out, propView{"Mis propuestas", "autor:yo", "inbox"}, propView{"Me piden revisión", "is:abierta revisor:yo", "eye"}, propView{"Asignadas a mí", "is:abierta asignado:yo", "circle-dot"})
 	}
 	if vm.CanLand {
 		out = append(out, propView{"Esperan mi unión", "is:lista", "git-compare"}, propView{"Se unen solas", "is:esperando", "clock"})
@@ -150,6 +153,9 @@ templ propListView(vm PropListVM) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Proponer a " + vm.OriginName, Href: vm.OriginHref, Icon: "git-fork"})
 					}
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cómo contribuir", Href: vm.ContribHref, Icon: "book-open"})
+					if vm.LoggedIn && vm.AnyProposal {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Descargar CSV", Href: vm.Base + "/csv?q=" + url.QueryEscape(vm.QText), Icon: "arrow-down", Attrs: templ.Attributes{"hx-boost": "false"}})
+					}
 					if vm.CanPropose {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva propuesta", Href: vm.Base + "/nueva", Icon: "plus"})
 					} else if !vm.LoggedIn {
@@ -202,6 +208,9 @@ templ propListView(vm PropListVM) {
 					<div class="caja-cuerpo">
 						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
 							<input type="hidden" name="seccion" value="unir"/>
+							if vm.OrgResolved {
+								<p class="campo-ayuda" role="note">Tu organización exige conversaciones resueltas: rige aquí aunque la casilla esté sin marcar.</p>
+							}
 							<label class="opcion">
 								<input type="checkbox" name="resueltas" value="si" checked?={ vm.RequireResolved }/>
 								<span>
@@ -209,6 +218,69 @@ templ propListView(vm PropListVM) {
 									<small>Una propuesta con hilos abiertos en el diff no se une, ni a mano, ni por la API, ni con «Unir cuando pase».</small>
 								</span>
 							</label>
+							if vm.OrgReview != nil {
+								<p class="campo-ayuda" role="note">
+									Tu organización pide más que esto. Rigen { strconv.Itoa(max(vm.OrgReview.MinApprovals, 1)) } vistos buenos como mínimo.
+									Aquí se cambia solo lo del proyecto.
+								</p>
+							}
+							<label class="opcion">
+								<input type="checkbox" name="exigir" value="si" checked?={ vm.Review.Required }/>
+								<span>
+									Pedir visto bueno para unir
+									<small>Hacen falta vistos buenos de personas que puedan escribir en el proyecto, y que nadie con ese permiso tenga cambios pedidos.</small>
+								</span>
+							</label>
+							<label class="opcion">
+								<span>Cuántos vistos buenos</span>
+								<select class="entrada entrada-corta" name="vistos">
+									for n := 1; n <= proposals.MaxMinApprovals; n++ {
+										<option value={ strconv.Itoa(n) } selected?={ n == max(vm.Review.MinApprovals, 1) }>{ strconv.Itoa(n) }</option>
+									}
+								</select>
+							</label>
+							<label class="opcion">
+								<input type="checkbox" name="caducar" value="si" checked?={ vm.Review.DismissOnPush }/>
+								<span>
+									El visto bueno cae al entrar una versión nueva
+									<small>Los vistos buenos de versiones anteriores dejan de contar. Los cambios pedidos siguen.</small>
+								</span>
+							</label>
+							<label class="opcion">
+								<input type="checkbox" name="duenos" value="si" checked?={ vm.Review.AskOwners }/>
+								<span>
+									Pedir revisión a los responsables
+									<small>Al abrir una propuesta o subir una versión, se pide sola a quien CODEOWNERS da lo que toca. No cambia lo que hace falta para unir.</small>
+								</span>
+							</label>
+							<div class="form-acciones">
+								<button class="btn btn-secundario" type="submit">Guardar</button>
+							</div>
+						</form>
+					</div>
+				</section>
+				<section class="caja prop-ajustes" aria-labelledby="rutas-t">
+					<header class="caja-cab"><h2 id="rutas-t">Etiquetas según las rutas</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
+							<input type="hidden" name="seccion" value="etiquetas"/>
+							<label class="campo" for="reglas-etiquetas">Una regla por línea</label>
+							<textarea class="entrada mono" id="reglas-etiquetas" name="reglas" rows="4" maxlength="4000" spellcheck="false" placeholder="docs/** = documentación">{ vm.LabelRules }</textarea>
+							<p class="mut">Se escribe «patrón = etiqueta», con las rutas como en CODEOWNERS. Al abrir una propuesta o subir una versión se le ponen las de lo que toca; la que alguien quita no vuelve.</p>
+							<div class="form-acciones">
+								<button class="btn btn-secundario" type="submit">Guardar</button>
+							</div>
+						</form>
+					</div>
+				</section>
+				<section class="caja prop-ajustes" aria-labelledby="rec-t">
+					<header class="caja-cab"><h2 id="rec-t">Revisiones pendientes</h2></header>
+					<div class="caja-cuerpo">
+						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
+							<input type="hidden" name="seccion" value="recordar"/>
+							<label class="campo" for="recordar-dias">Recordar tras (días sin actividad)</label>
+							<input class="entrada entrada-corta" type="number" id="recordar-dias" name="recordar" min="0" max={ strconv.Itoa(proposals.MaxReminderDays) } value={ strconv.Itoa(vm.ReminderDays) }/>
+							<p class="mut">A quien se le pidió revisar y no ha contestado le llega un aviso cuando en la propuesta no pasa nada durante esos días. Con 0 no se avisa. No cierra ni cambia nada.</p>
 							<div class="form-acciones">
 								<button class="btn btn-secundario" type="submit">Guardar</button>
 							</div>
@@ -301,6 +373,8 @@ templ propFilter(vm PropListVM) {
 					<ul role="list">
 						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Draft = proposals.StateOpen, "lista" })) }>Listas para unir</a></li>
 						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Review = "comentada" })) }>Con comentarios</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "cambios-pedidos" })) }>Con cambios pedidos</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "aprobada" })) }>Con visto bueno</a></li>
 					</ul>
 				</div>
 				<div>
@@ -351,6 +425,16 @@ templ propRowView(vm PropListVM, row PropRow) {
 				if row.Auto {
 					<span class="pill pill-info" title="Se une sola cuando pase la verificación">@ui.Icon("clock")<span>Unir cuando pase</span></span>
 				}
+				switch row.Review {
+					case proposals.VerdictApprove:
+						<span class="pill pill-ok">@ui.Icon("circle-check")<span>Visto bueno</span></span>
+					case proposals.VerdictChanges:
+						<span class="pill pill-aviso">@ui.Icon("triangle-alert")<span>Cambios pedidos</span></span>
+					case proposals.MarkApprovedOld:
+						<span class="pill pill-info">@ui.Icon("info")<span>Cambió tras el visto bueno</span></span>
+					case proposals.MarkAgentOnly:
+						<span class="pill">@ui.Icon("info")<span>Solo la revisó un agente</span></span>
+				}
 				@propMark(row)
 				for _, l := range row.Labels {
 					@ui.LabelChip(labelProps(l))
@@ -358,6 +442,9 @@ templ propRowView(vm PropListVM, row PropRow) {
 			</p>
 			<p class="prop-meta">
 				<span class="mono">{ propN(row.P.Number) }</span>
+				if row.Refs != nil {
+					@row.Refs
+				}
 				if row.P.State == proposals.StateMerged {
 					<span>unida como <a class="mono" href={ templ.SafeURL(txHref(vm.Proj.Base(), row.P.MergedTx)) }>{ txs(row.P.MergedTx) }</a> por { row.P.MergedBy }</span>
 				} else if row.P.State == proposals.StateClosed && row.P.CloseReason == "stale" {
@@ -421,7 +508,7 @@ templ propOrigen(o *PropOrigin) {
 			desde otro proyecto
 		} else {
 			desde <a href={ templ.SafeURL(o.Base) }>{ o.Name }</a>
-			<span class="prop-origen-rango"><a class="mono" { propOrigenTx(o, o.From)... }>{ txs(o.From) }</a>..<a class="mono" { propOrigenTx(o, o.To)... }>{ txs(o.To) }</a></span>
+			<span class="prop-origen-rango"><a class="mono" { propOrigenTx(o, o.From)... }>{ jigd.Ref(o.Trunk, o.From) }</a>..<a class="mono" { propOrigenTx(o, o.To)... }>{ jigd.Ref(o.Trunk, o.To) }</a></span>
 			if o.Rev != 0 {
 				{ "(traído en la versión " + strconv.Itoa(o.Rev) + ")" }
 			}
@@ -506,10 +593,18 @@ templ propFormView(vm PropFormVM) {
 				<div class="campo">
 					<label for="p-desc">Descripción <span class="opcional">(markdown, opcional)</span></label>
 					<textarea class="entrada" id="p-desc" name="descripcion" rows="5" maxlength="40000" placeholder="Por qué, cómo probarlo. @nombre avisa a alguien; #7 y @12 enlazan.">{ vm.Body }</textarea>
-					if vm.TemplatePath != "" {
+					if vm.TemplateFrom != "" {
+						<p class="campo-ayuda">Viene de la plantilla de { vm.TemplateFrom } (<span class="mono">{ vm.TemplatePath }</span>). Llénala o bórrala.</p>
+					} else if vm.TemplatePath != "" {
 						<p class="campo-ayuda">Viene de la plantilla del proyecto (<span class="mono">{ vm.TemplatePath }</span>). Llénala o bórrala.</p>
 					}
 				</div>
+				if vm.Update == nil {
+					<div class="campo">
+						<label for="p-sobre">Encima de la propuesta número <span class="opcional">(opcional, si aún no entró)</span></label>
+						<input class="entrada" id="p-sobre" type="number" min="1" name="sobre" value={ vm.On }/>
+					</div>
+				}
 				if vm.Update != nil {
 					<div class="campo">
 						<label for="p-nota">Qué cambió en esta versión <span class="opcional">(opcional)</span></label>
@@ -548,31 +643,12 @@ templ propFormView(vm PropFormVM) {
 						<p class="campo-ayuda">La salida de <code>git diff</code> o <code>diff -u</code>, hecha contra el tronco actual. Hasta 4 MiB.</p>
 					</div>
 				</section>
-				if len(vm.Forks) > 0 {
-					<section class="prop-seccion" data-modo="derivado">
-						<div class="campo">
-							<label for="p-der">Derivado</label>
-							<select class="entrada" id="p-der" name="derivado">
-								for _, f := range vm.Forks {
-									<option value={ f.ID } selected?={ f.ID == vm.Fork }>{ f.Name } (punta { "@" + strconv.FormatUint(f.Tip, 10) })</option>
-								}
-							</select>
-						</div>
-						<div class="prop-rango">
-							<div class="campo">
-								<label for="p-desde">Desde el cambio</label>
-								<input class="entrada mono" id="p-desde" type="text" name="desde" value={ vm.From } inputmode="numeric" size="8" autocomplete="off"/>
-							</div>
-							<div class="campo">
-								<label for="p-hasta">Hasta el cambio</label>
-								<input class="entrada mono" id="p-hasta" type="text" name="hasta" value={ vm.To } inputmode="numeric" size="8" autocomplete="off"/>
-							</div>
-						</div>
-						<p class="campo-ayuda">Se propone lo que cambió en el derivado entre esos dos { "@N" } (el primero no se incluye). Si el original cambió lo mismo, se rechaza y te dice dónde. Aunque tu derivado sea privado, los archivos que propongas los verá quien vea las propuestas de este proyecto.</p>
-					</section>
-				}
+				@propDerivado(vm)
 				if vm.Update == nil {
 					<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="borrador" value="1" checked?={ vm.Draft }/> <span>Subirla como borrador: nadie puede unirla ni recibe aviso hasta que la marques «Lista para revisión».</span></label>
+				}
+				for _, p := range vm.SecretPaths {
+					<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="secreto" value={ p }/> <span><span class="mono">{ p }</span> no lleva claves: subirlo igual.</span></label>
 				}
 				<div class="form-acciones">
 					<button class="btn btn-primario" type="submit">
@@ -585,6 +661,15 @@ templ propFormView(vm PropFormVM) {
 					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>Cancelar</a>
 				</div>
 			</form>
+			if vm.NoSpace && len(vm.Forks) == 0 {
+				<form id="espacio-propio" method="post" action="/ajustes/espacio-personal">
+					if vm.Update != nil {
+						<input type="hidden" name="volver" value={ propFormAction(vm) }/>
+					} else {
+						<input type="hidden" name="volver" value={ vm.Base + "/nueva" }/>
+					}
+				</form>
+			}
 		</div>
 	}
 }
@@ -594,6 +679,8 @@ templ propFormView(vm PropFormVM) {
 templ propPageView(vm PropVM) {
 	@ui.Shell(shellProps(ctx, vm.CV.Page, island(vm.Tab))) {
 		<div class="pagina">
+			@batchForm(vm.Base())
+			@welcomeNote(vm.Welcome)
 			// Lo que dice la acción que acaba de fallar va fuera de la región viva: el refresco solo pide la página, que ya no lo trae.
 			if vm.Alert != "" {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
@@ -610,6 +697,7 @@ templ propPageView(vm PropVM) {
 						if vm.P.PendingApproval != "" {
 							<span class="pill pill-aviso">@ui.Icon("shield-check")<span>{ "Espera " + vm.P.PendingApproval }</span></span>
 						}
+						@propReviewPills(vm)
 					</p>
 					<h1>
 						@autolinked(vm.P.Title, vm.CV.Autolinks)
@@ -654,6 +742,11 @@ templ propPageView(vm PropVM) {
 					if vm.CanUpdate {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Subir una versión", Href: vm.Base() + "/actualizar", Icon: "pencil", Small: true})
 					}
+					// En «resumen» está el panel, que lo mira sin salir de la página.
+					if vm.SignedIn && vm.P.State == proposals.StateOpen && vm.Tab != "resumen" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quién lo usa fuera", Href: impactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)), Icon: "search", Small: true})
+					}
+					@copiarOrden(ordenDePropuesta(vm.CV.Proj, vm.P.Number, vm.Tab))
 					@reportLink(vm.CV.Proj.Base() + "/propuestas/" + nstr(vm.P.Number))
 				</div>
 			</header>
@@ -680,8 +773,11 @@ templ propPageView(vm PropVM) {
 								Descargar esta propuesta: <a href={ templ.SafeURL(vm.Base() + ".patch") } download hx-boost="false">como .patch</a> o <a href={ templ.SafeURL(vm.Base() + ".diff") } download hx-boost="false">como .diff</a>.
 							</p>
 						}
+						if vm.Rev.CanReview {
+							<p><a href={ templ.SafeURL(vm.Base() + "#revision") }>Dejar tu revisión</a></p>
+						}
 						<div class="diff-marco">
-							@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev), Tx: vm.P.Rev, Why: vm.Base() + "/motivo.json?v=" + strconv.Itoa(vm.P.Rev) + "&archivo={path}&linea={line}&lado={side}", Comments: vm.Base()})
+							@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev), Whole: propWhole(vm), ViewBefore: viewAt(vm.CV.Proj, vm.P.BaseTx), Tx: vm.P.Rev, Why: vm.Base() + "/motivo.json?v=" + strconv.Itoa(vm.P.Rev) + "&archivo={path}&linea={line}&lado={side}", Comments: vm.Base(), Analysis: vm.Analysis, Mine: vm.Mine, ViewedURL: vm.Base() + "/vistos.json?v=" + strconv.Itoa(vm.P.Rev), MarkURL: vm.Base() + "/archivo/visto?v=" + strconv.Itoa(vm.P.Rev)})
 						</div>
 					}
 				case "versiones":
@@ -733,7 +829,7 @@ templ propComparaView(vm PropVM) {
 			</p>
 		}
 		<div class="diff-marco">
-			@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev) + "&desde=" + strconv.Itoa(vm.Compara.From), Tx: vm.P.Rev})
+			@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev) + "&desde=" + strconv.Itoa(vm.Compara.From), Tx: vm.P.Rev, Analysis: vm.Analysis})
 		</div>
 	}
 }
@@ -750,6 +846,10 @@ templ propSummaryView(vm PropVM) {
 	<div class="cambio-cols">
 		<div class="cambio-col">
 			@propMergeBox(vm)
+			@propReviewBox(vm)
+			@summaryCard(vm.CV.AgentSummary)
+			@pinnedCard(vm.CV.Pinned, vm.CV.CanPin)
+			@reminderBox(vm.CV.Reminder)
 			@descriptionPanel(vm.CV)
 			<section class="conversacion" aria-labelledby="conv-titulo">
 				<h2 id="conv-titulo" class="conv-titulo">Conversación <span class="tab-n">{ strconv.Itoa(vm.CV.X.Conv.Count) }</span></h2>
@@ -760,6 +860,7 @@ templ propSummaryView(vm PropVM) {
 						<a href={ templ.SafeURL(vm.Base() + "/archivos") }>Ir a Archivos</a>
 					</p>
 				}
+				@unseenNote(vm.CV.Unseen)
 				if len(vm.CV.X.Conv.Entries) > 0 {
 					@timelineView(vm.CV)
 				} else {
@@ -770,9 +871,20 @@ templ propSummaryView(vm PropVM) {
 		</div>
 		<div class="cambio-col">
 			@labelsPanel(vm.CV)
+			@propAssigneesPanel(vm)
+			@propMilestonePanel(vm)
+			@propDependsPanel(vm)
 			@propReviewersPanel(vm)
+			@participantsBox(vm.CV.Participants)
 			@propFollowPanel(vm)
+			@missingPanel(vm.CV)
 			@linksPanel(vm.CV)
+			if vm.SignedIn && vm.P.State == proposals.StateOpen {
+				@propAfectados(vm)
+			}
+			if vm.SignedIn && depsProposalTouches(vm.Changes) {
+				@propDependencias(vm)
+			}
 			@ui.Panel(ui.PanelProps{Title: "Archivos que toca", Actions: propFilesAction(vm)}) {
 				<ul class="tocados" role="list">
 					for _, f := range vm.Changes {
@@ -792,6 +904,31 @@ templ propSummaryView(vm PropVM) {
 			}
 		</div>
 	</div>
+}
+
+// propAfectados mira bajo demanda quién usa fuera lo que toca la propuesta (impacto.go): la página no espera a la búsqueda.
+// hx-preserve guarda lo hallado cuando la actualización en vivo repinta; el id cambia con la versión, y entonces se vuelve a pedir.
+templ propAfectados(vm PropVM) {
+	@ui.Panel(ui.PanelProps{Title: "Afectados fuera"}) {
+		<div id={ "afectados-" + vm.P.ID.String() + "-" + strconv.Itoa(vm.P.Rev) } hx-preserve="true">
+			<p class="mut">Qué otros proyectos que puedes ver usan lo que esta propuesta quita, mueve o cambia.</p>
+			<p>
+				<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(impactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number))) } hx-get={ impactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)) + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">Mirar quién lo usa</a>
+			</p>
+		</div>
+	}
+}
+
+// propDependencias lleva lo que la propuesta cambia en sus archivos de bloqueo, que se pide al pulsar (deps_revision.go).
+templ propDependencias(vm PropVM) {
+	@ui.Panel(ui.PanelProps{Title: "Dependencias"}) {
+		<div id={ "dependencias-" + vm.P.ID.String() + "-" + strconv.Itoa(vm.P.Rev) } hx-preserve="true">
+			<p class="mut">Toca un archivo de bloqueo: qué paquetes añade, quita o cambia y qué fallos conocidos trae.</p>
+			<p>
+				<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(depsReviewURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number))) } hx-get={ depsReviewURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)) + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">Revisar las dependencias</a>
+			</p>
+		</div>
+	}
 }
 
 templ propFilesAction(vm PropVM) {
@@ -846,6 +983,10 @@ templ propMergeBox(vm PropVM) {
 							Borrador
 						} else if vm.P.PendingApproval != "" {
 							Espera la aprobación de una zona
+						} else if len(vm.Rev.State.Blocking) > 0 {
+							Con cambios pedidos
+						} else if vm.Rev.State.Approvals > 0 {
+							Con visto bueno
 						} else {
 							Lista para revisar
 						}
@@ -853,6 +994,11 @@ templ propMergeBox(vm PropVM) {
 			</h2>
 		</header>
 		<div class="caja-cuerpo">
+			@propChain(vm)
+			@propOverlaps(vm)
+			if vm.P.State == proposals.StateOpen && vm.Me != uuid.Nil {
+				@underSignalSlot(vm.CV.Proj.Base(), vm.P.Number, false)
+			}
 			switch vm.P.State {
 				case proposals.StateMerged:
 					<p class="prop-resultado">
@@ -872,6 +1018,11 @@ templ propMergeBox(vm PropVM) {
 					}
 					if vm.RevertHref != "" {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Revertir", Href: vm.RevertHref, Icon: "undo-2", Small: true})
+					}
+					if vm.CanUndo {
+						<form method="post" action={ templ.SafeURL(vm.Base() + "/deshacer") }>
+							<button class="btn btn-fantasma" type="submit">Proponer deshacerla</button>
+						</form>
 					}
 				case proposals.StateClosed:
 					<p class="prop-resultado prop-resultado-cerrada">
@@ -909,6 +1060,17 @@ templ propMergeBox(vm PropVM) {
 							</li>
 						}
 					</ul>
+					@propFalta(vm.Falta)
+					@testsSection(vm.P.Rev, vm.Tests)
+					if vm.AnalysisDigest != nil {
+						@propAnalysisDigest(vm.Base()+"/archivos", vm.P.Rev, vm.AnalysisDigest)
+					}
+					if vm.Moved != nil {
+						<div class="prop-acciones">
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Traer lo nuevo a " + vm.Moved.Derived, Href: vm.Moved.Href, Icon: "git-fork"})
+							<p class="mut prop-porque">El original avanzó { plural(vm.Moved.Behind, "cambio", "cambios") } y choca con esta propuesta.</p>
+						</div>
+					}
 					if vm.P.Draft {
 						<p class="prop-aviso">@ui.Icon("circle-dashed")<span>Es un borrador: no se puede unir y nadie que apruebe recibió aviso. { vm.P.Author.Handle } la marca «Lista para revisión» cuando esté.</span></p>
 					}
@@ -966,9 +1128,14 @@ templ propMergeBox(vm PropVM) {
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
 								<input type="hidden" name="titulo" value={ vm.P.Title }/>
 								@propCierres(vm.Cierres)
+								if len(vm.PideMotivo) > 0 {
+									<p class="prop-aviso">@ui.Icon("triangle-alert")<span>{ propCambiosPedidos(vm.PideMotivo) }</span></p>
+									<label for="prop-motivo-union">Motivo para unirla igualmente</label>
+									<textarea class="entrada" id="prop-motivo-union" name="motivo" rows="2" maxlength={ strconv.Itoa(proposals.MaxOverrideReason) } required></textarea>
+								}
 								<button class={ "btn", templ.KV("btn-primario", vm.MergeWhy == "" && vm.Seen >= vm.P.Rev), templ.KV("btn-secundario", vm.MergeWhy != "" || vm.Seen < vm.P.Rev) } type="submit" disabled?={ vm.MergeWhy != "" || vm.Seen < vm.P.Rev } title={ vm.MergeWhy } hx-confirm={ "¿Unir " + propN(vm.P.Number) + " «" + vm.P.Title + "» al tronco? Entra como un solo cambio a nombre de " + vm.P.Author.Handle + "; tú quedas como quien la unió." + propRunWarning(vm.CanApprove, vm.CV.Page.Status.Prueba) }>@ui.Icon("git-compare")<span>Unir al tronco (versión { strconv.Itoa(vm.P.Rev) })</span></button>
 								if vm.AutoOffer {
-									<button class="btn btn-secundario" type="submit" formaction={ templ.SafeURL(vm.Base() + "/unir-cuando-pase") } disabled?={ vm.Seen < vm.P.Rev } title="Se une sola cuando la verificación previa de esta versión quede en verde" hx-confirm={ "¿Unir " + propN(vm.P.Number) + " «" + vm.P.Title + "» cuando pase? Se unirá sola, como si la unieras tú, cuando la versión " + strconv.Itoa(vm.P.Rev) + " quede en verde." }>@ui.Icon("clock")<span>Unir cuando pase</span></button>
+									<button class="btn btn-secundario" type="submit" formaction={ templ.SafeURL(vm.Base() + "/unir-cuando-pase") } disabled?={ vm.Seen < vm.P.Rev } title="Se une sola cuando esta versión quede en verde y tenga los vistos buenos que pide el proyecto" hx-confirm={ "¿Unir " + propN(vm.P.Number) + " «" + vm.P.Title + "» cuando pase? Se unirá sola, como si la unieras tú, cuando la versión " + strconv.Itoa(vm.P.Rev) + " quede en verde y tenga los vistos buenos que pide el proyecto." }>@ui.Icon("clock")<span>Unir cuando pase</span></button>
 								}
 							</form>
 							@propQueFalta(vm)
@@ -982,11 +1149,20 @@ templ propMergeBox(vm PropVM) {
 								<button class="btn btn-secundario" type="submit" title="Sube una versión nueva sobre la punta de ahora, si todo entra limpio">@ui.Icon("refresh-cw")<span>Poner al día con la punta</span></button>
 							</form>
 						}
+						if vm.CanUpdate && vm.Cadena.Orphan {
+							<form id="prop-desencadenar" hx-boost="false" method="post" action={ templ.SafeURL(vm.Base() + "/desencadenar") }>
+								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
+								<button class="btn btn-secundario" type="submit" title="Sube una versión nueva que va sobre el tronco, si entra limpia">Quitar de la cadena</button>
+							</form>
+						}
 						if vm.CanApprove && vm.SinProbar == "" {
 							<form id="prop-aprobar-pruebas" data-visto={ vm.Base() } method="post" action={ templ.SafeURL(vm.Base() + "/aprobar-pruebas") }>
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
 								<button class="btn btn-fantasma" type="submit" title={ propAprobarTitulo(vm.CV.Page.Status.Prueba) }>Aprobar correr las pruebas de la versión { strconv.Itoa(vm.P.Rev) }</button>
 							</form>
+						}
+						if vm.CanUpdate && len(vm.Changes) > 1 {
+							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base() + "/repartir") } title="Saca propuestas más pequeñas por grupos de archivos">Repartir en varias</a>
 						}
 						if vm.CanDraft {
 							<form id="prop-borrador" method="post" action={ templ.SafeURL(vm.Base() + "/borrador") }>
@@ -998,12 +1174,20 @@ templ propMergeBox(vm PropVM) {
 								<button class="btn btn-fantasma" type="submit" hx-confirm={ propCloseConfirm(vm.Withdraw != "") }>Cerrar sin unir</button>
 							</form>
 						}
+						if vm.CanSpam {
+							<form id="prop-spam" method="post" action={ templ.SafeURL(vm.Base() + "/spam") }>
+								<button class="btn btn-fantasma" type="submit" hx-confirm="Se cierra como spam y baja los cupos de quien responde por ella. Reabrirla lo deshace.">Cerrar como spam</button>
+							</form>
+						}
 					</div>
 					if vm.SinProbar != "" {
 						<p class="prop-aviso" role="status">@ui.Icon("circle-dashed")<span>{ vm.SinProbar }</span></p>
 					}
 					if vm.MergeWhy != "" && vm.CanMerge && !vm.P.Draft && vm.ActAs == nil {
 						<p class="mut prop-porque" role="status">{ vm.MergeWhy }</p>
+					}
+					if vm.MergeWhy == "" && vm.CanMerge && vm.NoAuto && !vm.Auto {
+						<p class="mut prop-porque">Hay cambios pedidos: puedes unirla tú, pero no dejar pedido que se una sola.</p>
 					}
 					if vm.CanMerge && vm.MergeWhy == "" {
 						<p class="mut prop-nota">
@@ -1015,6 +1199,7 @@ templ propMergeBox(vm PropVM) {
 						<p class="mut">Pruebas previas aprobadas por { vm.P.ChecksOK }.</p>
 					}
 			}
+			@propBackports(vm)
 		</div>
 	</section>
 }
@@ -1024,6 +1209,11 @@ func propCloseConfirm(waiting bool) string {
 		return "¿Cerrar la propuesta sin unirla? La versión que espera aprobación se retira y no entra al tronco."
 	}
 	return "¿Cerrar la propuesta sin unirla?"
+}
+
+// propCambiosPedidos se dice antes de unir por encima de lo pedido.
+func propCambiosPedidos(who []string) string {
+	return "@" + strings.Join(who, ", @") + " pidió cambios. Puedes unirla diciendo por qué: se ve en la conversación y le llega un aviso."
 }
 
 // propRunWarning avisa en «Unir» de que unir también es aprobar correr unas pruebas que nadie aprobó.
@@ -1050,12 +1240,47 @@ func propAprobarTitulo(quien jigd.Pruebas) string {
 	return t
 }
 
+// propFalta es la lista corta de lo que falta para unir; el detalle de cada punto está en las comprobaciones de arriba.
+templ propFalta(t proposals.ToMerge) {
+	if list := t.Pending(); len(list) > 0 {
+		<h3 class="prop-check-t" id="falta-t">Falta para unir</h3>
+		<ul class="prop-checks" aria-labelledby="falta-t">
+			for _, n := range list {
+				<li class={ "prop-check", "prop-check-" + needCheck(n.State) }>
+					@ui.Icon(checkIcon(needCheck(n.State)))
+					<div>
+						<p class="prop-check-t">{ n.Title }</p>
+						<p class="mut">
+							{ n.Action }
+							if n.Who != "" {
+								{ " Lo resuelve: " + n.Who + "." }
+							}
+						</p>
+					</div>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// needCheck es el estado de un punto de la lista como el de una comprobación, para pintarlo igual.
+func needCheck(state string) string {
+	if state == proposals.NeedBlocked {
+		return "fail"
+	}
+	return "pending"
+}
+
 // propQueFalta acompaña a un «Unir al tronco» apagado con lo que lleva a encenderlo. En un borrador ya está «Lista para revisión».
 templ propQueFalta(vm PropVM) {
 	switch {
 		case vm.ActAs != nil && vm.MergeWhy != "":
 			<a class="btn btn-secundario" href="#prop-actas">Ver qué falta</a>
 		case vm.P.Draft:
+		case vm.PorRevision:
+			<a class="btn btn-secundario" href="#revision">Ver la revisión</a>
+		case len(vm.Deps.Unmet()) > 0:
+			<a class="btn btn-secundario" href="#depende">Ver de qué depende</a>
 		case vm.MergeWhy != "":
 			if vm.CanUpdate {
 				<a class="btn btn-primario" href={ templ.SafeURL(vm.Base() + "/actualizar") }>Subir una versión</a>
@@ -1074,6 +1299,8 @@ func propCloseWhy(p proposals.Proposal) string {
 		return "por quien la propuso"
 	case proposals.ReasonStale:
 		return "sin movimiento"
+	case proposals.ReasonSpam:
+		return "como spam"
 	}
 	return "por un miembro"
 }

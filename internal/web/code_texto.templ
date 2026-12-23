@@ -20,11 +20,21 @@ templ textHistoryPage(vm TextHistoryVM) {
 			@troncoAviso(vm.Tronco)
 			<form class="filtros" method="get" action={ templ.SafeURL(vm.action()) } role="search" aria-label="Buscar un texto en la historia">
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "qp-q", Name: "q", Label: "Texto de una línea", Value: vm.Q, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: "qp-q", Name: "q", Label: "Texto de una línea", Value: vm.lineValue(), Autocomplete: "off"})
 					@ui.TextInput(ui.FieldProps{ID: "qp-ruta", Name: "ruta", Label: "Carpeta o archivo (opcional)", Value: vm.Path, Autocomplete: "off"})
 					<button class="btn btn-primario" type="submit">Buscar</button>
 				</div>
+				<div class="filtros-fila">
+					@ui.TextInput(ui.FieldProps{ID: "qp-agente", Name: "agente", Label: "Agente (opcional)", Value: vm.Agent, Autocomplete: "off"})
+					<label>Desde <input class="entrada" type="date" name="desde" value={ vm.Since }/></label>
+					<label>Hasta <input class="entrada" type="date" name="hasta" value={ vm.Until }/></label>
+				</div>
 				<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
+				<details open?={ vm.blockValue() != "" }>
+					<summary>Varias líneas seguidas</summary>
+					<label class="sr" for="qp-bloque">Bloque de líneas que buscar</label>
+					<textarea class="entrada mono" id="qp-bloque" name="bloque" rows="5" spellcheck="false" autocapitalize="off">{ vm.blockValue() }</textarea>
+				</details>
 			</form>
 			if vm.Ask != "" {
 				<p class="hlin-aviso" role="status">{ vm.Ask }</p>
@@ -59,7 +69,9 @@ templ textHit(vm TextHistoryVM, row TextHitRow) {
 		<div class="hlin-cab">
 			<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ at(row.Record.Tx) }</a>
 			<div class="hist-cuerpo">
-				<p class="hist-motivo">{ row.Motive }</p>
+				<p class="hist-motivo">
+					@autolinked(row.Motive, vm.MotiveRefs)
+				</p>
 				<p class="hist-meta">
 					@ui.Agent(row.Record.Agent)
 					@ui.TimeEl(row.Record.Time())

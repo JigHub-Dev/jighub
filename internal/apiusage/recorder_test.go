@@ -16,7 +16,21 @@ import (
 type fakeStore struct {
 	writes int
 	rows   []row
-	err    error
+	// clients son las versiones de cliente volcadas (clientes_test.go).
+	clients []clientRow
+	err     error
+}
+
+func (f *fakeStore) RecordClientVersions(_ context.Context, raw []byte) error {
+	if f.err != nil {
+		return f.err
+	}
+	var rows []clientRow
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return err
+	}
+	f.clients = append(f.clients, rows...)
+	return nil
 }
 
 func (f *fakeStore) AddApiUsage(_ context.Context, raw []byte) error {

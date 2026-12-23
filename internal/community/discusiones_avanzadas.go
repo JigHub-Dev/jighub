@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"jighub/internal/authz"
 
+	"jighub/internal/campoerr"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -106,14 +111,20 @@ func (s *Service) setVote(ctx context.Context, u store.User, d store.Discussion,
 
 const (
 	MinPollOptions = 2
-	MaxPollOptions = 6
+	MaxPollOptions = 8
 	MaxPollLabel   = 100
 	// PollCategorySlug es la categoría de origen que pide opciones: una discusión «Encuestas» sin opciones no se abre.
 	PollCategorySlug = "encuestas"
 )
 
+// RequiresPoll dice si en la categoría solo caben discusiones con opciones para votar: las de formato encuesta y la de
+// origen «Encuestas», que nació con formato de conversación.
+func RequiresPoll(c store.DiscussionCategory) bool {
+	return c.Kind == CatPoll || c.Slug == PollCategorySlug
+}
+
 // CleanPollOptions limpia las opciones escritas (una por línea, espacios colapsados). Sin ninguna escrita no es una encuesta
-// (nil, nil); con una sola, o con más de seis, o repetidas, es un error que se le puede mostrar a la persona.
+// (nil, nil); con una sola, o con más de ocho, o repetidas, es un error que se le puede mostrar a la persona.
 func CleanPollOptions(raw []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
@@ -123,11 +134,11 @@ func CleanPollOptions(raw []string) ([]string, error) {
 			continue
 		}
 		if utf8.RuneCountInString(l) > MaxPollLabel {
-			return nil, userError(fmt.Sprintf("cada opción admite hasta %d caracteres", MaxPollLabel))
+			return nil, campoerr.Con(userError(fmt.Sprintf("cada opción admite hasta %d caracteres", MaxPollLabel)), campoerr.Dato{Field: "poll_options", Expected: "caracteres por opción", Max: MaxPollLabel})
 		}
 		k := strings.ToLower(l)
 		if seen[k] {
-			return nil, userError("hay dos opciones iguales: cada una se escribe una vez")
+			return nil, campoerr.Con(userError("hay dos opciones iguales: cada una se escribe una vez"), campoerr.Dato{Field: "poll_options", Expected: "opciones distintas"})
 		}
 		seen[k] = true
 		out = append(out, l)
@@ -136,9 +147,34 @@ func CleanPollOptions(raw []string) ([]string, error) {
 		return nil, nil
 	}
 	if len(out) < MinPollOptions || len(out) > MaxPollOptions {
-		return nil, userError(fmt.Sprintf("una encuesta lleva de %d a %d opciones, una por línea", MinPollOptions, MaxPollOptions))
+		return nil, campoerr.Con(userError(fmt.Sprintf("una encuesta lleva de %d a %d opciones, una por línea", MinPollOptions, MaxPollOptions)), campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
 	}
 	return out, nil
+}
+
+// ParsePollClose lee la fecha de cierre de una encuesta: «AAAA-MM-DD» (hasta que acaba ese día), «AAAA-MM-DDTHH:MM» (lo que
+// manda un campo de fecha y hora) o RFC 3339. Sin zona es UTC. Vacía: sin fecha (nil, nil).
+func ParsePollClose(raw string) (*time.Time, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return nil, nil
+	}
+	if at, err := time.Parse(time.DateOnly, v); err == nil {
+		at = at.AddDate(0, 0, 1)
+		return &at, nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04"} {
+		if at, err := time.Parse(layout, v); err == nil {
+			at = at.UTC()
+			return &at, nil
+		}
+	}
+	return nil, campoerr.Con(userError("la fecha de cierre se escribe AAAA-MM-DD o AAAA-MM-DDTHH:MM (UTC)"), campoerr.Dato{Field: "poll_closes_at", Expected: "AAAA-MM-DD o RFC 3339"})
+}
+
+// PollEnded dice si la encuesta ya no admite votos en el momento now: la cerró quien mantiene o pasó su fecha.
+func PollEnded(d store.Discussion, now time.Time) bool {
+	return d.PollClosed || d.PollClosesAt.Valid && !now.Before(d.PollClosesAt.Time)
 }
 
 // PollOption es una opción con sus votos.
@@ -154,48 +190,80 @@ type PollOption struct {
 // Poll son las opciones de una encuesta y sus resultados.
 type Poll struct {
 	Options []PollOption
-	Total   int
-	Closed  bool
-	Voted   bool // quien mira ya votó
+	Total   int // votos: en una de varias respuestas, una persona puede sumar varios
+	Voters  int // personas que votaron; los porcentajes son sobre ellas
+	// Multiple: cada persona puede elegir varias opciones.
+	Multiple bool
+	Closed   bool // cerrada a mano o con la fecha pasada
+	Voted    bool // quien mira ya votó
+	// ClosesAt es la fecha de cierre, en UTC (nil: sin fecha).
+	ClosesAt *time.Time
 }
 
 // PollOf lee los resultados; viewer es quien mira (nil: nadie).
 func (s *Service) PollOf(ctx context.Context, d store.Discussion, viewer *uuid.UUID) (Poll, error) {
-	p := Poll{Closed: d.PollClosed}
+	p := Poll{Closed: PollEnded(d, time.Now()), Multiple: d.PollMultiple}
+	if d.PollClosesAt.Valid {
+		at := d.PollClosesAt.Time.UTC()
+		p.ClosesAt = &at
+	}
 	rows, err := s.q.ListPollOptions(ctx, d.ID)
 	if err != nil {
 		return p, err
 	}
-	var mine uuid.UUID
+	mine := map[uuid.UUID]bool{}
 	if viewer != nil {
-		if id, err := s.q.PollVoteOf(ctx, store.PollVoteOfParams{DiscussionID: d.ID, UserID: *viewer}); err == nil {
-			mine, p.Voted = id, true
+		if d.PollMultiple {
+			ids, err := s.q.PollPicksOf(ctx, store.PollPicksOfParams{DiscussionID: d.ID, UserID: *viewer})
+			if err != nil {
+				return p, err
+			}
+			for _, id := range ids {
+				mine[id] = true
+			}
+		} else if id, err := s.q.PollVoteOf(ctx, store.PollVoteOfParams{DiscussionID: d.ID, UserID: *viewer}); err == nil {
+			mine[id] = true
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return p, err
 		}
+		p.Voted = len(mine) > 0
 	}
 	top := 0
 	for _, r := range rows {
 		p.Total += int(r.Votes)
 		top = max(top, int(r.Votes))
-		p.Options = append(p.Options, PollOption{ID: r.ID, Label: r.Label, Votes: int(r.Votes), Mine: p.Voted && r.ID == mine})
+		p.Options = append(p.Options, PollOption{ID: r.ID, Label: r.Label, Votes: int(r.Votes), Mine: mine[r.ID]})
+	}
+	p.Voters = p.Total
+	if d.PollMultiple {
+		n, err := s.q.CountPollVoters(ctx, d.ID)
+		if err != nil {
+			return p, err
+		}
+		p.Voters = int(n)
 	}
 	for i := range p.Options {
 		o := &p.Options[i]
-		if p.Total > 0 {
-			o.Percent = (o.Votes*100 + p.Total/2) / p.Total
+		if p.Voters > 0 {
+			o.Percent = (o.Votes*100 + p.Voters/2) / p.Voters
 		}
 		o.Leads = top > 0 && o.Votes == top
 	}
 	return p, nil
 }
 
-// VotePoll registra el voto de una persona (cambia el anterior si lo había): un voto por persona.
+// VotePoll registra el voto de una persona por una opción; cambia lo que tuviera.
 func (s *Service) VotePoll(ctx context.Context, u store.User, d store.Discussion, option uuid.UUID) error {
+	return s.VotePollMany(ctx, u, d, []uuid.UUID{option})
+}
+
+// VotePollMany deja como voto de la persona las opciones dadas, en lugar de lo que tuviera. Solo una, salvo que la encuesta
+// admita varias respuestas.
+func (s *Service) VotePollMany(ctx context.Context, u store.User, d store.Discussion, options []uuid.UUID) error {
 	if !d.Poll {
 		return ErrNotAPoll
 	}
-	if d.PollClosed {
+	if PollEnded(d, time.Now()) {
 		return ErrPollClosed
 	}
 	if err := s.canParticipate(ctx, u, d); err != nil {
@@ -205,15 +273,45 @@ func (s *Service) VotePoll(ctx context.Context, u store.User, d store.Discussion
 	if err != nil {
 		return err
 	}
+	ours := map[uuid.UUID]bool{}
 	for _, o := range opts {
-		if o.ID == option {
-			return s.q.UpsertPollVote(ctx, store.UpsertPollVoteParams{DiscussionID: d.ID, UserID: u.ID, OptionID: option})
+		ours[o.ID] = true
+	}
+	var picks []uuid.UUID
+	for _, id := range options {
+		if !ours[id] {
+			return userError("esa opción no es de esta encuesta")
+		}
+		if !slices.Contains(picks, id) {
+			picks = append(picks, id)
 		}
 	}
-	return userError("esa opción no es de esta encuesta")
+	if len(picks) == 0 {
+		return userError("elige al menos una opción")
+	}
+	if !d.PollMultiple {
+		if len(picks) > 1 {
+			return userError("esta encuesta admite una sola respuesta")
+		}
+		return s.q.UpsertPollVote(ctx, store.UpsertPollVoteParams{DiscussionID: d.ID, UserID: u.ID, OptionID: picks[0]})
+	}
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.LockPollVoter(ctx, d.ID.String()+":"+u.ID.String()); err != nil {
+			return err
+		}
+		if _, err := q.DeletePollPicks(ctx, store.DeletePollPicksParams{DiscussionID: d.ID, UserID: u.ID}); err != nil {
+			return err
+		}
+		for _, id := range picks {
+			if err := q.InsertPollPick(ctx, store.InsertPollPickParams{DiscussionID: d.ID, UserID: u.ID, OptionID: id}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
-// UnvotePoll quita el voto de la persona en la encuesta.
+// UnvotePoll quita el voto de la persona en la encuesta: todo lo que eligió.
 func (s *Service) UnvotePoll(ctx context.Context, u store.User, d store.Discussion) error {
 	if !d.Poll {
 		return ErrNotAPoll
@@ -221,17 +319,27 @@ func (s *Service) UnvotePoll(ctx context.Context, u store.User, d store.Discussi
 	if u.Kind == "agent" {
 		return ErrAgentVote
 	}
-	if d.PollClosed {
+	if PollEnded(d, time.Now()) {
 		return ErrPollClosed
+	}
+	if d.PollMultiple {
+		_, err := s.q.DeletePollPicks(ctx, store.DeletePollPicksParams{DiscussionID: d.ID, UserID: u.ID})
+		return err
 	}
 	_, err := s.q.DeletePollVote(ctx, store.DeletePollVoteParams{DiscussionID: d.ID, UserID: u.ID})
 	return err
 }
 
-// SetPollClosed cierra o reabre los votos. Quien lo llama ya comprobó que mantiene el proyecto.
+// SetPollClosed cierra o reabre los votos; reabrir una con la fecha pasada le quita la fecha. Quien lo llama ya comprobó que
+// mantiene el proyecto.
 func (s *Service) SetPollClosed(ctx context.Context, d store.Discussion, closed bool) error {
 	if !d.Poll {
 		return ErrNotAPoll
+	}
+	if !closed {
+		if err := s.q.ClearExpiredPollCloses(ctx, d.ID); err != nil {
+			return err
+		}
 	}
 	return s.q.SetDiscussionPollClosed(ctx, store.SetDiscussionPollClosedParams{ID: d.ID, PollClosed: closed})
 }
@@ -385,6 +493,8 @@ func CategoryKindLabel(kind string) string {
 		return "Preguntas con respuesta marcada"
 	case CatAnnouncement:
 		return "Anuncios (solo los abre quien mantiene)"
+	case CatPoll:
+		return "Encuestas (con opciones para votar)"
 	}
 	return "Conversación libre"
 }
@@ -418,10 +528,10 @@ func cleanCategoryText(name, help string) (string, string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	help = strings.Join(strings.Fields(help), " ")
 	if n := utf8.RuneCountInString(name); n < 1 || n > MaxCategoryName {
-		return "", "", userError(fmt.Sprintf("el nombre de la categoría lleva de 1 a %d caracteres", MaxCategoryName))
+		return "", "", campoerr.Con(userError(fmt.Sprintf("el nombre de la categoría lleva de 1 a %d caracteres", MaxCategoryName)), campoerr.Dato{Field: "name", Min: 1, Max: MaxCategoryName})
 	}
 	if utf8.RuneCountInString(help) > MaxCategoryHelp {
-		return "", "", userError(fmt.Sprintf("la descripción de la categoría admite hasta %d caracteres", MaxCategoryHelp))
+		return "", "", campoerr.Con(userError(fmt.Sprintf("la descripción de la categoría admite hasta %d caracteres", MaxCategoryHelp)), campoerr.Dato{Field: "description", Max: MaxCategoryHelp})
 	}
 	return name, help, nil
 }
@@ -435,14 +545,14 @@ func nameTaken(cs []store.DiscussionCategory, name, exceptSlug string) bool {
 	return false
 }
 
-// CreateCategory añade una categoría al final. kind: general, pregunta o anuncio.
+// CreateCategory añade una categoría al final. kind: general, pregunta, anuncio o encuesta.
 func (s *Service) CreateCategory(ctx context.Context, projectID uuid.UUID, name, help, kind string) (store.DiscussionCategory, error) {
 	name, help, err := cleanCategoryText(name, help)
 	if err != nil {
 		return store.DiscussionCategory{}, err
 	}
-	if kind != CatGeneral && kind != CatQuestion && kind != CatAnnouncement {
-		return store.DiscussionCategory{}, userError("ese tipo de categoría no existe")
+	if kind != CatGeneral && kind != CatQuestion && kind != CatAnnouncement && kind != CatPoll {
+		return store.DiscussionCategory{}, campoerr.Con(userError("ese tipo de categoría no existe"), campoerr.Dato{Field: "kind", Allowed: []string{CatGeneral, CatQuestion, CatAnnouncement, CatPoll}})
 	}
 	var out store.DiscussionCategory
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
@@ -457,11 +567,11 @@ func (s *Service) CreateCategory(ctx context.Context, projectID uuid.UUID, name,
 			return userError(fmt.Sprintf("un proyecto admite hasta %d categorías: archiva o borra alguna", MaxCategories))
 		}
 		if nameTaken(cs, name, "") {
-			return userError("ya hay una categoría con ese nombre")
+			return campoerr.Con(userError("ya hay una categoría con ese nombre"), campoerr.Dato{Field: "name", Expected: "un nombre que no use otra categoría"})
 		}
 		base := CategorySlug(name)
 		if base == "" {
-			return userError("el nombre necesita al menos una letra o un número")
+			return campoerr.Con(userError("el nombre necesita al menos una letra o un número"), campoerr.Dato{Field: "name", Expected: "al menos una letra o un número"})
 		}
 		slug := base
 		for i := 2; ; i++ {
@@ -510,7 +620,7 @@ func (s *Service) RenameCategory(ctx context.Context, projectID uuid.UUID, slug,
 		return ErrNotFound
 	}
 	if nameTaken(cs, name, slug) {
-		return userError("ya hay una categoría con ese nombre")
+		return campoerr.Con(userError("ya hay una categoría con ese nombre"), campoerr.Dato{Field: "name", Expected: "un nombre que no use otra categoría"})
 	}
 	return s.q.UpdateDiscussionCategoryText(ctx, store.UpdateDiscussionCategoryTextParams{ProjectID: projectID, Slug: slug, Name: name, Description: help})
 }
@@ -569,7 +679,7 @@ func (s *Service) ArchiveCategory(ctx context.Context, projectID uuid.UUID, slug
 
 // DeleteCategory borra una categoría que no es de origen y no tiene discusiones. Las de origen y las que tienen discusiones se
 // archivan.
-func (s *Service) DeleteCategory(ctx context.Context, projectID uuid.UUID, slug string) error {
+func (s *Service) DeleteCategory(ctx context.Context, projectID uuid.UUID, by authz.Actor, slug string) error {
 	if IsDefaultCategory(slug) {
 		return userError("las categorías de origen no se borran: archívala")
 	}
@@ -586,6 +696,12 @@ func (s *Service) DeleteCategory(ctx context.Context, projectID uuid.UUID, slug 
 	if n > 0 {
 		return userError(fmt.Sprintf("la categoría tiene %d %s: archívala en vez de borrarla", n, map[bool]string{true: "discusión", false: "discusiones"}[n == 1]))
 	}
-	_, err = s.q.DeleteDiscussionCategory(ctx, store.DeleteDiscussionCategoryParams{ProjectID: projectID, Slug: slug})
-	return err
+	project, err := s.q.GetProjectByID(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	return papelera.Delete(ctx, s.pool, by, papelera.What{Kind: papelera.DiscussionCategory, ID: c.ID, Org: project.OrgID, Project: projectID}, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := store.New(tx).DeleteDiscussionCategory(ctx, store.DeleteDiscussionCategoryParams{ProjectID: projectID, Slug: slug})
+		return err
+	})
 }

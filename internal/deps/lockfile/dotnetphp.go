@@ -26,6 +26,7 @@ func parseComposer(ctx context.Context, b *builder, data []byte) error {
 		Name    string          `json:"name"`
 		Version string          `json:"version"`
 		Require json.RawMessage `json:"require"`
+		License []string        `json:"license"` // varias: se puede elegir
 	}
 	var lock struct {
 		Packages []pkg `json:"packages"`
@@ -42,6 +43,7 @@ func parseComposer(ctx context.Context, b *builder, data []byte) error {
 			version = version[1:]
 		}
 		ids[n] = b.add(strings.ToLower(p.Name), version, n >= len(lock.Packages))
+		b.license(ids[n], strings.Join(p.License[:min(len(p.License), 10)], " OR "))
 	}
 	for n, p := range all {
 		if n%1024 == 0 && ctx.Err() != nil {

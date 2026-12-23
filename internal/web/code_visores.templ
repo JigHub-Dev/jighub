@@ -3,6 +3,8 @@ package web
 import (
 	"strconv"
 
+	"jighub/internal/notebook"
+	"jighub/internal/ocultos"
 	"jighub/internal/web/ui"
 )
 
@@ -38,7 +40,62 @@ templ visorBody(vm FileVM) {
 			@mapView(vm)
 		case KindPDF:
 			@pdfView(vm)
+		case KindMedia:
+			@mediaView(vm)
+		case KindSTL:
+			@stlView(vm)
+		case KindArchive:
+			@archiveView(vm)
+		case KindAPI:
+			@apiView(vm)
 	}
+}
+
+// ---------- caracteres ocultos ----------
+
+// ancla es el prefijo del ancla de cada línea; vacío cuando la vista no tiene líneas a las que saltar.
+templ ocultosNote(f ocultos.Found, ancla string) {
+	if f.Chars > 0 {
+		<p class="aviso-autoria aviso-oculto" role="note">
+			@ui.Icon("triangle-alert")
+			<span>{ ocultosText(f) }</span>
+			if ancla != "" {
+				<span>
+					if len(f.Lines) == 1 && !f.More {
+						Línea
+					} else {
+						Líneas
+					}
+					for i, n := range f.Lines {
+						if i > 0 {
+							{ ", " }
+						}
+						<a href={ templ.SafeURL("#" + ancla + strconv.Itoa(n)) }>{ strconv.Itoa(n) }</a>
+					}
+					if f.More {
+						y más
+					}
+					.
+				</span>
+			} else {
+				<span>Abre «Código» para ver dónde.</span>
+			}
+		</p>
+	}
+}
+
+// ---------- audio y vídeo ----------
+
+// Sin reproducción automática: preload="metadata" pide solo lo que hace falta para saber cuánto dura.
+templ mediaView(vm FileVM) {
+	<div id={ vm.viewID() } class="medio-marco">
+		if vm.V.Media.Video {
+			<video controls preload="metadata" playsinline src={ vm.V.Media.Src } aria-label={ vm.V.Media.Label }></video>
+		} else {
+			<audio controls preload="metadata" src={ vm.V.Media.Src } aria-label={ vm.V.Media.Label }></audio>
+		}
+		<p class="mut">Si el navegador no puede reproducirlo, <a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">descárgalo</a>.</p>
+	</div>
 }
 
 // ---------- PDF ----------
@@ -74,6 +131,7 @@ templ imageView(vm FileVM) {
 
 templ jsonView(vm FileVM) {
 	<div id={ vm.viewID() } class="vista-codigo vista-json">
+		@ocultosNote(vm.V.JSON.Hidden, "")
 		if vm.V.JSON.Shown < vm.V.JSON.Total {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
@@ -126,6 +184,14 @@ templ tableView(vm FileVM) {
 					<input type="hidden" name="dir" value="desc"/>
 				}
 				<input class="entrada" type="search" name="filtro" value={ t.Query.Filter } maxlength="100" placeholder="Filtrar filas" aria-label="Filtrar filas"/>
+				if len(t.Head) > 1 && len(t.Head) <= maxFilterColumns {
+					<select class="entrada" name="en" aria-label="Columna en la que filtrar">
+						<option value="">Todas las columnas</option>
+						for i, h := range t.Head {
+							<option value={ strconv.Itoa(i + 1) } selected?={ t.Query.In == i+1 }>{ h.Text }</option>
+						}
+					</select>
+				}
 				<button class="btn btn-pequeno" type="submit">Filtrar</button>
 				if t.Query.Filter != "" {
 					<span class="mut" role="status">{ thousands(t.Total) } de { thousands(t.All) } filas</span>
@@ -138,7 +204,11 @@ templ tableView(vm FileVM) {
 				@ui.Icon("info")
 				<div>
 					<p><b>Ninguna fila contiene «{ t.Query.Filter }».</b></p>
-					<p class="mut">Se busca en todas las columnas, sin mirar mayúsculas ni tildes.</p>
+					if t.Query.In > 0 {
+						<p class="mut">Se busca solo en la columna elegida, sin mirar mayúsculas ni tildes.</p>
+					} else {
+						<p class="mut">Se busca en todas las columnas, sin mirar mayúsculas ni tildes.</p>
+					}
 				</div>
 			</div>
 		} else if t.Total == 0 {
@@ -289,13 +359,40 @@ templ notebookOutput(vm FileVM, o NBOut) {
 					}
 				case "html", "omitida":
 					<p class="nb-nota">{ o.Note }</p>
+				case "rico":
+					<div class="nb-texto">
+						@ui.Prose(o.HTML)
+					</div>
 				default:
-					<pre class={ "nb-texto-salida", templ.KV("nb-stderr", o.Stream == "stderr") } tabindex="0" role="group" aria-label={ outputAria(o) }>{ o.Text }</pre>
+					if o.Table != nil {
+						@notebookTable(o.Table)
+					} else {
+						<pre class={ "nb-texto-salida", templ.KV("nb-stderr", o.Stream == "stderr") } tabindex="0" role="group" aria-label={ outputAria(o) }>{ o.Text }</pre>
+					}
 			}
 			if o.Note != "" && o.Kind != "html" && o.Kind != "omitida" {
 				<p class="nb-nota">{ o.Note }</p>
 			}
 		</div>
+	</div>
+}
+
+// notebookTable es la tabla de una salida (un DataFrame): jighub escribe las etiquetas y el texto va escapado.
+templ notebookTable(t *notebook.Table) {
+	<div class="nb-tabla" tabindex="0" role="group" aria-label="Tabla de la salida">
+		<table>
+			for _, row := range t.Rows {
+				<tr>
+					for _, c := range row {
+						if c.Head {
+							<th colspan={ strconv.Itoa(c.Colspan) } rowspan={ strconv.Itoa(c.Rowspan) }>{ c.Text }</th>
+						} else {
+							<td colspan={ strconv.Itoa(c.Colspan) } rowspan={ strconv.Itoa(c.Rowspan) }>{ c.Text }</td>
+						}
+					}
+				</tr>
+			}
+		</table>
 	</div>
 }
 

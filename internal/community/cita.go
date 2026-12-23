@@ -8,7 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"gopkg.in/yaml.v3"
+	"jighub/internal/ajeno"
+	"jighub/internal/yamlguard"
 )
 
 // CitationFile es la ruta (en minúsculas) que se busca en la raíz.
@@ -17,7 +18,10 @@ const CitationFile = "citation.cff"
 // CitationMaxBytes es lo que se lee del archivo.
 const CitationMaxBytes = 32 << 10
 
-const citationMaxAuthors = 50
+const (
+	citationMaxAuthors = 50
+	citationMaxKeys    = 1000 // claves de un diccionario del archivo
+)
 
 // ErrBadCitation: el archivo no es un CITATION.cff que se pueda citar.
 var ErrBadCitation = errors.New("el CITATION.cff no se puede leer: necesita al menos «title» y «authors»")
@@ -36,7 +40,12 @@ type Citation struct {
 type CitationAuthor struct{ Family, Given string }
 
 // ParseCitation lee el archivo.
-func ParseCitation(data []byte) (Citation, error) {
+func ParseCitation(data []byte) (out Citation, err error) {
+	defer ajeno.Red("citation", func(error) { out, err = Citation{}, ErrBadCitation })
+	return parseCitationHere(data)
+}
+
+func parseCitationHere(data []byte) (Citation, error) {
 	var f struct {
 		Title   string `yaml:"title"`
 		Authors []struct {
@@ -50,7 +59,11 @@ func ParseCitation(data []byte) (Citation, error) {
 		Repo     string `yaml:"repository-code"`
 		Released string `yaml:"date-released"`
 	}
-	if len(data) > CitationMaxBytes || yaml.Unmarshal(data, &f) != nil {
+	if len(data) > CitationMaxBytes {
+		return Citation{}, ErrBadCitation
+	}
+	doc, err := yamlguard.Parse(data, citationMaxKeys)
+	if err != nil || !doc.IsZero() && doc.Decode(&f) != nil {
 		return Citation{}, ErrBadCitation
 	}
 	c := Citation{Title: citationValue(f.Title), Version: citationValue(f.Version), DOI: citationValue(f.DOI), URL: citationValue(f.URL)}

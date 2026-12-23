@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/google/uuid"
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/config"
@@ -349,6 +349,149 @@ func TestPaquetesConservarExigeRetirar(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, keep(full), 200)
+}
+
+// agentPkg es un paquete con un agente que mantiene, con los permisos de publicar y de ajustes, y tres versiones.
+type agentPkg struct {
+	pkgEnv
+	t             *testing.T
+	agent, person string
+}
+
+const agentPkgAPI = "/api/v1/projects/equipo/demo/packages/npm/demo"
+
+func newAgentPkg(t *testing.T) agentPkg {
+	t.Helper()
+	e := newPkgEnv(t)
+	ctx := context.Background()
+	q := store.New(e.pool)
+	bot, err := q.CreateAgent(ctx, store.CreateAgentParams{Handle: "robot", DisplayName: "robot", ResponsibleUserID: &e.ana})
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: org.ID, UserID: bot.ID, Role: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	var project uuid.UUID
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'demo'`).Scan(&project); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: project, UserID: &bot.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	ana, err := q.GetUserByHandle(ctx, "ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mint := func(owner store.User) string {
+		raw, _, err := tokens.New(e.pool, authz.New(q)).Create(ctx, accounts.Caller{Actor: authz.ActorOf(ana), IP: "203.0.113.1"},
+			tokens.CreateInput{Owner: owner, Name: "mantener", Permissions: []authz.Action{authz.ProjectRead, authz.PackageRead, authz.PackagePublish, authz.ProjectSettings}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	a := agentPkg{pkgEnv: e, t: t, agent: mint(bot), person: mint(ana)}
+	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
+		expect(t, a.put(a.agent, v, "latest"), 201)
+	}
+	return a
+}
+
+func (a agentPkg) put(token, version, tag string) *httptest.ResponseRecorder {
+	return a.do(a.t, http.MethodPut, npmDoc, token, strings.NewReader(npmDocumentWith(a.t, version, tag, "")))
+}
+
+func (a agentPkg) keep(token string, n int) *httptest.ResponseRecorder {
+	return a.do(a.t, http.MethodPatch, agentPkgAPI, token, strings.NewReader(fmt.Sprintf(`{"keep_versions":%d}`, n)))
+}
+
+// count son los archivos que quedan en disco y las versiones en la papelera.
+func (a agentPkg) count(files, inTrash int) {
+	a.t.Helper()
+	var f, p int
+	err := a.pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM package_files),
+		(SELECT count(*) FROM package_versions WHERE trashed_at IS NOT NULL AND retracted_at IS NULL)`).Scan(&f, &p)
+	if err != nil || f != files || p != inTrash {
+		a.t.Errorf("quedan %d archivos y %d en la papelera, no %d y %d (%v)", f, p, files, inTrash, err)
+	}
+}
+
+func (a agentPkg) entry(name string) string {
+	a.t.Helper()
+	const removed = "/api/v1/projects/equipo/demo/removed"
+	var out struct {
+		Data []struct{ ID, Kind, Name string }
+	}
+	w := expect(a.t, a.do(a.t, http.MethodGet, removed, a.person, nil), 200, name)
+	if err := json.Unmarshal([]byte(w), &out); err != nil {
+		a.t.Fatal(err)
+	}
+	for _, e := range out.Data {
+		if e.Name == name && e.Kind == "package_version" {
+			return removed + "/" + e.ID
+		}
+	}
+	a.t.Fatalf("no está %s", name)
+	return ""
+}
+
+// Lo que quita un agente va a la papelera: se sigue bajando, el número sigue gastado y eliminarlo es de personas.
+func TestPaquetesLoDeUnAgenteVaALaPapelera(t *testing.T) {
+	a := newAgentPkg(t)
+	expect(t, a.do(t, http.MethodDelete, agentPkgAPI+"/versions/1.2.0", a.agent, nil), 204)
+	a.count(3, 1)
+	expect(t, a.do(t, http.MethodGet, agentPkgAPI, a.person, nil), 200, `"latest_version":"1.1.0"`, `"trashed_at"`)
+	expect(t, a.do(t, http.MethodGet, npmDoc+"/-/demo-1.2.0.tgz", a.read, nil), 200)
+	expect(t, a.do(t, http.MethodGet, npmDoc, a.read, nil), 200, `"deprecated"`, `"1.2.0"`)
+	expect(t, a.put(a.person, "1.2.0", "latest"), 409, "ya se usó")
+	expect(t, a.do(t, http.MethodPost, a.entry("demo@1.2.0 (npm)")+"/restore", a.agent, nil), 200)
+	expect(t, a.do(t, http.MethodGet, agentPkgAPI, a.person, nil), 200, `"latest_version":"1.2.0"`)
+	a.count(3, 0)
+
+	// `npm unpublish` de un agente tampoco borra; eliminar de la papelera es de una persona.
+	expect(t, a.do(t, http.MethodDelete, npmDoc+"/-/demo-1.0.0.tgz/-rev/1", a.agent, nil), 200)
+	gone := a.entry("demo@1.0.0 (npm)")
+	expect(t, a.do(t, http.MethodDelete, gone, a.agent, nil), 403, "people_only")
+	a.count(3, 1)
+	expect(t, a.do(t, http.MethodDelete, gone, a.person, nil), 204)
+	a.count(2, 0)
+	expect(t, a.put(a.agent, "1.0.0", "latest"), 409, "ya se usó")
+
+	// El número que baja un agente no borra nada, ni ahora ni al publicar.
+	expect(t, a.keep(a.agent, 1), 200)
+	expect(t, a.put(a.agent, "1.3.0", "latest"), 201)
+	a.count(3, 1) // 1.1.0 sobra
+	expect(t, a.put(a.person, "1.4.0", "latest"), 201)
+	a.count(4, 2) // y 1.2.0 después
+	expect(t, a.do(t, http.MethodDelete, npmDoc+"/-rev/1", a.agent, nil), 200)
+	a.count(4, 4)
+}
+
+// Con el número que fijó una persona publicar borra lo que sobra, así que un agente no deja sin etiqueta a una versión que
+// por eso se borraría.
+func TestPaquetesAgenteNoQuitaElAmarre(t *testing.T) {
+	a := newAgentPkg(t)
+	tag := func(token, version string) *httptest.ResponseRecorder {
+		return a.do(t, http.MethodPut, agentPkgAPI+"/tags/estable", token, strings.NewReader(`{"version":"`+version+`"}`))
+	}
+	expect(t, tag(a.person, "1.0.0"), 204)
+	expect(t, a.keep(a.person, 1), 200)
+	a.count(3, 0)
+	expect(t, a.do(t, http.MethodDelete, agentPkgAPI+"/tags/estable", a.agent, nil), 403, "1.0.0")
+	expect(t, tag(a.agent, "1.2.0"), 403, "1.0.0")
+	expect(t, a.put(a.agent, "1.3.0", "estable"), 403, "1.0.0")
+	// Tampoco dando el rodeo por la papelera.
+	expect(t, a.do(t, http.MethodDelete, agentPkgAPI+"/versions/1.0.0", a.agent, nil), 204)
+	expect(t, tag(a.agent, "1.2.0"), 403, "1.0.0")
+	a.count(3, 1)
+	// Publicar aplica la regla que eligió la persona.
+	expect(t, a.put(a.agent, "1.3.0", "latest"), 201)
+	a.count(3, 1) // entra 1.3.0 y se borra 1.1.0
 }
 
 // Al borrar una cuenta, su nombre no queda junto a lo que publicó o retiró.

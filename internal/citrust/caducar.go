@@ -81,6 +81,9 @@ func ExpireStale(ctx context.Context, q store.Querier, az *authz.Authorizer, org
 	n := 0
 	var failed error
 	for _, p := range pols {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
 		done, err := Expire(ctx, q, az, p)
 		if err != nil {
 			failed = errors.Join(failed, err) // una que falla no deja las demás sin repasar

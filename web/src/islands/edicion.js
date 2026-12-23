@@ -1,44 +1,36 @@
 // Editor de archivos (internal/web/code_edicion.templ). Sin Preact. El formulario guarda también sin esta isla: aquí solo hay comodidades.
-//   - Tab inserta la sangría del archivo (tabulador en Go, Makefile y TSV; cuatro espacios en el resto) y Mayús+Tab la quita.
-//     Esc seguido de Tab sale del cuadro, para no atrapar el foco del teclado.
+//   - Las teclas de escribir código, buscar y reemplazar e ir a una línea están en teclas.js. Con «#L12» abre en esa línea.
 //   - Ctrl+Intro o ⌘+Intro guarda desde cualquier campo.
 //   - Avisa antes de salir de la página con texto sin guardar.
 //   - Si el servidor contesta con otra página (ocupado), al volver atrás repone lo que se envió.
-//   - En un .md (code_readme_editor.templ): vista previa al dejar de escribir, pestañas en pantallas estrechas y bloques en el cursor.
+//   - En .md, .csv, .tsv, .geojson y .ipynb (code_readme_editor.templ): vista previa al dejar de escribir y pestañas en
+//     pantallas estrechas; en .md, además, bloques en el cursor.
+//   - En un .ipynb, edición por celdas (cuaderno.js).
+//   - Color de sintaxis mientras se escribe (editor-color.js).
 
-const TABULADOR = /(^|\/)(makefile|gnumakefile|go\.mod|go\.work)$|\.(go|mk|tsv)$/i
-const MODIFICADORES = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+import { montaCeldas } from './cuaderno.js'
+import { montaColor } from './editor-color.js'
+import { montaEditorconfig } from './editorconfig.js'
+import { montaImagenes } from './imagenes.js'
+import { montaPlantillas } from './plantillas.js'
+import { irALinea, montaBarra, montaNumeros, reemplaza, teclas } from './teclas.js'
+import { montar as montaMapa, desmontar as desmontaMapa } from './mapa.js'
+
 const montadas = new WeakMap()
 
-const reemplaza = (ta, texto) => {
-  // execCommand conserva el historial de deshacer del cuadro; si no existe, se escribe a mano.
-  if (document.execCommand && document.execCommand('insertText', false, texto)) return
-  ta.setRangeText(texto, ta.selectionStart, ta.selectionEnd, 'end')
-  ta.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-const quita = (linea, unidad) => {
-  if (linea.startsWith('\t')) return linea.slice(1)
-  return linea.replace(unidad === '\t' ? /^ {1,4}/ : new RegExp('^ {1,' + unidad.length + '}'), '')
-}
-
-function sangra(ta, quitar, unidad) {
-  const { selectionStart: a, selectionEnd: b, value: v } = ta
-  if (!quitar && !v.slice(a, b).includes('\n')) return reemplaza(ta, unidad)
-  const ini = v.lastIndexOf('\n', a - 1) + 1
-  const tope = b > a && v[b - 1] === '\n' ? b - 1 : b
-  let fin = v.indexOf('\n', tope)
-  if (fin < 0) fin = v.length
-  const lineas = v.slice(ini, fin).split('\n')
-  const nuevo = lineas.map((l) => (quitar ? quita(l, unidad) : l ? unidad + l : l)).join('\n')
-  ta.setSelectionRange(ini, fin)
-  reemplaza(ta, nuevo)
-  ta.setSelectionRange(ini, ini + nuevo.length)
-}
-
-const ES_MD = /\.(md|markdown)$/i
+const ES_MD = /\.(md|markdown|mdown|mdwn|mkd|mkdn|mkdown|mdx|rmd|qmd)$/i
 const ES_README = /(^|\/)readme\.(md|markdown)$/i
 const ESPERA = 500
+export const TOPE_VISTA = 512 * 1024 // el del servidor (code_vista_previa.go)
+
+// claseVista repite previewKind (code_vista_previa.go): qué vista previa tiene una ruta.
+export function claseVista(ruta) {
+  const p = ruta.trim().toLowerCase()
+  if (ES_MD.test(p) || /\.(rst|adoc|asciidoc|org)$/.test(p)) return 'md'
+  if (p.endsWith('.csv') || p.endsWith('.tsv')) return 'tabla'
+  if (p.endsWith('.geojson') || p.endsWith('.topojson')) return 'mapa'
+  return p.endsWith('.ipynb') ? 'cuaderno' : ''
+}
 
 // Separa el bloque del texto de alrededor con una línea en blanco: sin ella el markdown lo pega al párrafo vecino.
 function insertaBloque(ta, bloque) {
@@ -63,17 +55,34 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
   let espera = 0
   let vuelo = null
   // Lo que ya está pintado: el servidor manda la primera vista, de lo que él puso en los campos (no de lo que conserva.js repuso).
-  let pintado = ES_MD.test(ruta.value.trim()) ? ruta.defaultValue + '\n' + texto.defaultValue : ''
+  let pintado = claseVista(ruta.value) ? ruta.defaultValue + '\n' + texto.defaultValue : ''
   // Sin sitio en el pintor llega solo el texto (p[data-espera]): cada versión de lo escrito se vuelve a pedir una sola vez.
   let reintentado = ''
   const sinSitio = () => !!salida.querySelector('p[data-espera]')
   if (sinSitio()) [reintentado, pintado] = [pintado, '']
 
+  // El dibujo de un .geojson se acerca y se desplaza con la misma isla que la página del archivo.
+  let mapa = null
+  const montaDibujo = () => {
+    mapa = salida.querySelector('[data-island=mapa]')
+    if (!mapa) return
+    mapa.dataset.montada = '1'
+    montaMapa(mapa)
+  }
+  const quitaDibujo = () => {
+    if (mapa) desmontaMapa(mapa)
+    mapa = null
+  }
+
   const pinta = async () => {
     clearTimeout(espera)
     const actual = ruta.value + '\n' + texto.value
-    if (!ES_MD.test(ruta.value.trim()) || actual === pintado) return
+    if (!claseVista(ruta.value) || actual === pintado) return
     if (vuelo) vuelo.abort()
+    if (texto.value.length > TOPE_VISTA) {
+      estado.textContent = 'Pasa de 512 KiB: la vista previa no se actualiza.'
+      return
+    }
     vuelo = new AbortController()
     estado.textContent = 'Actualizando…'
     try {
@@ -89,7 +98,10 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
         estado.textContent = j.error || 'No se pudo actualizar la vista previa.'
         return
       }
-      salida.innerHTML = await r.text() // saneado en el servidor (internal/md)
+      const html = await r.text() // saneado en el servidor (internal/md y los visores)
+      quitaDibujo()
+      salida.innerHTML = html
+      montaDibujo()
       pintado = actual
       estado.textContent = ''
       if (sinSitio() && reintentado !== actual) {
@@ -104,10 +116,12 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
 
   const ajusta = () => {
     const p = ruta.value.trim()
-    const md = ES_MD.test(p)
-    raiz.classList.toggle('ed-readme-activo', md)
-    pagina.classList.toggle('pagina-doble', md)
-    texto.wrap = md ? 'soft' : 'off'
+    const clase = claseVista(p)
+    const md = ES_MD.test(p) // las ayudas de escribir son de Markdown: un .rst o un .adoc solo tienen vista previa
+    raiz.classList.toggle('ed-readme-activo', !!clase)
+    raiz.classList.toggle('ed-md', md)
+    pagina.classList.toggle('pagina-doble', !!clase)
+    texto.wrap = clase === 'md' ? 'soft' : 'off'
     const nueva = raiz.dataset.modo === 'crear' && (!p || p.endsWith('/'))
     plantillas.hidden = !!texto.value.trim() || !(nueva || ES_README.test(p))
     clearTimeout(espera)
@@ -135,6 +149,7 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
     { signal },
   )
   signal.addEventListener('abort', () => {
+    quitaDibujo()
     clearTimeout(espera)
     if (vuelo) vuelo.abort()
   })
@@ -153,10 +168,9 @@ export function montar(el) {
   const guardar = form.querySelector('[data-edicion-guardar]')
   if (ayuda) ayuda.hidden = false
   const readme = form.querySelector('[data-readme]')
+  if (texto && ruta) montaCeldas(texto, ruta, signal)
   if (readme && texto && ruta) vistaPrevia(form, readme, texto, ruta, signal)
   let enviando = false
-  let escapo = false
-  const unidad = () => (ruta && TABULADOR.test(ruta.value.trim()) ? '\t' : '    ')
 
   form.addEventListener(
     'keydown',
@@ -171,25 +185,16 @@ export function montar(el) {
   form.addEventListener('submit', () => (enviando = true), { signal })
 
   if (texto) {
-    texto.addEventListener(
-      'keydown',
-      (e) => {
-        if (MODIFICADORES.has(e.key)) return
-        if (e.key === 'Escape') {
-          escapo = true
-          return
-        }
-        if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          if (escapo) return // el navegador mueve el foco
-          e.preventDefault()
-          sangra(texto, e.shiftKey, unidad())
-          return
-        }
-        escapo = false
-      },
-      { signal },
-    )
-    texto.addEventListener('blur', () => (escapo = false), { signal })
+    const nombre = () => ruta?.value || ''
+    teclas(texto, nombre, signal)
+    const repinta = montaBarra(texto, nombre, signal)
+    montaNumeros(texto, signal)
+    if (ruta) montaPlantillas(texto, ruta, signal)
+    if (ruta) montaImagenes(form, texto, ruta, signal)
+    if (ruta) montaEditorconfig(texto, ruta, form.getAttribute('action').replace(/\/editar$/, ''), repinta, signal)
+    if (ruta) montaColor(texto, ruta, form.getAttribute('action').replace(/\/editar$/, '/color-archivo'), signal)
+    const linea = /^#L(\d+)/.exec(location.hash)
+    if (linea && !texto.closest('.campo').hidden) irALinea(texto, Number(linea[1]))
     window.addEventListener(
       'beforeunload',
       (e) => {

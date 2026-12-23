@@ -293,13 +293,13 @@ func TestPerfilFeedAtom(t *testing.T) {
 		t.Error("el feed no cambia con la sesión")
 	}
 
-	// If-Modified-Since: 304 cuando nada cambió.
+	// Con la etiqueta de lo último: 304 cuando nada cambió.
 	r := httptest.NewRequest(http.MethodGet, "http://localhost:8080/u/ana.atom", nil)
-	r.Header.Set("If-Modified-Since", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
+	r.Header.Set("If-None-Match", anon.get(t, "/u/ana.atom").Header().Get("ETag"))
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, r)
 	if rec.Code != http.StatusNotModified {
-		t.Errorf("If-Modified-Since: %d", rec.Code)
+		t.Errorf("If-None-Match: %d", rec.Code)
 	}
 
 	// 404 igual al del perfil: cuenta inexistente, perfil oculto y agente sin perfil público.
@@ -381,8 +381,9 @@ func TestPerfilNoEnsenaLoPrivado(t *testing.T) {
 	landAt(t, e, secreto, 1, "ana", "", "tarea-reservada", 72*time.Hour)
 	landAt(t, e, secreto, 2, "ana-oculto", "", "tarea-del-agente", time.Hour)
 	landAt(t, e, interno, 1, "ana", "", "tarea-interna", time.Hour)
-	e.sql(t, `INSERT INTO issues (project_id, number, title, author_kind, author_id, author_name)
-		SELECT p.id, 1, 'fuga-en-issue', 'user', u.id, u.handle FROM projects p, users u WHERE p.slug = 'secreto' AND u.handle = 'ana'`)
+	// Resuelto por ana: abrir no cuenta en el calendario, cerrar como resuelto sí.
+	e.sql(t, `INSERT INTO issues (project_id, number, title, author_kind, author_id, author_name, state, close_reason, closed_by, closed_at)
+		SELECT p.id, 1, 'fuga-en-issue', 'user', u.id, u.handle, 'closed', 'resolved', u.handle, now() FROM projects p, users u WHERE p.slug = 'secreto' AND u.handle = 'ana'`)
 	for i, p := range []store.Project{jig, secreto, interno} {
 		if _, err := e.pool(t).Exec(ctx, `INSERT INTO reputation_marks (user_id, kind, weight, project_id, ref) VALUES ($1, 'propuesta-unida', 5, $2, $3)`,
 			ana.ID, p.ID, strconv.Itoa(i)); err != nil {

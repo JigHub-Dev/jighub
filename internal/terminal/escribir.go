@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"jighub/internal/terminalid"
 )
 
 // Los del servidor (internal/escritura y el cuerpo de la API): se comprueban antes de mandar nada.
@@ -113,16 +115,53 @@ type escrito struct {
 	Tx           uint64   `json:"tx"`
 	URL          string   `json:"url"`
 	Pending      bool     `json:"pending_approval"`
+	Next         string   `json:"next"`
 	Approval     string   `json:"approval"`
 	Proposal     int      `json:"proposal"`
 	CheckSkipped string   `json:"check_skipped"`
 	Warnings     []string `json:"warnings"`
+	alEscribir
+}
+
+// alEscribir es lo que la respuesta de una escritura trae sobre las rutas que tocó (solo a miembros).
+type alEscribir struct {
+	Notes     []notaEnjambre `json:"notes"`
+	MoreNotes int            `json:"more_notes"`
+	Intents   []avisoRuta    `json:"intents"`
+	TrunkRed  *troncoRojo    `json:"trunk_red"`
+}
+
+// troncoRojo es el rojo del tronco que dicen land-status y las escrituras. Advice lo escribe jighub.
+type troncoRojo struct {
+	Advice string   `json:"advice"`
+	Tests  []string `json:"tests"`
+}
+
+func (p *peticion) pintaRojo(r *troncoRojo) {
+	if r == nil {
+		return
+	}
+	p.di("%s", linea(r.Advice))
+	if len(r.Tests) > 0 {
+		p.di("  Fallan (lo imprimió el código probado): %s", linea(strings.Join(r.Tests, ", ")))
+	}
+}
+
+func (p *peticion) avisosAlEscribir(x alEscribir) {
+	p.pintaRojo(x.TrunkRed)
+	for _, a := range x.Intents {
+		p.di("Avisó que va a tocarla: %s", a.enLinea())
+	}
+	p.notasDeRuta(x.Notes, x.MoreNotes)
 }
 
 func (p *peticion) escribir() error {
 	base, err := p.proyecto(0)
 	if err != nil {
 		return err
+	}
+	if p.valores["base"] == "" {
+		return uso("Falta --base: el @N en el que leíste los archivos. Lo dicen «archivo ver», «archivos» y «proyecto descargar».")
 	}
 	n, err := numero(strings.TrimPrefix(p.valores["base"], "@"), "--base")
 	if err != nil {
@@ -173,6 +212,9 @@ func (p *peticion) escribir() error {
 	if v := comas(p.valores["permitir-secretos"]); len(v) > 0 {
 		in["allow_secrets"] = v
 	}
+	if p.marcas["borrado-masivo"] {
+		in["allow_mass_delete"] = true
+	}
 	cuerpo, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -200,8 +242,12 @@ func (p *peticion) escribir() error {
 		switch {
 		case x.Proposal > 0:
 			p.di("No entró directo: quedó como propuesta #%d. %s", x.Proposal, linea(x.URL))
+			p.sigueLaPropuesta(x.Proposal)
 		case x.Pending:
 			p.di("Retenido por la aprobación %s: entra cuando la aprueben. %s", linea(x.Approval), linea(x.URL))
+			if x.Next != "" {
+				p.di("%s", linea(x.Next))
+			}
 		default:
 			p.di("Entró @%d. %s", x.Tx, linea(x.URL))
 		}
@@ -211,7 +257,15 @@ func (p *peticion) escribir() error {
 		for _, w := range x.Warnings {
 			p.di("Aviso: %s", linea(w))
 		}
+		p.avisosAlEscribir(x.alEscribir)
 	})
+}
+
+// sigueLaPropuesta dice qué hacer con la propuesta que salió de una orden que quería escribir: repetirla abriría otra.
+func (p *peticion) sigueLaPropuesta(n int) {
+	proyecto := linea(p.args[0])
+	p.sigueMiPropuesta(proyecto, n)
+	p.di("Para cambiarla no repitas esta orden, que abriría otra: %s propuesta version %s %d --de 1 --base @N --poner ruta[=archivo],... con el cambio entero.", terminalid.Nombre, proyecto, n)
 }
 
 // conDetalle añade al fallo qué archivos lo causaron.
@@ -245,10 +299,10 @@ func conDetalle(err error) error {
 		f.msg += "\n  " + linea(x)
 	}
 	if len(d.Paths) > 0 {
-		f.msg += "\nSi no son claves, repite con --permitir-secretos y esas rutas."
+		f.msg += "\nSi no son claves, repite con --permitir-secretos y esas rutas (en «restaurar», --con-secretos)."
 	}
 	if d.Tip > 0 {
-		f.msg += "\nLa punta del tronco es @" + n10(d.Tip) + ": lee otra vez los archivos y repite con ese --base."
+		f.msg += "\nLa punta del tronco es @" + n10(d.Tip) + ": lee otra vez los archivos y repite con ese --base (en «restaurar», --visto)."
 	}
 	return f
 }

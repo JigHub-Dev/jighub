@@ -27,12 +27,13 @@ var readmeEngine = goldmark.New(
 		parser.WithASTTransformers(
 			util.Prioritized(mathTransformer{}, 100),
 			util.Prioritized(demoteHeadings{}, 50),
+			util.Prioritized(tocTransformer{}, 60),
 			util.Prioritized(alertTransformer{}, 800),
 			util.Prioritized(readmeLinks{}, 870),
 			util.Prioritized(emojiTransformer{}, 950),
 		),
 	),
-	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(blockRenderer{}, 400))),
+	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(blockRenderer{}, 400), util.Prioritized(videoRenderer{}, 410))),
 )
 
 // renderReadmeHere es RenderReadme en este proceso (ver aparte.go): el HTML escrito a mano queda como texto.

@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -35,5 +36,42 @@ func TestReporteContraQuienModeraVaALaInstalacion(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("reportes sin cuenta: %d, se esperaba 1", n)
+	}
+}
+
+func TestModeracionEnBloqueDeUnaCuenta(t *testing.T) {
+	m := newModEnv(t)
+	ctx := context.Background()
+	m.other.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Compra ya"}, "texto": {"publicidad"}})
+	m.other.cpost(t, "/equipo/jig/discusiones/1/comentarios", url.Values{"body": {"más publicidad"}})
+	hidden := func() (comments, discussions int) {
+		_ = m.pool(t).QueryRow(ctx, `SELECT count(*) FROM conv_moderation WHERE kind='hidden'`).Scan(&comments)
+		_ = m.pool(t).QueryRow(ctx, `SELECT count(*) FROM discussions WHERE hidden`).Scan(&discussions)
+		return
+	}
+	form := url.Values{"cuenta": {"@beto"}, "accion": {"ocultar"}, "desde": {"24h"}, "motivo": {"spam"}}
+	// Ni un agente ni quien no mantiene.
+	for name, who := range map[string]*env{"beto": m.other, "agente": m.agent} {
+		if w := who.cpost(t, "/equipo/jig/moderacion/en-bloque", form); w.Code == http.StatusSeeOther {
+			t.Errorf("%s no modera en bloque: %d", name, w.Code)
+		}
+	}
+	// A quien tiene un rol no se le aplica.
+	expect(t, m.owner.cpost(t, "/equipo/jig/moderacion/en-bloque", url.Values{"cuenta": {"robot"}, "accion": {"ocultar"}, "desde": {"todo"}, "motivo": {"spam"}}), 303)
+	if c, d := hidden(); c != 0 || d != 0 {
+		t.Fatalf("nada debía ocultarse: %d %d", c, d)
+	}
+	expect(t, m.owner.cpost(t, "/equipo/jig/moderacion/en-bloque", form), 303)
+	if c, d := hidden(); c < 1 || d != 1 {
+		t.Fatalf("se oculta su comentario y su discusión: %d %d", c, d)
+	}
+	form.Set("accion", "restaurar")
+	expect(t, m.owner.cpost(t, "/equipo/jig/moderacion/en-bloque", form), 303)
+	if c, d := hidden(); c != 0 || d != 0 {
+		t.Errorf("restaurar devuelve todo: %d %d", c, d)
+	}
+	var n int
+	if err := m.pool(t).QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action IN ('moderation.account.hide','moderation.account.show')`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("auditoría: %d %v", n, err)
 	}
 }

@@ -40,6 +40,7 @@ type ContribInfo struct {
 	Guide    *GuideVM
 	Conduct  string // enlace al código de conducta, si hay
 	Security string // enlace a la política de seguridad, si hay
+	Support  string // enlace a «dónde pedir ayuda» (SUPPORT.md), si hay
 }
 
 // contribInfo lee del tronco la guía y los archivos de comunidad que acompañan. Lo que no existe o no se puede
@@ -65,12 +66,14 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 				out.Conduct = ref.Base() + "/comunidad/conducta"
 			case "seguridad":
 				out.Security = ref.Base() + "/comunidad/seguridad"
+			case "soporte":
+				out.Support = ref.Base() + "/comunidad/soporte"
 			}
 		}
 		return out, nil
 	})
 	// Lo que falta aquí se toma del proyecto `perfil` de la organización, si quien mira lo puede ver (comunidad_estandares.go).
-	if info.Guide == nil || info.Conduct == "" || info.Security == "" {
+	if info.Guide == nil || info.Conduct == "" || info.Security == "" || info.Support == "" {
 		for _, f := range cfileVMs(ref, s.communitySetOf(ctx, ref, u)) {
 			if !f.Present || !f.Inherited {
 				continue
@@ -84,6 +87,8 @@ func (s *Server) contribInfo(ctx context.Context, ref ProjectRef, tip uint64, u 
 				info.Conduct = f.Href
 			case "seguridad":
 				info.Security = f.Href
+			case "soporte":
+				info.Support = f.Href
 			}
 		}
 	}
@@ -150,12 +155,18 @@ type ContribVM struct {
 	Starters     []ContribItem
 	StartersAll  string
 	StartersN    int
+	StartersTag  string // la etiqueta de la lista: la de agentes si quien mira es un agente
+	AgentReadyN  int    // abiertas «apto para agentes», cuando la lista es la de personas
+	AgentReady   string // dónde verlas
 	Open         []ContribItem
 	OpenN        int
 	OriginName   string
 	OriginHref   string
 	// OtherMachine son `jig login` y `jig clone` en la instalación propia con jigd expuesto; en la nube los da «Primeros pasos».
 	OtherMachine []onboarding.Step
+	// AsksHelp: el proyecto marcó que busca ayuda (ofrecimientos.go). ManagesHelp: quien mira puede marcarlo.
+	AsksHelp    bool
+	ManagesHelp bool
 }
 
 func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -185,8 +196,13 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectR
 		}
 	}
 	vm.PathsPending = !s.ensurePaths(ctx, ref.Project, pg.Status.Tip)
+	if !ref.Project.ArchivedAt.Valid {
+		on, err := s.com.AsksForHelp(ctx, ref.Project)
+		vm.AsksHelp = err == nil && on
+		vm.ManagesHelp = err == nil && !on && u != nil && s.can(ctx, u, authz.ProjectSettings, ref)
+	}
 	vm.Info = s.contribInfo(ctx, ref, pg.Status.Tip, u)
-	vm.Templates = s.proposalTemplates(ctx, ref, pg.Status.Tip)
+	vm.Templates = s.proposalTemplates(ctx, ref, u, pg.Status.Tip)
 	slug := ref.Org.Slug + "/" + ref.Project.Slug
 	vm.API = strings.TrimRight(s.cfg.BaseURL, "/") + "/api/v1/projects/" + slug + "/proposals"
 	vm.Curl = contribCurl(vm.API, pg.Status.Tip)
@@ -201,7 +217,16 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 
 	cp := convProject(ref)
-	q := issues.Query{State: "open", Labels: []string{firstChangeLabel}}
+	vm.StartersTag = firstChangeLabel
+	if vm.Role == "agente" {
+		vm.StartersTag = labels.AgentReady
+	} else {
+		agentQ := issues.Query{State: "open", Labels: []string{labels.AgentReady}}
+		if res, err := s.issues.List(ctx, cp, agentQ); err == nil {
+			vm.AgentReadyN, vm.AgentReady = res.Total, ref.Base()+"/issues?q="+url.QueryEscape(agentQ.String())
+		}
+	}
+	q := issues.Query{State: "open", Labels: []string{vm.StartersTag}}
 	vm.StartersAll = ref.Base() + "/issues?q=" + url.QueryEscape(q.String())
 	if res, err := s.issues.List(ctx, cp, q); err == nil {
 		vm.StartersN = res.Total
@@ -242,7 +267,9 @@ func contribCurl(api string, tip uint64) string {
 
 // propFormGuide añade al formulario de una propuesta nueva la guía del proyecto y sus plantillas.
 func (s *Server) propFormGuide(ctx context.Context, ref ProjectRef, u *store.User, vm *PropFormVM) {
-	vm.Guide = s.contribInfo(ctx, ref, vm.Tip, u).Guide
+	info := s.contribInfo(ctx, ref, vm.Tip, u)
+	vm.Guide, vm.Conduct = info.Guide, info.Conduct
+	vm.Welcome = s.welcomeFor(ctx, ref, u, "", "", false)
 	vm.ContribHref = ref.Base() + "/contribuir"
-	vm.Templates = s.proposalTemplates(ctx, ref, vm.Tip)
+	vm.Templates = s.proposalTemplates(ctx, ref, u, vm.Tip)
 }

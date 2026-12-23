@@ -14,15 +14,33 @@ templ fileEditActions(a EditAccess) {
 	if a.Show {
 		if a.Editable {
 			if a.EditHref != "" {
-				<a class="btn" href={ templ.SafeURL(a.EditHref) } title={ editButtonTitle(a) + " ( e )" } aria-keyshortcuts="e" data-atajo="e">
+				<a class="btn" href={ templ.SafeURL(a.EditHref) } title={ editButtonTitle(a) + " ( e )" } aria-keyshortcuts="e" data-atajo="e" hx-boost="false">
 					@ui.Icon("pencil")
 					<span>Editar</span>
+				</a>
+			}
+			if a.MultiHref != "" && a.CreateHref == "" {
+				<a class="btn" href={ templ.SafeURL(a.MultiHref) } title="Cambiarlo junto con otros archivos en un solo cambio">
+					@ui.Icon("pencil")
+					<span>Editar con otros</span>
 				</a>
 			}
 			if a.MoveHref != "" {
 				<a class="btn" href={ templ.SafeURL(a.MoveHref) }>
 					@ui.Icon("corner-down-right")
 					<span>Renombrar o mover</span>
+				</a>
+			}
+			if a.CopyHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.CopyHref) }>
+					@ui.Icon("copy")
+					<span>Duplicar</span>
+				</a>
+			}
+			if a.ModeHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.ModeHref) }>
+					@ui.Icon("sliders-horizontal")
+					<span>Permiso de ejecución</span>
 				</a>
 			}
 			if a.DeleteHref != "" {
@@ -54,7 +72,7 @@ func editButtonTitle(a EditAccess) string {
 
 templ editorPage(vm EditVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
-		<div class={ "pagina pagina-edicion", templ.KV("pagina-doble", vm.ReadmeActive()) } hx-boost="false">
+		<div class={ "pagina pagina-edicion", templ.KV("pagina-doble", vm.PreviewActive()) } hx-boost="false">
 			<header class="pagina-cab">
 				<div>
 					<h1 class="mono-titulo">{ vm.Heading() }</h1>
@@ -67,12 +85,6 @@ templ editorPage(vm EditVM) {
 					</p>
 				</div>
 			</header>
-			if vm.Restores > 0 {
-				<p class="nota-zona" role="note">
-					@ui.Icon("info")
-					<span>Abajo está lo que cambia al dejar el archivo como estaba en { at(vm.Restores) }. Todavía no se ha guardado nada.</span>
-				</p>
-			}
 			@zoneNoteView(vm.Zone)
 			@zoneUnsureView(vm.ZoneUnsure)
 			if vm.Mixed {
@@ -118,6 +130,11 @@ templ editorPage(vm EditVM) {
 								<span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span>
 							</span>
 						</header>
+						if vm.CellDiff != "" {
+							<h3 class="ed-por-t">Por celdas</h3>
+							<pre class="ed-actual-texto ed-por-celdas" tabindex="0">{ vm.CellDiff }</pre>
+							<h3 class="ed-por-t">Por líneas</h3>
+						}
 						if vm.Renamed {
 							<p class="ed-renombre">@ui.Icon("arrow-right")<span>Se renombra de <span class="mono">{ vm.Orig }</span> a <span class="mono">{ vm.Path }</span>.</span></p>
 						}
@@ -136,8 +153,8 @@ templ editorPage(vm EditVM) {
 							<p class="ed-vacio">Y { plural(vm.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
 						}
 					</section>
-				} else if vm.ReadmePanel() {
-					@readmeEditor(vm)
+				} else if vm.PreviewPanel() {
+					@previewEditor(vm)
 				} else {
 					@editTextArea(vm)
 				}
@@ -148,7 +165,7 @@ templ editorPage(vm EditVM) {
 						<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase" aria-describedby="ed-motivo-ayuda"/>
 						<p id="ed-motivo-ayuda" class="campo-ayuda">
 							if vm.Direct {
-								Es el «por qué» que jig guarda con el cambio: sale en la historia del archivo y en la autoría por línea. Queda en la historia del proyecto para siempre, igual que las notas: no se puede editar ni borrar.
+								Es el «por qué» que jig guarda con el cambio: sale en la historia del archivo y en la autoría por línea. Queda en la historia del proyecto para siempre, igual que las notas: no se puede editar ni borrar. Con «Proponer para revisión» todavía no entra: será el título de la propuesta.
 							} else {
 								Será el título de la propuesta.
 							}
@@ -158,12 +175,21 @@ templ editorPage(vm EditVM) {
 						<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
 						<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000" placeholder="Contexto, cómo probarlo, a quién avisar.">{ vm.Notes }</textarea>
 					</div>
+					if vm.SecretPath != "" {
+						<label class="opcion">
+							<input type="checkbox" name="secreto" value={ vm.SecretPath }/>
+							<span>No es una clave: guardarlo igual.</span>
+						</label>
+					}
 					if vm.SoleApprover {
 						<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>Todavía no se ha guardado. En este proyecto solo puede aprobar una persona: si proteges esta zona, lo que esa persona o sus agentes escriban en ella no lo podrá aprobar nadie, solo retirarlo. Conviene invitar antes a alguien como mantenedor (Ajustes → Acceso del proyecto). Para protegerla igual, vuelve a pulsar «{ vm.SaveLabel() }».</span></p>
 						<input type="hidden" name="zona_sola" value="1"/>
 					}
 					<div class="form-acciones">
 						<button class="btn btn-primario" type="submit" name="accion" value="guardar" data-edicion-guardar>{ vm.SaveLabel() }</button>
+						if vm.Direct {
+							<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+						}
 						if vm.Tab == "editar" {
 							<button class="btn" type="submit" name="accion" value="cambios" formnovalidate>Ver cambios</button>
 						}

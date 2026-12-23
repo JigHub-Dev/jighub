@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -164,6 +164,9 @@ func (s *Server) relFileName(ctx context.Context, relID uuid.UUID, name string) 
 			return a.Name, nil
 		}
 	}
+	if name == relSumsName {
+		return relSumsName, nil
+	}
 	return "", nil
 }
 
@@ -255,36 +258,18 @@ func (s *Server) relAtom(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	paint, cancel := context.WithTimeout(r.Context(), 3*time.Second) // entre todas las notas: el feed no se queda parado
 	defer cancel()
 	for _, rel := range rels {
-		if rel.Published.After(newest) {
-			newest = rel.Published
+		for _, at := range []time.Time{rel.Published, rel.Withdrawn} { // retirar también cambia el canal
+			if at.After(newest) {
+				newest = at
+			}
 		}
 		feed.Entries = append(feed.Entries, s.atomEntryOf(paint, base, rel))
 	}
 	if newest.IsZero() {
 		newest = ref.Project.CreatedAt.Time
 	}
-	feed.Updated = atomTime(newest)
-
-	h := w.Header()
-	h.Set("Content-Type", "application/atom+xml; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Vary", "Authorization, Cookie")
-	if ref.Project.Visibility == "public" {
-		h.Set("Cache-Control", "public, max-age=300")
-	} else {
-		h.Set("Cache-Control", "private, no-cache")
-	}
-	h.Set("Last-Modified", newest.UTC().Format(http.TimeFormat))
-	if ims := r.Header.Get("If-Modified-Since"); ims != "" {
-		if t, err := http.ParseTime(ims); err == nil && !newest.UTC().Truncate(time.Second).After(t) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-	}
-	_, _ = w.Write([]byte(xml.Header))
-	enc := xml.NewEncoder(w)
-	enc.Indent("", "  ")
-	_ = enc.Encode(feed)
+	w.Header().Set("Vary", "Authorization, Cookie")
+	writeAtom(w, r, feed, newest, ref.Project.Visibility != "public")
 }
 
 func (s *Server) atomEntryOf(ctx context.Context, base string, rel releases.Release) atomEntry {
@@ -293,7 +278,7 @@ func (s *Server) atomEntryOf(ctx context.Context, base string, rel releases.Rele
 	if (err != nil && !errors.Is(err, md.ErrBusy)) || md.Waiting(html) { // un lector no puede volver a pedirlo: solo el resumen
 		html = ""
 	}
-	sum := "Cambio @" + strconv.FormatUint(rel.Tx, 10) + ": " + countLabel(rel.Summary.Total, "cambio", "cambios")
+	sum := "Cambio " + rel.Ref() + ": " + countLabel(rel.Summary.Total, "cambio", "cambios")
 	if rel.PrevTag != "" {
 		sum += " desde " + rel.PrevTag
 	}
@@ -304,6 +289,12 @@ func (s *Server) atomEntryOf(ctx context.Context, base string, rel releases.Rele
 	}
 	if rel.Prerelease {
 		e.Category = &atomCat{Term: "preliminar"}
+	}
+	if !rel.Withdrawn.IsZero() { // quien sigue el canal tiene que enterarse: cambia el título y la fecha de la entrada
+		why := "Retirada: " + rel.WithdrawnReason
+		e.Title, e.Updated, e.Category = e.Title+" (retirada)", atomTime(rel.Withdrawn), &atomCat{Term: "retirada"}
+		e.Summary = why + ". " + e.Summary
+		e.Content.Body = "<p><strong>" + template.HTMLEscapeString(why) + "</strong></p>" + e.Content.Body
 	}
 	return e
 }

@@ -11,6 +11,7 @@ var braceLangs = map[string]langDef{
 	C:          cLang,
 	Cpp:        cLang,
 	Java:       javaLang,
+	CSharp:     csharpLang,
 	Kotlin:     kotlinLang,
 	Swift:      swiftLang,
 	PHP:        phpLang,
@@ -105,6 +106,43 @@ var javaLang = langDef{
 		{re: rx(`^\s*` + javaMods + `(class|interface|enum|record|@interface)\s+([A-Za-z_$][\w$]*)`), kind: KindClass, kindG: 1, ctx: cBoth, name: 2, open: scopeContainer},
 		{re: rx(`^\s*(?:(?:public|protected|private)\s+)?static\s+final\s+[\w$<>\[\],.?\s]+?\s+([A-Za-z_$][\w$]*)\s*=`), kind: KindConst, ctx: cMember, name: 1},
 		{re: rx(`^\s*` + javaMods + `(?:<[^>]+>\s+)?(?:[\w$.<>\[\]?,\s]+?\s+)?([A-Za-z_$][\w$]*)\s*\(`), kind: KindMethod, ctx: cMember, name: 1, accept: func(a accept) bool { return !isMacroName(a.base) }},
+	},
+}
+
+// C#. Los atributos van delante en la misma línea; los tipos pueden llevar genéricos, arreglos y `?`, pero no tuplas.
+const (
+	csAttr = `(?:\[[^\]]*\]\s*)*`
+	csMod  = `(?:public|private|protected|internal|static|sealed|abstract|partial|readonly|ref|unsafe|new|virtual|override|async|extern|volatile|required|file)`
+	csMods = csAttr + `(?:` + csMod + `\s+)*`
+	csType = `[\w.<>\[\]?,\s]+?`
+)
+
+// aceptaMetodoCS descarta una expresión que sigue en su línea (`new Foo(`), que no es una declaración.
+func aceptaMetodoCS(a accept) bool {
+	switch firstWord(a.prefix) {
+	case "new", "return", "await", "throw", "else":
+		return false
+	}
+	return true
+}
+
+var csharpLang = langDef{
+	mask: maskCSharp,
+	skipNames: set("if", "for", "foreach", "while", "switch", "catch", "return", "new", "throw", "lock", "using", "fixed", "nameof", "typeof",
+		"sizeof", "default", "base", "this", "when", "await", "yield", "checked", "unchecked", "stackalloc", "get", "set", "init", "add", "remove"),
+	kindMap: map[string]string{"class": KindClass, "interface": KindInterface, "struct": KindStruct, "enum": KindEnum, "record": KindClass,
+		"record class": KindClass, "record struct": KindStruct},
+	rules: []rule{
+		// `namespace A.B;` no abre ámbito (el `;` lo cancela); con llaves, sí.
+		{re: rx(`^\s*namespace\s+([A-Za-z_][\w.]*)`), kind: KindModule, ctx: cTop, name: 1, open: scopeNamespace},
+		{re: rx(`^\s*` + csMods + `(class|interface|struct|enum|record\s+struct|record\s+class|record)\s+([A-Za-z_]\w*)`), kind: KindClass, kindG: 1, ctx: cBoth, name: 2, open: scopeContainer},
+		{re: rx(`^\s*` + csMods + `delegate\s+` + csType + `\s+([A-Za-z_]\w*)\s*(?:<[^>()]*>)?\s*\(`), kind: KindType, ctx: cBoth, name: 1},
+		{re: rx(`^\s*` + csMods + `(?:const|static\s+readonly)\s+` + csType + `\s+([A-Za-z_]\w*)\s*(?:=|;)`), kind: KindConst, ctx: cMember, name: 1},
+		{re: rx(`^\s*` + csMods + `event\s+` + csType + `\s+([A-Za-z_]\w*)\s*(?:;|=|\{|$)`), kind: KindVar, ctx: cMember, name: 1},
+		{re: rx(`^\s*` + csMods + `(?:` + csType + `\s+)?(?:[A-Za-z_][\w.<>]*\.)?([A-Za-z_]\w*)\s*(?:<[^>()]*>)?\s*\(`), kind: KindMethod, ctx: cMember, name: 1, accept: aceptaMetodoCS},
+		// Propiedades: con cuerpo en la misma línea, o (con algún modificador delante) la llave en la siguiente.
+		{re: rx(`^\s*` + csMods + csType + `\s+([A-Za-z_]\w*)\s*(?:\{|=>)`), kind: KindVar, ctx: cMember, name: 1},
+		{re: rx(`^\s*` + csAttr + `(?:` + csMod + `\s+)+` + csType + `\s+([A-Za-z_]\w*)\s*$`), kind: KindVar, ctx: cMember, name: 1},
 	},
 }
 

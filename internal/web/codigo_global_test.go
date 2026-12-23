@@ -129,3 +129,13 @@ func TestBuscarCodigoSiNoLlegaATodosLoDice(t *testing.T) {
 	expect(t, e.get(t, "/buscar/codigo?q=hola"), 200, "todavía no tiene índice de búsqueda", "≥ 4 coincidencias en 2 proyectos")
 	// El índice del tronco del proyecto nuevo aún no existe: no hay punta que pedir y la página sale igual.
 }
+
+// tronco: busca en la página del proyecto; sin proyecto: se dice qué falta.
+func TestBuscarCodigoEnOtroTronco(t *testing.T) {
+	e := globalEnv(t)
+	w := e.get(t, "/buscar/codigo?q=hola+proyecto:equipo/otro+tronco:v1")
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/equipo/otro/buscar?modo=texto&q=hola&tronco=v1" {
+		t.Errorf("%d %q", w.Code, loc)
+	}
+	expect(t, e.get(t, "/buscar/codigo?q=hola+tronco:v1"), 200, "tronco: va con un proyecto.")
+}

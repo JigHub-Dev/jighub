@@ -1,12 +1,12 @@
 -- «Unir cuando pase» (internal/proposals/automerge.go).
 
 -- name: UpsertProposalAutoMerge :exec
-INSERT INTO proposal_auto_merges (proposal_id, project_id, rev, title_hash, requested_by, token_id, session_id, close_projects, close_numbers)
+INSERT INTO proposal_auto_merges (proposal_id, project_id, rev, title_hash, requested_by, token_id, session_id, close_projects, close_numbers, grant_id, app_scope)
 VALUES (sqlc.arg(proposal_id), sqlc.arg(project_id), sqlc.arg(rev), sqlc.arg(title_hash), sqlc.arg(requested_by), sqlc.narg(token_id),
-        sqlc.narg(session_id), sqlc.arg(close_projects)::uuid[], sqlc.arg(close_numbers)::integer[])
+        sqlc.narg(session_id), sqlc.arg(close_projects)::uuid[], sqlc.arg(close_numbers)::integer[], sqlc.narg(grant_id), sqlc.narg(app_scope))
 ON CONFLICT (proposal_id) DO UPDATE SET rev = EXCLUDED.rev, title_hash = EXCLUDED.title_hash, requested_by = EXCLUDED.requested_by,
     token_id = EXCLUDED.token_id, session_id = EXCLUDED.session_id, close_projects = EXCLUDED.close_projects,
-    close_numbers = EXCLUDED.close_numbers, created_at = now();
+    close_numbers = EXCLUDED.close_numbers, grant_id = EXCLUDED.grant_id, app_scope = EXCLUDED.app_scope, created_at = now();
 
 -- name: GetProposalAutoMerge :one
 SELECT a.*, p.number, u.handle AS requested_handle

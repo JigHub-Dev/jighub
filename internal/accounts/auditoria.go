@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/store"
 )
 
@@ -45,7 +46,8 @@ func (f AuditFilter) Normalize(now time.Time) (AuditFilter, error) {
 	switch f.Result {
 	case "", audit.OK, audit.Denied, audit.Failed:
 	default:
-		return f, invalid("El resultado debe ser ok, denegado o error.")
+		return f, atField(invalid("El resultado debe ser %s, %s o %s.", audit.OK, audit.Denied, audit.Failed),
+			campoerr.Dato{Field: "result", Allowed: []string{audit.OK, audit.Denied, audit.Failed}})
 	}
 	if f.From.IsZero() {
 		f.From = now.AddDate(0, 0, -AuditDefaultDays)
@@ -93,7 +95,16 @@ func (f AuditFilter) searchParams(org *store.Organization, before int64, limit i
 // la de toda la instalación (incluidos los eventos sin organización).
 func (s *Service) authorizeAudit(ctx context.Context, c Caller, org *store.Organization) error {
 	if org == nil {
+		// Administrar la instalación no es un permiso de token: con uno (API, MCP, jh) se pregunta por la persona, y solo si
+		// lleva marcado leer la auditoría y no está recortado.
+		if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.OrgAudit] && !t.ListsProjects() {
+			c.Actor.Token = nil // c es una copia: la exportación se anota con el token
+		}
 		return s.must(ctx, c, authz.InstanceRead, authz.Resource{Kind: authz.KindInstance}, nil, "audit", "instance")
+	}
+	// Un token acotado a unos proyectos no lee la auditoría de toda la organización.
+	if c.Actor.Token.ProjectBounded(org.ID) {
+		return s.denied(ctx, c, &org.ID, authz.OrgAudit, "org", org.Slug)
 	}
 	return s.must(ctx, c, authz.OrgAudit, authz.OrgRes(org.ID), &org.ID, "org", org.Slug)
 }
@@ -167,7 +178,7 @@ func (s *Service) OpenAuditExport(ctx context.Context, c Caller, org *store.Orga
 		return nil, err
 	}
 	if format != "csv" && format != "jsonl" {
-		return nil, invalid("El formato de exportación es csv o jsonl.")
+		return nil, atField(invalid("El formato de exportación es csv o jsonl."), campoerr.Dato{Field: "format", Allowed: []string{"csv", "jsonl"}})
 	}
 	f, err := f.Normalize(s.now())
 	if err != nil {

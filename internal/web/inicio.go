@@ -29,7 +29,10 @@ type HomeVM struct {
 }
 
 // HomeHeading es una entrada del índice del README.
-type HomeHeading struct{ ID, Text string }
+type HomeHeading struct {
+	ID, Text string
+	Level    int // sangría en el índice de un archivo (code_indice.go)
+}
 
 func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx := r.Context()
@@ -42,7 +45,6 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if kind, text := s.takeFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
-	s.mirrorNotice(r, ref, &pg) // aviso aditivo: el espejo con git está pausado (internal/web/espejo.go)
 	p := ref.Project
 	rf := RefInfo{Tx: pg.Status.Tip, Tip: pg.Status.Tip, AtTip: true}
 	var entries []Entry
@@ -62,6 +64,10 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	case name == "":
 		s.codeList(w, r, ref, u, "", true)
 		return
+	}
+	// Aquí se llega también tras s.finish (aceptar una invitación): su aviso se lee aquí y no en la página siguiente.
+	if kind, text := s.avisoTake(w, r); text != "" {
+		pg.Flash, pg.FlashKind = text, kind
 	}
 	_ = s.refreshInline(ctx, p, rf.Tx)
 	vm := HomeVM{Page: pg, Social: s.socialFor(ctx, ref, u, rf.Tx), Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, entries),

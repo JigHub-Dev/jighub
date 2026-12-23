@@ -49,13 +49,13 @@ function ladoDe(raw, ia, ib, columna) {
 // Se corta antes de otro bloque y a las MAX_RANGO líneas; `ultima` es la fila más lejana a la que se llegó desde a.
 export function rango(raw, a, b, columna) {
   const ia = raw.indexOf(a), ib = raw.indexOf(b)
-  if (ia < 0 || ib < 0) return null
+  if (ia < 0 || ib < 0 || a[5]) return null // a[5]: fuera del diff (entero.js)
   const lado = ladoDe(raw, ia, ib, columna)
   const x = numeroLado(a, lado)
   if (!x) return null
   const paso = ib < ia ? -1 : 1
   let ultima = a, cuantas = 0
-  for (let i = ia; raw[i] && raw[i][0] !== K.hunk; i += paso) {
+  for (let i = ia; raw[i] && raw[i][0] !== K.hunk && !raw[i][5]; i += paso) {
     if (numeroLado(raw[i], lado)) {
       if (cuantas === MAX_RANGO) break
       ultima = raw[i]
@@ -72,7 +72,7 @@ export function rango(raw, a, b, columna) {
 export function siguiente(raw, r, paso, columna) {
   const desde = raw.indexOf(r)
   if (desde < 0) return null
-  for (let i = desde + paso; raw[i] && raw[i][0] !== K.hunk; i += paso) {
+  for (let i = desde + paso; raw[i] && raw[i][0] !== K.hunk && !raw[i][5]; i += paso) {
     if (esLinea(raw[i]) && (!columna || numeroLado(raw[i], columna))) return raw[i]
   }
   return null

@@ -4,6 +4,10 @@
 .l a.sim, .c a.sim { color: inherit; text-decoration: none; border-radius: 3px; cursor: pointer }
 .l a.sim:hover, .c a.sim:hover { background: var(--accion-suave); text-decoration: underline; text-decoration-color: var(--accion-texto); text-underline-offset: 3px }
 .l a.sim:focus-visible, .c a.sim:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px }
+/* La ruta de una importación que lleva a algo del proyecto. */
+.l a.sim-mod { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; border-radius: 3px }
+.l a.sim-mod:hover { background: var(--accion-suave); text-decoration-style: solid; text-decoration-color: var(--accion-texto) }
+.l a.sim-mod:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px }
 
 /* panel: diálogo no modal a la derecha; en móvil, una hoja desde abajo.
    El <dialog> trae height: fit-content; sin height: auto el panel crece por debajo de la ventana y su cuerpo no se desplaza. */
@@ -44,6 +48,8 @@
 .sim-filtro .entrada:focus-visible { outline: 0 }
 .sim-estado { margin: var(--e2) 0; color: var(--texto-3); font-size: var(--t-micro) }
 .sim-lista { list-style: none; margin: 0; padding: 0 }
+.sim-lista > li:not([hidden]) { display: flex; align-items: center; gap: var(--e1) }
+.sim-llamar { flex: none; padding: var(--e1); color: var(--texto-3); font-size: var(--t-micro) }
 .sim-fila { display: flex; align-items: center; gap: var(--e2); width: 100%; min-height: 36px; padding: var(--e1) var(--e2); border: 0; border-radius: var(--r-fila); background: transparent; color: var(--texto); font: inherit; text-align: left; text-decoration: none; cursor: pointer; min-width: 0 }
 .sim-fila:hover { background: var(--sup-hover) }
 .sim-fila:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; background: var(--sup-activa) }
@@ -52,6 +58,17 @@
 .sim-linea { margin-left: auto; flex: none; font: 400 var(--t-micro) var(--f-codigo) }
 .sim-tipo { flex: none; min-width: 5.5em; padding: 0 var(--e1); border-radius: var(--r-fila); background: var(--sup-panel-2); color: var(--texto-2); font-size: var(--t-micro); text-align: center; line-height: 20px }
 .sim-tipo-def { min-width: 0; margin-left: auto; background: var(--accion-suave); color: var(--accion-texto) }
+
+/* llamadas */
+.sim-sentidos { display: flex; flex-wrap: wrap; gap: var(--e2); margin-bottom: var(--e3) }
+.sim-sentidos [aria-current="page"] { background: var(--accion-suave); color: var(--accion-texto) }
+.sim-llamadas { list-style: none; margin: 0; padding: 0 }
+.sim-llamadas > li { padding: var(--e1) 0; border-top: 1px solid var(--borde); overflow-wrap: anywhere }
+.sim-llamadas > li:first-child { border-top: 0 }
+.sim-llamadas .sim-def { border-top: 0 }
+.sim-posible { color: var(--texto-2) }
+.sim-seguir summary { cursor: pointer; min-height: 28px; font-size: var(--t-pequeno); color: var(--accion-texto) }
+.sim-seguir-nivel { margin-left: var(--e3); padding-left: var(--e3); border-left: 2px solid var(--borde) }
 
 /* definiciones y referencias */
 .sim-defs, .sim-ref-archivos, .sim-ref-lineas { list-style: none; margin: 0; padding: 0 }

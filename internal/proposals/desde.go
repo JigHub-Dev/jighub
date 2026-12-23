@@ -60,7 +60,7 @@ func (s *Service) LastReviewed(ctx context.Context, p store.Project, u store.Use
 	for i, n := range numbers {
 		ns[i], keys[i] = int32(n), strconv.Itoa(n)
 	}
-	rows, err := s.q.MyReviewedProposals(ctx, store.MyReviewedProposalsParams{Handle: u.Handle, Keys: keys, UserID: u.ID, ProjectID: p.ID, Numbers: ns})
+	rows, err := s.q.MyReviewedProposals(ctx, store.MyReviewedProposalsParams{Keys: keys, UserID: u.ID, ProjectID: p.ID, Numbers: ns})
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +150,12 @@ func (s *Service) ReserveCompare(ctx context.Context, pr Proposal, from int) (co
 // Compare arma lo que cambió entre la versión from y la actual de pr. Con only, de ese archivo y ninguno más. Lee de jig: quien
 // llama exige sesión, además de poder ver la propuesta.
 func (s *Service) Compare(ctx context.Context, p store.Project, pr Proposal, from int, only string) (Comparison, error) {
+	return s.compare(ctx, p, pr, from, only, nil)
+}
+
+// compare es Compare. Con keep no arma diffs de líneas: entrega las dos versiones de cada archivo que tuvo que juntar (de uno
+// que sale tal como se guardó no lo llama).
+func (s *Service) compare(ctx context.Context, p store.Project, pr Proposal, from int, only string, keep func(a, b verSide)) (Comparison, error) {
 	out := Comparison{From: from, To: pr.Rev}
 	if from < 1 || from >= pr.Rev {
 		return out, fail("La versión %d no es anterior a la actual de la propuesta #%d.", from, pr.Number)
@@ -303,7 +309,9 @@ func (s *Service) Compare(ctx context.Context, p store.Project, pr Proposal, fro
 		case a.hash == b.hash:
 			f.Note = onlyModeNote
 		}
-		if !f.Binary && a.hash != b.hash {
+		if keep != nil {
+			keep(a, b)
+		} else if !f.Binary && a.hash != b.hash {
 			d := udiff.Make(diffCtx, string(a.content), string(b.content))
 			if d.Busy {
 				return out, fail("Hay demasiadas comparaciones de texto a la vez: vuelve a cargar en unos segundos.")

@@ -20,7 +20,7 @@ Escribe un título, qué pasa y cómo reproducirlo, y las versiones afectadas si
 ## Si mantienes el proyecto
 
 1. Responde en la conversación privada.
-2. **Aceptar como fallo**, o **Descartar** diciendo por qué.
+2. **Aceptar como fallo**, o **Descartar** diciendo por qué. Si además es spam, márcalo (en la terminal, `--spam`): baja los cupos internos de quien lo envió, no publica nada y se deshace al reabrirlo. Lo hace una persona.
 3. Cuando esté arreglado, escribe el **Aviso público**: qué pasa, a qué versiones afecta y el `@N` que lo arregla. Lo que se publica es solo ese texto, y lo lee quien puede leer el proyecto.
 
 Puedes corregir o retirar un aviso, y borrar un reporte entero: el borrado no se puede deshacer.

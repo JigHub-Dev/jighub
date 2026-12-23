@@ -4,6 +4,7 @@
 package secretbox
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // LoadMasterKey devuelve la clave maestra de la instalación. Sale de `fromEnv` (32 bytes en base64, variable
@@ -83,8 +85,59 @@ func Seal(master []byte, aad string, plain []byte) ([]byte, error) {
 	return gcm.Seal(nonce, nonce, plain, []byte(aad)), nil
 }
 
-// Open descifra lo que Seal produjo con el mismo aad.
+// anteriores guarda, por clave actual, la que se está retirando (DeclararAnterior).
+var anteriores sync.Map // string(actual) -> []byte
+
+// DeclararAnterior registra la clave que se está cambiando (JIGHUB_SECRET_KEY_ANTERIOR): mientras esté declarada, lo cifrado
+// o firmado con ella sigue abriendo y valiendo, y todo lo nuevo sale con la actual. Así no hay ningún momento en que algo no
+// se pueda abrir. Sin anterior no hace nada.
+func DeclararAnterior(actualEnv, anteriorEnv string) error {
+	if anteriorEnv == "" {
+		return nil
+	}
+	if actualEnv == "" {
+		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR solo vale con JIGHUB_SECRET_KEY: la clave nueva no puede salir de secret.key")
+	}
+	actual, err := LoadMasterKey(actualEnv, "")
+	if err != nil {
+		return err
+	}
+	anterior, err := base64.StdEncoding.DecodeString(anteriorEnv)
+	if err != nil || len(anterior) != 32 {
+		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR debe ser 32 bytes en base64")
+	}
+	if bytes.Equal(actual, anterior) {
+		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR es la misma que JIGHUB_SECRET_KEY")
+	}
+	anteriores.Store(string(actual), anterior)
+	return nil
+}
+
+// Claves devuelve la clave y, si se está rotando, la anterior. Es para abrir y verificar: cifrar y firmar, solo con la primera.
+func Claves(master []byte) [][]byte {
+	if anterior, ok := anteriores.Load(string(master)); ok {
+		return [][]byte{master, anterior.([]byte)}
+	}
+	return [][]byte{master}
+}
+
+// Open descifra lo que Seal produjo con el mismo aad, con la clave o con la anterior si se está rotando.
 func Open(master []byte, aad string, sealed []byte) ([]byte, error) {
+	var first error
+	for _, k := range Claves(master) {
+		plain, err := OpenStrict(k, aad, sealed)
+		if err == nil {
+			return plain, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return nil, first
+}
+
+// OpenStrict descifra solo con esa clave: para saber con cuál está cifrado algo (internal/rotarsecreto).
+func OpenStrict(master []byte, aad string, sealed []byte) ([]byte, error) {
 	gcm, err := newGCM(master)
 	if err != nil {
 		return nil, err

@@ -3,9 +3,15 @@ package web
 import (
 	"strconv"
 
+	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/web/ui"
 )
+
+// batchForm recoge las sugerencias marcadas «al lote» en el diff o en la conversación (md.LoteForm) y lleva a la lista con ellas.
+templ batchForm(back string) {
+	<form id={ md.LoteForm } method="get" action={ templ.SafeURL(back + "/sugerencias") } hx-boost="false" hidden></form>
+}
 
 // La lista de sugerencias abiertas, para aplicar varias de una vez (sugerencias_lote.go). Sin JavaScript.
 templ suggestionsPage(vm SuggestionsVM) {
@@ -45,11 +51,24 @@ templ suggestionsPage(vm SuggestionsVM) {
 									<input type="checkbox" name="s" value={ it.Value() } checked?={ it.Checked }/>
 									<span class="mono">{ it.Where }</span>
 									de { it.By }
+									if it.Blocks > 1 {
+										· opción { strconv.Itoa(it.Block + 1) } de { strconv.Itoa(it.Blocks) } del mismo comentario: marca como mucho una
+									}
 								</label>
 								<a href={ templ.SafeURL(it.Href) }>Ver el comentario</a>
 							</header>
 							@diffView(it.Lines, "Cambio sugerido en "+it.Where)
 						</section>
+					}
+					<div class="campo">
+						<label for="sg-motivo">Motivo del cambio (opcional)</label>
+						<input class="entrada" id="sg-motivo" type="text" autocomplete="off" name="motivo" value={ vm.Why } maxlength={ strconv.Itoa(proposals.MaxWhy) }/>
+					</div>
+					for _, p := range vm.Confirmed {
+						<input type="hidden" name="secreto" value={ p }/>
+					}
+					for _, p := range vm.SecretPaths {
+						<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="secreto" value={ p }/> <span><span class="mono">{ p }</span> no lleva claves: aplicarlo igual.</span></label>
 					}
 					<div class="form-acciones">
 						<button class="btn btn-primario" type="submit" disabled?={ vm.Blocked != "" }>Aplicar las marcadas</button>
@@ -59,9 +78,6 @@ templ suggestionsPage(vm SuggestionsVM) {
 				if len(vm.Items) > proposals.MaxSuggestions {
 					<p class="ed-vacio">De una vez se aplican hasta { strconv.Itoa(proposals.MaxSuggestions) }: las demás, en la siguiente tanda.</p>
 				}
-			}
-			if vm.Several > 0 {
-				<p class="ed-vacio">Los comentarios con más de un bloque de sugerencia no salen aquí: se aplican uno a uno desde el comentario.</p>
 			}
 			if vm.More {
 				<p class="ed-vacio">Solo se miran los hilos más recientes.</p>

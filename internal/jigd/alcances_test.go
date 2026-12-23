@@ -54,7 +54,7 @@ func TestAlcanceDeCadaOperacion(t *testing.T) {
 		}
 	}
 	slices.Sort(all)
-	if !slices.Equal(all, []string{"git_import", "git_push", "project_group", "project_quota"}) {
+	if !slices.Equal(all, []string{"project_group", "project_quota"}) {
 		t.Errorf("piden all:admin: %v", all)
 	}
 	if _, _, err := scopeFor("borralo_todo", "a"); err == nil {

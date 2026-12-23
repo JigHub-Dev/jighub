@@ -34,6 +34,10 @@ type CommunityVM struct {
 	ProfileName string
 	// PathsPending: el índice de rutas (del proyecto o del `perfil` que hereda) no llega a la punta: lo que falta no se sabe aún.
 	PathsPending bool
+	// El saludo a quien llega (saludo.go): solo se enseña a quien mantiene, con dónde verlo y cómo cambiarlo.
+	WelcomeHref   string // el archivo, si existe
+	WelcomeFrom   string // org/perfil si se hereda
+	WelcomeChange string // editarlo o crearlo en la web; vacío si no se puede
 }
 
 func (s *Server) communityPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -76,6 +80,9 @@ func (s *Server) communityPage(w http.ResponseWriter, r *http.Request, ref Proje
 		if n, err := s.q.CountOpenModerationOfProject(ctx, &ref.Project.ID); err == nil {
 			vm.OpenReports = int(n)
 		}
+	}
+	if vm.CanModerate {
+		s.welcomeSettings(ctx, ref, u, &vm)
 	}
 	vm.Standards = s.standardVMs(ctx, ref, vm.Social.set, vm.Files, vm.CanModerate)
 	vm.StdDone, vm.StdTotal = standardsSummary(vm.Standards)

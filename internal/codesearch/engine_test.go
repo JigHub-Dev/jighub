@@ -293,6 +293,20 @@ func TestParseQueryFilters(t *testing.T) {
 	if pat != "hola mundo" || !reflect.DeepEqual(f.Paths, []string{"mi carpeta/x", "a.go"}) {
 		t.Errorf("%q %+v", pat, f)
 	}
+	_, f = ParseQuery(`x archivo:a.go -archivo:*_test.go -lenguaje:markdown -agente:robot -agent:Robot`)
+	if !reflect.DeepEqual(f.Names, []string{"a.go"}) || !reflect.DeepEqual(f.NotNames, []string{"*_test.go"}) ||
+		!reflect.DeepEqual(f.NotLangs, []string{"markdown"}) || !reflect.DeepEqual(f.NotAgents, []string{"robot"}) {
+		t.Errorf("filtros nuevos %+v", f)
+	}
+	if f.AuthorOK("ROBOT") || !f.AuthorOK("ana") {
+		t.Error("-agente:")
+	}
+	pass := f.PathFilter()
+	for p, want := range map[string]bool{"a.go": true, "cmd/a.go": true, "cmd/aa.go": false, "cmd/a.gob": false, "a_test.go": false} {
+		if pass(p) != want {
+			t.Errorf("archivo: %s", p)
+		}
+	}
 	// un «ruta:» sin valor, o con otra clave, es texto buscado
 	pat, f = ParseQuery(`http://x.com ruta: clave:valor`)
 	if pat != "http://x.com ruta: clave:valor" || f.Any() {

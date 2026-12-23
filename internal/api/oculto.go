@@ -49,8 +49,7 @@ func hiddenReadme(ctx context.Context, file string, data []byte) bool {
 	if !strings.HasPrefix(name, "readme") {
 		return false
 	}
-	switch path.Ext(name) {
-	case ".md", ".markdown":
+	if md.IsFile(name) {
 		return hiddenDocument(ctx, string(data))
 	}
 	_, removed := md.CopyableText(string(data))

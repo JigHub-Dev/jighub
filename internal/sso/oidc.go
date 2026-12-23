@@ -33,6 +33,8 @@ type Config struct {
 	Issuer       string
 	ClientID     string
 	ClientSecret string
+	// GroupsClaim es el claim de los grupos; vacío, `groups`.
+	GroupsClaim string
 }
 
 // Claims es lo que el proveedor afirma de la persona, ya verificado el id_token.
@@ -46,6 +48,7 @@ type Claims struct {
 	Picture           string
 	AMR               []string // métodos con los que la persona se autenticó (RFC 8176)
 	AuthTime          time.Time
+	Groups            []string // grupos del proveedor (grupos.go): solo para las reglas de la conexión
 }
 
 // Discovery resume lo que el proveedor publica en su descubrimiento; la prueba de la conexión lo muestra.
@@ -266,11 +269,16 @@ func (c *Client) verify(ctx context.Context, op *oidc.Provider, cfg Config, raw,
 	if err := idt.Claims(&cl); err != nil {
 		return Claims{}, fmt.Errorf("no pude leer los datos del id_token: %w", err)
 	}
+	var all map[string]json.RawMessage
+	if err := idt.Claims(&all); err != nil {
+		return Claims{}, fmt.Errorf("no pude leer los datos del id_token: %w", err)
+	}
 	if len(idt.Audience) > 1 && cl.AZP != cfg.ClientID { // OIDC Core 3.1.3.7: con varias audiencias, azp es el cliente
 		return Claims{}, errors.New("el id_token tiene varias audiencias y no es para esta aplicación (azp)")
 	}
 	out := Claims{Issuer: idt.Issuer, Subject: idt.Subject, Email: strings.ToLower(strings.TrimSpace(cl.Email)), Name: strings.TrimSpace(cl.Name),
-		PreferredUsername: cl.PreferredUsername, Picture: cl.Picture, AMR: cl.AMR, EmailVerified: parseBool(cl.EmailVerified)}
+		PreferredUsername: cl.PreferredUsername, Picture: cl.Picture, AMR: cl.AMR, EmailVerified: parseBool(cl.EmailVerified),
+		Groups: oidcGroups(all, cfg.GroupsClaim)}
 	if cl.AuthTime > 0 {
 		out.AuthTime = time.Unix(cl.AuthTime, 0)
 	}

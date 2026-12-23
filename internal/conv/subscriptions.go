@@ -67,7 +67,14 @@ func (s *Service) SetSubscription(ctx context.Context, sub Subject, userID uuid.
 	if state != SubSubscribed && state != SubMuted && (state != SubMutedAll || !s.muteAll(sub)) {
 		return ErrBadSubscription
 	}
-	return s.q.SetSubjectSubscription(ctx, store.SetSubjectSubscriptionParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, UserID: userID, State: state})
+	if err := s.q.SetSubjectSubscription(ctx, store.SetSubjectSubscriptionParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, UserID: userID, State: state}); err != nil {
+		return err
+	}
+	// Elegir de nuevo apaga «cada comentario»: quien lo quiere lo pide con SetEveryComment.
+	if s.offersEveryComment(sub) {
+		return s.markEveryComment(ctx, sub, userID, false)
+	}
+	return nil
 }
 
 // ClearSubscription quita la fila de la persona: ni suscrita ni silenciada. Vuelve a quedar suscrita si comenta, la asignan o

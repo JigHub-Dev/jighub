@@ -279,7 +279,7 @@ templ auditStreamActions(vm AuditStreamsVM) {
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/estado") }>
 				if vm.Stream.Active {
 					<input type="hidden" name="activo" value="no"/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar envío", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar envío", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La auditoría dejará de llegar a este destino. ¿Apagarlo?"}})
 				} else {
 					<input type="hidden" name="activo" value="si"/>
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Encender envío", Type: "submit"})
@@ -288,7 +288,7 @@ templ auditStreamActions(vm AuditStreamsVM) {
 		}
 		if vm.Stream.Kind == auditstream.KindHTTPS {
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/secreto") }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar clave de firma", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Cambiar la clave de firma? La anterior deja de valer en la siguiente petición."}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar clave de firma", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Cambiar la clave de firma? Durante 24 horas cada envío va firmado con la nueva y con la anterior. Si se filtró, cámbiala dos veces."}})
 			</form>
 		}
 	</div>

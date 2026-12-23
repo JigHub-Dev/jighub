@@ -20,10 +20,10 @@ type DiscussionHit struct {
 	At                      time.Time
 }
 
-// SearchDiscussions busca en el título y en el texto (la descripción) de las discusiones de los proyectos dados. El llamador
-// manda solo proyectos que quien mira puede leer y que son públicos; aquí se descartan además las discusiones ocultas por
-// moderación, las de proyectos con las discusiones apagadas, las que tienen la descripción oculta o borrada (solo cuentan por
-// título) y las de cuentas que quien mira bloqueó (su responsable cuenta: se bloquea al responsable y a todos sus agentes).
+// SearchDiscussions busca en el título, en el texto (la descripción) y en las respuestas de las discusiones de los proyectos
+// dados. El llamador manda solo proyectos que quien mira puede leer y que son públicos; aquí se descartan además las
+// discusiones ocultas por moderación, las de proyectos con las discusiones apagadas y las de cuentas que quien mira bloqueó
+// (su responsable cuenta: se bloquea al responsable y a todos sus agentes). Un texto oculto o borrado no coincide.
 // viewer es la raíz de quien mira (Root), o nil sin sesión. Devuelve hasta limit y cuántas coinciden en total.
 //
 // Ordena primero por dónde coincide (título igual, título que empieza, título que contiene, solo el texto) y luego por la
@@ -45,12 +45,13 @@ func (s *Service) SearchDiscussions(ctx context.Context, projectIDs []uuid.UUID,
 		LEFT JOIN LATERAL (
 		    SELECT cc.body FROM conv_comments cc
 		    WHERE cc.project_id = d.project_id AND cc.subject_kind = 'discussion' AND cc.subject_key = (SELECT d.number::text)
-		      AND cc.role = 'description' AND cc.deleted_at IS NULL
+		      AND cc.pending_by IS NULL AND cc.deleted_at IS NULL AND cc.body ILIKE '%' || $2 || '%'
 		      AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = cc.id AND m.kind = 'hidden')
+		    ORDER BY (cc.role = 'description') DESC, cc.created_at, cc.id
 		    LIMIT 1
 		) b ON true
 		WHERE d.project_id = ANY($1) AND p.visibility = 'public' AND p.discussions_on AND NOT d.hidden
-		  AND (d.title ILIKE '%' || $2 || '%' OR b.body ILIKE '%' || $2 || '%')
+		  AND (d.title ILIKE '%' || $2 || '%' OR b.body IS NOT NULL)
 		  AND ($4::uuid IS NULL OR NOT EXISTS (
 		        SELECT 1 FROM users a JOIN user_blocks ub ON ub.blocked_id = coalesce(a.responsible_user_id, a.id)
 		        WHERE a.id = d.author_id AND ub.blocker_id = $4::uuid))
@@ -86,7 +87,7 @@ func tidySnippet(s string) string {
 }
 
 // SearchTopics busca temas de los proyectos públicos y listados cuyo nombre contiene el texto, con cuántos proyectos los usan.
-// Primero el tema igual al texto, luego los que empiezan por él y los más usados.
+// Primero el tema igual al texto, luego los que empiezan por él y los de más organizaciones distintas.
 func (s *Service) SearchTopics(ctx context.Context, text string, limit int) ([]TopicCount, error) {
 	text = strings.ToLower(strings.TrimSpace(text))
 	if text == "" {
@@ -94,8 +95,8 @@ func (s *Service) SearchTopics(ctx context.Context, text string, limit int) ([]T
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT t, count(*)::int FROM projects p, unnest(p.topics) AS t
-		WHERE p.visibility = 'public' AND p.listed AND t ILIKE '%' || $1 || '%'
-		GROUP BY t ORDER BY (t = $2) DESC, (t ILIKE $1 || '%') DESC, count(*) DESC, t LIMIT $3`, likeEscape(text), text, limit)
+		WHERE `+listedProject+` AND t ILIKE '%' || $1 || '%'
+		GROUP BY t ORDER BY (t = $2) DESC, (t ILIKE $1 || '%') DESC, count(DISTINCT p.org_id) DESC, count(*) DESC, t LIMIT $3`, likeEscape(text), text, limit)
 	if err != nil {
 		return nil, err
 	}

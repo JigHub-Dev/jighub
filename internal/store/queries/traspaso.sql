@@ -11,8 +11,6 @@ SELECT (CASE
         THEN 'compartido'
     WHEN EXISTS (SELECT 1 FROM projects o WHERE o.org_id = sqlc.arg(destination)::uuid AND jighub_clave(o.slug) = jighub_clave(sqlc.arg(slug)::text))
         OR EXISTS (SELECT 1 FROM project_reservations v WHERE v.org_id = sqlc.arg(destination)::uuid AND jighub_clave(v.slug) = jighub_clave(sqlc.arg(slug)::text) AND v.expires_at > now())
-        OR EXISTS (SELECT 1 FROM project_imports i WHERE i.org_id = sqlc.arg(destination)::uuid AND jighub_clave(i.slug) = jighub_clave(sqlc.arg(slug)::text)
-                   AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
         OR EXISTS (SELECT 1 FROM project_redirects r WHERE r.org_id = sqlc.arg(destination)::uuid AND jighub_clave(r.slug) = jighub_clave(sqlc.arg(slug)::text)
                    AND r.project_id IS DISTINCT FROM sqlc.arg(project_id)::uuid)
         THEN 'nombre'
@@ -24,9 +22,7 @@ SELECT (CASE
     WHEN (sqlc.arg(private)::boolean AND EXISTS (SELECT 1 FROM projects c WHERE c.origin_project_id = sqlc.arg(project_id)::uuid))
         THEN 'derivados'
     WHEN EXISTS (SELECT 1 FROM packages k WHERE k.project_id = sqlc.arg(project_id)::uuid) THEN 'paquetes'
-    WHEN EXISTS (SELECT 1 FROM project_imports i WHERE (i.project_id = sqlc.arg(project_id)::uuid OR i.jigd_project = sqlc.arg(jigd_project)::text)
-                 AND i.state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering'))
-        OR EXISTS (SELECT 1 FROM project_import_writes w WHERE w.jigd_project = sqlc.arg(jigd_project)::text)
+    WHEN EXISTS (SELECT 1 FROM project_import_writes w WHERE w.jigd_project = sqlc.arg(jigd_project)::text)
         OR EXISTS (SELECT 1 FROM migrations g WHERE g.project_id = sqlc.arg(project_id)::uuid AND g.state IN ('queued', 'running', 'waiting'))
         THEN 'importando'
     WHEN EXISTS (SELECT 1 FROM proposals q WHERE q.project_id = sqlc.arg(project_id)::uuid AND q.pending_approval IS NOT NULL) THEN 'propuesta'
@@ -71,9 +67,8 @@ SELECT
     (SELECT count(*) FROM webhooks w WHERE w.project_id = sqlc.arg(project_id)::uuid)::int AS webhooks,
     (SELECT count(*) FROM runner_projects rp WHERE rp.project_id = sqlc.arg(project_id)::uuid)::int AS runners,
     (SELECT count(*) FROM trust_policies p WHERE p.project_id = sqlc.arg(project_id)::uuid)::int AS ci_policies,
-    ((SELECT count(*) FROM project_mirrors m WHERE m.project_id = sqlc.arg(project_id)::uuid)
-      + (SELECT count(*) FROM project_push_mirrors e WHERE e.project_id = sqlc.arg(project_id)::uuid))::int AS mirrors, -- entrantes y salientes
-    (SELECT count(*) FROM project_deploy_keys k WHERE k.project_id = sqlc.arg(project_id)::uuid)::int AS deploy_keys,
+    (SELECT count(*) FROM project_push_mirrors e WHERE e.project_id = sqlc.arg(project_id)::uuid)::int AS mirrors,
+    (SELECT count(*) FROM project_deploy_keys k WHERE k.project_id = sqlc.arg(project_id)::uuid AND octet_length(k.key_sealed) > 0)::int AS deploy_keys,
     ((SELECT count(*) FROM automation_rules a WHERE a.project_id = sqlc.arg(project_id)::uuid)
       + (SELECT count(*) FROM recurring_issues i WHERE i.project_id = sqlc.arg(project_id)::uuid))::int AS automations, -- y los issues que se repiten
     (SELECT count(*) FROM project_sites s WHERE s.project_id = sqlc.arg(project_id)::uuid AND s.blocked_at IS NULL)::int AS sites,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/store"
 )
@@ -50,5 +51,35 @@ func TestQuestionPermissions(t *testing.T) {
 	}
 	if code, _, _ := f.send("DELETE", priv+"/questions/"+id, bot, ""); code != 204 {
 		t.Fatalf("retirar: %d", code)
+	}
+}
+
+// GET /api/v1/search/questions busca en lo preguntado y contestado, solo en los proyectos de los que se es miembro.
+func TestBuscarPreguntasEntreProyectos(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.a.SetTools(api.Tools{SearchDB: f.pool})
+	f.projectRole(t, f.priv, f.bot, "contributor")
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment)
+	beto := f.token(t, f.beto, f.beto, authz.ProjectRead)
+	if code, obj, _ := f.send("POST", "/api/v1/projects/acme/cerrado/questions", bot, `{"question":"¿Borro la tabla de sesiones?"}`); code != 201 {
+		t.Fatalf("preguntar: %d %v", code, obj)
+	}
+	const search = "/api/v1/search/questions"
+	code, obj, rows := f.send("GET", search+"?q=sesiones", bot, "")
+	if code != 200 || len(rows) != 1 {
+		t.Fatalf("la encuentra: %d %v %v", code, obj, rows)
+	}
+	if first, _ := rows[0].(map[string]any); first["project"] != "cerrado" || first["org"] != "acme" || first["state"] != "waiting" {
+		t.Fatalf("resultado: %v", first)
+	}
+	if _, _, rows = f.send("GET", search+"?q=sesiones&state=answered", bot, ""); len(rows) != 0 {
+		t.Fatalf("no está contestada: %v", rows)
+	}
+	if _, _, rows = f.send("GET", search+"?q=sesiones", beto, ""); len(rows) != 0 {
+		t.Fatalf("quien no lo lee no la ve: %v", rows)
+	}
+	if code, obj, _ = f.send("GET", search+"?state=otra", bot, ""); code != 400 {
+		t.Fatalf("estado desconocido: %d %v", code, obj)
 	}
 }

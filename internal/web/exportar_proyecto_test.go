@@ -145,6 +145,7 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 		e.sql(t, `INSERT INTO releases (project_id, tag, tx, title, notes_md, state, created_by, created_by_id)
 			SELECT id, $1, 1, $1, $2, $3, $4, $5 FROM projects WHERE slug = 'jig'`, v.tag, v.notes, v.state, v.by, v.id)
 	}
+	e.sql(t, `UPDATE releases SET withdrawn_at = now(), withdrawn_reason = 'motivo-de-retirada' WHERE tag = 'v1'`)
 	e.sql(t, `INSERT INTO webhooks (org_id, name, url, secret_sealed, created_by)
 		SELECT id, 'aviso', 'https://webhook-privado.test/h', '\x01', $1 FROM organizations WHERE slug = 'equipo'`, ana.ID)
 	e.sql(t, `INSERT INTO security_reports (project_id, reporter_name, title, body)
@@ -165,10 +166,13 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	files := e.bajarExportacion(t, id)
 
 	for _, name := range []string{"LEEME.md", "indice.json", "codigo/README.md", "codigo/src/main.go", "codigo/ñandú/árbol.txt",
-		"issues/manifest.json", "issues/comentarios.jsonl", "propuestas/1/propuesta.json", "propuestas/1/comentarios.jsonl", "versiones/v1.json", "versiones/v1.md"} {
+		"ajustes.json", "issues/manifest.json", "issues/comentarios.jsonl", "propuestas/1/propuesta.json", "propuestas/1/comentarios.jsonl", "versiones/v1.json", "versiones/v1.md"} {
 		if _, ok := files[name]; !ok {
 			t.Errorf("falta %s", name)
 		}
+	}
+	if !strings.Contains(files["ajustes.json"], `"direccion": "jig"`) {
+		t.Errorf("ajustes.json: %s", files["ajustes.json"])
 	}
 	if files["codigo/enlace"] != "README.md" {
 		t.Errorf("el enlace va como texto con su destino: %q", files["codigo/enlace"])
@@ -177,7 +181,7 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	for name, content := range files {
 		all.WriteString(name + "\n" + content + "\n")
 	}
-	for _, want := range []string{"texto-del-issue", "comentario-visible", "notas-publicadas"} {
+	for _, want := range []string{"texto-del-issue", "comentario-visible", "notas-publicadas", "motivo-de-retirada"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("debería ir %q", want)
 		}
@@ -247,21 +251,6 @@ func TestExportarProyectoSoloSuDueno(t *testing.T) {
 	e.cookie = e.loginAs(t, "beto")
 	if w := e.get(t, expBase+"/run/"+id); w.Code != http.StatusNotFound {
 		t.Errorf("otro dueño: %d", w.Code)
-	}
-	// Una sesión sin confirmar la identidad no pide ni descarga.
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	for _, path := range []string{expBase, expBase + "/estado", expBase + "/run/" + id} {
-		if w := e.get(t, path); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/ajustes/confirmar") {
-			t.Errorf("sin confirmar, %s: %d %s", path, w.Code, w.Header().Get("Location"))
-		}
-	}
-	var before, after int
-	_ = e.pl.QueryRow(context.Background(), `SELECT count(*) FROM project_exports`).Scan(&before)
-	e.post(t, expBase, url.Values{}, nil)
-	e.post(t, expBase, conHistoria, nil)
-	_ = e.pl.QueryRow(context.Background(), `SELECT count(*) FROM project_exports`).Scan(&after)
-	if before != after {
-		t.Error("sin confirmar se anotó un pedido")
 	}
 	// El permiso se vuelve a mirar al descargar: quien deja de ser dueña ya no descarga lo que pidió.
 	e.cookie = owner

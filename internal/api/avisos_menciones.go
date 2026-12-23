@@ -14,17 +14,29 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/conv"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
 
 // mentions son las menciones de quien llama. Una sola consulta; el permiso se pregunta una vez por proyecto (readers).
-func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, done, snoozed bool) ([]notificationJSON, error) {
+func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, done, snoozed, saved bool) ([]notificationJSON, error) {
 	if a.t.MentionText == nil {
 		return nil, nil
 	}
-	// Las sin leer van primero en la consulta: el tope no las deja fuera por leídas.
-	rows, err := a.d.Q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &c.actor.ID, Limit: 500})
+	var rows []store.ListNoticesForUserRow
+	var err error
+	if saved {
+		var kept []store.ListSavedNoticesRow
+		kept, err = a.d.Q.ListSavedNotices(ctx, &c.actor.ID)
+		for _, row := range kept {
+			rows = append(rows, store.ListNoticesForUserRow(row))
+		}
+		done = true // un guardado leído sigue guardado
+	} else {
+		// Las sin leer van primero en la consulta: el tope no las deja fuera por leídas.
+		rows, err = a.d.Q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &c.actor.ID, Limit: 500})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +86,7 @@ func sortNotifications(list []notificationJSON) {
 }
 
 // markMention es markNotification sobre una mención: solo tiene sin leer (nueva) y leída (hecha).
-func (a *API) markMention(w http.ResponseWriter, r *http.Request, c caller, id uuid.UUID, in notificationMark) {
+func (a *API) markMention(w http.ResponseWriter, r *http.Request, c caller, id uuid.UUID, in notificationMark, until time.Time) {
 	ctx := r.Context()
 	get := func() (store.ConvNotice, error) {
 		return a.d.Q.GetNotice(ctx, store.GetNoticeParams{ID: id, RecipientUserID: &c.actor.ID})
@@ -85,14 +97,11 @@ func (a *API) markMention(w http.ResponseWriter, r *http.Request, c caller, id u
 		return
 	}
 	if err == nil {
-		switch {
-		case in.Saved != nil:
-			err = a.d.Q.SaveNotice(ctx, store.SaveNoticeParams{ID: id, RecipientUserID: &c.actor.ID, Saved: *in.Saved})
-		case in.State == "hecha":
-			err = a.d.Q.MarkNoticeRead(ctx, store.MarkNoticeReadParams{ID: id, RecipientUserID: &c.actor.ID})
-		default: // vista: no quita lo guardado ni lo pospuesto
-			err = a.d.Q.MarkNoticesReadByIDs(ctx, store.MarkNoticesReadByIDsParams{RecipientUserID: &c.actor.ID, Ids: []uuid.UUID{id}})
-		}
+		err = a.applyMark(ctx, c.actor.ID, notify.Key{Mention: id}, in, until)
+	}
+	if errors.Is(err, conv.ErrNoThread) {
+		failNoThread(w)
+		return
 	}
 	if err == nil {
 		n, err = get()
@@ -105,5 +114,5 @@ func (a *API) markMention(w http.ResponseWriter, r *http.Request, c caller, id u
 	if n.ReadAt.Valid {
 		state = "hecha"
 	}
-	ok(w, notificationMarked{ID: n.ID.String(), State: state, Saved: n.SavedAt.Valid})
+	ok(w, notificationMarked{ID: n.ID.String(), State: state, Saved: n.SavedAt.Valid, SnoozedUntil: snoozedUntil(n.SnoozedUntil, n.ReadAt.Valid), Muted: in.Mute})
 }

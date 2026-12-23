@@ -12,11 +12,13 @@ import (
 // decide ella con el alcance del token, y gasta el hueco, la memoria y la cuota de una búsqueda. Aquí solo se pasa a texto.
 
 type symbolUsesInput struct {
-	Project string `json:"project" jsonschema:"organización/proyecto donde se define"`
+	Project string `json:"project" jsonschema:"org/proyecto donde se define"`
 	Name    string `json:"name" jsonschema:"el identificador, p. ej. ParseRange"`
 	Path    string `json:"path,omitempty" jsonschema:"el archivo donde se define; hace falta si hay varias definiciones"`
 	Line    int    `json:"line,omitempty" jsonschema:"la línea de la definición, si en el archivo hay más de una"`
-	After   string `json:"after,omitempty" jsonschema:"para seguir con los proyectos que faltan: el valor que dio la respuesta anterior"`
+	Org     string `json:"org,omitempty" jsonschema:"mirar solo los proyectos de esta organización"`
+	In      string `json:"in,omitempty" jsonschema:"mirar solo este otro proyecto (org/proyecto)"`
+	After   string `json:"after,omitempty" jsonschema:"cursor de la respuesta anterior"`
 	textInput
 }
 
@@ -39,6 +41,12 @@ func (s *session) symbolUses(ctx context.Context, in symbolUsesInput) (string, e
 	}
 	if in.Line > 0 {
 		q.Set("line", strconv.Itoa(in.Line))
+	}
+	if in.Org != "" {
+		q.Set("org", strings.TrimSpace(in.Org))
+	}
+	if in.In != "" {
+		q.Set("in", strings.TrimSpace(in.In))
 	}
 	if in.After != "" {
 		q.Set("after", in.After)

@@ -332,11 +332,17 @@ func TestRotacionDeClaves(t *testing.T) {
 			t.Fatalf("el kid es la huella RFC 7638: %s vs %s", th, k.Kid)
 		}
 	}
-	// El token anterior sigue valiendo (clave retirada pero publicada) y el nuevo usa la nueva.
+	// El token anterior sigue valiendo (clave retirada pero publicada) y la nueva no firma hasta llevar un rato publicada.
 	x.verify(t, before.AccessToken)
+	meanwhile, _ := x.exchange(raw, nil)
+	if x.verifyKid(t, meanwhile.AccessToken) != oldKid {
+		t.Fatal("recién rotada, se sigue firmando con la anterior")
+	}
+	age(t, x.env, tokens.KeyActivateAfter+time.Minute)
+	x.keys.JWKS(ctx) // relee la base
 	after, _ := x.exchange(raw, nil)
 	if x.verifyKid(t, after.AccessToken) != newKid {
-		t.Fatal("tras rotar se firma con la clave nueva")
+		t.Fatal("pasado el plazo se firma con la clave nueva")
 	}
 	// Pasado el plazo de descarte la vieja sale del JWKS.
 	if _, err := x.env.pool.Exec(ctx, "UPDATE signing_keys SET drop_at = now() - interval '1 minute' WHERE kid = $1", oldKid); err != nil {

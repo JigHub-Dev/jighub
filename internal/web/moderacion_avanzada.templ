@@ -16,6 +16,11 @@ templ advancedPanels(vm ModerationVM) {
 	@sanctionsPanel(vm.Adv)
 	@switchPanel(vm.Adv)
 	@limitPanel(vm.Adv)
+	@openCapsPanel(vm.Adv)
+	@claimSettingsPanel(vm.Adv)
+	@outsidePanel(vm.Adv)
+	@heldPanel(vm.Adv)
+	@bulkPanel(vm.Adv)
 }
 
 func stepLabelOf(k string) string { return community.StepLabel(k) }
@@ -307,6 +312,9 @@ func onOff(b bool) string {
 templ limitPanel(a *AdvVM) {
 	<section class="seccion" aria-labelledby="li-t">
 		<h2 id="li-t">Límite de interacción</h2>
+		if a.ForOrg {
+			<p class="mut">Vale para todos los proyectos de la organización y se suma al que tenga cada uno.</p>
+		}
 		<p class="mut">Durante un plazo, quien no tiene un rol en el proyecto y cae en la categoría elegida no puede participar, proponer, abrir discusiones ni destacarlo. Leer y reportar siguen abiertos. Quien tiene un rol, y todas las personas que mantienen el proyecto, quedan fuera del límite.</p>
 		if a.Limit != nil {
 			<ul class="filas" role="list">
@@ -407,5 +415,54 @@ templ limitPanel(a *AdvVM) {
 				</ul>
 			</details>
 		}
+	</section>
+}
+
+// bulkPanel oculta o restaura de una vez lo que una cuenta y sus agentes escribieron en el proyecto (moderacion_bloque.go).
+templ bulkPanel(a *AdvVM) {
+	<section class="seccion" aria-labelledby="eb-t">
+		<h2 id="eb-t">Cuando una cuenta inunda el proyecto</h2>
+		<p class="mut">Oculta de una vez los comentarios, las discusiones y las descripciones de issues de una cuenta y de sus agentes. Nada se borra: quien modera lo sigue viendo y se puede restaurar. Para que no vuelva, bloquéala.</p>
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">Ocultar o restaurar lo de una cuenta</summary>
+			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/en-bloque") }>
+				<div class="en-linea">
+					<label class="campo">
+						<span class="campo-etiqueta">Cuenta</span>
+						<input class="entrada" type="text" name="cuenta" placeholder="nombre de usuario" required/>
+					</label>
+					<label class="campo campo-corto">
+						<span class="campo-etiqueta">Qué hacer</span>
+						<select class="entrada" name="accion">
+							<option value="ocultar">Ocultar</option>
+							<option value="restaurar">Restaurar lo oculto</option>
+						</select>
+					</label>
+					<label class="campo campo-corto">
+						<span class="campo-etiqueta">Desde</span>
+						<select class="entrada" name="desde">
+							for _, d := range bulkSpans {
+								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
+							}
+						</select>
+					</label>
+					<label class="campo campo-corto">
+						<span class="campo-etiqueta">Motivo</span>
+						<select class="entrada" name="motivo">
+							for _, m := range moderationBulkReasons {
+								<option value={ m.Key }>{ m.Label }</option>
+							}
+						</select>
+					</label>
+				</div>
+				<label class="opcion">
+					<input type="checkbox" name="cerrar" value="si"/>
+					<span>Cerrar y bloquear también las issues que abrió<small>Quedan como «no se hará». El título sigue a la vista.</small></span>
+				</label>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Aplicar", Icon: "gavel", Type: "submit"})
+				</div>
+			</form>
+		</details>
 	</section>
 }

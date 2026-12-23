@@ -16,7 +16,9 @@ func init() { writeOps["revert"], repetiblePorID["revert"] = true, true }
 
 // RevertInput son los argumentos de `revert`. Por red, jig toma `agent` y `human` del token.
 type RevertInput struct {
-	Project             string
+	Project string
+	// Trunk es el tronco donde se revierte; "" es principal.
+	Trunk               string
 	Tx                  uint64
 	Motive, Task, Notes string
 	Agent, Human        string
@@ -75,7 +77,7 @@ func (c *Client) Revert(ctx context.Context, in RevertInput) (Reverted, error) {
 	if err := c.requireRevert(ctx); err != nil {
 		return out, err
 	}
-	err := c.Call(WithTrunk(ctx, ""), "revert", in.args(), &out)
+	err := c.Call(WithTrunk(ctx, in.Trunk), "revert", in.args(), &out)
 	return out, err
 }
 
@@ -87,7 +89,7 @@ func (c *Client) RevertDryRun(ctx context.Context, in RevertInput) (RevertRehear
 	}
 	args := in.args()
 	args["dry_run"] = true
-	if err := c.Call(WithTrunk(ctx, ""), "revert", args, &out); err != nil {
+	if err := c.Call(WithTrunk(ctx, in.Trunk), "revert", args, &out); err != nil {
 		return out, err
 	}
 	if !out.DryRun {

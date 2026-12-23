@@ -22,7 +22,7 @@ const (
 
 // personalWrites son las escrituras de un proyecto que son de quien llama y no lo cambian: valen también archivado. Se comparan con
 // el patrón de la ruta, no con la dirección pedida (una etiqueta llamada «watch» no abre ninguna puerta).
-var personalWrites = []string{"/{project}/star", "/{project}/watch", "/issues/{number}/subscription", "/proposals/{number}/subscription", "/{project}/issue-exports"}
+var personalWrites = []string{"/{project}/star", "/{project}/watch", "/issues/{number}/subscription", "/proposals/{number}/subscription", "/{project}/issue-exports", "/{project}/exports", "/discussions/visit-all"}
 
 // blockedWhenArchived dice si la ruta (método y patrón) se rechaza en un proyecto archivado.
 func blockedWhenArchived(method, pattern string) bool {
@@ -35,6 +35,21 @@ func blockedWhenArchived(method, pattern string) bool {
 	}
 	// Apagar el sitio web de un proyecto archivado vale: deja de publicar, no lo cambia.
 	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/site") {
+		return false
+	}
+	// Retirar el ofrecimiento de ayuda propio tampoco lo cambia.
+	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/help-offers") {
+		return false
+	}
+	// Quitarse de los reconocimientos tampoco lo cambia (quitar lo de otra cuenta sí, y la ruta no deja).
+	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/help-credits/{user}") {
+		return false
+	}
+	// Cancelar un borrado programado: el proyecto está archivado por él.
+	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/deletion") {
+		return false
+	}
+	if strings.HasSuffix(pattern, "/{project}/archive") { // reabrir es la salida; archivar otra vez lo contesta la ruta
 		return false
 	}
 	for _, s := range personalWrites {

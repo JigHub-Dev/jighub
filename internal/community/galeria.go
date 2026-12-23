@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // GalleryQuery pide una página de la galería.
@@ -18,7 +19,7 @@ type GalleryQuery struct {
 	Only   []uuid.UUID
 	Text   string
 	Topic  string
-	Sort   string // SortMoving o SortNew
+	Sort   string // SortMoving, SortNew o SortWeek; al buscar con filtros, también SortStars y SortSwarms
 	Limit  int
 	Offset int
 }
@@ -36,6 +37,8 @@ type GalleryCard struct {
 	Topics       []string
 	ChangedAt    *time.Time
 	Stars        int
+	Week         *Week // solo con SortWeek: por qué sale
+	HelpWanted   int   // tareas para empezar libres (busca_ayuda.go); lo pone quien pinta
 }
 
 // Sentence es la frase de la tarjeta: la descripción, si no la primera del README, y si no nada.
@@ -47,14 +50,24 @@ func (c GalleryCard) Sentence() string {
 }
 
 // galleryScope filtra por quién ve qué; $1 es GalleryQuery.Only.
-const galleryScope = `($1::uuid[] IS NULL AND p.visibility = 'public' AND p.listed OR p.id = ANY($1::uuid[]))`
+const galleryScope = `($1::uuid[] IS NULL AND ` + listedProject + `
+	OR p.id = ANY($1::uuid[]))`
 
 // Gallery devuelve la página pedida y cuántos proyectos coinciden. Los vacíos o rotos van al final, sin marca.
 func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, int, error) {
+	if q.Sort == SortWeek {
+		return s.galleryWeek(ctx, q)
+	}
 	text := strings.ToLower(strings.TrimSpace(q.Text))
 	order := `coalesce(g.sunk, true), coalesce(g.score, 0) DESC, g.changed_at DESC NULLS LAST, p.created_at DESC, p.id`
-	if q.Sort == SortNew {
+	switch q.Sort {
+	case SortNew:
 		order = `coalesce(g.sunk, true), p.created_at DESC, p.id`
+	case SortStars:
+		order = `(SELECT count(*) FROM stars st WHERE st.project_id = p.id) DESC, p.id`
+	case SortSwarms:
+		order = `(SELECT count(DISTINCT lower(t.agent)) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land'
+			AND t.landed_at > now() - interval '24 hours') DESC, coalesce(g.score, 0) DESC, p.id`
 	}
 	rows, err := s.pool.Query(ctx, `
 		WITH pagina AS (
@@ -96,10 +109,53 @@ func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, i
 	return out, total, rows.Err()
 }
 
-// GalleryTopics son los temas más usados entre los proyectos que la galería puede mostrar.
+// galleryWeek es la galería de «Esta semana»: mismo alcance y mismas tarjetas, con el orden de la semana.
+func (s *Service) galleryWeek(ctx context.Context, q GalleryQuery) ([]GalleryCard, int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT p.id FROM projects p WHERE `+galleryScope+`
+		AND ($2::text = '' OR $2::text = ANY(p.topics)) ORDER BY p.name COLLATE "C", p.id`,
+		q.Only, strings.ToLower(strings.TrimSpace(q.Topic)))
+	if err != nil {
+		return nil, 0, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, 0, err
+	}
+	ids, week, err := s.byWeek(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	total := len(ids)
+	if q.Offset >= total {
+		return nil, total, nil
+	}
+	page := ids[max(q.Offset, 0):]
+	if q.Limit > 0 && q.Limit < len(page) {
+		page = page[:q.Limit]
+	}
+	cards, _, err := s.Gallery(ctx, GalleryQuery{Only: page, Limit: len(page)})
+	if err != nil {
+		return nil, 0, err
+	}
+	byID := make(map[uuid.UUID]GalleryCard, len(cards))
+	for _, c := range cards {
+		byID[c.ID] = c
+	}
+	out := make([]GalleryCard, 0, len(page))
+	for _, id := range page {
+		if c, ok := byID[id]; ok {
+			w := week[id]
+			c.Week = &w
+			out = append(out, c)
+		}
+	}
+	return out, total, nil
+}
+
+// GalleryTopics son los temas de más organizaciones distintas entre los proyectos que la galería puede mostrar.
 func (s *Service) GalleryTopics(ctx context.Context, only []uuid.UUID, limit int) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT t FROM projects p, unnest(p.topics) AS t WHERE `+galleryScope+`
-		GROUP BY t ORDER BY count(*) DESC, t LIMIT $2`, only, limit)
+		GROUP BY t ORDER BY count(DISTINCT p.org_id) DESC, count(*) DESC, t LIMIT $2`, only, limit)
 	if err != nil {
 		return nil, err
 	}

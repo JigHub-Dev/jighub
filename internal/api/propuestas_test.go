@@ -107,6 +107,10 @@ func TestProposalsAPI(t *testing.T) {
 	if code != 200 || len(o["data"].([]any)) != 1 {
 		t.Fatalf("lista: %d %v", code, o)
 	}
+	// «autor:yo» es quien llama, como en la web.
+	if code, o, _, _ = f.get(base+"?q=autor:yo", tok); code != 200 || len(o["data"].([]any)) != 1 {
+		t.Fatalf("autor:yo: %d %v", code, o)
+	}
 	// La conversación: se lee sin cuenta y para escribir hace falta project.comment.
 	if code, o, _ := f.send("POST", base+"/1/comments", tok, `{"body":"sin permiso"}`); code != 403 {
 		t.Fatalf("comentar sin project.comment: %d %v", code, o)
@@ -132,7 +136,7 @@ func TestProposalsAPI(t *testing.T) {
 		t.Fatalf("unir sin land: %d", code)
 	}
 	// Una versión nueva y cerrar: la autora puede; otra persona sin land no.
-	if code, o, _ := f.send("POST", base+"/1/versions", tok, `{"version":1,"files":[{"path":"docs/guia.md","content":"# Guía v2\n"}],"note":"v2"}`); code != 200 || o["version"] != float64(2) {
+	if code, o, _ := f.send("POST", base+"/1/versions", tok, `{"version":1,"files":[{"path":"docs/guia.md","content":"# Guía v2\n"}],"note":"v2"}`); code != 200 || o["version"] != float64(2) || fmt.Sprint(o["dropped"]) != "[bin/x]" {
 		t.Fatalf("versión nueva: %d %v", code, o)
 	}
 	// Sin decir de qué versión parte no entra; partiendo de una vieja, 409 que dice cuál es la de ahora.

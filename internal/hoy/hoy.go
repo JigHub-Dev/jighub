@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/issues"
+	"jighub/internal/porrevisar"
 	"jighub/internal/store"
 )
 
@@ -29,7 +31,23 @@ type Access struct {
 	Projects []store.Project                            // los visibles ahora
 	Member   func(store.Project) bool                   // las preguntas son de los miembros
 	Shows    func(kind string, project *uuid.UUID) bool // los avisos de «Para mirar»
+	Window   time.Duration                              // cuánto hacia atrás; cero: Window (24 horas)
+	// Queue es la cola de «Me toca revisar» de la persona (internal/porrevisar); nil: no se cuenta.
+	Queue func(context.Context) (porrevisar.Queue, error)
 }
+
+// Review es algo que espera su revisión. Lleva una propuesta (Number), un cambio (Tx) o una aprobación (Approval).
+type Review struct {
+	Project  string
+	Kind     string // los de porrevisar
+	Number   int
+	Tx       uint64
+	Approval string
+	Title    string // lo escribió otra persona: solo texto
+}
+
+// reviewMax son las filas de la cola que entran en el resumen.
+const reviewMax = 10
 
 // Agent es lo que hizo, en la ventana, uno de los nombres con que se trabajó.
 type Agent struct {
@@ -48,14 +66,17 @@ type Revert struct {
 	At      time.Time
 }
 
-// Question es una pregunta de un agente sin responder.
+// Question es una pregunta de un agente sin responder: la que espera, o la que venció y con la que siguió.
 type Question struct {
 	ID      uuid.UUID
 	Project string
 	Agent   string
 	Text    string // lo escribió un agente: se pinta solo como texto
 	Blocked bool
-	At      time.Time
+	At      time.Time // cuándo preguntó
+	// IfNoAnswer y Closed son de las que siguieron sin respuesta: lo que anunció y cuándo venció. No es una aprobación.
+	IfNoAnswer string // lo escribió un agente: solo texto
+	Closed     time.Time
 }
 
 // Proposal es una propuesta abierta tuya o de un agente tuyo.
@@ -75,15 +96,24 @@ type Pending struct {
 
 // Summary es el resumen.
 type Summary struct {
-	Since, Until  time.Time
-	Agents        []Agent // por nombre: no se ordena a nadie por cuánto hizo
-	Changes       int
-	Reverts       []Revert
-	Questions     []Question
-	Proposals     []Proposal
-	Pending       []Pending
+	Since, Until time.Time
+	Agents       []Agent // por nombre: no se ordena a nadie por cuánto hizo
+	Changes      int
+	Reverts      []Revert
+	Questions    []Question
+	// Proceeded son las que vencieron, el agente siguió con lo anunciado y nadie ha mirado (internal/issues/preguntas.go).
+	Proceeded []Question
+	Proposals []Proposal
+	Pending   []Pending
+	// Announcements son los anuncios de las organizaciones de las que pidió aviso, publicados en la ventana.
+	Announcements     []Announcement
+	MoreAnnouncements bool
+	// ToReview es lo primero de su cola de revisión y ToReviewTotal cuántas cosas son. Sin lo que solo «puede unir».
+	ToReview      []Review
+	ToReviewTotal int
 	Truncated     bool // hubo más cambios o reversiones de los que se miran
 	MoreQuestions bool
+	MoreProceeded bool
 	MoreProposals bool
 	ProjectIDs    []uuid.UUID // los proyectos que el resumen nombra o cuenta
 }
@@ -99,7 +129,7 @@ func (s Summary) PendingTotal() int {
 
 // Empty dice que no hay nada que contar.
 func (s Summary) Empty() bool {
-	return s.Changes == 0 && len(s.Reverts) == 0 && len(s.Questions) == 0 && len(s.Proposals) == 0 && len(s.Pending) == 0
+	return s.ToReviewTotal == 0 && s.Changes == 0 && len(s.Reverts) == 0 && len(s.Questions) == 0 && len(s.Proceeded) == 0 && len(s.Proposals) == 0 && len(s.Pending) == 0 && len(s.Announcements) == 0
 }
 
 type loader struct {
@@ -130,7 +160,11 @@ func (l *loader) name(ctx context.Context, id uuid.UUID) string {
 
 // Load arma el resumen de user a la hora now.
 func Load(ctx context.Context, q store.Querier, user uuid.UUID, a Access, now time.Time) (Summary, error) {
-	out := Summary{Since: now.Add(-Window), Until: now}
+	window := a.Window
+	if window <= 0 {
+		window = Window
+	}
+	out := Summary{Since: now.Add(-window), Until: now}
 	l := &loader{q: q, byID: map[uuid.UUID]store.Project{}, orgs: map[uuid.UUID]string{}, named: map[uuid.UUID]bool{}}
 	ids := make([]uuid.UUID, 0, len(a.Projects))
 	for _, p := range a.Projects {
@@ -144,8 +178,17 @@ func Load(ctx context.Context, q store.Querier, user uuid.UUID, a Access, now ti
 		if err := l.waiting(ctx, user, ids, a, &out); err != nil {
 			return out, err
 		}
+		if err := l.proceeded(ctx, user, ids, a, &out); err != nil {
+			return out, err
+		}
+		if err := l.announcements(ctx, user, ids, &out); err != nil {
+			return out, err
+		}
 	}
 	if err := l.pending(ctx, user, a, &out); err != nil {
+		return out, err
+	}
+	if err := l.review(ctx, a, &out); err != nil {
 		return out, err
 	}
 	for id := range l.named {
@@ -232,6 +275,64 @@ func (l *loader) waiting(ctx context.Context, user uuid.UUID, ids []uuid.UUID, a
 	for _, x := range proposals[:min(len(proposals), ListMax)] {
 		if project := l.name(ctx, x.ProjectID); project != "" {
 			out.Proposals = append(out.Proposals, Proposal{Project: project, Number: int(x.Number), Title: x.Title, Author: x.AuthorName, At: x.UpdatedAt.Time})
+		}
+	}
+	return nil
+}
+
+// proceeded junta las preguntas que siguieron sin respuesta y nadie ha mirado, de las mismas personas que las que esperan
+// (tus agentes y los de tus organizaciones), aunque vencieran antes de la ventana: se ven hasta que alguien las mira.
+func (l *loader) proceeded(ctx context.Context, user uuid.UUID, ids []uuid.UUID, a Access, out *Summary) error {
+	since := pgtype.Timestamptz{Time: out.Until.Add(-issues.ProceededShown), Valid: true}
+	busy, err := l.q.QuestionProjectsProceeded(ctx, store.QuestionProjectsProceededParams{Projects: ids, Since: since})
+	if err != nil {
+		return fmt.Errorf("resumen del día: sin respuesta: %w", err)
+	}
+	var member []uuid.UUID
+	for _, id := range busy {
+		if p, visible := l.byID[id]; visible && a.Member != nil && a.Member(p) {
+			member = append(member, id)
+		}
+	}
+	if len(member) == 0 {
+		return nil
+	}
+	// Sin «manages»: las de otros en proyectos donde gestionas issues están en «Para mirar», no en tu resumen.
+	rows, err := l.q.QuestionsProceededAcross(ctx, store.QuestionsProceededAcrossParams{UserID: user, Projects: member,
+		Manages: []uuid.UUID{}, Since: since, MaxRows: ListMax + 1})
+	if err != nil {
+		return fmt.Errorf("resumen del día: sin respuesta: %w", err)
+	}
+	out.MoreProceeded = len(rows) > ListMax
+	for _, x := range rows[:min(len(rows), ListMax)] {
+		if project := l.name(ctx, x.ProjectID); project != "" {
+			out.Proceeded = append(out.Proceeded, Question{ID: x.ID, Project: project, Agent: x.Agent, Text: x.Question, Blocked: x.Blocked,
+				At: x.CreatedAt.Time, IfNoAnswer: x.Fallback, Closed: x.ClosedAt.Time})
+		}
+	}
+	return nil
+}
+
+// review junta lo que espera su revisión, lo que más urge primero.
+func (l *loader) review(ctx context.Context, a Access, out *Summary) error {
+	if a.Queue == nil {
+		return nil
+	}
+	q, err := a.Queue(ctx)
+	if err != nil {
+		return fmt.Errorf("resumen del día: cola de revisión: %w", err)
+	}
+	for _, it := range q.Items {
+		if it.Kind == porrevisar.KindFree {
+			continue
+		}
+		project := l.name(ctx, it.Project)
+		if project == "" {
+			continue
+		}
+		out.ToReviewTotal++
+		if len(out.ToReview) < reviewMax {
+			out.ToReview = append(out.ToReview, Review{Project: project, Kind: it.Kind, Number: it.Number, Tx: it.Tx, Approval: it.Approval, Title: it.Title})
 		}
 	}
 	return nil

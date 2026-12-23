@@ -308,11 +308,60 @@ Solo vídeos guardados en el propio proyecto. Sale con los controles del navegad
 <video src="docs/demo.mp4" width="640" poster="docs/demo.png"></video>
 ```
 
+# Datos de cabecera
+
+Si un archivo `.md` empieza con un bloque YAML entre dos líneas `---` (título, etiquetas, fecha), sale como una tabla al principio. Solo en los archivos: en un comentario, `---` sigue siendo una raya. Hasta 16 KB y 50 claves; si no es un YAML de claves y valores, se lee como markdown corriente.
+
+# Imprimir
+
+Imprimir desde el navegador (o guardar como PDF) un documento, una página de la wiki o un archivo de código da el contenido entero, sin la cabecera ni los botones y con las líneas largas partidas.
+
+# Vídeos
+
+`![La demo](demo.mp4)` con un vídeo del proyecto (`.mp4`, `.webm`, `.mov`, `.m4v`, `.ogv`) sale como reproductor. No arranca solo. Con un audio queda un enlace a su página, que lo reproduce. Un enlace a `archivo#L10` o `archivo#L10-L20` abre ese archivo del proyecto con las líneas marcadas. Uno a `archivo?raw=true` da el contenido tal cual, y uno a `archivo?plain=1`, la vista del código.
+
+Como en GitHub, una imagen cuya dirección acaba en `#gh-dark-mode-only` solo se ve con el tema oscuro, y la que acaba en `#gh-light-mode-only`, solo con el claro.
+
+# Enlace a una sección
+
+Al pasar por un título aparece `#`: es el enlace a esa sección. Con el teclado se llega con Tab.
+
+# Qué archivos son markdown
+
+Se pintan como markdown los `.md`, `.markdown`, `.mdown`, `.mdwn`, `.mkd`, `.mkdn`, `.mkdown`, `.mdx`, `.rmd` y `.qmd`. De un `.mdx` o un `.rmd` no se ejecuta nada: sus componentes y su código salen como texto.
+
+# README en otros formatos
+
+Si la carpeta no tiene README en Markdown, se busca `README.rst`, `README.adoc`, `README.org` o `README.txt`. Se leen los primeros 512 KB.
+
+Un `.rst` (reStructuredText) se ve con formato, como README y en su página: secciones, listas, bloques de código, enlaces, imágenes e insignias, avisos (`note`, `warning`…) y `contents`. No es un intérprete completo: las tablas salen como texto, las directivas de Sphinx que no se conocen enseñan solo su contenido y `include` y `raw` no hacen nada. **Vista | Código** cambia al texto. Si no está en UTF-8 o pasa de 512 KB, el README sale como texto.
+
+Un `.adoc` o `.asciidoc` (AsciiDoc) se ve igual: títulos, listas, bloques de código y delimitados, tablas sencillas, enlaces, imágenes, avisos, atributos `{nombre}` y `:toc:`. `include::` no hace nada y el HTML de paso (`++++`) no sale.
+
+Un `.org` (Org mode) también: títulos, listas y casillas, bloques `#+BEGIN_…`, tablas, enlaces y énfasis; los ajustes y los cajones `:PROPERTIES:` no salen.
+
+Los `.rst`, `.adoc` y `.org` tienen también vista previa al editarlos y **Vista** en los cambios, como un Markdown.
+
+Los demás salen como texto tal cual, con sus saltos de línea: jighub no interpreta esos formatos.
+
 # Enlaces e imágenes
 
 - Una ruta relativa como `docs/guia.md` abre ese archivo del proyecto, en el mismo punto del tronco que estás leyendo. Las imágenes y vídeos relativos salen del proyecto.
 - Una imagen de otro sitio (una insignia, por ejemplo) la descarga jighub y te la sirve él, así quien la aloja no ve quién lee tu README. Admite PNG, JPEG, GIF, WebP, AVIF, ICO y SVG de hasta 5 MB.
 - Un anclaje como `#instalar` salta al encabezado con ese nombre.
+- Al ver un archivo `.md` con dos encabezados o más, el botón **Índice** los lista para saltar a cualquiera.
+
+# Índice dentro del documento
+
+Una línea que sea solo `[[_TOC_]]` o `[TOC]` sale como la lista de los encabezados, con sus enlaces. Solo la primera, y hasta 200 encabezados. En los comentarios no.
+
+# Colores en las conversaciones
+
+En comentarios y descripciones, un código en línea que es solo un color (`#0969da`, `rgb(9, 105, 218)` o `hsl(212, 92%, 45%)`) lleva al lado una muestra.
+
+# Mapas y piezas 3D
+
+Un bloque `geojson`, `topojson` o `stl` (de texto) sale dibujado, en un README, en un archivo `.md` y en la conversación; el texto queda debajo, en un desplegable. Sin mapa de calles y sin girar la pieza. Hasta 64 KB por bloque y 4 dibujos por documento; lo que no se pueda leer sale como código.
 
 # Fórmulas
 

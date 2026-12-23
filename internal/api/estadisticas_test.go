@@ -2,6 +2,8 @@ package api_test
 
 import (
 	"context"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,5 +51,33 @@ func TestEstadisticasQuienVeQue(t *testing.T) {
 	totals, _ = got["totals"].(map[string]any)
 	if people, _ := got["people"].([]any); totals["clashes"] != float64(1) || len(people) != 1 {
 		t.Errorf("miembro: totales %v, personas %v", totals, people)
+	}
+
+	// Pedir otro tronco de un proyecto que no se lee sigue siendo un 404.
+	if code, _, _, _ := f.get("/api/v1/projects/acme/cerrado/stats?trunk=v1", ""); code != 404 {
+		t.Errorf("privado, otro tronco: %d", code)
+	}
+
+	// El CSV tiene los mismos permisos y no da más que la respuesta JSON.
+	if code, _, _, _ := f.get("/api/v1/projects/acme/cerrado/stats?format=csv", ""); code != 404 {
+		t.Errorf("csv privado sin token: %d", code)
+	}
+	bajar := func(token string) (int, string) {
+		req := httptest.NewRequest("GET", "/api/v1/projects/acme/abierto/stats?days=7&format=csv", nil)
+		req.RemoteAddr = "198.51.100.3:5555"
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	code, raw := bajar("")
+	if code != 200 || !strings.Contains(raw, "agente,agente,1,") || strings.Contains(raw, "persona,") {
+		t.Errorf("csv anónimo: %d %s", code, raw)
+	}
+	_, raw = bajar(f.token(t, f.ana, f.ana, authz.ProjectRead))
+	if !strings.Contains(raw, "persona,carla,1,") {
+		t.Errorf("csv de miembro: %s", raw)
 	}
 }

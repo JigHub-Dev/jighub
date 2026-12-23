@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/onboarding"
-	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -182,13 +181,7 @@ func (d *testSSHD) url(path string) string {
 // allow añade la clave pública, como quien pega una deploy key.
 func (d *testSSHD) allow(public string) { d.write("authorized_keys", public+"\n", 0o600) }
 
-// sshDirs deja las llaves y known_hosts en carpetas de la prueba, para poder mirar qué queda en disco.
-func sshDirs(t *testing.T, m *mirrorEnv) (keys string) {
-	keys = t.TempDir()
-	m.svc.KeyDir, m.svc.SSHDir = keys, t.TempDir()
-	return keys
-}
-
+// noKeysOnDisk comprueba que la llave privada solo estuvo en disco mientras git la usaba.
 func noKeysOnDisk(t *testing.T, dir, when string) {
 	t.Helper()
 	left, err := os.ReadDir(dir)
@@ -200,218 +193,71 @@ func noKeysOnDisk(t *testing.T, dir, when string) {
 	}
 }
 
-func (m *mirrorEnv) startSSH(url, name string) store.ProjectImport {
-	m.t.Helper()
-	imp, err := m.svc.StartImport(m.ctx, m.caller(m.owner), onboarding.ImportRequest{Org: m.org, URL: url, Name: name, Visibility: "private", History: true})
-	if err != nil {
-		m.t.Fatal(err)
-	}
-	return imp
-}
-
-func (m *mirrorEnv) runImport(id store.ProjectImport) store.ProjectImport {
-	m.t.Helper()
-	m.drain()
-	if err := m.svc.Run(rls.WithOrg(m.ctx, m.org.ID), id.ID, true); err != nil {
-		m.t.Fatal(err)
-	}
-	return m.importState(id.ID)
-}
-
-func TestImportAndMirrorBySSH(t *testing.T) {
-	m := newMirrorEnv(t)
+func TestPushMirrorBySSH(t *testing.T) {
+	p := newPushEnv(t)
 	d := startSSHD(t)
-	keys := sshDirs(t, m)
-	url := d.url(filepath.Join(m.linearRepo(), "demo.git"))
-	owner := m.caller(m.owner)
-
-	if _, err := m.svc.StartImport(m.ctx, owner, onboarding.ImportRequest{Org: m.org, URL: url, Visibility: "private", Token: "no-va"}); err == nil {
+	keys := t.TempDir()
+	p.svc.KeyDir, p.svc.SSHDir = keys, t.TempDir()
+	owner := p.caller(p.owner)
+	req := onboarding.PushMirrorRequest{Project: p.project, URL: d.url(p.bare), Branch: "main", Token: "no-va"}
+	if _, err := p.svc.EnablePushMirror(p.ctx, owner, req); err == nil {
 		t.Fatal("por ssh no se admite token")
 	}
-	imp := m.startSSH(url, "demo")
-	if imp.State != onboarding.StAwaitingKey || len(m.drain()) != 0 {
-		t.Fatalf("debía esperar la llave sin encolar: %s", imp.State)
-	}
-	if !strings.HasPrefix(imp.SshPublicKey, "ssh-ed25519 ") || len(imp.SshKeySealed) == 0 || strings.Contains(string(imp.SshKeySealed), "PRIVATE KEY") {
-		t.Fatalf("la llave no quedó como se esperaba: %q", imp.SshPublicKey)
-	}
-	noKeysOnDisk(t, keys, "antes de importar")
-
-	// Sin añadir la clave: falla diciendo qué hacer y no deja nada en disco.
-	if err := m.svc.LaunchImport(m.ctx, m.caller(m.reader), imp.ID); err == nil {
-		t.Fatal("quien no la gestiona no la lanza")
-	}
-	if err := m.svc.LaunchImport(m.ctx, owner, imp.ID); err != nil {
+	req.Token = ""
+	m, err := p.svc.EnablePushMirror(p.ctx, owner, req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got := m.runImport(imp)
-	if got.State != onboarding.StFailed || got.ErrorCode != onboarding.CodeAuth || !strings.Contains(got.Error, "clave pública") {
-		t.Fatalf("sin la clave: %s %s %s", got.State, got.ErrorCode, got.Error)
+	if m.Status != onboarding.MirrorPaused || m.PauseReason != onboarding.PauseKey || len(p.sent) != 0 {
+		t.Fatalf("debía esperar la llave sin encolar: %s %s, en cola %d", m.Status, m.PauseReason, len(p.sent))
 	}
-	if got.SshKeySealed == nil {
-		t.Fatal("tras un fallo la llave se conserva para reanudar")
+	public, ok, err := p.svc.DeployKey(p.ctx, p.project.ID)
+	if err != nil || !ok || !strings.HasPrefix(public, "ssh-ed25519 ") {
+		t.Fatalf("sin llave del proyecto: %q %v %v", public, ok, err)
+	}
+	key, err := p.q.GetDeployKey(p.ctx, p.project.ID)
+	if err != nil || len(key.KeySealed) == 0 || strings.Contains(string(key.KeySealed), "PRIVATE KEY") {
+		t.Fatalf("la llave privada no quedó sellada: %v", err)
+	}
+	retry := func() store.ProjectPushMirror {
+		t.Helper()
+		if err := p.svc.RetryPushMirror(p.ctx, owner, p.project, ""); err != nil {
+			t.Fatal(err)
+		}
+		p.push(m.ID)
+		return p.row()
+	}
+
+	// Sin añadir la clave en el destino: se para diciendo qué hacer y no deja nada en disco.
+	if got := retry(); got.PauseReason != onboarding.CodeAuth || !strings.Contains(got.Error, "llave del proyecto") {
+		t.Fatalf("sin la clave: %s %s %s", got.Status, got.PauseReason, got.Error)
 	}
 	noKeysOnDisk(t, keys, "tras un fallo")
 
-	d.allow(imp.SshPublicKey)
-	if _, err := m.svc.Resume(m.ctx, owner, imp.ID, ""); err != nil {
-		t.Fatal(err)
+	d.allow(public)
+	got := retry()
+	if got.Status != onboarding.MirrorActive || got.Error != "" || got.LastHead == "" {
+		t.Fatalf("no envió por ssh: %s %s %s", got.Status, got.PauseReason, got.Error)
 	}
-	got = m.runImport(imp)
-	if got.State != onboarding.StDone || got.ProjectID == nil {
-		t.Fatalf("la importación no terminó: %s %s", got.State, got.Error)
+	if head := git(t, p.bare, nil, "rev-parse", "main"); head != got.LastHead {
+		t.Fatalf("el destino quedó en %s; se anotó %s", head, got.LastHead)
 	}
-	if got.SshKeySealed != nil {
-		t.Error("la importación terminada no conserva la llave")
-	}
-	noKeysOnDisk(t, keys, "tras importar")
-	var err error
-	if m.project, err = m.q.GetProjectByID(m.ctx, *got.ProjectID); err != nil {
-		t.Fatal(err)
-	}
-	key, err := m.q.GetDeployKey(m.ctx, m.project.ID)
-	if err != nil || key.PublicKey != imp.SshPublicKey {
-		t.Fatalf("la llave no pasó al proyecto: %v", err)
-	}
+	noKeysOnDisk(t, keys, "tras enviar")
 
-	// El espejo usa la misma llave, sin pegar nada más.
-	mir := m.enable(url, "")
-	if mir.Status != onboarding.MirrorActive || mir.Url != url {
-		t.Fatalf("espejo: %s %s", mir.Status, mir.Url)
-	}
-	m.upstream("nuevo.txt", "hola\n", "añade nuevo.txt")
-	if err := m.run(mir.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if now := m.mirror(mir.ID); now.Status != onboarding.MirrorActive || now.LastCount != 1 || now.Error != "" {
-		t.Fatalf("no trajo el cambio: %s %d %s %s", now.Status, now.LastCount, now.PauseReason, now.Error)
-	}
-	noKeysOnDisk(t, keys, "tras sincronizar")
-
-	if _, err := m.svc.Delete(m.ctx, owner, m.project, m.project.Slug, m.visto(m.project)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.q.GetDeployKey(m.ctx, m.project.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("al borrar el proyecto se borra su llave: %v", err)
-	}
-}
-
-func TestSSHHostKeyChanged(t *testing.T) {
-	m := newMirrorEnv(t)
-	d := startSSHD(t)
-	keys := sshDirs(t, m)
-	imp := m.startSSH(d.url(filepath.Join(m.linearRepo(), "demo.git")), "demo")
-	if err := m.svc.LaunchImport(m.ctx, m.caller(m.owner), imp.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := m.runImport(imp); got.ErrorCode != onboarding.CodeAuth {
-		t.Fatalf("primer intento: %s %s", got.ErrorCode, got.Error)
-	}
+	// El servidor cambia de clave: no se conecta.
 	d.stop()
 	d.newHostKey()
 	d.start()
-	d.allow(imp.SshPublicKey)
-	if _, err := m.svc.Resume(m.ctx, m.caller(m.owner), imp.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := m.runImport(imp); got.State != onboarding.StFailed || got.ErrorCode != onboarding.CodeHostKey {
-		t.Fatalf("con otra clave de servidor no debía conectar: %s %s %s", got.State, got.ErrorCode, got.Error)
+	p.jd.srv.Land(p.project.JigdProject, "", "tercero", map[string]string{"otro.txt": "x\n"})
+	if after := retry(); after.Status != onboarding.MirrorPaused || after.PauseReason != onboarding.CodeHostKey || after.LastHead != got.LastHead {
+		t.Fatalf("con otra clave de servidor no debía conectar: %s %s %s", after.Status, after.PauseReason, after.Error)
 	}
 	noKeysOnDisk(t, keys, "con la clave del servidor cambiada")
-}
 
-func TestSSHKeyIsErased(t *testing.T) {
-	m := newMirrorEnv(t)
-	if !onboarding.SSHAvailable() {
-		t.Skip("sin ssh")
-	}
-	sshDirs(t, m)
-	owner := m.caller(m.owner)
-
-	// Descartar antes de lanzar.
-	a := m.startSSH("ssh://git@127.0.0.1:1/a/uno.git", "uno")
-	if err := m.svc.Cancel(m.ctx, owner, a.ID); err != nil {
+	if _, err := p.svc.Delete(p.ctx, owner, p.project, p.project.Slug, p.visto(p.project)); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.importState(a.ID); got.State != onboarding.StCanceled || got.SshKeySealed != nil {
-		t.Fatalf("descartada: %s, llave %v", got.State, got.SshKeySealed != nil)
+	if _, err := p.q.GetDeployKey(p.ctx, p.project.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("al borrar el proyecto se borra su llave: %v", err)
 	}
-
-	// Descartar tras un fallo.
-	b := m.startSSH("ssh://git@127.0.0.1:1/a/dos.git", "dos")
-	if err := m.svc.LaunchImport(m.ctx, owner, b.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := m.runImport(b); got.State != onboarding.StFailed || got.ErrorCode != onboarding.CodeNetwork {
-		t.Fatalf("sin servidor: %s %s %s", got.State, got.ErrorCode, got.Error)
-	}
-	if err := m.svc.Cancel(m.ctx, owner, b.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := m.importState(b.ID); got.State != onboarding.StCanceled || got.SshKeySealed != nil {
-		t.Fatalf("descartada tras fallar: %s", got.State)
-	}
-	if _, err := m.svc.Resume(m.ctx, owner, b.ID, ""); err == nil {
-		t.Error("una descartada no se reanuda")
-	}
-
-	// Un día esperando la clave: se descarta sola.
-	c := m.startSSH("ssh://git@127.0.0.1:1/a/tres.git", "tres")
-	m.svc.Sweep(m.ctx)
-	if got := m.importState(c.ID); got.State != onboarding.StAwaitingKey {
-		t.Fatalf("recién creada: %s", got.State)
-	}
-	m.svc.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
-	m.svc.Sweep(m.ctx)
-	if got := m.importState(c.ID); got.State != onboarding.StCanceled || got.SshKeySealed != nil {
-		t.Fatalf("vencida: %s", got.State)
-	}
-}
-
-func TestMirrorBySSHWithoutKey(t *testing.T) {
-	m := newMirrorEnv(t)
-	d := startSSHD(t)
-	keys := sshDirs(t, m)
-	repo := filepath.Join(m.linearRepo(), "demo.git")
-	// Un proyecto que ya tiene la historia del origen y ninguna llave: importado por ssh y sin la suya.
-	imp := m.startSSH(d.url(repo), "demo")
-	d.allow(imp.SshPublicKey)
-	if err := m.svc.LaunchImport(m.ctx, m.caller(m.owner), imp.ID); err != nil {
-		t.Fatal(err)
-	}
-	got := m.runImport(imp)
-	if got.State != onboarding.StDone {
-		t.Fatalf("importación: %s %s", got.State, got.Error)
-	}
-	var err error
-	if m.project, err = m.q.GetProjectByID(m.ctx, *got.ProjectID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.svc.Pool.Exec(rls.WithOrg(m.ctx, m.org.ID), "DELETE FROM project_deploy_keys WHERE project_id = $1", m.project.ID); err != nil {
-		t.Fatal(err)
-	}
-	m.queued = nil
-	mir := m.enable(d.url(repo), "")
-	if mir.Status != onboarding.MirrorPaused || mir.PauseReason != onboarding.PauseKey || len(m.queued) != 0 {
-		t.Fatalf("sin llave debía nacer pausado: %s %s, en cola %d", mir.Status, mir.PauseReason, len(m.queued))
-	}
-	public, ok, err := m.svc.DeployKey(m.ctx, m.project.ID)
-	if err != nil || !ok || public == imp.SshPublicKey {
-		t.Fatalf("debía tener una llave nueva: %v %v", ok, err)
-	}
-	d.allow(public)
-	if err := m.svc.ResumeMirror(m.ctx, m.caller(m.owner), m.project, "no-va"); err == nil {
-		t.Fatal("por ssh no se admite token")
-	}
-	if err := m.svc.ResumeMirror(m.ctx, m.caller(m.owner), m.project, ""); err != nil {
-		t.Fatal(err)
-	}
-	m.upstream("otro.txt", "x\n", "añade otro.txt")
-	if err := m.run(mir.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if now := m.mirror(mir.ID); now.Status != onboarding.MirrorActive || now.LastCount != 1 {
-		t.Fatalf("no trajo el cambio: %s %d %s %s", now.Status, now.LastCount, now.PauseReason, now.Error)
-	}
-	noKeysOnDisk(t, keys, "tras sincronizar")
 }

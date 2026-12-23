@@ -12,7 +12,7 @@ import (
 
 // BulkAction es una acción en lote sobre varios issues a la vez.
 type BulkAction struct {
-	Do    string // close | reopen | label | unlabel | assign | unassign | milestone | status | parent | blocked_by | queue | dequeue
+	Do    string // close | reopen | label | unlabel | assign | unassign | milestone | status | type | estimate | due_on | parent | blocked_by | queue | dequeue
 	Value string // motivo (close: resolved|not_planned), etiqueta (id), persona, hito (id; vacío lo quita), columna, número del padre o del bloqueador (`7` o `#7`), prioridad en la cola
 }
 
@@ -23,6 +23,8 @@ type BulkResult struct {
 	Failed  map[int]string
 	// Errs es el error de cada fallo, para quien necesita distinguir la causa (ciclo, profundidad, no existe…).
 	Errs map[int]error
+	// Moved es, al mover a otro proyecto (bulk_mover.go), el número que cada uno tiene allí.
+	Moved map[int]int
 }
 
 // Bulk aplica la acción a cada issue. Un fallo en uno no detiene a los demás. Quien llama ya comprobó los permisos.
@@ -71,6 +73,12 @@ func (s *Service) Bulk(ctx context.Context, p conv.Project, numbers []int, actor
 			}
 		case "status":
 			err = s.SetStatus(ctx, p, n, actor, a.Value)
+		case "type":
+			err = s.SetType(ctx, p, n, actor, a.Value)
+		case "estimate":
+			err = s.SetEstimate(ctx, p, n, actor, a.Value)
+		case "due_on":
+			err = s.SetDue(ctx, p, n, actor, a.Value)
 		case "parent", "blocked_by":
 			var changed bool
 			if changed, err = s.bulkRelation(ctx, p, n, actor, a.Do, a.Value); err == nil && !changed {

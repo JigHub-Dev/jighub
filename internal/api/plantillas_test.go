@@ -18,6 +18,9 @@ func TestIssueConPlantillaAPI(t *testing.T) {
 	if code != 200 || obj["blank_enabled"] != true || len(obj["templates"].([]any)) != 3 {
 		t.Fatalf("plantillas: %d %v", code, obj)
 	}
+	if links, ok := obj["contact_links"].([]any); !ok || len(links) != 0 {
+		t.Errorf("contact_links: %v", obj["contact_links"])
+	}
 	for body, want := range map[string]string{
 		`{"title":"x","template":"nada"}`:                                                             "unknown_template",
 		`{"title":"x","fields":{"que-paso":"a"}}`:                                                     "invalid",

@@ -7,16 +7,21 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/horario"
 	"jighub/internal/jigd"
 	"jighub/internal/live"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/topesagente"
+	"jighub/internal/webhooks"
 )
 
 // Topes por agente en la web (docs/diseno/TOPES-DE-AGENTES.md): se ven y se cambian en la página del agente, solo quien lo
@@ -43,6 +48,13 @@ type AgentLimitsVM struct {
 // después de wireClaves: envuelve su guardia.
 func (s *Server) wireAgentLimits() {
 	s.agentLimits = &topesagente.Service{Q: s.q}
+	s.agentLimits.OnStop = func(ctx context.Context, project uuid.UUID, agent store.User, st topesagente.State, at time.Time) {
+		x := webhooks.AgentStop{Agent: &agent.ID, Reason: webhooks.StopPerHour, Key: at.UTC().Format("2006010215")}
+		if st.Big != nil {
+			x = webhooks.AgentStop{Agent: &agent.ID, Reason: webhooks.StopMaxFiles, Tx: st.Big.Tx, Key: strconv.FormatUint(st.Big.Tx, 10)}
+		}
+		s.bridge.AgentStopped(ctx, project, x)
+	}
 	s.exch.Frenos = append(s.exch.Frenos, s.agentLimits.Freno())
 	if s.jd != nil {
 		s.jd.Guard = entryGuard{s: s, next: s.jd.Guard}
@@ -100,6 +112,12 @@ func (s *Server) entryAllowed(ctx context.Context, jigdProject, trunk string, fi
 	}
 	for _, p := range projects {
 		if v := s.exch.PuedeEntrar(ctx, actor, p); v != nil {
+			// El veto no dice de qué freno es: el del horario se mira aparte para decirlo fuera (webhooks).
+			if actor.Kind == "agent" {
+				if closed, err := horario.Check(ctx, s.q, actor.ID, s.agentLimits.Clock()); err == nil && closed != nil {
+					s.bridge.AgentOffHours(ctx, p.ID, actor.ID, closed.Until)
+				}
+			}
 			return &jigd.ClosedGate{Motivo: v.Motivo}
 		}
 	}
@@ -182,6 +200,7 @@ func (s *Server) agentLimitsResume(w http.ResponseWriter, r *http.Request, u sto
 	err := s.agentLimits.Resume(r.Context(), a.ID)
 	if err == nil {
 		s.audit.Log(r.Context(), audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentResumed, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP}.By(c.Actor))
+		s.bridge.AgentStateChanged(r.Context(), webhooks.AgentState{Agent: &a.ID, Resumed: true, Reason: webhooks.ResumeLimit, By: c.Actor.ID})
 	}
 	s.finish(w, r, base, err, "Agente reanudado. Con su próximo token vuelve a poder entrar cambios.")
 }

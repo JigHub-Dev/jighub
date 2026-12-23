@@ -464,7 +464,7 @@ templ adminAppsPage(vm AdminAppsVM) {
 						</dl>
 						<form method="post" action={ templ.SafeURL("/admin/aplicaciones/" + it.Card.AppID.String() + "/aprobar") } hx-boost="false">
 							<input type="hidden" name="revision" value={ strconv.Itoa(it.Card.Revision) }/>
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Publicar " + it.Card.Name, Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Publicar " + it.Card.Name, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Cualquiera podrá verla en el directorio. ¿Publicarla?"}})
 						</form>
 						<form class="form form-ancho" method="post" action={ templ.SafeURL("/admin/aplicaciones/" + it.Card.AppID.String() + "/rechazar") } hx-boost="false" novalidate>
 							<input type="hidden" name="revision" value={ strconv.Itoa(it.Card.Revision) }/>
@@ -503,7 +503,7 @@ templ adminAppsPage(vm AdminAppsVM) {
 								<div class="fila-datos"><span>{ fecha(x.At) }</span></div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL("/admin/aplicaciones/" + x.AppID.String() + "/restaurar") } hx-boost="false">
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Levantar retirada", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Levantar la retirada de " + x.Name}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Levantar retirada", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La aplicación volverá a poder usarse. ¿Levantar la retirada?", "aria-label": "Levantar la retirada de " + x.Name}})
 									</form>
 								</div>
 							</li>

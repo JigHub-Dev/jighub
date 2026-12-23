@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,8 +90,8 @@ func KnownByKey(key string) (Issuer, bool) {
 	return Issuer{}, false
 }
 
-// Grantable son las acciones que una política puede dar: lo que un trabajo de CI necesita. Nunca aprobar zonas protegidas ni
-// ajustar el proyecto, y tampoco crear proyectos ni ver la organización.
+// Grantable son las acciones que el canje reconoce en una política, también en las que ya existen. Nunca aprobar zonas protegidas
+// ni ajustar el proyecto, y tampoco crear proyectos ni ver la organización. Lo que puede pedir una política nueva es Offered.
 var Grantable = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectChecks, authz.ProjectDeploy, authz.PackageRead, authz.PackagePublish}
 
 // IsGrantable dice si una política puede dar esa acción.
@@ -103,13 +104,21 @@ func IsGrantable(a authz.Action) bool {
 	return false
 }
 
-// NormalizePermissions valida y ordena los permisos de una política: al menos uno, todos de Grantable, sin repetir.
+// Offered son las acciones que puede pedir una política nueva. Faltan comentar, reportar comprobaciones y apuntar despliegues:
+// el token para jigd solo lleva leer y entrar cambios, el del registro solo paquetes, y la API de jighub no admite ninguno de
+// los dos. Las políticas que ya las tienen se quedan como están: por eso siguen en Grantable.
+var Offered = []authz.Action{authz.ProjectRead, authz.ProjectPropose, authz.ProjectLand, authz.PackageRead, authz.PackagePublish}
+
+// NormalizePermissions valida y ordena los permisos de una política nueva: al menos uno, todos de Offered, sin repetir.
 func NormalizePermissions(in []authz.Action) ([]string, error) {
 	seen := map[authz.Action]bool{}
 	var out []string
 	for _, a := range in {
 		if !IsGrantable(a) {
 			return nil, fmt.Errorf("el permiso «%s» no puede darlo una política de CI", a)
+		}
+		if !slices.Contains(Offered, a) {
+			return nil, fmt.Errorf("el permiso «%s» (%s) no se puede pedir en una política de CI: el token que entrega no sirve para eso. Guarda en la CI un token del agente con ese permiso", authz.ActionLabel(a), a)
 		}
 		if !seen[a] {
 			seen[a] = true

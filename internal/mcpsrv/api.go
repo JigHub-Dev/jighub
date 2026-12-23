@@ -9,10 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
+	"jighub/internal/averia"
+	"jighub/internal/campoerr"
 	"jighub/internal/issues"
+	"jighub/internal/obs"
 	"jighub/internal/tope"
 )
 
@@ -22,15 +26,29 @@ type session struct {
 	c caller
 	// req es el contexto de la petición HTTP: ahí está la memoria apartada para ella (tope.Carry).
 	req context.Context
+	// agent es el nombre con que trabaja quien llama, si lo dice; errandsDue, que la API avisó de recados, y errands, los ya
+	// traídos para este resultado (recados.go).
+	agent      string
+	readOnly   bool // la conexión solo lleva herramientas de lectura (conjuntos.go)
+	errandsDue bool
+	errands    []errandOut
+	// orgOnce marca las llamadas internas de este mensaje para el cupo de organización (Deps.OncePerOrg).
+	orgOnce func(context.Context) context.Context
 }
 
 type apiError struct {
 	Status  int
 	Code    string
 	Message string
+	// Details es `error.details` tal como lo mandó la API; lleva texto sin limpiar.
+	Details json.RawMessage
+	// RetryAfter son los segundos de la cabecera Retry-After; 0 si no vino.
+	RetryAfter int
+	// fault es, en un 5xx, si pudo quedar aplicado, si se puede repetir y con qué identificador buscarlo (internal/averia).
+	fault string
 }
 
-func (e *apiError) Error() string { return e.Message }
+func (e *apiError) Error() string { return e.Message + e.fault }
 
 type recorder struct {
 	h      http.Header
@@ -122,19 +140,61 @@ func (s *session) download(ctx context.Context, path string, max int) (data []by
 	return rec.body.Bytes(), rec.h.Get("Content-Type"), rec.size, nil
 }
 
+// cuttableFile es download para un CSV que la API puede mandar cortado: cuando la respuesta lo avisa (X-Truncated o
+// X-Jighub-Truncado), la última línea dice que hay más. what nombra el archivo y hint es cómo pedir menos cada vez.
+func (s *session) cuttableFile(ctx context.Context, path string, max int, what, hint string) (string, error) {
+	rec, err := s.send(ctx, http.MethodGet, path, nil, max)
+	if err != nil {
+		return "", err
+	}
+	if rec.size > max {
+		return "", errTooLong(what, max, hint)
+	}
+	out := rec.body.String()
+	if rec.h.Get("X-Truncated") != "true" && rec.h.Get("X-Jighub-Truncado") != "true" {
+		return out, nil
+	}
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out + "Hay más: el archivo está cortado; " + hint + ".", nil
+}
+
+// rawBody es un cuerpo que va tal cual, sin pasar a JSON.
+type rawBody struct {
+	kind string // su Content-Type
+	data []byte
+}
+
 // send hace la petición; un estado de error sale como apiError.
 func (s *session) send(ctx context.Context, method, path string, in any, max int) (*recorder, error) {
 	var body io.Reader
-	if in != nil {
+	ctype := "application/json"
+	if z, raw := in.(zipBody); raw {
+		body, ctype = bytes.NewReader(z), "application/zip"
+	} else if v, raw := in.(rawBody); raw {
+		body, ctype = bytes.NewReader(v.data), v.kind
+	} else if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(s.d.Internal(s.held(ctx), s.c.pr, s.c.ip), method, path, body)
+	held := s.held(ctx)
+	if s.req != nil && obs.RequestID(s.req) != "" { // la llamada de dentro sale en el registro con el id de la de /mcp
+		held = obs.WithRequestID(held, obs.RequestID(s.req))
+	}
+	inside := s.d.Internal(held, s.c.pr, s.c.ip)
+	if s.orgOnce != nil {
+		inside = s.orgOnce(inside)
+	}
+	req, err := http.NewRequestWithContext(inside, method, path, body)
 	if err != nil {
 		return nil, err
+	}
+	if req.Body == nil { // como en un servidor de verdad: quien atiende puede leerlo siempre
+		req.Body = http.NoBody
 	}
 	// JoinHostPort: una IPv6 va entre corchetes, o la API no sabría separar la dirección del puerto.
 	req.RemoteAddr = net.JoinHostPort(s.c.ip, "0")
@@ -142,23 +202,61 @@ func (s *session) send(ctx context.Context, method, path string, in any, max int
 		req.Header.Set("Authorization", "Bearer "+raw)
 	}
 	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", ctype)
+	}
+	if s.agent != "" {
+		req.Header.Set(agentHeader, s.agent)
+	}
+	call, _ := ctx.Value(idemCtxKey{}).(*idemCall) // reintentos.go
+	if call != nil && method == http.MethodPost {
+		req.Header.Set("Idempotency-Key", call.key)
 	}
 	rec := &recorder{h: http.Header{}, status: http.StatusOK, max: max}
 	if s.req != nil {
 		rec.kept, _ = s.req.Value(keptKey{}).(*kept)
 	}
 	s.d.API.ServeHTTP(rec, req)
+	if rec.h.Get(errandsHeader) != "" {
+		s.errandsDue = true
+	}
+	if call != nil && rec.h.Get("Idempotency-Replayed") == "true" {
+		call.replayed = true
+	}
 	if rec.status >= 300 {
 		var e struct {
-			Error struct{ Code, Message string } `json:"error"`
+			Error struct {
+				Code, Message string
+				Details       json.RawMessage
+				RequestID     string `json:"request_id"`
+				Applied       string
+				Retry         *averia.Retry
+			} `json:"error"`
 		}
 		if json.Unmarshal(rec.body.Bytes(), &e) != nil || e.Error.Message == "" {
 			e.Error.Code, e.Error.Message = "error", "jighub contestó "+http.StatusText(rec.status)+"."
 		}
 		// Un error puede citar una ruta o un nombre que puso otra persona: en una línea y sin lo que no se ve.
 		msg, _ := issues.VisibleLine(e.Error.Message)
-		return nil, &apiError{Status: rec.status, Code: e.Error.Code, Message: msg}
+		retry, _ := strconv.Atoi(rec.h.Get("Retry-After"))
+		msg += setHint(e.Error.Details) // confirmar.go
+		// Un 429 a mitad de una herramienta dice siempre cuándo volver, también si el mensaje de la ruta no lo traía.
+		if rec.status == http.StatusTooManyRequests && retry > 0 && !strings.Contains(strings.ToLower(msg), "espera") {
+			msg += " Espera " + strconv.Itoa(retry) + " s."
+		}
+		if nota := campoerr.Nota(msg, e.Error.Details); nota != "" {
+			msg += " " + nota
+		}
+		fault := ""
+		if rec.status >= http.StatusInternalServerError {
+			if n := averia.Nota(e.Error.Applied, e.Error.Retry); n != "" {
+				n, _ = issues.VisibleLine(n)
+				fault = " " + n
+			}
+			if id, _ := issues.VisibleLine(e.Error.RequestID); id != "" {
+				fault += " (petición " + id + ")"
+			}
+		}
+		return nil, &apiError{Status: rec.status, Code: e.Error.Code, Message: msg, Details: e.Error.Details, RetryAfter: retry, fault: fault}
 	}
 	return rec, nil
 }

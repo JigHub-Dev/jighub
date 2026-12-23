@@ -20,7 +20,7 @@ templ repliesPage(vm RepliesVM) {
 			@settingsTabs("respuestas")
 			<section class="seccion" aria-labelledby="resp-lista-t">
 				<h2 id="resp-lista-t">Tus respuestas</h2>
-				<p class="mut">{ charsText(len(vm.Rows), vm.Max) } guardadas. Cada una admite Markdown, <code>{ "@nombre" }</code> y <code>#7</code> como un comentario normal.</p>
+				<p class="mut">{ charsText(len(vm.Rows), vm.Max) } guardadas. Cada una admite Markdown, <code>{ "@nombre" }</code> y <code>#7</code> como un comentario normal, y las variables <code>{ "{autor}" }</code>, <code>{ "{yo}" }</code>, <code>{ "{proyecto}" }</code> y <code>{ "{numero}" }</code>, que se rellenan al insertarla.</p>
 				if len(vm.Rows) == 0 {
 					<p class="fila-vacia">Todavía no guardaste ninguna. Escribe la primera abajo, por ejemplo «Pedir más datos» o «Duplicado».</p>
 				} else {
@@ -95,10 +95,10 @@ templ replyRowView(vm RepliesVM, r ReplyRow) {
 
 // ---------- selector del cuadro de comentario ----------
 
-// savedRepliesControl es el botón «Respuestas guardadas» del cuadro de comentario. La lista se pide al abrirlo (respuestas.js) y
-// el texto que se elige se inserta donde está el cursor del cuadro de su formulario.
-templ savedRepliesControl() {
-	<details class="resp" data-resp data-resp-url="/ajustes/respuestas/selector">
+// savedRepliesControl es el botón «Respuestas guardadas» del cuadro de comentario. La lista se pide al abrirlo (respuestas.js) a
+// src (replyPickerURL) y el texto que se elige se inserta donde está el cursor del cuadro de su formulario.
+templ savedRepliesControl(src string) {
+	<details class="resp" data-resp data-resp-url={ src }>
 		<summary class="btn btn-fantasma" aria-keyshortcuts="Control+.">@ui.Icon("message-square")<span>Respuestas guardadas</span></summary>
 		<div class="resp-panel" role="group" aria-label="Respuestas guardadas" aria-live="polite">
 			<p class="resp-vacio">Cargando tus respuestas…</p>
@@ -111,16 +111,34 @@ templ repliesPickerList(vm RepliesPickerVM) {
 		<p class="resp-vacio">Todavía no tienes respuestas guardadas.</p>
 		<a class="resp-pie" href="/ajustes/respuestas">Guardar tu primera respuesta</a>
 	} else {
-		<ul class="resp-lista" role="list">
-			for _, r := range vm.Rows {
-				<li>
-					<button class="resp-item" type="button" data-resp-texto={ r.Body }>
-						<b>{ r.Title }</b>
-						<small>{ r.Preview }</small>
-					</button>
-				</li>
-			}
-		</ul>
+		@pickerRows(vm.Rows)
 		<a class="resp-pie" href="/ajustes/respuestas">Administrar respuestas guardadas</a>
 	}
+	if len(vm.Project) > 0 {
+		<p class="resp-vacio">Del proyecto</p>
+		@pickerRows(vm.Project)
+	}
+	if vm.ProjectHref != "" {
+		<a class="resp-pie" href={ templ.SafeURL(vm.ProjectHref) }>Plantillas del proyecto</a>
+	}
+	if len(vm.Org) > 0 {
+		<p class="resp-vacio">De la organización</p>
+		@pickerRows(vm.Org)
+	}
+	if vm.OrgHref != "" {
+		<a class="resp-pie" href={ templ.SafeURL(vm.OrgHref) }>Plantillas de la organización</a>
+	}
+}
+
+templ pickerRows(rows []ReplyRow) {
+	<ul class="resp-lista" role="list">
+		for _, r := range rows {
+			<li>
+				<button class="resp-item" type="button" data-resp-texto={ r.Body }>
+					<b>{ r.Title }</b>
+					<small>{ r.Preview }</small>
+				</button>
+			</li>
+		}
+	</ul>
 }

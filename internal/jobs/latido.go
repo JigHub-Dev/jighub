@@ -15,20 +15,23 @@ import (
 // Todo trabajo que pueda correr mucho rato, pesar en memoria o impedir el siguiente mientras está en curso (periodico.go)
 // deja un latido. River no rescata uno «en curso» hasta pasada una hora: el que deja de latir vuelve a la cola a los pocos
 // minutos. Si jighub muere con él varias veces (maxCaidas) se aparta, y durante caidaPausa no se vuelve a intentar.
-var latidoKinds = []string{ImportProjectArgs{}.Kind(), MigrateArgs{}.Kind(), BringAccountArgs{}.Kind(), MirrorSyncArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsArgs{}.Kind(),
+var latidoKinds = []string{MigrateArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsArgs{}.Kind(),
 	ExportIssuesArgs{}.Kind(), SweepExportsArgs{}.Kind(), LoadIssuesArgs{}.Kind(), SweepLoadsArgs{}.Kind(),
 	ExportProjectArgs{}.Kind(), SweepProjectExportsArgs{}.Kind(),
 	TickTasksArgs{}.Kind(), CleanTasksArgs{}.Kind(),
 	SyncOSVArgs{}.Kind(), DepsArgs{}.Kind(), DepsSweepArgs{}.Kind(), PushMirrorArgs{}.Kind(), PushTickArgs{}.Kind(),
-	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), UpdateCheckArgs{}.Kind(), FreezeSyncArgs{}.Kind()}
+	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), RetireInactiveArgs{}.Kind(), UpdateCheckArgs{}.Kind(), FreezeSyncArgs{}.Kind(),
+	RestackArgs{}.Kind(), RestackSweepArgs{}.Kind(), ReviewRemindersArgs{}.Kind(), PublishReleasesArgs{}.Kind(),
+	MeterUsageArgs{}.Kind(), DeploymentTickArgs{}.Kind(), BackportArgs{}.Kind(), BackportSweepArgs{}.Kind(),
+	CodeWatchArgs{}.Kind(), DailyReportArgs{}.Kind()}
 
 // latidoNuevos son los que la versión anterior trabaja sin latir: durante una subida, sin latido anotado no se rescatan.
 var latidoNuevos = []string{
 	RefreshTrunkArgs{}.Kind(), RefreshAllArgs{}.Kind(), IndexCodeArgs{}.Kind(), IndexSymbolsArgs{}.Kind(), BlameFileArgs{}.Kind(),
 	FlushMailArgs{}.Kind(), SecurityNoticesArgs{}.Kind(), PurgeWebhooksArgs{}.Kind(), SweepImportsArgs{}.Kind(),
-	SweepMigrationsArgs{}.Kind(), MirrorTickArgs{}.Kind(), SweepSpaceArgs{}.Kind(), ProjectOrgsArgs{}.Kind(),
+	SweepMigrationsArgs{}.Kind(), SweepSpaceArgs{}.Kind(), ProjectOrgsArgs{}.Kind(),
 	ExpireCIArgs{}.Kind(), PurgeTrashArgs{}.Kind(), SweepOrphansArgs{}.Kind(), SendPushArgs{}.Kind(), RunAutomationsArgs{}.Kind(),
-	AuditTickArgs{}.Kind(), AuditSendArgs{}.Kind(),
+	AuditTickArgs{}.Kind(), AuditSendArgs{}.Kind(), StallAlertArgs{}.Kind(),
 }
 
 const (
@@ -138,7 +141,7 @@ RETURNING kind, coalesce(args->>'mirror_id', ''), state = 'discarded'`, latidoKi
 	if err != nil {
 		return 0, err
 	}
-	var mirrors, broken []string
+	var mirrors []string
 	n := 0
 	for rows.Next() {
 		var kind, mirror string
@@ -152,9 +155,6 @@ RETURNING kind, coalesce(args->>'mirror_id', ''), state = 'discarded'`, latidoKi
 			mirrors = append(mirrors, mirror)
 		}
 		if discarded {
-			if mirror != "" {
-				broken = append(broken, mirror)
-			}
 			slog.Error("trabajos: se aparta uno que tumbó el proceso varias veces", "tipo", kind, "veces", maxCaidas)
 		} else {
 			slog.Info("trabajos: vuelve a la cola uno que dejó de latir", "tipo", kind)
@@ -164,17 +164,9 @@ RETURNING kind, coalesce(args->>'mirror_id', ''), state = 'discarded'`, latidoKi
 		return n, err
 	}
 	if len(mirrors) > 0 { // la reserva de la corrida muerta impediría la nueva
-		if _, err = pool.Exec(ctx, `UPDATE project_mirrors SET running_since = NULL WHERE id = ANY($1::uuid[])`, mirrors); err != nil {
-			return n, err
-		}
-		// El envío saliente (espejo_saliente.go) usa el mismo argumento: sus ids no se cruzan con los de arriba.
 		if _, err = pool.Exec(ctx, `UPDATE project_push_mirrors SET running_since = NULL WHERE id = ANY($1::uuid[])`, mirrors); err != nil {
 			return n, err
 		}
-	}
-	if len(broken) > 0 { // como una corrida fallida: se ve en el espejo y espera a su próximo turno
-		_, err = pool.Exec(ctx, `UPDATE project_mirrors SET error = 'La sincronización detuvo el servidor varias veces y se apartó.', updated_at = now(),
-  next_run_at = now() + make_interval(secs => interval_secs) WHERE id = ANY($1::uuid[])`, broken)
 	}
 	return n, err
 }

@@ -75,6 +75,19 @@ func (s *Service) Pinned(ctx context.Context, p conv.Project) ([]Issue, error) {
 // Subscription es el estado de una persona frente a un issue.
 type Subscription struct {
 	State string // conv.SubSubscribed | conv.SubMuted | "" (sin fila: no sigue el issue)
+	// EveryComment dice que, además de seguirlo, pidió cada comentario nuevo.
+	EveryComment bool
+}
+
+// SubAll es cómo dicen la API, MCP y jh «lo sigo y avísame de cada comentario».
+const SubAll = "all"
+
+// Level es el estado con «cada comentario» a la vista: SubAll, conv.SubSubscribed, conv.SubMuted o "".
+func (s Subscription) Level() string {
+	if s.EveryComment {
+		return SubAll
+	}
+	return s.State
 }
 
 // Subscribed dice que recibe avisos de lo que pasa en el issue.
@@ -86,7 +99,19 @@ func (s Subscription) Muted() bool { return s.State == conv.SubMuted }
 // SubscriptionOf devuelve si la persona sigue el issue, lo silenció o no tiene nada.
 func (s *Service) SubscriptionOf(ctx context.Context, p conv.Project, number int, userID uuid.UUID) (Subscription, error) {
 	st, err := s.conv.SubscriptionOf(ctx, Subject(p, number), userID)
-	return Subscription{State: st}, err
+	sub := Subscription{State: st}
+	if err == nil && st == conv.SubSubscribed {
+		sub.EveryComment, err = s.conv.EveryComment(ctx, Subject(p, number), userID)
+	}
+	return sub, err
+}
+
+// SubscribeAll suscribe a la persona y le avisa además de cada comentario nuevo del issue.
+func (s *Service) SubscribeAll(ctx context.Context, p conv.Project, number int, userID uuid.UUID) error {
+	if _, err := s.Get(ctx, p, number); err != nil {
+		return err
+	}
+	return s.conv.SetEveryComment(ctx, Subject(p, number), userID)
 }
 
 // Subscribe suscribe a la persona a los avisos del issue (también si lo había silenciado).

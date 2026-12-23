@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
@@ -344,6 +345,9 @@ func (s *Service) issueTerminal(ctx context.Context, q *store.Queries, grant sto
 // terminal no usa jigd: recibe los tokens de la API.
 func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.OauthApp, grant store.OauthGrant, ip string) (TokenResponse, *Error) {
 	var zero TokenResponse
+	if grant.RunnerID == nil { // con qué versión de jh o de jig entra la cuenta; un runner es una máquina, no cuenta
+		apiusage.IdentifyRenewal(ctx, grant.UserID)
+	}
 	if app.ClientID == ClientTerminal {
 		return s.issueTerminal(ctx, q, grant, ip)
 	}
@@ -354,7 +358,7 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 		if err != nil {
 			return zero, serverErr()
 		}
-		scopes, err := s.Runners.Scopes(ctx, runner)
+		scopes, err := s.Runners.SessionScopes(ctx, runner, grant.ID)
 		if err != nil {
 			return zero, invalidGrant(err.Error())
 		}

@@ -43,6 +43,7 @@ type pkgRow struct {
 	Dev       bool     `json:"dev"`
 	Requires  []string `json:"requires"`
 	SinceTx   int64    `json:"since_tx"`
+	License   string   `json:"license"`
 }
 
 func (r pkgRow) key() string { return r.Ecosystem + "\x00" + r.Name + "\x00" + r.Version }
@@ -84,6 +85,7 @@ func (s *Service) Compute(ctx context.Context, p store.Project) error {
 // lockfiles son los archivos de bloqueo vigentes, los de menos carpetas primero, hasta el tope; y los que quedaron fuera.
 func (s *Service) lockfiles(ctx context.Context, project uuid.UUID) ([]found, []found, error) {
 	var out []found
+	var paths []string
 	after := ""
 	for {
 		rows, err := s.Q.ListDepsPaths(ctx, store.ListDepsPathsParams{ProjectID: project, After: after, Lim: pathPage})
@@ -93,6 +95,7 @@ func (s *Service) lockfiles(ctx context.Context, project uuid.UUID) ([]found, []
 		for _, r := range rows {
 			if len(r.Path) <= maxPath && lockfile.Recognizes(r.Path) { // Recognizes ya salta vendor, node_modules y compañía
 				out = append(out, found{path: r.Path, tx: r.Tx})
+				paths = append(paths, r.Path)
 			}
 		}
 		if len(rows) < pathPage {
@@ -100,11 +103,23 @@ func (s *Service) lockfiles(ctx context.Context, project uuid.UUID) ([]found, []
 		}
 		after = rows[len(rows)-1].Path
 	}
+	// Un manifiesto con su bloqueo al lado sobra; y los bloqueos van antes, para que el tope no se lo lleven los manifiestos.
+	read, omitted := orderLockfiles(out, paths)
+	return read, omitted, nil
+}
+
+// sortLockfiles pone los bloqueos antes que los manifiestos y, dentro de cada grupo, los de menos carpetas primero.
+func sortLockfiles(out []found) {
+	declared := func(p string) int {
+		if lockfile.Declared(p) {
+			return 1
+		}
+		return 0
+	}
 	slices.SortFunc(out, func(a, b found) int {
-		return cmp.Or(cmp.Compare(strings.Count(a.path, "/"), strings.Count(b.path, "/")), cmp.Compare(a.path, b.path))
+		return cmp.Or(cmp.Compare(declared(a.path), declared(b.path)), cmp.Compare(strings.Count(a.path, "/"), strings.Count(b.path, "/")),
+			cmp.Compare(a.path, b.path))
 	})
-	n := min(len(out), MaxLockfiles)
-	return out[:n], out[n:], nil
 }
 
 // read lee de jig los archivos que cambiaron desde lo guardado (o que habían quedado cortados), dentro del tope de paquetes. Lo que
@@ -220,7 +235,7 @@ func rows(f lockfile.File, tx int64, seen map[string]int64, limit, edgeLimit int
 	index := map[string]int{}
 	for _, k := range f.Packages {
 		r := pkgRow{Ecosystem: cmp.Or(k.Ecosystem, f.Ecosystem), Name: k.Name, Version: k.Version, Direct: k.Direct, Dev: k.Dev,
-			Requires: []string{}, SinceTx: tx}
+			Requires: []string{}, SinceTx: tx, License: k.License}
 		if r.Ecosystem == "" || r.Name == "" || r.Version == "" {
 			continue // el propio proyecto o una carpeta local: no es algo que tenga fallos publicados
 		}
@@ -242,6 +257,7 @@ func rows(f lockfile.File, tx int64, seen map[string]int64, limit, edgeLimit int
 			have := &out[i]
 			have.Direct, have.Dev = have.Direct || r.Direct, have.Dev && r.Dev
 			have.Requires = union(have.Requires, r.Requires)
+			have.License = cmp.Or(have.License, r.License)
 			continue
 		}
 		if len(out) >= limit {

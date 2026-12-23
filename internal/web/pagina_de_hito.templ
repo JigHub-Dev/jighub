@@ -36,9 +36,38 @@ templ milestoneDetailView(vm MilestoneDetailVM) {
 				<p class="hito-cifras num">
 					<b>{ nstr(vm.D.Milestone.Percent()) } %</b>
 					<span>{ nstr(vm.D.Milestone.Closed) } de { plural(vm.D.Milestone.Total(), "issue cerrada", "issues cerradas") }</span>
+					if vm.D.Milestone.PointsText() != "" {
+						<span>{ vm.D.Milestone.PointsText() }</span>
+					}
 				</p>
+				if vm.D.Forecast != nil {
+					<p class="mut">
+						Al ritmo de las últimas cuatro semanas quedaría sin abiertas el { ui.Fecha(*vm.D.Forecast) }.
+						if vm.D.Milestone.Due != nil && vm.D.Forecast.After(*vm.D.Milestone.Due) {
+							@ui.PillIcon("aviso", "triangle-alert", "no llega a la fecha")
+						}
+					</p>
+				}
 				@milestoneChart(vm)
 			</section>
+			if vm.Perms.Triage && vm.D.Milestone.State == "open" && vm.D.Milestone.Open+vm.Proposals.Open > 0 {
+				<form class="hito-acciones" method="post" action={ templ.SafeURL(milestoneHref(vm.Base, vm.D.Milestone.ID) + "/estado") }>
+					<input type="hidden" name="accion" value="cerrar"/>
+					<label for="hito-abiertas">Al cerrar el hito, lo abierto ({ nstr(vm.D.Milestone.Open + vm.Proposals.Open) })</label>
+					<select id="hito-abiertas" name="abiertas">
+						<option value="">se queda en este hito</option>
+						<option value="none">se queda sin hito</option>
+						for _, m := range vm.Targets {
+							<option value={ m.ID.String() }>{ "pasa a «" + m.Title + "»" }</option>
+						}
+					</select>
+					<button class="btn btn-secundario btn-pequeno" type="submit">Cerrar el hito</button>
+				</form>
+			}
+			@milestoneProposals(vm)
+			if len(vm.Map.Steps) > 0 {
+				@milestoneDepMap(vm)
+			}
 			<nav class="tabs tabs-sub hito-pestanas" aria-label="Issues del hito">
 				<a class="tab" href={ templ.SafeURL(milestoneHref(vm.Base, vm.D.Milestone.ID)) } if vm.D.State == "open" { aria-current="page" }>Abiertas ({ nstr(vm.D.Milestone.Open) })</a>
 				<a class="tab" href={ templ.SafeURL(milestoneHref(vm.Base, vm.D.Milestone.ID) + "?ver=cerradas") } if vm.D.State == "closed" { aria-current="page" }>Cerradas ({ nstr(vm.D.Milestone.Closed) })</a>
@@ -121,6 +150,65 @@ func milestonePageHref(vm MilestoneDetailVM, page int) string {
 		q += "&ver=cerradas"
 	}
 	return milestoneHref(vm.Base, vm.D.Milestone.ID) + q
+}
+
+// milestoneDepMap es el mapa de dependencias abiertas del hito: el dibujo y, debajo, lo mismo en texto.
+templ milestoneDepMap(vm MilestoneDetailVM) {
+	<section class="mapa-dep" aria-labelledby="mapa-dep-tit">
+		<h2 id="mapa-dep-tit">Dependencias abiertas</h2>
+		if d, ok := drawDepMap(vm.Map); ok {
+			<div class="mapa-dep-dibujo" tabindex="0" role="img" aria-label="Dibujo de las dependencias; la lista de debajo dice lo mismo">
+				<svg width={ nstr(d.W) } height={ nstr(d.H) } viewBox={ "0 0 " + nstr(d.W) + " " + nstr(d.H) } aria-hidden="true">
+					<defs>
+						<marker id="flecha-dep" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path class="mapa-dep-punta" d="M0 0 L8 4 L0 8 z"></path></marker>
+					</defs>
+					for _, p := range d.Paths {
+						<path class="mapa-dep-linea" d={ p } marker-end="url(#flecha-dep)"></path>
+					}
+					for _, b := range d.Boxes {
+						<rect class={ "mapa-dep-caja", templ.KV("del-hito", b.In) } x={ nstr(b.X) } y={ nstr(b.Y) } width={ nstr(depBoxW) } height={ nstr(depBoxH) } rx="6"></rect>
+						<text class="mapa-dep-num" x={ nstr(b.X + depBoxW/2) } y={ nstr(b.Y + depBoxH/2) }>{ b.Label }</text>
+					}
+				</svg>
+			</div>
+		}
+		<ol class="mapa-dep-pasos">
+			for k, step := range vm.Map.Steps {
+				<li>
+					<b>
+						if k == 0 {
+							Se puede empezar ya
+						} else {
+							Paso { nstr(k + 1) }
+						}
+					</b>
+					<ul role="list">
+						for _, n := range step {
+							<li>
+								<a class="mono" href={ templ.SafeURL(depHref(vm.Base, n.MapRef)) }>{ n.MapRef.String() }</a>
+								{ " " }{ n.Title }
+								if n.In {
+									<span class="mut">{ " " }· del hito</span>
+								}
+								if len(n.WaitsFor) > 0 {
+									<span class="mut">
+										{ " " }· espera a
+										for _, w := range n.WaitsFor {
+											{ " " }
+											<a class="mono" href={ templ.SafeURL(depHref(vm.Base, w)) }>{ w.String() }</a>
+										}
+									</span>
+								}
+							</li>
+						}
+					</ul>
+				</li>
+			}
+		</ol>
+		if vm.Map.More {
+			<p class="mut">Hay más dependencias de las que se miran: el mapa está incompleto.</p>
+		}
+	</section>
 }
 
 // milestoneChart es el avance en el tiempo: el total a trazos y las cerradas en línea llena, con los números debajo.

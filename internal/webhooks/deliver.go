@@ -45,6 +45,22 @@ func Sign(secret string, at time.Time, body []byte) string {
 	return "t=" + t + ",v1=" + hex.EncodeToString(m.Sum(nil))
 }
 
+// signature es la cabecera de una entrega. Recién rotado el secreto lleva dos firmas v1, la del nuevo y la del anterior: Verify
+// y los SDK aceptan cualquiera.
+func (s *Service) signature(w store.Webhook, secret string, body []byte) string {
+	at := s.now()
+	header := Sign(secret, at, body)
+	if len(w.PreviousSecretSealed) == 0 || !w.PreviousSecretUntil.Valid || !at.Before(w.PreviousSecretUntil.Time) {
+		return header
+	}
+	previous, err := open(s.master, w.PreviousSecretSealed)
+	if err != nil {
+		return header
+	}
+	_, v1, _ := strings.Cut(Sign(previous, at, body), ",")
+	return header + "," + v1
+}
+
 // Verify comprueba la cabecera de firma de una entrega recibida. `tolerance` es lo más viejo que se acepta (5 minutos es lo
 // habitual); 0 no comprueba la hora. Quien recibe webhooks de jighub puede copiar esta función.
 func Verify(secret, header string, body []byte, now time.Time, tolerance time.Duration) error {
@@ -163,6 +179,52 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		s.record(ctx, d.ID, "failed", 0, "el webhook estaba pausado", "", 0, attempt)
 		return Result{}, nil
 	}
+	// El agente que creó o redirigió el webhook pudo perder el acceso, o el proyecto volverse privado, mientras esto esperaba.
+	if ok, err := s.passes(ctx, w, d.ProjectID, d.EventType); err != nil {
+		return Result{Retry: true}, err
+	} else if !ok {
+		s.record(ctx, d.ID, "failed", 0, errAgentBlind, "", 0, attempt)
+		return Result{}, nil
+	}
+	// El parte diario pudo apagarse, o quien lo puso dejar de poder, mientras esperaba (diario.go).
+	if d.EventType == DailyReport && d.RedeliveryOf == nil {
+		may := false
+		if w.DailyHour != nil && w.DailyBy != nil && d.ProjectID != nil {
+			if _, _, may, err = s.mayReport(ctx, *w.DailyBy, *d.ProjectID); err != nil {
+				return Result{Retry: true}, err
+			}
+			if !may {
+				if err := s.dailyOff(ctx, w.ID); err != nil {
+					return Result{Retry: true}, err
+				}
+			}
+		}
+		if !may {
+			s.record(ctx, d.ID, "failed", 0, "el parte diario está apagado", "", 0, attempt)
+			return Result{}, nil
+		}
+	}
+	// Lo que causó una cuenta apartada (web/cuarentena.go) y esperaba en la cola no sale.
+	var sent Envelope
+	if json.Unmarshal(d.Payload, &sent) == nil && sent.Actor != "" {
+		u, err := s.q.GetUserByHandle(ctx, sent.Actor)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Result{Retry: true}, err
+		}
+		if err == nil && u.QuarantinedAt.Valid {
+			s.record(ctx, d.ID, "failed", 0, "la cuenta que lo causó está apartada", "", 0, attempt)
+			return Result{}, nil
+		}
+	}
+	// Ni lo que causó otra persona y la nombra.
+	named, err := s.q.NamesQuarantinedAccount(ctx, string(d.Payload))
+	if err != nil {
+		return Result{Retry: true}, err
+	}
+	if named {
+		s.record(ctx, d.ID, "failed", 0, "nombra una cuenta apartada", "", 0, attempt)
+		return Result{}, nil
+	}
 	if err := s.withdraw(ctx, &d); err != nil { // reintentos y reenvíos: el comentario pudo borrarse después
 		return Result{Retry: true}, err
 	}
@@ -212,7 +274,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	req.Header.Set(HeaderEvent, d.EventType)
 	req.Header.Set(HeaderDelivery, d.ID.String())
 	req.Header.Set(HeaderEventID, d.EventID.String())
-	req.Header.Set(HeaderSignature, Sign(sec, s.now(), body))
+	req.Header.Set(HeaderSignature, s.signature(w, sec, body))
 	resp, err := s.client.http.Do(req)
 	ms := int(time.Since(start).Milliseconds())
 	if err != nil {

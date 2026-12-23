@@ -18,3 +18,9 @@ SELECT * FROM trunk_owners WHERE project_id = $1;
 -- name: SetProtectedMarkers :exec
 INSERT INTO trunk_settings (project_id, protected_markers) VALUES ($1, $2)
 ON CONFLICT (project_id) DO UPDATE SET protected_markers = $2, updated_at = now();
+
+-- name: ReplaceProtectedMarkers :execrows
+-- Cambia la lista solo si sigue siendo la que se leyó: con 0 filas, alguien la cambió entre medias.
+INSERT INTO trunk_settings (project_id, protected_markers) VALUES (sqlc.arg(project_id), sqlc.arg(patterns)::text[])
+ON CONFLICT (project_id) DO UPDATE SET protected_markers = sqlc.arg(patterns)::text[], updated_at = now()
+WHERE trunk_settings.protected_markers = sqlc.arg(seen)::text[];

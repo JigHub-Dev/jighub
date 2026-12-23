@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // las horas de silencio van en la zona de cada dispositivo, también en una imagen sin zonas
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/fecha"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -24,6 +26,7 @@ import (
 const (
 	margin      = 10 * time.Second // lo más reciente se deja: puede haber filas anteriores aún sin confirmar
 	between     = time.Minute      // un envío por dispositivo y minuto
+	perHour     = 8                // envíos por dispositivo y hora; pasados, solo sale enseguida lo roto
 	maxFailures = 10
 	maxWait     = time.Hour
 	perPass     = 200 // dispositivos por pasada
@@ -31,25 +34,45 @@ const (
 	inbox       = "/avisos"
 )
 
-// Las tres clases que se pueden elegir. No hay más: lo de algo que se sigue (classFollow) va con el interruptor de revisión y
-// solo cambia lo que dice.
+// Las clases que se pueden elegir, cada una con su interruptor, salvo lo de algo que se sigue (classFollow), que va con el de
+// revisión y solo cambia lo que dice. Pasado el tope por hora solo sale enseguida classBroken.
 const (
 	classBroken = iota
 	classReview
 	classMention
 	classFollow
+	classQuestion
+	classStuck
+	classStall
+	classLimit
+	classIdle
+	classDrained
 )
 
-var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobación", "Te mencionaron", "Novedades en lo que sigues"}
+var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobación", "Te mencionaron", "Novedades en lo que sigues",
+	"Un agente te pregunta", "Un agente está atascado", "El enjambre se atasca", "Tope o presupuesto",
+	"Un agente parece parado", "La cola quedó sin tareas"}
 
 func classOf(kind string) (int, bool) {
 	switch kind {
-	case "incidente", "reversion", "reparacion", "atascado":
+	case "incidente", "reversion", "reparacion", "atascado", "analisis-grave": // de análisis, la consulta solo trae el inmediato
 		return classBroken, true
 	case "aprobacion", "propuesta", "review_request":
 		return classReview, true
 	case "mencion", "mention":
 		return classMention, true
+	case "pregunta":
+		return classQuestion, true
+	case "agente-atascado":
+		return classStuck, true
+	case "enjambre-atascado":
+		return classStall, true
+	case "tope-agente", "presupuesto":
+		return classLimit, true
+	case "parado":
+		return classIdle, true
+	case "cola-agentes": // de la cola, la consulta solo trae el de «quedó sin tareas»
+		return classDrained, true
 	}
 	if _, ok := notify.FollowVerb(kind); ok {
 		return classFollow, true
@@ -58,7 +81,7 @@ func classOf(kind string) (int, bool) {
 }
 
 func wants(d store.PushDevice, class int) bool {
-	return [...]bool{d.Broken, d.Review, d.Mentions, d.Review}[class]
+	return [...]bool{d.Broken, d.Review, d.Mentions, d.Review, d.Questions, d.AgentStuck, d.SwarmStall, d.Limits, d.AgentIdle, d.QueueDrained}[class]
 }
 
 type item struct {
@@ -113,6 +136,8 @@ func unchanged(a, b store.PushDevice) bool {
 	sameMinute := func(x, y *int16) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	return bytes.Equal(a.SessionTokenHash, b.SessionTokenHash) && a.Endpoint == b.Endpoint && a.ShowText == b.ShowText &&
 		a.Broken == b.Broken && a.Review == b.Review && a.Mentions == b.Mentions &&
+		a.Questions == b.Questions && a.AgentStuck == b.AgentStuck && a.SwarmStall == b.SwarmStall && a.Limits == b.Limits &&
+		a.AgentIdle == b.AgentIdle && a.QueueDrained == b.QueueDrained &&
 		sameMinute(a.QuietFrom, b.QuietFrom) && sameMinute(a.QuietTo, b.QuietTo)
 }
 
@@ -122,7 +147,7 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 		return false, err
 	}
 	// En silencio no se mira nada ni se avanza: al terminar sale todo junto.
-	if until, quiet := quietUntil(s.Now(), d); quiet {
+	if until, quiet := QuietUntil(s.Now(), d); quiet {
 		return false, s.q.PushPostpone(ctx, store.PushPostponeParams{ID: d.ID, NextAt: pgtype.Timestamptz{Time: until, Valid: true}})
 	}
 	items, full, err := s.pending(ctx, d, cutoff)
@@ -131,6 +156,9 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 	}
 	if len(items) == 0 {
 		return false, s.q.PushNothing(ctx, store.PushNothingParams{ID: d.ID, SeenUntil: cutoff})
+	}
+	if ok, err := s.hourSlot(ctx, d, items); !ok {
+		return false, err
 	}
 	payload, err := encode(compose(items, d.ShowText, full))
 	if err != nil {
@@ -145,6 +173,19 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 		return false, nil // se acabó la tanda: no es un fallo del dispositivo
 	}
 	return sendErr == nil, s.record(context.WithoutCancel(ctx), d, cutoff, sendErr)
+}
+
+// hourSlot dice si a este dispositivo aún le cabe un envío en la hora, para que muchos agentes no lo hagan sonar sin parar. Lo
+// que no cabe no se da por avisado: se junta y sale cuando pase la hora, o antes si algo se rompe.
+func (s *Service) hourSlot(ctx context.Context, d store.PushDevice, items []item) (bool, error) {
+	row, err := s.q.HitThrottle(ctx, store.HitThrottleParams{Key: "push:hora:" + d.ID.String(), WindowSeconds: time.Hour.Seconds()})
+	if err != nil {
+		return false, err
+	}
+	if int(row.Hits) <= perHour || slices.ContainsFunc(items, func(it item) bool { return it.class == classBroken }) {
+		return true, nil
+	}
+	return false, s.q.PushPostpone(ctx, store.PushPostponeParams{ID: d.ID, NextAt: pgtype.Timestamptz{Time: s.Now().Add(between), Valid: true}})
 }
 
 func (s *Service) record(ctx context.Context, d store.PushDevice, cutoff pgtype.Timestamptz, sendErr error) error {
@@ -223,12 +264,35 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 		if !ok || !wants(d, class) {
 			continue
 		}
-		if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
-			return nil, false, err
-		} else if !ok {
-			continue
+		title, body := n.Title, n.Body
+		switch n.Kind {
+		case "pregunta": // su título y su cuerpo llevan lo que escribió el agente: no salen
+			title, body = n.ByAgent+" pregunta", questionBody(d.Tz, n.HasFallback, n.ExpiresAt.Time)
+			if n.Blocked {
+				title += " (está parado)"
+			}
+		case "tope-agente", "parado": // el cuerpo puede llevar el motivo que escribió quien lo paró, o la tarea que escribió el agente
+			body = ""
 		}
-		add(item{class: class, title: notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.Title), body: n.Body, path: safePath(n.Href), tag: fmt.Sprintf("n%d", n.ID)})
+		if n.ProjectID == uuid.Nil { // un tope o un presupuesto sin proyecto: es de la cuenta; recortada a una organización, no
+			if onlyOrg != uuid.Nil {
+				continue
+			}
+		} else {
+			if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
+				return nil, false, err
+			} else if !ok {
+				continue
+			}
+			// Algunos avisos piden más que leer el proyecto (el de análisis, poder entrar cambios).
+			if ok, err := reader.Sees(as, actor, n.Kind, n.ProjectID); err != nil {
+				return nil, false, err
+			} else if !ok {
+				continue
+			}
+			title = notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, title)
+		}
+		add(item{class: class, title: title, body: body, path: safePath(n.Href), tag: fmt.Sprintf("n%d", n.ID)})
 	}
 	conv, err := s.q.ListPushConvNotices(ctx, store.ListPushConvNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff, MaxRows: perDevice})
 	if err != nil {
@@ -266,6 +330,25 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 	return items, len(notices) == perDevice || len(conv) == perDevice, nil
 }
 
+// questionBody es lo que se dice de una pregunta: si tiene respuesta por defecto y cuándo vence, en la zona del dispositivo.
+// La respuesta en sí la escribió el agente y se lee en la página.
+func questionBody(tz string, fallback bool, expires time.Time) string {
+	due := "Vence el " + fecha.DiaHora(expires.In(zone(tz))) + "."
+	if fallback {
+		return due + " Si nadie contesta, sigue con su respuesta por defecto."
+	}
+	return due + " No tiene respuesta por defecto."
+}
+
+// zone es la zona horaria del dispositivo; si no se conoce, UTC.
+func zone(tz string) *time.Location {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
 // encode pasa el aviso a JSON; si no cabe, va sin texto y lleva a los avisos.
 func encode(m message) ([]byte, error) {
 	b, err := json.Marshal(m)
@@ -298,6 +381,9 @@ func compose(items []item, showText, full bool) message {
 		return m
 	}
 	m := message{T: fmt.Sprintf("%d avisos nuevos", len(items)), U: inbox, Tag: "resumen"}
+	if !slices.ContainsFunc(items, func(it item) bool { return it.class != classQuestion }) {
+		m.U = "/preguntas" // todas se contestan ahí
+	}
 	if full {
 		m.T = "Muchos avisos nuevos"
 	}
@@ -331,15 +417,12 @@ func clip(s string, n int) string {
 	return s
 }
 
-// quietUntil dice si ahora son horas de silencio del dispositivo y cuándo terminan.
-func quietUntil(now time.Time, d store.PushDevice) (time.Time, bool) {
+// QuietUntil dice si en now son horas de silencio del dispositivo y cuándo terminan.
+func QuietUntil(now time.Time, d store.PushDevice) (time.Time, bool) {
 	if d.QuietFrom == nil || d.QuietTo == nil || *d.QuietFrom == *d.QuietTo {
 		return time.Time{}, false
 	}
-	loc, err := time.LoadLocation(d.Tz)
-	if err != nil {
-		loc = time.UTC
-	}
+	loc := zone(d.Tz)
 	t := now.In(loc)
 	m, from, to := t.Hour()*60+t.Minute(), int(*d.QuietFrom), int(*d.QuietTo)
 	if from < to && (m < from || m >= to) || from > to && m < from && m >= to {

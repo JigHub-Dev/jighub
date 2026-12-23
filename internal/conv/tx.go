@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
 	"jighub/internal/store"
@@ -29,6 +28,3 @@ func (s *Service) Tx(ctx context.Context, f func(ctx context.Context, tx pgx.Tx,
 	}
 	return tx.Commit(ctx)
 }
-
-// Pool es el pool con el que se creó el servicio (nil en las pruebas que no lo necesitan).
-func (s *Service) Pool() *pgxpool.Pool { return s.pool }

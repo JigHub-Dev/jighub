@@ -5,8 +5,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +90,48 @@ func (s *Server) graftedNow(ctx context.Context, p store.Project, tx uint64, kep
 		return kept
 	}
 	return now
+}
+
+// carried dice, con la misma función que «dónde está» y «qué le falta» (trunks.Chain), dónde está hoy un cambio que se injertó:
+// also son los troncos que se nombran en su cabecera y gone, aquellos a los que fue y ya no lo tienen. En la historia de otro
+// tronco solo hay la ficha de jig. Si no se pueden leer las reversiones no se nombra ninguno.
+func (s *Server) carried(ctx context.Context, p store.Project, tx uint64, out []trunks.Graft) (also []trunks.Graft, gone map[string]bool) {
+	sent := alsoOn(out)
+	if len(sent) == 0 || jigd.TrunkOf(ctx) != "" {
+		return sent, nil
+	}
+	list, err := s.trunkList(ctx, p)
+	var where map[string]trunks.Presence
+	if err == nil {
+		var tips strings.Builder
+		for _, t := range list.Trunks {
+			if t.Name != trunks.Principal {
+				fmt.Fprintf(&tips, "%s@%d,", t.Name, t.Tip)
+			}
+		}
+		// Empieza como la clave de graftedNow: llevarlo desde aquí la olvida.
+		where, err = memo(s.cache, fmt.Sprintf("grafted:%s:%d:where:%d:%s", jigKey(p), tx, len(out), tips.String()), time.Hour, func() (map[string]trunks.Presence, error) {
+			graph := trunks.FromInfos(list.Trunks)
+			trunks.AddGrafts(graph, out)
+			return trunks.NewChain(graph, trunks.ProjectReverts(s.jd, s.q, p)).Where(ctx, tx)
+		})
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "troncos: no se pudo saber dónde está un cambio injertado", "tx", tx, "error", err)
+		return nil, nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(where)) {
+		if w := where[name]; w.As > 0 && trunks.ProposalOf(name) == 0 {
+			also = append(also, trunks.Graft{ToTrunk: name, ToTx: w.As})
+		}
+	}
+	gone = map[string]bool{}
+	for _, g := range sent {
+		if _, has := where[g.ToTrunk]; !has {
+			gone[g.ToTrunk] = true
+		}
+	}
+	return also, gone
 }
 
 // alsoOn son los injertos de un cambio que se nombran en su cabecera: los que fueron a un tronco que no es la copia de una propuesta.

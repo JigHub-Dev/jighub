@@ -17,6 +17,12 @@ import (
 	"jighub/internal/store"
 )
 
+func init() {
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, _ *http.ServeMux) {
+		s.accounts.OnTeamAnswered, s.accounts.OnTeamAsked = s.noticeTeamAnswer, s.noticeTeamMemberAsk
+	})
+}
+
 // Pedir unirse a un equipo y mantenedores de equipo (docs/diseno/pedir-unirse-a-un-equipo.md). Las reglas están en
 // internal/accounts; aquí, lo que se pinta en la ficha, los formularios y los avisos.
 
@@ -117,7 +123,6 @@ func (s *Server) orgTeamAskDecide(w http.ResponseWriter, r *http.Request, u stor
 		if accept {
 			msg += s.tokensInherit(r.Context(), nil, who.ID)
 		}
-		s.noticeTeamAnswer(r.Context(), u, org, t, who, id, accept)
 	}
 	s.finish(w, r, teamPath(org, t), err, msg)
 }
@@ -154,11 +159,39 @@ func (s *Server) noticeTeamAsk(ctx context.Context, by store.User, org store.Org
 	}
 }
 
-func (s *Server) noticeTeamAnswer(ctx context.Context, by store.User, org store.Organization, t store.Team, to store.User, request uuid.UUID, accept bool) {
-	title := "No aceptaron tu petición de entrar al equipo " + org.Slug + "/" + t.Slug
-	if accept {
-		title = "Ya estás en el equipo " + org.Slug + "/" + t.Slug
+// noticeTeamMemberAsk es accounts.OnTeamAsked: alguien pide que se sume a otra cuenta.
+func (s *Server) noticeTeamMemberAsk(ctx context.Context, n accounts.TeamAsk) {
+	by, err := s.q.GetUser(ctx, n.By.ID)
+	if err != nil {
+		slog.Warn("equipos: no se pudo avisar de una petición", "organización", n.Org.Slug, "equipo", n.Team.Slug, "error", err)
+		return
 	}
-	s.evAccess(ctx, by, to.Handle, org.ID, "equipo-respuesta:"+request.String(), notify.Event{Title: title, Href: teamPath(org, t),
+	handles, err := s.accounts.TeamDeciders(ctx, n.Org, n.Team.ID)
+	if err != nil {
+		slog.Warn("equipos: no se pudo saber a quién avisar de una petición", "organización", n.Org.Slug, "equipo", n.Team.Slug, "error", err)
+		return
+	}
+	dest := "equipo-pide-otro:" + n.Team.ID.String() + ":" + n.To.ID.String() + ":" + time.Now().UTC().Format("2006-01-02")
+	for _, h := range handles {
+		s.evAccess(ctx, by, h, n.Org.ID, dest, notify.Event{Title: "@" + by.Handle + " pide sumar a @" + n.To.Handle + " al equipo " + n.Org.Slug + "/" + n.Team.Slug,
+			Href: teamPath(n.Org, n.Team), Body: "Lo acepta o lo rechaza una persona en la ficha del equipo."})
+	}
+}
+
+// noticeTeamAnswer es accounts.OnTeamAnswered: el aviso es el mismo conteste quien conteste y por donde conteste.
+func (s *Server) noticeTeamAnswer(ctx context.Context, n accounts.TeamAnswer) {
+	by, err := s.q.GetUser(ctx, n.By.ID)
+	if err != nil {
+		slog.Warn("equipos: no se pudo avisar de la respuesta a una petición", "organización", n.Org.Slug, "equipo", n.Team.Slug, "error", err)
+		return
+	}
+	title := "No aceptaron tu petición de entrar al equipo " + n.Org.Slug + "/" + n.Team.Slug
+	if n.AskedForThem {
+		title = "No te sumaron al equipo " + n.Org.Slug + "/" + n.Team.Slug
+	}
+	if n.Accept {
+		title = "Ya estás en el equipo " + n.Org.Slug + "/" + n.Team.Slug
+	}
+	s.evAccess(ctx, by, n.To.Handle, n.Org.ID, "equipo-respuesta:"+n.Request.String(), notify.Event{Title: title, Href: teamPath(n.Org, n.Team),
 		Body: "Lo contestó @" + by.Handle + "."})
 }

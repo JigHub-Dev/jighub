@@ -1,179 +1,426 @@
 package migrate
 
-// La wiki del repositorio es otro repositorio de git (`<repo>.wiki.git`): lo trae onboarding.FetchWiki y las páginas las
-// guarda internal/wiki con sus permisos. Que no haya wiki no es un error, y lo que no tiene arreglo reintentando se anota y no
-// detiene la migración.
+// La wiki de GitLab, Gitea y Forgejo, que se lee por su API (la de GitHub y la de Bitbucket solo existen como
+// repositorio git, y el servidor no clona). Entran las páginas en markdown, con los enlaces entre ellas cambiados a las
+// direcciones de aquí, y sus imágenes se copian (copiar.go). Una página que ya existe no se toca.
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"path"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
-	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/issueimport"
 	"jighub/internal/md"
-	"jighub/internal/motivo"
-	"jighub/internal/onboarding"
-	"jighub/internal/secciones"
 	"jighub/internal/wiki"
 )
 
-// WikiSource trae los archivos de la wiki de un repositorio (onboarding.Service).
+// maxWikiBytes es el texto que se junta de una wiki antes de guardarla.
+const maxWikiBytes = 32 << 20
+
+// SourcePage es una página de la wiki del origen.
+type SourcePage struct {
+	Path  string // su dirección en la wiki del origen: «home», «guia/instalar», «Otra-Pagina»
+	Title string
+	Body  string
+	Why   string // por qué no se puede traer; vacío si se puede
+}
+
+// WikiSource lo cumple un Provider que sabe leer la wiki por la API.
 type WikiSource interface {
-	FetchWiki(ctx context.Context, rawURL, token string) (*onboarding.Wiki, error)
+	// WikiVisibility dice quién lee la wiki en el origen (public, internal o private); vacío es que no hay wiki.
+	WikiVisibility(ctx context.Context) (string, error)
+	WikiPages(ctx context.Context, fn func(SourcePage) error) error
 }
 
-func wikiURL(cloneURL string) string { return strings.TrimSuffix(cloneURL, ".git") + ".wiki.git" }
+// ---- GitLab ----
 
-const (
-	wikiLeftNames = 20 // cuántos nombres caben en el resumen de lo que quedó fuera
-	wikiNameRunes = 60
-)
-
-// wikiName deja un nombre de la wiki de origen listo para enseñar: viene de fuera, así que sin caracteres de control ni de
-// los que cambian la dirección del texto, y con el largo acotado.
-func wikiName(name string) string {
-	name = strings.Map(func(c rune) rune {
-		if !unicode.IsPrint(c) {
-			return '?'
-		}
-		return c
-	}, strings.ToValidUTF8(name, "?"))
-	if r := []rune(name); len(r) > wikiNameRunes {
-		name = string(r[:wikiNameRunes]) + "…"
+// WikiVisibility implementa WikiSource.
+func (g *GitLab) WikiVisibility(ctx context.Context) (string, error) {
+	in, err := g.projectInfo(ctx)
+	if err != nil {
+		return "", err
 	}
-	return name
+	if (in.WikiEnabled != nil && !*in.WikiEnabled) || in.WikiAccess == "disabled" {
+		return "", nil
+	}
+	if in.WikiAccess == "private" { // solo los miembros, aunque el proyecto sea público
+		return "private", nil
+	}
+	if in.Visibility == "public" || in.Visibility == "internal" {
+		return in.Visibility, nil
+	}
+	return "private", nil
 }
 
-// wikiPageOf convierte un archivo Markdown en una página: el título sale del nombre del archivo («Primeros-pasos.md»), salvo
-// que traiga una cabecera con `title:`, como las de GitLab.
-func wikiPageOf(name string, body []byte) (title, text string) {
-	title = strings.ToValidUTF8(strings.TrimSuffix(name, path.Ext(name)), "?")
-	title = strings.NewReplacer("/", " - ", "-", " ", "_", " ").Replace(title)
-	text = strings.ReplaceAll(strings.ToValidUTF8(string(body), "\uFFFD"), "\r\n", "\n")
-	if rest, ok := strings.CutPrefix(text, "---\n"); ok {
-		if head, tail, ok := strings.Cut(rest, "\n---\n"); ok {
-			for _, line := range strings.Split(head, "\n") {
-				if v, ok := strings.CutPrefix(line, "title:"); ok {
-					if v = strings.Trim(strings.TrimSpace(v), `"'`); v != "" {
-						title, text = v, tail
-					}
-				}
-			}
-		}
+// WikiPages implementa WikiSource: la lista sin texto y, de cada página, la suya.
+func (g *GitLab) WikiPages(ctx context.Context, fn func(SourcePage) error) error {
+	type entry struct {
+		Slug   string `json:"slug"`
+		Title  string `json:"title"`
+		Format string `json:"format"`
 	}
-	title = strings.Join(strings.Fields(title), " ")
-	if utf8.RuneCountInString(title) > wiki.MaxTitle {
-		title = strings.TrimSpace(string([]rune(title)[:wiki.MaxTitle]))
-	}
-	return title, text
-}
-
-func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
-	if r.s.Wiki == nil || r.s.WikiSource == nil || r.user == nil {
-		pr.detail = "No se trajo la wiki: esta instalación no tiene cómo"
-		return nil
-	}
-	if h, ok := r.prov.(interface {
-		HasWiki(context.Context) (bool, error)
-	}); ok {
-		has, err := h.HasWiki(ctx)
-		if err != nil {
+	var list []entry
+	// GitLab entrega la lista entera de una vez.
+	err := g.gl.List(ctx, "/wikis", wiki.MaxPages*4, func(raw json.RawMessage) error {
+		var p entry
+		if err := json.Unmarshal(raw, &p); err != nil {
 			return err
 		}
-		if !has {
-			pr.detail = "El repositorio no tiene wiki"
-			return nil
-		}
-	}
-	src, err := r.s.WikiSource.FetchWiki(ctx, wikiURL(r.prov.CloneURL()), r.token)
-	var bad *onboarding.Failure
-	var refused *accounts.Error
-	switch {
-	case errors.Is(err, onboarding.ErrNoWiki):
-		pr.detail = "El repositorio no tiene wiki"
+		list = append(list, p)
 		return nil
-	case errors.As(err, &bad) && bad.Permanent:
-		return r.wikiLeft(ctx, pr, oneLine(motivo.Limpio(bad.Msg)))
-	case errors.As(err, &bad):
-		return &failure{code: "wiki", msg: "La wiki no se pudo traer: " + oneLine(motivo.Limpio(bad.Msg))}
-	case errors.As(err, &refused):
-		return r.wikiLeft(ctx, pr, oneLine(refused.Msg))
-	case err != nil:
-		return err
+	})
+	if errors.Is(err, issueimport.ErrNotFound) {
+		return nil
 	}
-	defer src.Close()
-	content := &wikiContent{r: r, pr: pr, src: src, bases: wikiBases(r.prov.CloneURL()), files: map[string]int{},
-		links: map[string]wikiTarget{}, done: map[int]string{}, why: map[int]string{}}
-	var pages []wiki.Draft
-	var paths []string // la ruta de cada página, en el mismo orden
-	seen := map[string]bool{}
-	note := "Importada de la wiki de " + r.label()
-	for i, f := range src.Files {
-		leave := func(why string) {
-			pr.failed++
-			r.addNote(ctx, PieceWiki, wikiName(f.Path), why, "", "")
-		}
+	if err != nil {
+		return wrap(err)
+	}
+	for _, p := range list {
+		out := SourcePage{Path: issueimport.Clip(p.Slug, 300), Title: issueimport.Clip(p.Title, 500)}
 		switch {
-		case !onboarding.IsMarkdown(f.Path):
-			content.files[f.Path] = i
-		case strings.HasPrefix(path.Base(f.Path), "_"):
-			leave("La barra lateral y el pie de la wiki de origen no tienen equivalente.")
-		case f.Body == nil:
-			leave("La página es demasiado grande.")
+		case p.Format != "" && p.Format != "markdown":
+			out.Why = "está escrita en " + issueimport.Clip(p.Format, 20) + " y la wiki de aquí es markdown"
+		case !safePagePath(p.Slug):
+			out.Why = "su dirección no es válida"
 		default:
-			title, text := wikiPageOf(f.Path, f.Body)
-			slug := md.WikiSlug(title)
-			if slug != "" && seen[slug] {
-				leave("Otra página de la wiki de origen ya usa esa dirección.")
+			var page struct {
+				Content string `json:"content"`
+			}
+			err := g.gl.GetJSON(ctx, "/wikis/"+url.PathEscape(p.Slug), nil, &page)
+			switch {
+			case errors.Is(err, issueimport.ErrNotFound), errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget):
+				out.Why = "no se pudo leer"
+			case err != nil:
+				return wrap(err)
+			}
+			out.Body = page.Content
+		}
+		if err := fn(out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// safePagePath rechaza lo que, puesto en una dirección de la API, podría llevar a otra parte.
+func safePagePath(p string) bool {
+	if p == "" || len(p) > 300 || strings.ContainsRune(p, '\\') {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- Gitea y Forgejo ----
+
+// WikiVisibility implementa WikiSource.
+func (g *Gitea) WikiVisibility(ctx context.Context) (string, error) {
+	in, err := g.repository(ctx)
+	if err != nil {
+		return "", err
+	}
+	if off(in.HasWiki) || off(in.HasWikiContents) || in.ExternalWiki != nil {
+		return "", nil
+	}
+	return in.Visibility(), nil
+}
+
+// WikiPages implementa WikiSource.
+func (g *Gitea) WikiPages(ctx context.Context, fn func(SourcePage) error) error {
+	type entry struct {
+		Title string `json:"title"`
+		Sub   string `json:"sub_url"`
+	}
+	var list []entry
+	err := g.gt.Items(ctx, "/wiki/pages", nil, func(raw json.RawMessage) error {
+		var p entry
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		if len(list) <= wiki.MaxPages*4 {
+			list = append(list, p)
+		}
+		return nil
+	})
+	if errors.Is(err, issueimport.ErrNotFound) { // una wiki sin páginas
+		return nil
+	}
+	if err != nil {
+		return wrap(err)
+	}
+	for _, p := range list {
+		name, uerr := url.PathUnescape(p.Sub)
+		out := SourcePage{Path: issueimport.Clip(name, 300), Title: issueimport.Clip(p.Title, 500)}
+		if uerr != nil || !safePagePath(name) || strings.Contains(name, "/") {
+			out.Why = "su dirección no es válida"
+		} else {
+			var page struct {
+				Content string `json:"content_base64"`
+			}
+			err := g.gt.GetJSON(ctx, "/wiki/page/"+url.PathEscape(name), nil, &page)
+			switch {
+			case errors.Is(err, issueimport.ErrNotFound), errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget):
+				out.Why = "no se pudo leer"
+			case err != nil:
+				return wrap(err)
+			default:
+				b, derr := base64.StdEncoding.DecodeString(page.Content)
+				if derr != nil {
+					out.Why = "no se pudo leer"
+				}
+				out.Body = string(b)
+			}
+		}
+		if err := fn(out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---- la pieza ----
+
+// wikiKey deja una dirección o un nombre de página del origen como se comparan: sin mayúsculas, con guiones por espacios.
+func wikiKey(p string) string {
+	p = strings.Trim(strings.TrimPrefix(strings.TrimSpace(p), "./"), "/")
+	return strings.ToLower(strings.ReplaceAll(p, " ", "-"))
+}
+
+// wikiTitles da a cada página un título con una dirección que no tenga otra del mismo lote: dos «instalar» de carpetas
+// distintas no pueden quedar en una.
+func wikiTitles(pages []SourcePage) []string {
+	taken := map[string]bool{}
+	out := make([]string, len(pages))
+	for i, p := range pages {
+		title := strings.Join(strings.Fields(p.Title), " ")
+		if title == "" {
+			title = strings.ReplaceAll(path.Base(p.Path), "-", " ")
+		}
+		fit := func(t string, room int) string {
+			if utf8.RuneCountInString(t) > room {
+				t = strings.TrimSpace(string([]rune(t)[:room]))
+			}
+			return t
+		}
+		t := fit(title, wiki.MaxTitle)
+		if taken[md.WikiSlug(t)] {
+			t = fit(strings.ReplaceAll(strings.ReplaceAll(p.Path, "-", " "), "/", " - "), wiki.MaxTitle)
+		}
+		for n := 2; taken[md.WikiSlug(t)] && n < wiki.MaxPages+2; n++ {
+			t = fmt.Sprintf("%s %d", fit(title, wiki.MaxTitle-6), n)
+		}
+		taken[md.WikiSlug(t)] = true
+		out[i] = t
+	}
+	return out
+}
+
+// wikiTarget busca a qué página de la wiki apunta un enlace escrito en la página from.
+func wikiTarget(dest, from string, known map[string]string) (title, fragment string, ok bool) {
+	dest, fragment, _ = strings.Cut(dest, "#")
+	if fragment != "" {
+		fragment = "#" + fragment
+	}
+	// Las direcciones completas no se tocan; las que empiezan por «/» solo si son las de la propia wiki.
+	if dest == "" || strings.HasPrefix(dest, "//") || strings.Contains(dest, ":") {
+		return "", "", false
+	}
+	if strings.HasPrefix(dest, "/") {
+		at := -1
+		for _, mark := range []string{"/-/wikis/", "/wikis/", "/wiki/"} {
+			if i := strings.Index(dest, mark); i >= 0 {
+				at = i + len(mark)
+				break
+			}
+		}
+		if at < 0 {
+			return "", "", false
+		}
+		dest, from = dest[at:], ""
+	}
+	if d, err := url.PathUnescape(dest); err == nil {
+		dest = d
+	}
+	dest = strings.TrimSuffix(dest, ".md")
+	for _, k := range []string{wikiKey(path.Join(path.Dir(from), dest)), wikiKey(dest)} {
+		if t, found := known[k]; found {
+			return t, fragment, true
+		}
+	}
+	return "", "", false
+}
+
+// rewriteWiki cambia los enlaces entre páginas a las direcciones de aquí; lo demás queda como estaba.
+func rewriteWiki(ctx context.Context, body, from string, known map[string]string) (string, error) {
+	refs, err := md.WikiRefs(ctx, body)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	done := 0
+	for _, ref := range refs {
+		var with string
+		switch ref.Kind {
+		case md.WikiRefDest:
+			t, frag, ok := wikiTarget(ref.Text, from, known)
+			if !ok {
 				continue
 			}
-			seen[slug] = true
-			pages = append(pages, wiki.Draft{Title: title, Body: text, Note: note})
-			paths = append(paths, f.Path)
+			with = md.WikiSlug(t) + frag
+		case md.WikiRefBrackets:
+			// El origen escribe [[texto|página]] y aquí es [[Página|texto]].
+			text, target, piped := strings.Cut(ref.Text, "|")
+			if !piped {
+				target, text = text, ""
+			}
+			t, _, ok := wikiTarget(strings.TrimSpace(target), from, known)
+			if !ok || strings.ContainsAny(t, "[]|") {
+				continue
+			}
+			with = "[[" + t + "]]"
+			if text = strings.TrimSpace(text); text != "" && text != t {
+				with = "[[" + t + "|" + text + "]]"
+			}
+		default:
+			continue
 		}
+		b.WriteString(body[done:ref.Start])
+		b.WriteString(with)
+		done = ref.End
 	}
-	content.index(pages, paths)
-	pr.total = len(pages)
-	if len(pages) == 0 {
-		pr.detail = content.detail(ctx)
+	b.WriteString(body[done:])
+	return b.String(), nil
+}
+
+var errWikiFull = errors.New("la wiki no cabe entera")
+
+func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
+	src, ok := r.prov.(WikiSource)
+	if !ok || r.s.Wiki == nil || r.user == nil {
+		pr.detail = "No hay wiki que traer por la API de este origen"
 		return nil
+	}
+	proj, err := r.s.Q.GetProjectByID(ctx, r.proj.ID)
+	if err != nil {
+		return err
+	}
+	// Un token que no llega a la wiki no tumba el resto. Sin token, la pieza se omite y lo dice (skipWithoutToken).
+	denied := func(err error) error {
+		var pe *PermanentError
+		if !errors.As(err, &pe) || r.m.TokenSealed == nil {
+			return err
+		}
+		pr.detail = "No se trajo la wiki: " + r.label() + " no dejó leerla. " + oneLine(pe.Msg)
+		r.addNote(ctx, PieceWiki, "", pr.detail, "", "")
+		return nil
+	}
+	origin, err := src.WikiVisibility(ctx)
+	if err != nil {
+		return denied(err)
+	}
+	if origin == "" {
+		pr.detail = "El origen no tiene wiki"
+		return nil
+	}
+	if wouldExpose(proj.Visibility, origin) {
+		pr.detail = "No se trajo la wiki: en " + r.label() + " la lee menos gente que este proyecto"
+		r.addNote(ctx, PieceWiki, "", pr.detail+".", "", "")
+		return nil
+	}
+	var pages []SourcePage
+	bytes := 0
+	err = src.WikiPages(ctx, func(p SourcePage) error {
+		pr.total++
+		switch {
+		case p.Why == "" && len(p.Body) > wiki.MaxBody:
+			p.Why = "pasa de 256 KiB"
+		case p.Why == "" && strings.TrimSpace(p.Body) == "":
+			p.Why = "está vacía"
+		}
+		if p.Why != "" {
+			pr.failed++
+			r.addNote(ctx, PieceWiki, p.Path, "No se trajo: "+p.Why+".", "", "")
+			return pr.tick(ctx)
+		}
+		if len(pages) >= wiki.MaxPages || bytes+len(p.Body) > maxWikiBytes {
+			return errWikiFull
+		}
+		bytes += len(p.Body)
+		p.Body = strings.ToValidUTF8(strings.ReplaceAll(p.Body, "\x00", ""), "\uFFFD")
+		pages = append(pages, p)
+		return pr.tick(ctx)
+	})
+	if errors.Is(err, errWikiFull) {
+		r.addNote(ctx, PieceWiki, "", fmt.Sprintf("Quedó fuera: solo caben %d páginas o %d MiB de texto.", wiki.MaxPages, maxWikiBytes>>20), "", "")
+	} else if err != nil {
+		return denied(err)
+	}
+	if len(pages) == 0 {
+		return nil
+	}
+	titles := wikiTitles(pages)
+	known := map[string]string{}
+	drafts := make([]wiki.Draft, len(pages))
+	for i, p := range pages {
+		known[wikiKey(p.Path)] = titles[i]
+		drafts[i] = wiki.Draft{Title: titles[i], Body: p.Body, Note: "Importada de " + r.label(), Source: r.m.Source}
+	}
+	for i, p := range pages { // «[[Nombre de página]]» nombra por el título
+		if k := wikiKey(p.Title); known[k] == "" {
+			known[k] = titles[i]
+		}
 	}
 	u, err := r.s.Q.GetUser(ctx, *r.user)
 	if err != nil {
 		return err
 	}
-	content.who = wiki.Who{User: u, Actor: authz.ActorOf(u)}
-	if err := r.openSection(ctx, pr, secciones.Wiki); err != nil {
+	who := wiki.Who{User: u, Actor: authz.ActorOf(u)}
+	// Las que ya estaban como vinieron pueden tener imágenes sin copiar (un corte, una espera del origen): se completan
+	// antes de traer las demás, para no pedir dos veces las de las nuevas.
+	completed, err := r.s.Wiki.Complete(ctx, r.proj, who, r.m.Source, func(ctx context.Context, title, body string) (string, error) {
+		if err := pr.tick(ctx); err != nil {
+			return "", err
+		}
+		return r.wikiAssets(ctx, who, title, body), nil
+	})
+	var denial *wiki.Error
+	if err != nil && !errors.As(err, &denial) { // sin permiso lo dice la importación, que viene ahora
 		return err
 	}
-	res, err := r.s.Wiki.Import(ctx, r.proj, content.who, pages, content.adapt)
+	res, err := r.s.Wiki.Import(ctx, r.proj, who, drafts, func(ctx context.Context, i int, body string) (string, error) {
+		body, err := rewriteWiki(ctx, body, pages[i].Path, known)
+		if err != nil {
+			return "", err
+		}
+		return r.wikiAssets(ctx, who, pages[i].Path, body), nil
+	})
 	pr.created, pr.existing = res.Created, res.Existing
+	pr.failed += len(res.Skipped)
 	for _, s := range res.Skipped {
-		pr.failed++
-		r.addNote(ctx, PieceWiki, wikiName(s.Title), "Quedó fuera: "+oneLine(s.Why), "", "")
+		r.addNote(ctx, PieceWiki, s.Title, "No se trajo: "+oneLine(s.Why), "", "")
 	}
-	pr.detail = content.detail(ctx)
 	var we *wiki.Error
-	switch {
-	case errors.As(err, &we):
-		return r.wikiLeft(ctx, pr, we.Msg)
-	case errors.As(err, &refused):
-		return r.wikiLeft(ctx, pr, oneLine(refused.Msg))
+	if errors.As(err, &we) { // sin permiso de wiki, archivado o llena: las demás piezas siguen
+		r.addNote(ctx, PieceWiki, "", "La wiki no entró entera: "+we.Msg, "", "")
+		pr.detail = we.Msg
+		return nil
+	}
+	if err == nil {
+		pr.detail = "Las imágenes de sus páginas se copian; otros archivos subidos a la wiki del origen siguen allí"
+		if completed > 0 {
+			pr.detail += fmt.Sprintf(". Se completaron imágenes que faltaban en %d %s", completed, pluralWord(completed, "página que ya estaba", "páginas que ya estaban"))
+		}
 	}
 	return err
-}
-
-// wikiLeft anota por qué no entró (toda o en parte) y deja la pieza hecha.
-func (r *runner) wikiLeft(ctx context.Context, pr *progress, why string) error {
-	msg := "La wiki no entró entera: " + why
-	r.addNote(ctx, PieceWiki, "", msg, "", "")
-	if pr.detail != "" {
-		msg = strings.TrimSuffix(msg, ".") + ". " + pr.detail
-	}
-	pr.detail = msg
-	return nil
 }

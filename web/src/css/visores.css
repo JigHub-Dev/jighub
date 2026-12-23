@@ -43,6 +43,9 @@
 .nb-texto .prosa h2 { font-size: 20px }
 .nb-cuerpo-salida { min-width: 0 }
 .nb-texto-salida { margin: 0; padding: var(--e2) var(--e3); overflow: auto; max-height: 28rem; font: 400 var(--t-codigo)/1.55 var(--f-codigo); white-space: pre; color: var(--texto) }
+.nb-tabla { overflow: auto; max-height: 28rem }
+.nb-tabla table { border-collapse: collapse; font: 400 var(--t-codigo)/1.55 var(--f-codigo) }
+.nb-tabla :is(th, td) { padding: var(--e1) var(--e3); border: 1px solid var(--borde); text-align: right; white-space: pre; vertical-align: top }
 .nb-stderr { background: var(--aviso-fondo); color: var(--aviso-texto); border-radius: var(--r-fila) }
 .nb-error { background: var(--peligro-fondo); color: var(--peligro-texto); border-radius: var(--r-fila) }
 .nb-error-titulo { padding: var(--e2) var(--e3) 0; color: var(--peligro-texto); font-weight: 600 }
@@ -71,6 +74,32 @@
 .mapa-botones[hidden] { display: none }
 .geo { cursor: pointer }
 .geo path { vector-effect: non-scaling-stroke; stroke: var(--accion); stroke-linecap: round; stroke-linejoin: round }
+.api { display: grid; gap: var(--e3); padding: var(--e4) }
+.api-titulo b { font-size: 20px; margin-right: var(--e2) }
+.api-texto { white-space: pre-wrap; max-width: 80ch }
+.api h2 { font-size: 1.17em }
+.api section { display: grid; gap: var(--e2) }
+.api-op { border: 1px solid var(--borde); border-radius: var(--r-control); padding: var(--e2) var(--e3) }
+.api-op summary { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: baseline; cursor: pointer; overflow-wrap: anywhere }
+.api-op > :not(summary) { margin-top: var(--e2) }
+.api-metodo { min-width: 6ch; font: 600 var(--t-pequeno)/1.5 var(--f-codigo) }
+.api-metodo[data-metodo='GET'] { color: var(--accion) }
+.api-metodo[data-metodo='DELETE'] { color: var(--peligro-texto) }
+.api-tabla { overflow-x: auto }
+.api-tabla table { border-collapse: collapse; min-width: 100% }
+.api-tabla :is(th, td) { padding: var(--e1) var(--e3); border: 1px solid var(--borde); text-align: left; vertical-align: top; overflow-wrap: anywhere }
+.medio-marco img { max-width: 100%; height: auto }
+.pieza { display: grid; justify-items: center; gap: var(--e3); padding: var(--e5) }
+.pieza svg { width: 100%; max-height: 70vh }
+.pieza-lados { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e4) }
+.pieza-lados a[aria-current] { font-weight: 600 }
+.pieza path { stroke: currentColor; stroke-width: .5px; vector-effect: non-scaling-stroke }
+.pieza-t0 { fill: color-mix(in srgb, var(--accion) 45%, black); color: color-mix(in srgb, var(--accion) 45%, black) }
+.pieza-t1 { fill: color-mix(in srgb, var(--accion) 65%, black); color: color-mix(in srgb, var(--accion) 65%, black) }
+.pieza-t2 { fill: color-mix(in srgb, var(--accion) 85%, black); color: color-mix(in srgb, var(--accion) 85%, black) }
+.pieza-t3 { fill: var(--accion); color: var(--accion) }
+.pieza-t4 { fill: color-mix(in srgb, var(--accion) 75%, white); color: color-mix(in srgb, var(--accion) 75%, white) }
+.pieza-t5 { fill: color-mix(in srgb, var(--accion) 55%, white); color: color-mix(in srgb, var(--accion) 55%, white) }
 .geo-area { fill: var(--accion); fill-opacity: .16; fill-rule: evenodd; stroke-width: 1.5 }
 .geo-linea { fill: none; stroke-width: 2.5 }
 .geo-punto { fill: none; stroke-width: 10 }

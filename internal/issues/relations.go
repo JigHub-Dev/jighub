@@ -5,13 +5,14 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
 
-// Sub-issues y dependencias entre issues del mismo proyecto.
+// Sub-issues y dependencias entre issues del mismo proyecto (las de proyectos distintos, en cross.go).
 //
 //   - Sub-issues: un issue tiene a lo sumo un padre y varios hijos; sin ciclos y hasta MaxDepth niveles (la raíz es el nivel 1).
 //   - Dependencias: «A bloquea a B» (B está bloqueado por A); sin ciclos. Un issue abierto con algún bloqueador abierto está
@@ -149,6 +150,17 @@ func (s *Service) withCounts(ctx context.Context, i *Issue) error {
 		return err
 	}
 	i.Parent, i.SubTotal, i.SubClosed, i.OpenBlockers = int(c.ParentNumber), int(c.SubTotal), int(c.SubClosed), int(c.OpenBlockers)
+	// Los sub-issues de otros proyectos: solo los que quien mira puede leer (cross_tree.go).
+	kids, err := s.q.CrossChildCounts(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	for _, k := range kids {
+		if conv.CanRead(ctx, i.ProjectID, k.ProjectID) {
+			i.SubTotal += int(k.Total)
+			i.SubClosed += int(k.Closed)
+		}
+	}
 	return nil
 }
 
@@ -174,6 +186,7 @@ func (s *Service) SetParent(ctx context.Context, p conv.Project, number int, act
 		return err
 	}
 	var oldParent int
+	var replaced []uuid.UUID // padres de otro proyecto que este sustituye (cross_history.go)
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		if err := q.LockIssueRelations(ctx, p.ID.String()); err != nil {
 			return err
@@ -203,11 +216,25 @@ func (s *Service) SetParent(ctx context.Context, p conv.Project, number int, act
 		if len(chain)+int(h) > MaxDepth {
 			return ErrDepth
 		}
+		// El árbol puede seguir en otro proyecto (cross_tree.go).
+		out, err := q.HasCrossTreeIn(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if out {
+			if err := fitsUnder(ctx, q, p.ID, child.ID, par.ID); err != nil {
+				return err
+			}
+		}
+		if replaced, err = dropCrossParent(ctx, q, child.ID, par.ID, actor); err != nil { // un solo padre
+			return err
+		}
 		return q.SetIssueParent(ctx, store.SetIssueParentParams{ChildID: child.ID, ParentID: par.ID, CreatedBy: actor.Name})
 	})
 	if err != nil || oldParent == -1 {
 		return err
 	}
+	s.notifyParentReplaced(ctx, p, number, replaced, actor)
 	if oldParent > 0 {
 		if err := s.relEvent(ctx, p, oldParent, actor, "sub_removed", "child", number); err != nil {
 			return err
@@ -271,6 +298,19 @@ func (s *Service) CreateChild(ctx context.Context, p conv.Project, parent int, a
 	if len(chain)+1 > MaxDepth {
 		return Issue{}, ErrDepth
 	}
+	out, err := s.q.HasCrossTreeIn(ctx, p.ID)
+	if err != nil {
+		return Issue{}, err
+	}
+	if out {
+		up, _, err := walkUpTo(ctx, p.ID, par.ID, uuid.Nil, parentSteps(s.q))
+		if err != nil {
+			return Issue{}, err
+		}
+		if up+1 > MaxDepth {
+			return Issue{}, ErrDepth
+		}
+	}
 	i, err := s.Create(ctx, p, actor, in)
 	if err != nil {
 		return i, err
@@ -309,6 +349,19 @@ func (s *Service) addBlock(ctx context.Context, p conv.Project, blocker, blocked
 		}
 		if cyc {
 			return ErrBlockCycle
+		}
+		// El ciclo puede cerrarse pasando por otro proyecto (cross.go).
+		out, err := q.HasCrossBlocksFrom(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if out {
+			if cyc, err = blockReaches(ctx, q, p.ID, blocked.ID, blocker.ID); err != nil {
+				return err
+			}
+			if cyc {
+				return ErrBlockCycle
+			}
 		}
 		n, err := q.AddIssueBlock(ctx, store.AddIssueBlockParams{BlockerID: blocker.ID, BlockedID: blocked.ID, CreatedBy: actor.Name})
 		added = n > 0
@@ -376,8 +429,17 @@ func (s *Service) notifyUnblocked(ctx context.Context, p conv.Project, closed Is
 		if err != nil {
 			return err
 		}
+		// El evento habla solo de los bloqueos del proyecto, que es lo que ve cualquiera que lee la historia. El aviso es de
+		// cada cuenta: a quien lee un bloqueador abierto de fuera no se le da por libre.
+		away, err := s.q.ListCrossLinks(ctx, store.ListCrossLinksParams{IssueID: f.ID, OrgID: p.OrgID})
+		if err != nil {
+			return err
+		}
 		text := f.Title + " (ya no lo bloquea #" + strconv.Itoa(closed.Number) + ")"
 		for _, a := range as {
+			if a.UserID != nil && s.stillBlockedAway(ctx, away, *a.UserID, p.ID) {
+				continue
+			}
 			switch {
 			case a.Kind == "person" && a.UserID != nil:
 				if actor.UserID != nil && *actor.UserID == *a.UserID {
@@ -400,5 +462,9 @@ func (s *Service) notifyUnblocked(ctx context.Context, p conv.Project, closed Is
 			}
 		}
 	}
+	if err := s.notifyCrossUnblocked(ctx, p, closed, actor); err != nil {
+		return err
+	}
+	s.notifyParentReady(ctx, p, closed, actor)
 	return nil
 }

@@ -13,7 +13,7 @@ Puedes cambiar tres nombres. Solo cambia la dirección: permisos, historia, issu
 | Tu nombre de usuario | **Ajustes, Perfil, Cambiar el nombre de usuario** | Tú |
 | Dirección de un proyecto | **Ajustes del proyecto, Avanzado, Dirección** | Un dueño de la organización |
 
-Hace falta tu sesión en la web (ni un token ni un agente), confirmar que eres tú y escribir el nombre de ahora. Cada cosa se puede cambiar **3 veces cada 30 días**.
+Hace falta tu sesión en la web (ni un token ni un agente) y escribir el nombre de ahora. Cada cosa se puede cambiar **3 veces cada 30 días**.
 
 ## El nombre de antes
 
@@ -38,8 +38,8 @@ Queda reservado para siempre. Nadie puede registrarlo, ni uno que se lea casi ig
 
 ## Cuándo no se puede
 
-- **Organización o usuario:** hay paquetes publicados bajo ese nombre, hay una importación o una migración sin terminar, o la administración tiene algo cerrado. La organización de la instalación no cambia de nombre. Un espacio personal cambia con su cuenta.
-- **Proyecto:** está archivado o en duda con jig, tiene paquetes genéricos publicados, hay una importación o una migración sin terminar, o la administración lo tiene cerrado.
+- **Organización o usuario:** hay paquetes publicados bajo ese nombre, hay una migración sin terminar, o la administración tiene algo cerrado. La organización de la instalación no cambia de nombre. Un espacio personal cambia con su cuenta.
+- **Proyecto:** está archivado o en duda con jig, tiene paquetes genéricos publicados, hay una migración sin terminar, o la administración lo tiene cerrado.
 - **Agentes:** su nombre es con el que firman en jig y no se cambia.
 
 Todo cambio queda en la auditoría.

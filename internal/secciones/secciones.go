@@ -31,6 +31,53 @@ func Off(p store.Project, s Section) bool {
 	return false
 }
 
+// ReadOnly dice si la sección está encendida pero en solo lectura: se ve, no se escribe. Apagada manda el apagado. Los
+// issues no tienen este estado.
+func ReadOnly(p store.Project, s Section) bool {
+	switch s {
+	case Wiki:
+		return !p.WikiOff && p.WikiReadOnly
+	case Discussions:
+		return p.DiscussionsOn && p.DiscussionsReadOnly
+	}
+	return false
+}
+
+// propias son las escrituras que valen en solo lectura, por el final del patrón: lo que es de quien llama (seguir,
+// recordatorio), el reporte y ocultar una imagen, que protegen y no escriben nada en la sección.
+var propias = []string{
+	"/discusiones/{n}/suscripcion", "/discusiones/{n}/recordatorio", "/discusiones/{n}/reportar",
+	"/wiki/-/imagen/{id}/ocultar", "/wiki/-/imagen/{id}/mostrar",
+	"/discussions/{number}/subscription", "/discussions/{number}/reminder",
+	"/discussion-categories/{slug}/follow", "/discussion-labels/{label}/follow",
+	"/discusiones-leidas", "/discussions/visit-all", "/discussions/{number}/visit",
+	"/save-for-later",
+}
+
+// Locked es la sección en solo lectura que frena esta petición. ss son las de la ruta (Web o API). Leer nunca se frena.
+func Locked(p store.Project, ss []Section, method, pattern string) (Section, bool) {
+	switch method {
+	case "GET", "HEAD", "OPTIONS":
+		return "", false
+	}
+	for _, suffix := range propias {
+		if strings.HasSuffix(pattern, suffix) {
+			return "", false
+		}
+	}
+	for _, s := range ss {
+		if ReadOnly(p, s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// ReadOnlyText es el aviso de una escritura en una sección en solo lectura.
+func (s Section) ReadOnlyText() string {
+	return "La sección " + s.Name() + " de este proyecto está en solo lectura: se lee, no se escribe. Lo cambia quien administra el proyecto, en Ajustes → Secciones."
+}
+
 // FirstOff es la primera apagada de las que se piden.
 func FirstOff(p store.Project, ss []Section) (Section, bool) {
 	for _, s := range ss {
@@ -56,21 +103,32 @@ func (s Section) Name() string {
 
 // El primer tramo de la ruta, después del proyecto, de cada sección.
 var webRoots = map[string]Section{
-	"issues": Issues, "hitos": Issues, "filtros": Issues, "preguntas": Issues,
-	"wiki":        Wiki,
-	"discusiones": Discussions, "discusiones.atom": Discussions,
+	"issues": Issues, "hitos": Issues, "filtros": Issues, "preguntas": Issues, "para-empezar.atom": Issues,
+	"wiki": Wiki, "wiki.atom": Wiki,
+	"discusiones": Discussions, "discusiones.atom": Discussions, "discusiones-leidas": Discussions,
 }
 
 var apiRoots = map[string]Section{
 	"issues": Issues, "milestones": Issues, "issue-filters": Issues, "issue-templates": Issues,
-	"issue-exports": Issues, "issue-imports": Issues, "issue-types": Issues, "issue-images": Issues, "queue": Issues, "questions": Issues,
+	"issue-exports": Issues, "issue-imports": Issues, "issue-source-imports": Issues, "issue-types": Issues, "issue-images": Issues, "queue": Issues, "questions": Issues,
 	"wiki":        Wiki,
-	"discussions": Discussions, "discussion-categories": Discussions,
+	"discussions": Discussions, "discussion-categories": Discussions, "discussion-labels": Discussions,
+}
+
+// Las descargas de lo subido viven bajo /issues pero también sirven la conversación de un cambio (un pull request migrado):
+// pasan la puerta, y con Issues apagado conv solo entrega lo que no sea de un issue (conv.Viewer.SinIssues).
+var abiertas = map[string]bool{
+	"GET /{org}/{proj}/issues/-/imagen/{id}":                 true,
+	"GET /{org}/{proj}/issues/-/archivo/{id}":                true,
+	"GET /api/v1/projects/{org}/{project}/issue-images/{id}": true,
 }
 
 // Web son las secciones que tienen que estar encendidas para una ruta web, por el patrón con que se registró
 // («GET /{org}/{proj}/wiki/{slug}»): la dirección llega decodificada y no sirve para decidir.
 func Web(pattern string) []Section {
+	if abiertas[pattern] {
+		return nil
+	}
 	rest, ok := after(pattern, "/{org}/{proj}/")
 	if !ok {
 		return nil
@@ -78,7 +136,7 @@ func Web(pattern string) []Section {
 	parts := strings.Split(rest, "/")
 	if len(parts) > 1 {
 		switch parts[0] + "/" + parts[1] {
-		case "vivo/issue", "trabajo/issue":
+		case "vivo/issue", "trabajo/issue", "ajustes/preguntas", "ajustes/cola":
 			return []Section{Issues}
 		case "vivo/discussion", "ajustes/discusiones":
 			return []Section{Discussions}
@@ -96,6 +154,9 @@ func Web(pattern string) []Section {
 
 // API es lo mismo para las rutas de /api/v1.
 func API(pattern string) []Section {
+	if abiertas[pattern] {
+		return nil
+	}
 	rest, ok := after(pattern, "/api/v1/projects/{org}/{project}/")
 	if !ok {
 		return nil

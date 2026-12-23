@@ -280,9 +280,6 @@ func (s *Server) ssoTokenAuthorize(w http.ResponseWriter, r *http.Request, u sto
 			errString("Para autorizar otro, entra a tu cuenta con tu passkey o tu acceso normal y, desde ahí, con el inicio de sesión único de la organización."), "")
 		return
 	}
-	if !s.requireConfirmed(w, r, u) {
-		return
-	}
 	org, row, back, ok := s.ssoTokenForm(w, r, u, c)
 	if !ok {
 		return

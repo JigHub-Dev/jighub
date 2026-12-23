@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -11,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // joinTeam deja un equipo que da role en un proyecto privado nuevo.
@@ -135,7 +137,11 @@ func TestAnularYRechazarPeticiones(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wantKind(t, e.svc.RequestTeamJoin(ctx, e.caller(e.reader), e.org, team.ID), accounts.KindInvalid, "tope del día")
+	err := e.svc.RequestTeamJoin(ctx, e.caller(e.reader), e.org, team.ID)
+	wantKind(t, err, accounts.KindRate, "tope del día")
+	if d := tope.RetryIn(err); d <= 0 || d > 24*time.Hour {
+		t.Errorf("tope del día: falta la espera (%v)", d)
+	}
 }
 
 func TestSalirDeLaOrganizacionBorraLaPeticion(t *testing.T) {

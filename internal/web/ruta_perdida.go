@@ -1,0 +1,114 @@
+package web
+
+// El «no está» de un archivo o una carpeta: dice qué fue de la ruta (internal/rutaperdida) y lleva a donde se puede seguir.
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"jighub/internal/jigd"
+	"jighub/internal/rutaperdida"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+// lostBudget es lo que un «no está» gasta en averiguar qué fue de la ruta.
+const lostBudget = 3 * time.Second
+
+// ErrLink es un sitio al que seguir desde una página de error.
+type ErrLink struct{ Label, Href string }
+
+func (s *Server) lostPath(ctx context.Context, w http.ResponseWriter, r *http.Request, p store.Project, l codeLinks, tx uint64, rel string, dir bool) {
+	head := "Ese archivo no existe en @"
+	detail := "Pudo crearse después o borrarse antes. Mira su historia para saber en qué @N estuvo."
+	if dir {
+		head = "Esa carpeta no existe en @"
+		detail = "Puede que se creara o se borrara en otro cambio. Mira la historia de la ruta o vuelve a la raíz."
+	}
+	var found rutaperdida.Found
+	cctx, cancel := context.WithTimeout(ctx, lostBudget)
+	defer cancel()
+	// El índice de rutas es el de principal; otro tronco (ya puesto en ctx) se lee del `log` de jig.
+	if l.Trunk != "" || s.ensurePaths(cctx, p, tx) {
+		found = s.whatBecameOf(cctx, p, l.Trunk, rel, tx)
+	}
+	if say := found.Explain(); say != "" {
+		detail = say
+	}
+	vm := s.errorVM(r, http.StatusNotFound, head+strconv.FormatUint(tx, 10), detail, "")
+	vm.Links = lostLinks(l, rel, dir, found)
+	s.renderError(w, r, vm)
+}
+
+// whatBecameOf es qué fue de la ruta en @tx de trunk («» es principal, y entonces el índice de rutas ya llega hasta él).
+func (s *Server) whatBecameOf(ctx context.Context, p store.Project, trunk, rel string, tx uint64) rutaperdida.Found {
+	src := rutaperdida.Source{Q: s.q, Diff: func(ctx context.Context, tx uint64) (jigd.Diff, error) {
+		return s.jd.DiffStat(ctx, p.JigdProject, tx)
+	}}
+	if s.pool != nil {
+		src.DB = s.pool
+	}
+	if trunk != "" {
+		src.Log = func(ctx context.Context, q jigd.LogQuery) (jigd.LogPage, error) {
+			return s.jd.LogQuery(ctx, p.JigdProject, q)
+		}
+	}
+	return rutaperdida.Find(ctx, src, p.ID, rel, tx)
+}
+
+// lostLinks son las salidas de un «no está»: donde está ahora, como estaba, el cambio que lo quitó, los parecidos y la historia.
+func lostLinks(l codeLinks, rel string, dir bool, f rutaperdida.Found) []ErrLink {
+	open := func(in codeLinks, p string) string {
+		if dir {
+			return in.Tree(p)
+		}
+		return in.File(p)
+	}
+	var out []ErrLink
+	if f.MovedTo != "" {
+		out = append(out, ErrLink{"Ir a " + f.MovedTo, open(l, f.MovedTo)})
+	}
+	if f.RemovedIn > 1 {
+		before := codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.RemovedIn - 1}
+		out = append(out, ErrLink{"Ver como estaba en " + at(before.Tx), open(before, rel)},
+			ErrLink{"Ver el cambio " + at(f.RemovedIn), changeHref(l, f.RemovedIn)})
+	}
+	if f.AddedIn > 0 {
+		out = append(out, ErrLink{"Verlo en " + at(f.AddedIn), open(codeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.AddedIn}, rel)})
+	}
+	for _, p := range f.Similar {
+		out = append(out, ErrLink{p, l.File(p)})
+	}
+	return append(out, ErrLink{"Historia de esta ruta", l.History(rel)})
+}
+
+// changeHref es el enlace a un cambio del tronco que se mira (ProjectRef.TxHref).
+func changeHref(l codeLinks, tx uint64) string {
+	if l.Trunk == "" {
+		return txHref(l.Base, tx)
+	}
+	return ui.TrunkChangeHref(l.Base, l.Trunk, tx)
+}
+
+// lostRaw es el «no está» de /crudo para quien abre el enlace en el navegador; una imagen o un programa reciben el 404 corto de
+// siempre. ctx es el de codeRefOf y quien llama ya comprobó que el proyecto se ve. false: no respondió.
+func (s *Server) lostRaw(ctx context.Context, w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, tx uint64, rel string) bool {
+	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		return false
+	}
+	if _, err := s.catMemo(ctx, ref.Project, tx, rel); !jigd.IsNotFound(err) {
+		return false
+	}
+	pg, err := s.projectPage(ctx, ref, u, "codigo", "Código")
+	if err != nil || tx == 0 || tx > pg.Status.Tip {
+		return false
+	}
+	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: tx, AtTip: tx == pg.Status.Tip}
+	s.visitorTurn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.lostPath(ctx, w, r, ref.Project, l, tx, rel, false)
+	}))(w, r)
+	return true
+}

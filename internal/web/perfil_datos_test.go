@@ -8,6 +8,20 @@ import (
 	"jighub/internal/community"
 )
 
+func TestCalendarioEnseñaLoRevertidoSinSumarlo(t *testing.T) {
+	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+	c := calendar(map[string]community.Activity{
+		"2026-12-21": {Reverted: 2},
+		"2026-12-18": {Proposals: 1, Issues: 1, Reviews: 2},
+	}, now)
+	if c.Total != 4 || c.Reverted != 2 || c.Reviews != 2 || len(c.Active) != 2 {
+		t.Fatalf("totales: %+v", c)
+	}
+	if !strings.HasPrefix(c.Active[0], "2 revertidos") || !strings.Contains(c.Active[1], "1 issue resuelto, 1 propuesta unida, 2 revisiones") {
+		t.Errorf("textos: %v", c.Active)
+	}
+}
+
 func TestCalendarYear(t *testing.T) {
 	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC) // lunes
 	c := calendar(map[string]community.Activity{

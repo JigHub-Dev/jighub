@@ -13,7 +13,7 @@ templ phonePage(vm PhoneVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Teléfono</h1>
-					<p>Avisos cuando algo se rompe, te piden revisar o aprobar, o te mencionan.</p>
+					<p>Avisos cuando algo se rompe, un agente te pregunta o se atasca, te piden revisar o aprobar, o te mencionan.</p>
 				</div>
 			</header>
 			@settingsTabs("telefono")
@@ -54,6 +54,12 @@ templ phoneDevice(d PhoneDevice) {
 				<label class="marca-fila"><input type="checkbox" name="rotos" value="1" checked?={ d.Broken }/> Algo se rompió</label>
 				<label class="marca-fila"><input type="checkbox" name="revision" value="1" checked?={ d.Review }/> Te piden revisión o aprobación, o hay novedades en lo que sigues</label>
 				<label class="marca-fila"><input type="checkbox" name="menciones" value="1" checked?={ d.Mentions }/> Te mencionan</label>
+				<label class="marca-fila"><input type="checkbox" name="preguntas" value="1" checked?={ d.Questions }/> Un agente te pregunta</label>
+				<label class="marca-fila"><input type="checkbox" name="atascados" value="1" checked?={ d.AgentStuck }/> Un agente tuyo dice que está atascado</label>
+				<label class="marca-fila"><input type="checkbox" name="parados" value="1" checked?={ d.AgentIdle }/> Un agente tuyo lleva rato sin actividad</label>
+				<label class="marca-fila"><input type="checkbox" name="enjambre" value="1" checked?={ d.SwarmStall }/> El enjambre de un proyecto se atasca</label>
+				<label class="marca-fila"><input type="checkbox" name="topes" value="1" checked?={ d.Limits }/> Un tope o un presupuesto para o avisa</label>
+				<label class="marca-fila"><input type="checkbox" name="cola_vacia" value="1" checked?={ d.QueueDrained }/> La cola de agentes de un proyecto se queda sin tareas</label>
 			</fieldset>
 			<fieldset>
 				<legend>Horas de silencio</legend>

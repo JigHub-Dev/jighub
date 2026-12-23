@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,12 +37,53 @@ func (IndexSymbolsArgs) InsertOpts() river.InsertOpts {
 const (
 	symbolsPerRun = 1500
 	symbolsBudget = 40 * time.Second
+	// Lo derivado de versiones viejas se repasa como mucho una vez por hora y proyecto, por tandas.
+	pruneEvery   = time.Hour
+	pruneBatch   = 500
+	pruneBatches = 20
 )
 
 type indexSymbolsWorker struct {
 	river.WorkerDefaults[IndexSymbolsArgs]
 	svc *symbols.Service
 	q   store.Querier
+	// pruned: cuándo repasó este proceso por última vez cada proyecto.
+	pruned sync.Map
+}
+
+// pruneDerived retira los símbolos y la autoría de versiones que ya no son la vigente (PruneSymbolVersions y PruneBlameCache).
+func pruneDerived(ctx context.Context, q store.Querier, project uuid.UUID) error {
+	for range pruneBatches {
+		n, err := q.PruneSymbolVersions(ctx, store.PruneSymbolVersionsParams{ProjectID: project, Lim: pruneBatch})
+		if err != nil {
+			return err
+		}
+		if n < pruneBatch {
+			break
+		}
+	}
+	for range pruneBatches {
+		n, err := q.PruneBlameCache(ctx, store.PruneBlameCacheParams{ProjectID: project, Lim: pruneBatch})
+		if err != nil {
+			return err
+		}
+		if n < pruneBatch {
+			break
+		}
+	}
+	return nil
+}
+
+// prune repasa lo derivado del proyecto si hace tiempo que no; un fallo no impide indexar.
+func (w *indexSymbolsWorker) prune(ctx context.Context, project uuid.UUID) {
+	if at, ok := w.pruned.Load(project); ok && time.Since(at.(time.Time)) < pruneEvery {
+		return
+	}
+	if err := pruneDerived(ctx, w.q, project); err != nil {
+		slog.Warn("no se pudo retirar lo derivado de versiones viejas", "proyecto", project, "error", err)
+		return
+	}
+	w.pruned.Store(project, time.Now())
 }
 
 func (w *indexSymbolsWorker) Timeout(*river.Job[IndexSymbolsArgs]) time.Duration {
@@ -49,6 +91,9 @@ func (w *indexSymbolsWorker) Timeout(*river.Job[IndexSymbolsArgs]) time.Duration
 }
 
 func (w *indexSymbolsWorker) Work(ctx context.Context, job *river.Job[IndexSymbolsArgs]) error {
+	if job.Args.Tx == 0 { // el pedido tras cada cambio; antes de mirar el disco, que esto libera sitio
+		w.prune(ctx, job.Args.ProjectID)
+	}
 	if authz.DiskFull() { // el índice de símbolos es derivado y ocupa base de datos: espera a que haya sitio
 		return river.JobSnooze(diskFullWait)
 	}

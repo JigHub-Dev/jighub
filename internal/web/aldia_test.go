@@ -55,7 +55,7 @@ func TestTraerLoNuevoEntraComoUnSoloCambio(t *testing.T) {
 
 func TestTraerConChoqueNoEntraNada(t *testing.T) {
 	e := behind(t, "w\n")
-	page := expect(t, e.get(t, "/acme/jig-bea/traer"), 200, "Choca en 1 archivo", "a.go")
+	page := expect(t, e.get(t, "/acme/jig-bea/traer"), 200, "Choca en 1 archivo", "a.go", "jig cat @3")
 	if strings.Contains(page, "raer hasta @3") {
 		t.Error("con un choque no hay botón")
 	}
@@ -76,7 +76,7 @@ func TestTraerDeUnOriginalQueSeVolvioPrivado(t *testing.T) {
 	if n := len(landed()); n != 0 {
 		t.Fatalf("no debía entrar nada: %d", n)
 	}
-	page := expect(t, e.get(t, "/acme/jig-bea/traer"), 200, "No hay un original del que traer")
+	page := expect(t, e.get(t, "/acme/jig-bea/traer"), 200, "No hay un original del que traer", "que ya no lo puedas leer")
 	unseen(t, page, "equipo/jig", `href="/equipo/jig`, "a.go")
 	unseen(t, expect(t, e.get(t, "/acme/jig-bea/derivados"), 200), "por delante", "equipo/jig")
 }

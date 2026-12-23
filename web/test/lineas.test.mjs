@@ -22,3 +22,17 @@ test('lo demás se queda en enlace', () => {
     assert.equal(cita(h, aqui), null, h)
   }
 })
+
+test('una dirección hostil no pide nada fuera de las líneas de este sitio', () => {
+  for (const h of [
+    'javascript:alert(1)//archivo/@1/x#L1',
+    'https://jighub.test.evil/e/p/archivo/@1/x#L1',
+    'https://jighub.test@evil/e/p/archivo/@1/x#L1',
+    `${aqui}//evil/archivo/@1/x#L1`,
+    `${aqui}/e/p/archivo/@1/%2e%2e/%2e%2e/%2e%2e/ajustes#L1`,
+    `${aqui}/e/p/archivo/@1/x#L1"><img src=x>`,
+  ]) {
+    assert.equal(cita(h, aqui), null, h)
+  }
+  assert.equal(cita(`${aqui}/e/p/archivo/@1/x%3Fq=1%23#L1`, aqui), '/e/p/lineas/@1/x%3Fq=1%23?l=1')
+})

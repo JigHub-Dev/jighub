@@ -97,12 +97,17 @@ func btnTipo(t string) string {
 
 // Button es un <button>. Un botón primario por pantalla; el texto dice la acción («Aprobar», no «OK»).
 templ Button(p ButtonProps) {
-	<button type={ btnTipo(p.Type) } class={ btnClases(p) } disabled?={ p.Disabled } { p.Attrs... }>
-		if p.Icon != "" {
-			@Icon(p.Icon)
-		}
-		<span>{ p.Label }</span>
-	</button>
+	if p.Href != "" {
+		// Con destino es un enlace: un <button> no lleva a ninguna parte.
+		@LinkButton(p)
+	} else {
+		<button type={ btnTipo(p.Type) } class={ btnClases(p) } disabled?={ p.Disabled } { p.Attrs... }>
+			if p.Icon != "" {
+				@Icon(p.Icon)
+			}
+			<span>{ p.Label }</span>
+		</button>
+	}
 }
 
 // LinkButton es un enlace con aspecto de botón. Deshabilitado se pinta como texto con aria-disabled.
@@ -384,6 +389,8 @@ type TrunkRowProps struct {
 	Tx       int
 	Agent    string
 	Motive   string
+	// MotiveRich, si no es nil, pinta el motivo en lugar de Motive (con sus referencias automáticas).
+	MotiveRich templ.Component
 	Href     string
 	When     time.Time
 	Files    int
@@ -460,7 +467,13 @@ templ TrunkRow(r TrunkRowProps) {
 				} else {
 					<span class="via-n">{ "@" + itoa(r.Tx) }</span>
 				}
-				<span class="via-motivo">{ r.Motive }</span>
+				<span class="via-motivo">
+					if r.MotiveRich != nil {
+						@r.MotiveRich
+					} else {
+						{ r.Motive }
+					}
+				</span>
 			</div>
 			<div class="via-sub">
 				@Agent(r.Agent)
@@ -619,8 +632,14 @@ func flashTexto(t string) string {
 func flashEnlace(t string) string { _, l, _ := strings.Cut(t, FlashLinkSep); return l }
 
 func flashEnlaceTexto(href string) string {
+	if strings.Contains(href, "/issues?q=") {
+		return "Ver esos issues."
+	}
 	if href == "/ajustes/espacio" {
 		return "Ir a Ajustes → Espacio."
+	}
+	if strings.HasSuffix(href, "/primeros-pasos") {
+		return "Cómo empezar a trabajar en él."
 	}
 	return "Ir a Plan y facturación."
 }
@@ -645,6 +664,7 @@ type FieldProps struct {
 	Hint         string
 	Error        string
 	Autocomplete string
+	List         string // id del <datalist> con sugerencias
 	Rows         int // solo TextArea
 	Required     bool
 	Optional     bool
@@ -659,6 +679,9 @@ func campoAttrs(p FieldProps) templ.Attributes {
 	}
 	if p.Placeholder != "" {
 		a["placeholder"] = p.Placeholder
+	}
+	if p.List != "" {
+		a["list"] = p.List
 	}
 	if p.Autocomplete != "" {
 		a["autocomplete"] = p.Autocomplete
@@ -890,11 +913,22 @@ type DiffIslandProps struct {
 	Comments string
 	// Vistos pone la casilla de «archivo visto» (pide y escribe bajo Comments). Solo la página de un cambio tiene esas rutas.
 	Vistos bool
+	// ViewedURL y MarkURL ponen la misma casilla en una página que guarda lo visto en otra parte (una propuesta): de dónde se
+	// lee y a dónde se escribe.
+	ViewedURL, MarkURL string
 	// Symbols es la ruta de símbolos del proyecto: con ella los nombres con definición se pulsan. Solo en el diff de un @N, y
 	// la página trae además el panel de símbolos.
 	Symbols string
 	// Analysis es la ruta de las marcas de análisis por línea; solo si quien mira puede verlas y hay informes.
 	Analysis string
+	// Mine es la ruta que dice qué archivos son de quien mira (CODEOWNERS); con ella la isla ofrece ver solo esos.
+	Mine string
+	// Whole es la dirección de un archivo como queda, con {path}: con ella la isla ofrece verlo entero.
+	Whole string
+	// View es la página de un archivo como queda, con {path}: con ella la isla enlaza «Ver archivo».
+	View string
+	// ViewBefore es la de un archivo como era antes, con {path}: con ella un borrado enlaza su última versión.
+	ViewBefore string
 }
 
 type colorDeDiffKey struct{}
@@ -918,6 +952,9 @@ func islaAttrs(ctx context.Context, p DiffIslandProps) templ.Attributes {
 	if p.Comments != "" {
 		a["data-comentarios"] = p.Comments
 	}
+	if p.ViewedURL != "" {
+		a["data-vistos"], a["data-marcar"] = p.ViewedURL, p.MarkURL
+	}
 	if p.Vistos {
 		a["data-vistos"] = "1"
 	}
@@ -926,6 +963,18 @@ func islaAttrs(ctx context.Context, p DiffIslandProps) templ.Attributes {
 	}
 	if p.Analysis != "" {
 		a["data-analisis"] = p.Analysis
+	}
+	if p.Mine != "" {
+		a["data-mios"] = p.Mine
+	}
+	if p.Whole != "" {
+		a["data-entero"] = p.Whole
+	}
+	if p.View != "" {
+		a["data-ver-archivo"] = p.View
+	}
+	if p.ViewBefore != "" {
+		a["data-ver-antes"] = p.ViewBefore
 	}
 	return a
 }

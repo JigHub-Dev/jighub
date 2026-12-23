@@ -6,15 +6,18 @@ import (
 	"github.com/a-h/templ"
 	"jighub/internal/conv"
 	"jighub/internal/deployments"
+	"jighub/internal/participantes"
 	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"jighub/internal/authz"
 	"jighub/internal/checks"
 	"jighub/internal/jigd"
+	"jighub/internal/md"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -38,6 +41,8 @@ type Page struct {
 	SesionSinLeer bool
 	// Tronco es el aviso de que se mira un tronco distinto de principal; nil en principal (code_troncos.go).
 	Tronco *TroncoVM
+	// MotiveRefs son las referencias automáticas con que se pintan los motivos de sus listas (referencias.go).
+	MotiveRefs []md.Autolink
 	// NoFreezeBanner: la página ya enseña las ventanas de congelación (congelacion.go).
 	NoFreezeBanner bool
 	// Meta son los metadatos de buscador y tarjeta social; nil = noindex (seo.go). shellProps los descarta si hay sesión o el proyecto no es público.
@@ -71,9 +76,8 @@ type AuthPage struct {
 // ProjectsVM es el dato de la lista de proyectos.
 type ProjectsVM struct {
 	Page
-	Items   []ProjectItem
-	Error   string
-	Imports []ImportRow // importaciones desde git en curso o que fallaron (proyectos_nuevos.go)
+	Items []ProjectItem
+	Error string
 	// NeedsOrg: en la nube, la cuenta todavía no tiene organización donde crear proyectos.
 	NeedsOrg bool
 	// VariasOrgs: la lista mezcla organizaciones, así que cada nombre lleva la suya delante (dos «app» no se distinguen solos).
@@ -94,6 +98,8 @@ type ProjectItem struct {
 	Ref    ProjectRef
 	Status *Status
 	Err    string
+	// DeletesAt: tiene un borrado programado para entonces (cero: no).
+	DeletesAt time.Time
 }
 
 func (s *Server) projectList(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -133,6 +139,7 @@ func (s *Server) projectList(w http.ResponseWriter, r *http.Request, u store.Use
 	vm.PageNum = min(max(vm.PageNum, 1), vm.Pages)
 	from := (vm.PageNum - 1) * projectsPerPage
 	vm.Items = vm.Items[from:min(from+projectsPerPage, len(vm.Items))]
+	s.markScheduledDeletions(ctx, vm.Items)
 	for i := range vm.Items {
 		if st, err := s.loadStatus(ctx, vm.Items[i].Ref.Project); err == nil {
 			vm.Items[i].Status = &st
@@ -140,7 +147,6 @@ func (s *Server) projectList(w http.ResponseWriter, r *http.Request, u store.Use
 			vm.Items[i].Err = "sin datos por ahora"
 		}
 	}
-	vm.Imports = s.pendingImports(ctx, u)
 	vm.NeedsOrg = s.needsOrg(ctx, u)
 	vm.StrongAuth = s.strongAuthPending(ctx, u)
 	if invited, err := s.myInvites(ctx, u.ID); err == nil {
@@ -189,6 +195,8 @@ type TrunkVM struct {
 	TrunkPage
 	// RevertManyHref lleva a revertir varios cambios; vacío para quien no puede.
 	RevertManyHref string
+	// News es lo que entró desde la última visita (tronco_visita.go); nil: nada que decir.
+	News *TrunkNewsVM
 }
 
 func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -219,8 +227,9 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref ProjectRef, u
 	s.decorateTrunk(ctx, ref, *pg.Status, &tp, task, path)
 	tp.PathCut = pathCut
 	tp.X.Markers = s.markerChips(ctx, ref, *pg.Status)
+	tp.X.Refs = s.conv.Autolinks(ctx, ref.Project.ID)
 	s.envChips(ctx, ref, u, tp.X.Markers)
-	s.render(w, r, http.StatusOK, trunkPageView(TrunkVM{Page: pg, TrunkPage: tp, RevertManyHref: s.revertManyHref(r, ref, u)}))
+	s.render(w, r, http.StatusOK, trunkPageView(TrunkVM{Page: pg, TrunkPage: tp, RevertManyHref: s.revertManyHref(r, ref, u), News: s.trunkNews(r, ref, u)}))
 }
 
 // ChangeVM es el dato de la página de un cambio.
@@ -231,11 +240,15 @@ type ChangeVM struct {
 	Base string
 	X    ChangeConv     // lo de jighub: conversación, etiquetas y revisión
 	Cov  *jigd.Coverage // pestaña Pruebas: cómo lo cubrió el verificador (P4.5)
+	// Missing es lo que suele entrar con estos archivos y no entró (code_history.go); solo principal y con sesión.
+	Missing []MissingVM
 	// Listed es el tramo de Files que pinta el resumen; Pag, por dónde va (cero: caben todos).
 	Listed []jigd.Change
 	Pag    FolderPage
 	// Autoria es de qué cuentas es el cambio (autoria.go).
 	Autoria AutoriaCambio
+	// Gasto son los tokens que alguien anotó para este @N, con quién los envió (gasto.go). Vacío para quien no es miembro.
+	Gasto []store.TokenUsageOfChangeRow
 	// SinCheck es por qué entró sin comprobación previa (sin_check.go); vacío si no consta.
 	SinCheck string
 	// Batch es el lote de la cola de land en que entró, solo para miembros y mientras siga entre los 50 recientes de jigd.
@@ -244,10 +257,16 @@ type ChangeVM struct {
 	Checks []checks.Check
 	// Analysis es lo que dicen los informes enviados sobre este @N (analisis_page.go); nil si no hay o no se pueden ver.
 	Analysis *ChangeAnalysis
+	// Tests son las pruebas enviadas sobre este @N (resultados_pruebas.go); nil si no hay o no se pueden ver.
+	Tests *TestsVM
 	// DiffAnalysis es de dónde saca la pestaña «Archivos» las líneas marcadas (analisis_diff.go); vacío: no hay.
 	DiffAnalysis string
+	// DiffMine es de dónde saca esa pestaña qué archivos son de quien mira (mios.go); vacío sin sesión.
+	DiffMine string
 	// RevertHref es la página para revertir el cambio; vacío para quien no puede.
 	RevertHref string
+	// FormatHref es la página para apuntarlo como cambio de solo formato; vacío para quien no puede.
+	FormatHref string
 	// CarryHref es la página para llevarlo a una versión (llevar.go); vacío para quien no puede o si no hay a dónde.
 	CarryHref string
 	// Envs son los entornos que tienen este cambio, solo para miembros (despliegues.go).
@@ -262,6 +281,17 @@ type ChangeVM struct {
 	Extra func(conv.Comment) templ.Component
 	// TitlesHref: en una propuesta, a dónde se eliminan los títulos anteriores (vacío: no puede, o no hay).
 	TitlesHref string
+	// AgentSummary es la tarjeta del resumen hecho por un agente (resumenes.go); nil: no hay.
+	AgentSummary *SummaryVM
+	// Unseen es el aviso de comentarios nuevos desde la última visita (visitas.go).
+	Unseen *UnseenVM
+	// Pinned es el comentario fijado y CanPin, si quien mira puede fijar (fijados.go).
+	Pinned *PinVM
+	CanPin bool
+	// Participants es quién está en la conversación (participantes.go).
+	Participants []participantes.Participant
+	// Reminder es «Recordármelo» de quien mira (recordatorios.go).
+	Reminder *ReminderVM
 }
 
 func (vm ChangeVM) extra(c conv.Comment) templ.Component {
@@ -326,7 +356,11 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	vm := ChangeVM{Page: pg, Change: c, Tab: tab, Base: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10), X: x}
 	vm.Autoria = s.autoriaDeCambio(ctx, ref, u, c.Show.Record)
+	if member { // quién gastó qué es de los miembros (gasto.go)
+		vm.Gasto = s.changeTokenUsage(r, ref, tx)
+	}
 	vm.RevertHref = s.revertHref(r, ref, u, tx)
+	vm.FormatHref = s.formatHref(r, ref, u, tx)
 	if x.CanWrite {
 		vm.NextUnreviewed = s.nextUnreviewed(ctx, ref, tx)
 	}
@@ -340,6 +374,7 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	if tab == "archivos" {
 		vm.DiffAnalysis = s.analysisDiffHref(ctx, ref, u, vm.Base)
+		vm.DiffMine = s.mineHref(u, vm.Base)
 	}
 	vm.CarryHref = s.carryHref(r, ref, u, tx, vm.Releases != nil)
 	if tab == "resumen" {
@@ -350,6 +385,10 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref ProjectR
 			changed = append(changed, f.Path)
 		}
 		vm.Analysis = s.changeAnalysis(ctx, ref, u, tx, changed)
+		vm.Tests = s.changeTestResults(ctx, ref, u, tx)
+		if u != nil && ref.Trunk == "" { // el índice de rutas es el de principal
+			vm.Missing = s.missingFrom(ctx, ref.Project, tx-1, changed, codeLinks{Base: ref.Base(), Tx: tx, AtTip: true})
+		}
 		vm.SinCheck = s.sinCheckDeCambio(ctx, ref.Project.ID, c.Show.Record)
 		vm.CITokenHref = s.ciTokenHref(ctx, ref, u)
 		if id := c.Show.ServerSaw.BatchID; id != 0 && s.isMember(ctx, ref.Project, u) {
@@ -369,6 +408,11 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref ProjectR
 }
 
 func (s *Server) changeSummary(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if n, ext, ok := cutPatch(r.PathValue("tx")); ok { // parche.go
+		r.SetPathValue("tx", n)
+		s.changePatch(w, r, ref, ext)
+		return
+	}
 	s.changePage(w, r, ref, u, "resumen")
 }
 

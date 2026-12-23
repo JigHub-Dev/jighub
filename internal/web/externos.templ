@@ -77,7 +77,7 @@ templ outsideAccount(org string, o OutsideRow, roles []authz.Role) {
 					<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/miembro") }>
 						<label class="sr" for={ "rol-" + o.Handle }>Rol de { o.Handle } como miembro</label>
 						@roleSelect("rol-"+o.Handle, "rol", authz.RoleContributor, roles[:3])
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pasar a miembro", Small: true, Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pasar a miembro", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Verá lo que ve cualquier miembro de la organización. ¿Pasarlo a miembro?"}})
 					</form>
 				}
 				<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/quitar") }>

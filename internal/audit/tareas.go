@@ -12,4 +12,6 @@ const (
 	TaskRunRequested     = "task.run.requested"
 	TaskRunCanceled      = "task.run.canceled"
 	TaskRunDeleted       = "task.run.deleted"
+	TaskRetentionSet     = "task.retention.set"
+	TaskRunsFreed        = "task.runs.freed"
 )

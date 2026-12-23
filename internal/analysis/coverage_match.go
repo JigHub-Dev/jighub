@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"jighub/internal/ajeno"
 )
 
 // Casar las rutas de un informe XML con los archivos del @N. Cobertura nombra cada archivo respecto de unas carpetas <source>
@@ -245,16 +247,18 @@ func (x *XMLReport) cobertura(raws []string, set map[string]bool, strip, folder 
 	return out
 }
 
-// jacoco casa «paquete/Archivo» por el final: vale si hay un solo archivo del @N que termine así.
+// jacoco casa «paquete/Archivo» por el final: vale si hay un solo archivo del @N que termine así. Si hay varios y el informe
+// agregado dice el módulo (<group>), vale el único que tenga una carpeta con ese nombre antes del paquete.
 func jacoco(raws, files []string, strip string) map[string]string {
-	type found struct {
-		path string
-		n    int
-	}
-	want := map[string]*found{}
-	names := make(map[string]string, len(raws))
+	type named struct{ group, name string }
+	want := map[string][]string{}
+	names := make(map[string]named, len(raws))
 	for _, raw := range raws {
-		name, ok := slashes(raw)
+		group, rest, grouped := strings.Cut(raw, groupSep)
+		if !grouped {
+			group, rest = "", raw
+		}
+		name, ok := slashes(rest)
 		if !ok {
 			continue
 		}
@@ -262,13 +266,13 @@ func jacoco(raws, files []string, strip string) map[string]string {
 		if name == "" || isAbs(name) {
 			continue
 		}
-		names[raw] = name
-		want[name] = &found{}
+		names[raw] = named{group, name}
+		want[name] = nil
 	}
 	for _, f := range files {
 		for s := tail(f); ; {
-			if w := want[s]; w != nil {
-				w.path, w.n = f, w.n+1
+			if found, ok := want[s]; ok {
+				want[s] = append(found, f)
 			}
 			i := strings.IndexByte(s, '/')
 			if i < 0 {
@@ -278,16 +282,31 @@ func jacoco(raws, files []string, strip string) map[string]string {
 		}
 	}
 	out := map[string]string{}
-	for raw, name := range names {
-		if w := want[name]; w.n == 1 {
-			out[raw] = w.path
+	for raw, n := range names {
+		found := want[n.name]
+		if len(found) > 1 && n.group != "" {
+			var in []string
+			for _, f := range found {
+				if strings.Contains("/"+strings.TrimSuffix(f, n.name), "/"+n.group+"/") {
+					in = append(in, f)
+				}
+			}
+			found = in
+		}
+		if len(found) == 1 {
+			out[raw] = found[0]
 		}
 	}
 	return out
 }
 
 // Match casa los archivos del informe con files, los del @N dentro de folder. strip es el principio de las rutas que sobra.
-func (x *XMLReport) Match(files []string, strip, folder string) (Coverage, error) {
+func (x *XMLReport) Match(files []string, strip, folder string) (out Coverage, err error) {
+	defer ajeno.Red("cobertura", func(error) { out, err = Coverage{}, badReport("no se pudo analizar el informe") })
+	return x.matchHere(files, strip, folder)
+}
+
+func (x *XMLReport) matchHere(files []string, strip, folder string) (Coverage, error) {
 	strip, ok := slashes(strip)
 	if !ok {
 		return Coverage{}, badReport("strip_prefix no puede llevar «..»")
@@ -316,8 +335,12 @@ func (x *XMLReport) Match(files []string, strip, folder string) (Coverage, error
 		path, found := paths[raw]
 		if !found {
 			unmatched++
-			if len(missing) < MaxUnmatched {
-				missing = append(missing, line(raw, MaxPath))
+			_, name, grouped := strings.Cut(raw, groupSep)
+			if !grouped {
+				name = raw
+			}
+			if name = line(name, MaxPath); len(missing) < MaxUnmatched && !slices.Contains(missing, name) {
+				missing = append(missing, name)
 			}
 			continue
 		}

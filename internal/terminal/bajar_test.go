@@ -38,8 +38,8 @@ func TestVersionBajarComprueba(t *testing.T) {
 	// Huella que no coincide: no queda nada, ni el archivo a medias.
 	buena := huella
 	huella = strings.Repeat("0", 64)
-	if code, _ := bajar(); code == 0 || quedan() != 0 {
-		t.Fatalf("guardó algo que no coincide: %d, %d archivos", code, quedan())
+	if code, errs := bajar(); code == 0 || quedan() != 0 || !strings.Contains(errs, huella) || !strings.Contains(errs, buena) {
+		t.Fatalf("guardó algo que no coincide o no dijo las dos sumas: %d, %d archivos, %s", code, quedan(), errs)
 	}
 	huella = buena
 	// Un nombre con ruta no se usa.
@@ -58,5 +58,23 @@ func TestVersionBajarComprueba(t *testing.T) {
 	// No pisa.
 	if code, _ := bajar(); code == 0 {
 		t.Error("pisó un archivo que ya estaba")
+	}
+}
+
+// Si a alguno le falta prepararse, se bajan los demás y no se sale con 0.
+func TestVersionBajarConUnoSinPreparar(t *testing.T) {
+	suma := sha256.Sum256([]byte("abc"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/descargar/") {
+			_, _ = io.WriteString(w, "abc")
+			return
+		}
+		_, _ = io.WriteString(w, `{"tag":"v1","assets":[{"name":"a.zip","state":"ready","size":3,"sha256":"`+hex.EncodeToString(suma[:])+`"},{"name":"b.zip","state":"pending"}]}`)
+	}))
+	defer srv.Close()
+	destino := t.TempDir()
+	code, out, errs := correr(conSesion(t, srv.URL), "version", "bajar", "o/p", "v1", "--en", destino)
+	if code != salidaOtro || !strings.Contains(out, "a.zip") || !strings.Contains(errs, "Faltan 1") {
+		t.Errorf("%d %q %q", code, out, errs)
 	}
 }

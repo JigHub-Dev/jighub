@@ -8,6 +8,36 @@ solo: remoto
 
 Si tu código está en un repositorio de git en tu computadora, puedes subirlo con su historia sin publicarlo antes en otro sitio. Hacen falta `git` y `jig`.
 
+## Con una sola orden
+
+Con `jh` (la terminal de jighub), `jh subir .` crea el proyecto en tu espacio personal, privado, y sube la carpeta. Antes mira los topes: si algo no cabe, no crea nada y dice qué hacer. `--dueno`, `--nombre`, `--visibilidad` y `--rama` cambian lo de por omisión. Necesita `git`, `jig` y haber hecho `jig login`.
+
+Qué sube y qué no, y lo que te va a decir si algo no encaja:
+
+- **Una rama**, con su historia: la principal (`main` o `master`). Si estás en otra, pide que la nombres con `--rama`. Con HEAD suelto, o con un rebase a medias, no adivina. Las demás ramas con trabajo propio y las etiquetas se quedan; te las nombra.
+- **Solo lo confirmado.** Avisa de lo que tienes sin confirmar.
+- **Submódulos:** jighub no recibe su contenido; te dice cuáles son y cómo subir cada uno aparte.
+- **Git LFS:** llega el puntero, no el archivo. Te da las órdenes para meter el contenido en una confirmación nueva, sin reescribir historia.
+- **Nombres:** dos rutas que solo cambian en mayúsculas o en la forma Unicode (NFC y NFD), las que no son UTF-8 y las que pasan por `.git` o `.jig` no entran. Las nombra y te da las órdenes para subir una rama nueva ya arreglada, sin tocar la tuya.
+- **Repositorio vacío, o una carpeta que no es repositorio:** te dice cómo hacer la primera confirmación. Dentro de un repositorio que está más arriba, no lo sube sin que lo nombres.
+- **Copias de trabajo** (`git worktree`): se sube su rama, al proyecto con el nombre del repositorio.
+
+## Muchos repositorios de una vez
+
+`jh subir-varios ~/code` mira los repositorios de git que hay en las subcarpetas directas de esa carpeta (también vale dar varias rutas) y **enseña un plan sin crear nada**: cuáles se crearían y con qué nombre, cuáles se completan, cuáles ya están al día y cuáles no caben, y por qué. Cada uno pasa por las mismas comprobaciones que `jh subir`, y antes de empezar dice el cupo de tu plan. Con `--si` crea y sube:
+
+```sh
+jh subir-varios ~/code
+jh subir-varios ~/code --si
+```
+
+- Los proyectos nacen privados, en tu espacio personal. `--dueno` y `--visibilidad` cambian eso para todos.
+- Uno que falla o no cabe no frena a los demás. Al final sale un resumen; `--json` lo da como datos.
+- Si se corta, o después de arreglar lo que no cabía, repite la misma orden: lo ya subido no se repite ni se duplica, y lo que tenga confirmaciones nuevas las manda.
+- Dos carpetas cuyo nombre solo cambia en mayúsculas son el mismo proyecto para jighub: no sube ninguna hasta que les des nombres distintos. `--lista repos.txt` lee una ruta por línea y, si quieres otro nombre, un tabulador y el nombre.
+- Las copias de trabajo (`git worktree`) del mismo repositorio cuentan una vez.
+- Para los que clonaste de GitHub, GitLab, Bitbucket, Gitea o Codeberg, dice la orden `jh migrar` que trae sus issues, etiquetas, versiones y pull requests (repositorios públicos; uno privado se migra en la web).
+
 ## Antes: un proyecto sin archivos
 
 1. Abre [Nuevo proyecto](/nuevo).
@@ -17,6 +47,10 @@ Si tu código está en un repositorio de git en tu computadora, puedes subirlo c
 Sube el repositorio antes de crear o subir nada desde la web: en cuanto el proyecto tiene un archivo o un cambio, ya no se puede.
 
 Hace falta ser contribuidor o más en el proyecto. No se ofrece si está archivado, si exige revisión o si ahora mismo tiene los cambios frenados.
+
+## Si tienes su dirección
+
+Puedes pegarla en **Dirección del repositorio**, en [Nuevo proyecto](/nuevo): las órdenes salen con el `git clone` delante. Tiene que ser https, sin usuario ni clave. El servidor no se conecta a ella ni la guarda.
 
 ## Las órdenes
 
@@ -42,9 +76,18 @@ Si la subida se corta cuando ya están entrando cambios, repite la misma orden: 
 
 ## Si sale un error
 
-- **`non_fast_forward`**: el proyecto ya tiene algo (un README, un `jig.toml`, una licencia o algún cambio) y tu repositorio no parte de ahí. Si nació con archivos, crea otro proyecto marcando **Voy a subir un repositorio que ya tengo** y súbelo a ese.
-- **`el token no tiene el alcance project:…:read`** (error 403), si acabas de crear el proyecto: ejecuta `jig login` otra vez y repite la subida. El permiso que tu computadora tenía guardado es de antes del proyecto y tarda hasta unos 5 minutos en renovarse solo.
+jighub no se entera de una subida rechazada: no entra nada y el motivo sale en tu terminal. Los [primeros pasos](/nuevo) de cada proyecto vacío listan estos casos con los topes de esta instalación.
+
+- **«quedaron fuera»** (no es un fallo): al subir a un proyecto vacío, según la versión de jig, los archivos grandes, los binarios compilados y `node_modules`, `target` y `.venv` no hacen fallar la subida: se quedan fuera y la orden los nombra.
+- **«el tope es»** o **«tope por archivo»**: un archivo demasiado grande. Quítalo de toda la historia (`git filter-repo --strip-blobs-bigger-than 10M`, con el tamaño que diga el mensaje; `git filter-repo` se instala aparte).
+- **«el máximo por subida es»**: la historia empaquetada no cabe. Quita lo grande, o sube una rama sin historia (`git checkout --orphan limpia && git commit -m inicio`) con `--branch limpia`.
+- **«un proyecto no admite más»**: demasiados archivos. Cuenta cualquier confirmación de la historia, no solo la última; los de ahora se cuentan con `git ls-files | wc -l`. Quita carpetas (`git filter-repo --invert-paths --path CARPETA`) o repártelo en varios proyectos.
+- **«entran como mucho»**: demasiadas confirmaciones de una vez. Sube primero una rama que apunte a una confirmación antigua y después la tuya, que manda solo lo que falta.
+- **«es un clon superficial»**: `git fetch --unshallow` y repite.
+- **«blocked by security rules»**: hay archivos de claves o contraseñas en la historia (`.env`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos). Bórralos de toda la historia (`git filter-repo --invert-paths --path ARCHIVO`) y cambia las claves que llevaran.
+- **«no es un avance directo del tronco»**: el proyecto ya tiene algo (un README, un `jig.toml`, una licencia o algún cambio) y tu repositorio no parte de ahí. Si nació con archivos, crea otro marcando **Voy a subir un repositorio que ya tengo** y súbelo a ese.
+- **«el token no tiene el alcance»** (error 403), si acabas de crear el proyecto: ejecuta `jig login` otra vez y repite la subida. El permiso que tu computadora tenía guardado es de antes del proyecto y tarda hasta unos 5 minutos en renovarse solo.
 - **El mismo error con un proyecto que no es nuevo**: ese nombre no existe en jighub o no tienes permiso en él. [Créalo primero en jighub](/nuevo) o copia la orden de sus primeros pasos. `jig git upload` no crea proyectos.
-- **`needs_approval`**: algún cambio pide la aprobación de una persona. Sácalo de la historia y entra ese cambio después.
-- **`too_many_commits`**: hay más de 10 000 confirmaciones. Súbelas por partes.
-- **`too_many_entries`** o **`files_per_project`**: hay más archivos de los que admite un proyecto. Cuenta cualquier confirmación de la historia, no solo la última. El mensaje dice el tope, pero no cuántos traes: cuéntalos con `git ls-files | wc -l`.
+- **«pide la aprobación de una persona»**: sácalo de la historia y entra ese cambio después con `jig land`.
+- **«el contenido descomprimido pasa de»**: no cabe en el espacio que queda. Haz sitio en Ajustes, «Espacio», o quita lo grande de la historia.
+- **«ya se rechazó hace poco»**: repetiste la misma subida sin cambiarla. Cambia lo que subes.

@@ -2,13 +2,69 @@ package web
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/issues"
+	"jighub/internal/store"
 )
+
+// issueBulkMove mueve los marcados a otro proyecto de la organización. En el de origen project.land lo comprobó s.writer; el
+// destino, aquí, como en la transferencia de uno (issues_entre_proyectos.go). Los que no se puedan mover vuelven marcados.
+func (s *Server) issueBulkMove(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, nums []int, back string) {
+	ctx := r.Context()
+	refuse := func(code string) {
+		s.setFlash(w, code)
+		http.Redirect(w, r, bulkBack(back, bulkReport{Marked: nums}), http.StatusSeeOther)
+	}
+	if len(nums) > bulkMaxMove {
+		refuse("lote-mover-muchos")
+		return
+	}
+	dest, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: r.FormValue("valor-proyecto")})
+	if err != nil || !s.canView(ctx, dest, &u) || dest.ID == ref.Project.ID {
+		refuse("lote-mover-destino") // un proyecto que no se puede leer es como uno que no existe
+		return
+	}
+	destRef := ProjectRef{Org: ref.Org, Project: dest}
+	if !s.can(ctx, &u, authz.ProjectLand, destRef) {
+		refuse("issue-transfer-permiso")
+		return
+	}
+	res := s.issues.TransferMany(ctx, convProject(ref), nums, convProject(destRef), convActor(u))
+	for _, n := range res.Done {
+		s.auditIssueTransfer(ctx, r, ref, destRef, n, res.Moved[n], authz.ActorOf(u))
+	}
+	var left []int
+	for n := range res.Failed {
+		left = append(left, n)
+	}
+	sort.Ints(left)
+	switch {
+	case len(left) == 0 && len(res.Done) > 0:
+		s.setFlash(w, "lote-movidos")
+	case len(res.Done) == 0:
+		s.setFlash(w, "lote-mover-nada")
+	default:
+		s.setFlash(w, "lote-mover-parte")
+	}
+	http.Redirect(w, r, bulkBack(back, bulkReport{Marked: left}), http.StatusSeeOther)
+}
+
+// bulkMaxMove es cuántos se mueven de una vez: cada uno es una transferencia entera.
+const bulkMaxMove = 100
+
+// bulkTargetLabel avisa en la propia opción de que lo que se mueva allí se verá en público.
+func bulkTargetLabel(t TransferTarget) string {
+	if t.Visibility == "public" {
+		return t.Slug + " (público)"
+	}
+	return t.Slug
+}
 
 // Resultado del lote «Padre…» y «Bloqueado por…» de la lista de issues (docs/ISSUES.md, «Lote de relaciones»).
 //
@@ -18,14 +74,20 @@ import (
 
 func init() {
 	for k, v := range map[string][2]string{
-		"lote-rel-parcial": {"aviso", "Se aplicó a algunos. Abajo ves qué pasó con cada issue; los rechazados siguen marcados."},
-		"lote-rel-nada":    {"aviso", "No se aplicó a ninguno. Abajo ves el motivo de cada issue; siguen marcados."},
-		"lote-rel-igual":   {"aviso", "Nada cambió: todos ya estaban así."},
-		"lote-cola-puesto": {"ok", "En la cola: tus agentes pueden tomarlos."},
-		"lote-cola-sacado": {"ok", "Fuera de la cola."},
-		"lote-cola-parte":  {"aviso", "Se aplicó a los que podía; los demás están cerrados, ya estaban así o no se pudo."},
-		"lote-cola-igual":  {"aviso", "Nada cambió: están cerrados o ya estaban así."},
-		"lote-cola-cambio": {"aviso", "Alguno cambió de título o descripción desde que se puso y no se ha renovado: léelo y vuelve a ponerlo desde su ficha."},
+		"lote-movidos":       {"ok", "Movidos. En su dirección de antes se llega al issue nuevo."},
+		"lote-mover-parte":   {"aviso", "Se movieron algunos. Los marcados no: abre uno y prueba «Transferir…» para ver el motivo."},
+		"lote-mover-nada":    {"aviso", "No se movió ninguno. Abre uno y prueba «Transferir…» para ver el motivo."},
+		"lote-mover-destino": {"aviso", "Elige otro proyecto de la organización donde gestiones issues."},
+		"lote-mover-muchos":  {"aviso", "Se mueven hasta 100 de una vez."},
+		"lote-rel-parcial":   {"aviso", "Se aplicó a algunos. Abajo ves qué pasó con cada issue; los rechazados siguen marcados."},
+		"lote-rel-nada":      {"aviso", "No se aplicó a ninguno. Abajo ves el motivo de cada issue; siguen marcados."},
+		"lote-rel-igual":     {"aviso", "Nada cambió: todos ya estaban así."},
+		"lote-cola-puesto":   {"ok", "En la cola: tus agentes pueden tomarlos."},
+		"lote-cola-agotado":  {"aviso", "Alguno agotó sus intentos: léelos y devuélvelo a la cola desde su ficha. El resto se hizo."},
+		"lote-cola-sacado":   {"ok", "Fuera de la cola."},
+		"lote-cola-parte":    {"aviso", "Se aplicó a los que podía; los demás están cerrados, ya estaban así o no se pudo."},
+		"lote-cola-igual":    {"aviso", "Nada cambió: están cerrados o ya estaban así."},
+		"lote-cola-cambio":   {"aviso", "Alguno cambió de título o descripción desde que se puso y no se ha renovado: léelo y vuelve a ponerlo desde su ficha."},
 	} {
 		flashTexts[k] = v
 	}
@@ -56,6 +118,9 @@ func bulkQueueFlash(do string, res issues.BulkResult) string {
 	for _, err := range res.Errs {
 		if errors.Is(err, issues.ErrQueueChanged) {
 			return "lote-cola-cambio"
+		}
+		if errors.Is(err, issues.ErrQueueExhausted) {
+			return "lote-cola-agotado"
 		}
 	}
 	switch {

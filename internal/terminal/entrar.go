@@ -14,6 +14,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -105,7 +107,7 @@ func (p *peticion) entrarConCodigo(base string) (sesion, error) {
 	}
 	p.ocultos.anota(d.DeviceCode)
 	// La dirección la arma el programa con el servidor que escribiste, no la que venga en la respuesta.
-	p.di("Abre %s/dispositivo en tu navegador y escribe este código:\n\n    %s\n\nComprueba allí qué pide antes de aprobar. Esperando...", base, d.UserCode)
+	p.di("Abre %s/dispositivo en tu navegador y escribe este código:\n\n    %s\n\nComprueba allí qué pide antes de aprobar. Para que «%s subir» cree el proyecto de un repositorio que ya tienes, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos». Esperando...", base, d.UserCode, terminalid.Nombre)
 	espera := time.Duration(min(max(d.Interval, 5), 60)) * time.Second
 	limite := p.e.Ahora().Add(time.Duration(min(max(d.ExpiresIn, 60), 900)) * time.Second)
 	for {
@@ -157,11 +159,21 @@ func (p *peticion) entrarConToken(base string) (sesion, error) {
 type cuenta struct {
 	Handle string `json:"handle"`
 	Kind   string `json:"kind"`
-	Token  *struct {
-		Permissions []string  `json:"permissions"`
-		ProjectIDs  []string  `json:"project_ids"`
-		ExpiresAt   time.Time `json:"expires_at"`
+	// Responsible es quien responde por un agente: una persona (user) o una organización (org).
+	Responsible *struct {
+		Kind   string `json:"kind"`
+		Handle string `json:"handle"`
+	} `json:"responsible"`
+	Token *struct {
+		Permissions  []string  `json:"permissions"`
+		ProjectIDs   []string  `json:"project_ids"`
+		ExpiresAt    time.Time `json:"expires_at"`
+		Environments []string  `json:"deploy_environments"`
 	} `json:"token"`
+	Orgs []struct {
+		Slug string `json:"slug"`
+		Role string `json:"role"`
+	} `json:"orgs"`
 }
 
 // quienEs pregunta por la cuenta del token de s, sin tocar lo guardado.
@@ -181,12 +193,19 @@ func (p *peticion) quienEs(s sesion) (cuenta, error) {
 }
 
 func (p *peticion) entrar() error {
+	if _, sobra := p.valores["servidor"]; sobra {
+		return uso("«entrar» lleva la dirección como argumento, sin --servidor.")
+	}
 	base, err := servidor(p.args[0])
 	if err != nil {
 		return err
 	}
 	// Antes de pedir nada: si no se va a poder guardar, mejor saberlo ya.
 	if err := p.alm.preparar(); err != nil {
+		return err
+	}
+	alm := p.alm.de(base)
+	if err := alm.preparar(); err != nil {
 		return err
 	}
 	var s sesion
@@ -199,19 +218,43 @@ func (p *peticion) entrar() error {
 		return err
 	}
 	u, err := p.quienEs(s)
+	// Un token sin user.read es bueno: no deja leer la cuenta, pero lo demás que lleve funciona. Se entra igual.
+	sinPerfil := ""
 	if err != nil {
-		return err
+		if !p.marcas["con-token"] || !faltaLeerPerfil(err) {
+			return err
+		}
+		sinPerfil = err.Error()
+		u.Kind = "person"
+		if strings.HasPrefix(s.Token, "jh_agt_") {
+			u.Kind = "agent"
+		}
 	}
-	soltar, err := p.alm.cerrojo()
+	soltar, err := alm.cerrojo()
 	if err != nil {
 		return err
 	}
 	defer soltar()
-	antes, errAntes := p.alm.leer()
-	if err := p.alm.guardar(s); err != nil {
+	antes, errAntes := alm.leerPropia()
+	if err := alm.guardar(s); err != nil {
 		return err
 	}
-	p.di("Entraste en %s como @%s.", s.Servidor, linea(u.Handle))
+	p.avisarSinLlavero(alm)
+	if sinPerfil != "" {
+		p.di("Entraste en %s. El token no lleva user.read, así que no se puede decir quién eres ni tus organizaciones; lo demás funciona según sus permisos.", s.Servidor)
+		p.di("%s", sinPerfil)
+	} else {
+		p.di("Entraste en %s como @%s.", s.Servidor, linea(u.Handle))
+	}
+	p.di("Para empezar: «%s guia» enseña lo que puedes hacer y «%s proyectos», lo que ves.", terminalid.Nombre, terminalid.Nombre)
+	if u.Kind == "agent" {
+		p.di("Lo que tenías a medias: «%s retomar». Para coger trabajo: «%s cola siguiente».", terminalid.Nombre, terminalid.Nombre)
+	} else {
+		p.di("Si ya tienes un repositorio de git, «%s subir .» desde su carpeta lo sube con su historia a un proyecto nuevo. Lo que le falta a tu cuenta: «%s primeros-pasos».",
+			terminalid.Nombre, terminalid.Nombre)
+		p.di("Si te invitaron a un proyecto, acepta antes el enlace en el navegador (crear la cuenta no lo acepta). Después «%s proyecto primeros-pasos organización/proyecto» da las órdenes para traerlo y trabajar en él.", terminalid.Nombre)
+	}
+	p.avisarJig(s, u.Kind == "agent")
 	if errAntes == nil && antes.Clase == claseDispositivo { // la sesión que se reemplaza no debe quedar viva
 		p.ocultos.anota(antes.Token, antes.Refresco)
 		if p.revocar(antes) != nil {
@@ -219,6 +262,53 @@ func (p *peticion) entrar() error {
 		}
 	}
 	return nil
+}
+
+// avisarJig dice, al acabar de entrar, la orden que falta si jig no tiene sesión en el servidor que recibe los repositorios:
+// «jh subir» y «jig clone» van con la sesión de jig, no con esta. Solo pregunta; con sesión, o si algo no contesta, calla.
+func (p *peticion) avisarJig(s sesion, agente bool) {
+	fija, antes := p.fija, p.ctx
+	ctx, cancelar := context.WithTimeout(antes, 10*time.Second)
+	defer cancelar()
+	p.fija, p.ctx = &s, ctx
+	defer func() { p.fija, p.ctx = fija, antes }()
+	t, err := p.dondeRecibe()
+	if err != nil {
+		return
+	}
+	_, err = p.jigNeutro("--server", t.Remoto, "projects")
+	falta := errors.Is(err, errSinJig)
+	// Sin sesión (o caducada) jig contesta con la orden para entrar; otro fallo no es de sesión.
+	if !falta && (err == nil || !strings.Contains(err.Error(), "jig login")) {
+		return
+	}
+	entra := p.ordenJig() + " login " + t.Remoto
+	if falta {
+		entra = "curl -fsSL " + s.Servidor + "/install.sh | sh && ~/.jig/bin/jig login " + t.Remoto
+	}
+	como := "al aprobar, marca «Todos en los que tengas un rol» y «Entrar cambios al tronco»"
+	if agente {
+		como = "quien responde por ti lo aprueba eligiéndote en «En nombre de»"
+	}
+	p.di("«%s subir» y «jig clone» necesitan que jig entre también en ese servidor: %s   (%s)", terminalid.Nombre, entra, como)
+}
+
+// ordenJig es cómo escribir jig en este terminal: fuera del PATH, con la ruta donde lo deja el instalador.
+func (p *peticion) ordenJig() string {
+	if _, err := exec.LookPath("jig"); err != nil {
+		if casa := p.e.Var("HOME"); casa != "" {
+			if _, err := exec.LookPath(filepath.Join(casa, ".jig", "bin", "jig")); err == nil {
+				return "~/.jig/bin/jig"
+			}
+		}
+	}
+	return "jig"
+}
+
+// faltaLeerPerfil dice si el «no» de GET /api/v1/user es por el permiso user.read, con el token ya dado por bueno.
+func faltaLeerPerfil(err error) bool {
+	var f *falla
+	return errors.As(err, &f) && f.estado == http.StatusForbidden && strings.Contains(f.msg, "user.read")
 }
 
 func (p *peticion) revocar(s sesion) error {
@@ -234,17 +324,24 @@ func (p *peticion) revocar(s sesion) error {
 
 // salir revoca la sesión en el servidor y borra lo guardado, salga como salga lo primero.
 func (p *peticion) salir() error {
-	soltar, err := p.alm.cerrojo()
+	alm, err := p.ranura()
+	if errors.Is(err, errSinSesion) {
+		p.di("No había ninguna sesión guardada.")
+		return nil
+	} else if err != nil {
+		return err
+	}
+	soltar, err := alm.cerrojo()
 	if err != nil {
 		return err
 	}
 	defer soltar()
-	s, err := p.alm.leer()
+	s, err := alm.leerPropia()
 	if errors.Is(err, errSinSesion) {
 		p.di("No había ninguna sesión guardada.")
 		return nil
 	} else if err != nil { // un archivo roto o abierto también se borra
-		if berr := p.alm.borrar(); berr != nil {
+		if berr := alm.borrar(); berr != nil {
 			return berr
 		}
 		p.di("Se borró la sesión guardada. No se pudo leer, así que no se cerró en el servidor: mira Ajustes, Máquinas.")
@@ -255,7 +352,7 @@ func (p *peticion) salir() error {
 	if s.Clase == claseDispositivo {
 		errRevocar = p.revocar(s)
 	}
-	if err := p.alm.borrar(); err != nil {
+	if err := alm.borrar(); err != nil {
 		return err
 	}
 	switch {
@@ -272,7 +369,17 @@ func (p *peticion) salir() error {
 // sesionVigente lee la sesión y, si el token de una persona está por vencer (o es `gastado`, que el servidor ya rechazó),
 // pide otro con el cerrojo tomado: otro proceso puede haberlo hecho entretanto.
 func (p *peticion) sesionVigente(gastado string) (sesion, error) {
-	s, err := p.alm.leer()
+	if p.fija != nil {
+		return *p.fija, nil
+	}
+	alm, err := p.ranura()
+	if err != nil {
+		return sesion{}, err
+	}
+	s, err := alm.leerPropia()
+	if errors.Is(err, errSinSesion) && p.destino != "" {
+		err = fallo(salidaSesion, "No has entrado en "+p.destino+". Usa: "+terminalid.Nombre+" entrar "+p.destino)
+	}
 	if err != nil {
 		return s, err
 	}
@@ -283,12 +390,12 @@ func (p *peticion) sesionVigente(gastado string) (sesion, error) {
 	if vale(s) {
 		return s, nil
 	}
-	soltar, err := p.alm.cerrojo()
+	soltar, err := alm.cerrojo()
 	if err != nil {
 		return s, err
 	}
 	defer soltar()
-	nueva, err := p.alm.leer()
+	nueva, err := alm.leerPropia()
 	if err != nil {
 		return nueva, err
 	}
@@ -321,7 +428,7 @@ func (p *peticion) sesionVigente(gastado string) (sesion, error) {
 	if err := p.deSesion(&nueva, t); err != nil {
 		return nueva, err
 	}
-	return nueva, p.alm.guardar(nueva)
+	return nueva, alm.guardar(nueva)
 }
 
 // api llama a la API con la sesión. `cuerpo` se manda como JSON; devuelve la respuesta 2xx tal cual.
@@ -340,6 +447,15 @@ func (p *peticion) api(metodo, ruta string, q url.Values, cuerpo any) ([]byte, e
 
 // enviar es api con el cuerpo tal como va y sus cabeceras.
 func (p *peticion) enviar(metodo, ruta string, q url.Values, raw []byte, extra map[string]string) ([]byte, error) {
+	r, err := p.enviarEntero(metodo, ruta, q, raw, extra)
+	if err != nil {
+		return nil, err
+	}
+	return r.datos, nil
+}
+
+// enviarEntero es enviar con las cabeceras de la respuesta.
+func (p *peticion) enviarEntero(metodo, ruta string, q url.Values, raw []byte, extra map[string]string) (*respuesta, error) {
 	gastado := ""
 	for intento := 0; ; intento++ {
 		s, err := p.sesionVigente(gastado)
@@ -364,6 +480,6 @@ func (p *peticion) enviar(metodo, ruta string, q url.Values, raw []byte, extra m
 		if r.estado < 200 || r.estado > 299 {
 			return nil, errorAPI(r)
 		}
-		return r.datos, nil
+		return r, nil
 	}
 }

@@ -17,13 +17,20 @@ import (
 // claveNueva llega por el entorno: como argumento quedaría en el historial y a la vista en la lista de procesos.
 const claveNueva = "JIGHUB_SECRET_KEY_NUEVA"
 
-const usoRotarSecreto = "uso: " + claveNueva + "=… jighub admin rotar-secreto   (con jighub parado)\n" +
+const usoRotarSecreto = "uso: jighub admin rotar-secreto                     (en marcha: con la nueva en JIGHUB_SECRET_KEY y la de antes en JIGHUB_SECRET_KEY_ANTERIOR)\n" +
+	"     " + claveNueva + "=… jighub admin rotar-secreto   (con jighub parado)\n" +
 	"     jighub admin rotar-secreto --probar                 (solo mira que la clave actual abra todo)"
 
 func adminRotarSecreto(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, args []string, nuevaEnv string, out io.Writer) error {
 	probar := len(args) == 1 && args[0] == "--probar"
 	if len(args) != 0 && !probar {
 		return errors.New(usoRotarSecreto)
+	}
+	if cfg.SecretKeyAnterior != "" {
+		if nuevaEnv != "" {
+			return errors.New("o " + claveNueva + " (con jighub parado) o JIGHUB_SECRET_KEY_ANTERIOR (en marcha), no las dos")
+		}
+		return rotarEnMarcha(ctx, cfg, pool, probar, out)
 	}
 	var nueva []byte
 	if !probar {
@@ -83,5 +90,46 @@ func adminRotarSecreto(ctx context.Context, cfg config.Config, pool *pgxpool.Poo
 	fmt.Fprintf(out, "%d secretos cifrados con la clave nueva; %d teléfonos tienen que volver a activar los avisos.\n"+
 		"Ahora pon la clave nueva en JIGHUB_SECRET_KEY y arranca jighub. Guarda la vieja: los respaldos anteriores la necesitan.\n",
 		in.Secretos, in.Telefonos)
+	return nil
+}
+
+// rotarEnMarcha vuelve a cifrar con la clave actual lo que siga con la anterior, sin parar jighub: todos sus procesos tienen
+// que haber arrancado ya con las dos. Con probar solo mira si queda algo que la clave actual no abra sola.
+func rotarEnMarcha(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, probar bool, out io.Writer) error {
+	if err := secretbox.DeclararAnterior(cfg.SecretKey, cfg.SecretKeyAnterior); err != nil {
+		return err
+	}
+	actual, err := secretbox.LoadMasterKey(cfg.SecretKey, "")
+	if err != nil {
+		return err
+	}
+	anterior := secretbox.Claves(actual)[1]
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if probar {
+		in, err := rotarsecreto.Comprobar(ctx, tx, actual)
+		if err != nil {
+			return fmt.Errorf("la clave actual todavía no abre todo (%w): ejecuta «jighub admin rotar-secreto» y no quites aún la anterior", err)
+		}
+		fmt.Fprintf(out, "la clave actual abre sola los %d secretos cifrados: ya puedes quitar JIGHUB_SECRET_KEY_ANTERIOR\n", in.Secretos)
+		return nil
+	}
+	in, err := rotarsecreto.RotarEnMarcha(ctx, tx, anterior, actual)
+	if err != nil {
+		return err
+	}
+	// Antes de confirmar: la actual sola tiene que abrirlo todo.
+	if _, err := rotarsecreto.Comprobar(ctx, tx, actual); err != nil {
+		return fmt.Errorf("no se cambió nada: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%d secretos pasados a la clave actual (%d ya lo estaban); %d teléfonos tienen que volver a activar los avisos.\n"+
+		"Ahora quita JIGHUB_SECRET_KEY_ANTERIOR y reinicia jighub. Guarda la clave vieja: los respaldos anteriores la necesitan.\n",
+		in.Secretos, in.YaNuevos, in.Telefonos)
 	return nil
 }

@@ -10,11 +10,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/cuentas"
 )
 
-const usoCuentas = "uso: jighub admin cuentas [--administran] [--sin-segundo-paso] [--sin-actividad <días>]"
+const usoCuentas = "uso: jighub admin cuentas [--administran] [--sin-segundo-paso] [--sin-actividad <días>] | cuentas desactivar|reactivar <usuario>"
 
 type filtroCuentas struct {
 	administran, sinSegundoPaso bool
@@ -44,12 +45,7 @@ func leerCuentas(args []string) (f filtroCuentas, err error) {
 	return f, nil
 }
 
-type cuenta struct {
-	Usuario, Tipo                      string
-	Administra, Desactivada, Totp      bool
-	Passkeys, Entradas, Sesiones, Keys int64
-	Actividad                          *time.Time // lo último visto: una sesión, un token o una passkey
-}
+type cuenta cuentas.Cuenta
 
 // marcas resume una cuenta en palabras cortas.
 func (c cuenta) marcas() string {
@@ -71,40 +67,22 @@ func (c cuenta) marcas() string {
 
 // adminCuentas enseña quién puede entrar y con qué, para revisar los accesos. No escribe correos ni nombres completos.
 func adminCuentas(ctx context.Context, pool *pgxpool.Pool, args []string, out io.Writer) error {
+	if len(args) > 0 && (args[0] == "desactivar" || args[0] == "reactivar") {
+		return adminCuentaEstado(ctx, pool, args, out) // cuentas_estado.go
+	}
 	f, err := leerCuentas(args)
 	if err != nil {
 		return err
 	}
-	rows, err := pool.Query(ctx, `SELECT handle, kind, is_instance_admin, disabled_at IS NOT NULL,
-		EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL),
-		(SELECT count(*) FROM webauthn_credentials w WHERE w.user_id = u.id),
-		(SELECT count(*) FROM identities i WHERE i.user_id = u.id),
-		(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now()),
-		(SELECT count(*) FROM api_tokens k WHERE k.user_id = u.id AND k.revoked_at IS NULL AND k.expires_at > now()),
-		greatest((SELECT max(last_seen_at) FROM sessions s WHERE s.user_id = u.id),
-			(SELECT max(last_used_at) FROM api_tokens k WHERE k.user_id = u.id),
-			(SELECT max(last_used_at) FROM webauthn_credentials w WHERE w.user_id = u.id))
-		FROM users u
-		WHERE u.deleted_at IS NULL
-			AND (NOT $1 OR u.is_instance_admin)
-			-- Segundo paso: una passkey ya lo es; a un agente no se le pide.
-			AND (NOT $2 OR (u.kind = 'person' AND NOT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL)
-				AND NOT EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id)))
-		ORDER BY handle`, f.administran, f.sinSegundoPaso)
-	if err != nil {
-		return err
-	}
-	todas, err := pgx.CollectRows(rows, pgx.RowToStructByPos[cuenta])
+	todas, err := cuentas.Listar(ctx, pool, cuentas.Filtro{Administran: f.administran, SinSegundoPaso: f.sinSegundoPaso, SinActividad: f.sinActividad}, time.Now())
 	if err != nil {
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "USUARIO\tCUENTA\tCÓDIGO\tPASSKEYS\tENTRADAS\tSESIONES\tTOKENS\tÚLTIMA ACTIVIDAD")
 	n := 0
-	for _, c := range todas {
-		if f.sinActividad > 0 && c.Actividad != nil && time.Since(*c.Actividad) < time.Duration(f.sinActividad)*24*time.Hour {
-			continue
-		}
+	for _, fila := range todas {
+		c := cuenta(fila)
 		visto, totp := "nunca", "no"
 		if c.Actividad != nil {
 			visto = c.Actividad.UTC().Format(time.DateOnly)

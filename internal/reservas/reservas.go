@@ -37,6 +37,25 @@ const cleanupTimeout = 10 * time.Second
 // ErrTaken: el nombre ya lo usa (o lo está creando) otro proyecto de la organización o de jig.
 var ErrTaken = errors.New("ese nombre ya está en uso")
 
+// Un token hacia jigd nombra el proyecto y vive hasta 5 minutos (tokens.AccessTTL); jigd no mira la reclamación `project_id`
+// (docs/PETICIONES-A-JIG.md, RA1). Creado otro con el nombre de uno recién borrado, el token del borrado valdría en el nuevo:
+// el nombre de jig espera a que caduquen.
+const (
+	// NameCooldown es cuánto espera: la vida de un token y un margen por relojes.
+	NameCooldown = 6 * time.Minute
+	// CoolingDetail marca en el detalle de «project.deleted» (con `jigd`, el nombre) que ese borrado tiene que esperar: lo
+	// pone quien borra cuando jig va por red, que es cuando acepta tokens de fuera.
+	CoolingDetail = "nombre_en_espera"
+)
+
+// ErrCooling: el nombre de jig es el de un proyecto borrado hace menos de NameCooldown.
+var ErrCooling = errors.New("Ese nombre se borró hace unos minutos y todavía no se puede volver a usar, para que ningún permiso dado al proyecto borrado valga en el nuevo. Espera seis minutos o elige otro. No se creó nada.")
+
+// El tope por acción y fecha usa el índice de la auditoría, que es solo de altas y sirve igual para todas las réplicas.
+const justDeleted = `SELECT EXISTS (SELECT 1 FROM audit_events
+WHERE action = 'project.deleted' AND at > now() - make_interval(secs => $1::int)
+  AND detail ->> $2::text = 'true' AND jighub_clave(detail ->> 'jigd') = jighub_clave($3::text))`
+
 // Request es lo que se quiere apartar.
 type Request struct {
 	Org         uuid.UUID
@@ -57,7 +76,8 @@ type Reservation struct {
 	other *store.CreateReservationParams
 }
 
-// Take comprueba cuota y nombre libre en la organización destino y la aparta. Devuelve *quota.Exceeded o ErrTaken si no cabe.
+// Take comprueba cuota y nombre libre en la organización destino y la aparta. Devuelve *quota.Exceeded, ErrTaken o ErrCooling
+// si no cabe.
 // q puede ser nil (nada se limita).
 func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) (Reservation, error) {
 	out := Reservation{Org: r.Org}
@@ -68,6 +88,15 @@ func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) 
 	}
 	if used {
 		return out, ErrTaken
+	}
+	// En cualquier organización: el nombre en jig es de toda la instalación, y la borrada puede haber dejado el suyo libre.
+	var cooling bool
+	if err := pool.QueryRow(rls.Maintenance(ctx, "reservas: si ese nombre de jig se borró hace un momento, en cualquier organización"),
+		justDeleted, int32(NameCooldown/time.Second), CoolingDetail, r.JigdProject).Scan(&cooling); err != nil {
+		return out, err
+	}
+	if cooling {
+		return out, ErrCooling
 	}
 	ctx = rls.WithOrg(ctx, r.Org)
 	tx, err := pool.Begin(ctx)

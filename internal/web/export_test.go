@@ -2,13 +2,22 @@ package web
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
+	"jighub/internal/authz"
 	"jighub/internal/billing"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
+	"jighub/internal/rls"
 	"jighub/internal/sites"
 	"jighub/internal/social"
 	"jighub/internal/store"
@@ -20,6 +29,58 @@ func ShortenUploadsForTest(wait time.Duration, shared int) (restore func()) {
 	grace, stall, each := uploadGrace, uploadStall, maxAttachShared
 	uploadGrace, uploadStall, maxAttachShared = wait, wait, shared
 	return func() { uploadGrace, uploadStall, maxAttachShared = grace, stall, each }
+}
+
+// UnreachableRoutesForTest son los patrones de pantalla registrados en un mux que dispatch no usa para su dirección, y
+// cuántos se miraron.
+func (s *Server) UnreachableRoutesForTest() (unreachable []string, total int) {
+	wildcard := regexp.MustCompile(`\{[^}]*\}`)
+	for name, mux := range map[string]*http.ServeMux{"global": s.global, "proyectos": s.projects, "tableros": s.boards.mux} {
+		for _, pattern := range muxPatterns(mux) {
+			total++
+			method, path, ok := strings.Cut(pattern, " ")
+			if !ok {
+				method, path = http.MethodGet, pattern
+			}
+			path = wildcard.ReplaceAllString(strings.ReplaceAll(path, "{$}", ""), "x")
+			if s.muxFor(httptest.NewRequest(method, path, nil)) != mux {
+				unreachable = append(unreachable, name+": "+pattern)
+			}
+		}
+	}
+	slices.Sort(unreachable)
+	return unreachable, total
+}
+
+// muxPatterns lee los patrones del índice de http.ServeMux, que no tiene cómo enumerarlos.
+func muxPatterns(m *http.ServeMux) []string {
+	index := reflect.ValueOf(m).Elem().FieldByName("index")
+	seen := map[string]bool{}
+	var out []string
+	add := func(list reflect.Value) {
+		for i := range list.Len() {
+			if p := list.Index(i).Elem().FieldByName("str").String(); !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	add(index.FieldByName("multis"))
+	for it := index.FieldByName("segments").MapRange(); it.Next(); {
+		add(it.Value())
+	}
+	return out
+}
+
+// HasPageForTest dice si alguna pantalla atiende esa dirección, pidiéndola o enviándole un formulario.
+func (s *Server) HasPageForTest(path string) bool {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		r := httptest.NewRequest(method, path, nil)
+		if _, pattern := s.muxFor(r).Handler(r); pattern != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // BoardRoutesForTest son los patrones registrados bajo /{org}/tableros.
@@ -110,3 +171,38 @@ func (s *Server) ImportCheck(user, project uuid.UUID) func(context.Context) erro
 
 // BlockSpan es el tramo de un bloque de la autoría.
 var BlockSpan = blockSpan
+
+// SetVisibilityWithToken cambia la visibilidad como lo haría la API con ese token de aplicación.
+func (s *Server) SetVisibilityWithToken(ctx context.Context, raw string, p store.Project, visibility string) error {
+	pr, err := s.oauth.Authenticate(ctx, raw, "203.0.113.20")
+	if err != nil {
+		return err
+	}
+	_, err = s.accounts.SetVisibility(rls.WithOrg(ctx, p.OrgID), accounts.Caller{Actor: pr.Actor, IP: "203.0.113.20"}, p, visibility)
+	return err
+}
+
+// TokenCan es la decisión de permisos para ese token de aplicación sobre un proyecto.
+func (s *Server) TokenCan(ctx context.Context, raw string, act authz.Action, p store.Project) (bool, error) {
+	pr, err := s.oauth.Authenticate(ctx, raw, "203.0.113.20")
+	if err != nil {
+		return false, err
+	}
+	return s.authz.Can(rls.WithOrg(ctx, p.OrgID), pr.Actor, act, authz.ProjectRes(p)), nil
+}
+
+// RenameWithToken cambia la dirección como lo haría la API con ese token de aplicación.
+func (s *Server) RenameWithToken(ctx context.Context, raw string, p store.Project, name string) error {
+	pr, err := s.oauth.Authenticate(ctx, raw, "203.0.113.20")
+	if err != nil {
+		return err
+	}
+	_, err = s.accounts.RenameProject(rls.WithOrg(ctx, p.OrgID), accounts.Caller{Actor: pr.Actor, IP: "203.0.113.20"}, p, name, p.Slug)
+	return err
+}
+
+// AnalysisPickFor lee el filtro de la página de Análisis.
+var AnalysisPickFor = analysisPick
+
+// AnalysisIssueHref es la dirección de «Abrir un issue» de un resultado.
+var AnalysisIssueHref = analysisIssueHref

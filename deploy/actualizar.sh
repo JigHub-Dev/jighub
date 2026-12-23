@@ -5,7 +5,8 @@
 # Marcha atrás (las migraciones solo suben): antes de tocar nada guarda las imágenes en marcha como localhost/jighub/…:antes-<UTC> y
 # dice cómo volver a ellas; después se restaura el respaldo del principio con deploy/restaurar.sh <nombre> (docs/ACTUALIZAR.md).
 # Con JIGHUB_DEPLOY_URL, JIGHUB_DEPLOY_TOKEN y JIGHUB_DEPLOY_TX (el @N que se sube) en el entorno, lo cuenta en la pestaña Entornos
-# al empezar y al acabar (deploy/avisar-despliegue.sh); sin ellas no hace nada.
+# al empezar y al acabar (deploy/avisar-despliegue.sh); sin ellas no hace nada. Con ellas, antes de tocar nada se le pregunta: si
+# la niega, si falta el visto bueno o si no contesta y el entorno está protegido, no se actualiza.
 source "$(dirname "$0")/lib.sh"
 source "$ROOT/deploy/avisar-despliegue.sh"
 despliegue_empieza "${JIGHUB_DEPLOY_TX:-}"

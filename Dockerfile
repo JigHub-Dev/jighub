@@ -27,11 +27,14 @@ COPY --from=web /src/internal/web/static/dist internal/web/static/dist
 COPY --from=web /src/internal/md/temml internal/md/temml
 RUN bash scripts/generar.sh go
 ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH bash scripts/web-sola.sh "${GO_BUILD_JOBS:-3}" -trimpath
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build ${GO_BUILD_JOBS:+-p "$GO_BUILD_JOBS"} -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/jighub ./cmd/jighub
+# Los paquetes de jh que la instalación reparte (JIGHUB_JH=true). Sin número de versión (dev) no van.
+RUN mkdir -p /out/jh && v="${VERSION#v}" && if printf '%s\n' "$v" | grep -Eqx '[0-9]+(-r[0-9]+)?'; then bash scripts/release/jh.sh "$v" /out/jh; fi
 
 
-# Debian slim y no distroless: importar proyectos desde git necesita `git`, `ssh` y los certificados en el PATH. El usuario es el MISMO uid
-# (10001) que el de la imagen de jigd: jigd lee las carpetas que jighub clona en el volumen compartido /importaciones (modo 0700 incluido).
+# Debian slim y no distroless: el envío a un repositorio externo necesita `git`, `ssh` y los certificados en el PATH. El usuario es el
+# mismo uid (10001) que el de la imagen de jigd.
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client \
  && rm -rf /var/lib/apt/lists/* \
@@ -41,7 +44,8 @@ LABEL org.opencontainers.image.title="jighub" \
       org.opencontainers.image.description="Plataforma web para proyectos de jig" \
       org.opencontainers.image.source="https://github.com/commonriskpro/jighub"
 COPY --from=build /out/jighub /usr/local/bin/jighub
-# /data: caché de árboles y secret.key; /importaciones: clones temporales que jigd importa (mismo volumen y misma ruta en los dos).
+COPY --from=build /out/jh /usr/local/share/jh
+# /data: caché de árboles y secret.key; /importaciones: el repositorio temporal de cada envío a git.
 # HOME en /tmp (tmpfs con el sistema de archivos en solo lectura): git escribe ahí su configuración.
 ENV JIGHUB_ADDR=0.0.0.0:8080 JIGHUB_DATA_DIR=/data JIGHUB_IMPORT_DIR=/importaciones JIGHUB_LOG_FORMAT=json HOME=/tmp
 VOLUME ["/data"]

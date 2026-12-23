@@ -2,6 +2,7 @@ package mantenimiento
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,10 @@ func TestExempt(t *testing.T) {
 		{"DELETE", "/scim/v2/Users/1", false},
 		{"POST", "/oauth/register", false},
 		{"POST", "/entrarx/y", false},
-		{"POST", "/mcp", false},
+		{"POST", "/mcp", true},
+		{"PUT", "/api/v1/instance/maintenance", true},
+		{"DELETE", "/api/v1/instance/maintenance", true},
+		{"POST", "/api/v1/instance/jobs/retry", false},
 	} {
 		if Exempt(c.method, c.path) != c.pasa {
 			t.Errorf("%s %s: %v", c.method, c.path, !c.pasa)
@@ -59,7 +63,8 @@ func TestGate(t *testing.T) {
 	}
 	now = now.Add(ttl)
 	w := pide("POST", "/api/v1/x")
-	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), `"error":"mantenimiento"`) {
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), `"error":{"code":"maintenance","message":"volvemos a las 9. No se escribió nada`) ||
+		!strings.Contains(w.Body.String(), `"retry_after_seconds":120`) {
 		t.Errorf("encendido: %d %s", w.Code, w.Body)
 	}
 	if c := pide("GET", "/a/b").Code; c != http.StatusNoContent {
@@ -106,5 +111,27 @@ func TestEnableDisable(t *testing.T) {
 	}
 	if _, on, err := Read(ctx, pool); err != nil || on {
 		t.Fatalf("quitado: %v %v", on, err)
+	}
+}
+
+// Cada cliente recibe la negativa con la forma que sabe leer: si no, el aviso se pierde.
+func TestRefusalShapes(t *testing.T) {
+	for _, c := range []struct{ path, want string }{
+		{"/api/v1/projects", `"code":"maintenance"`},
+		{"/scim/v2/Users", `"detail":"obras"`},
+		{"/registry/npm/@a/b", `"error":"obras"`},
+		{"/org/proj/issues", ""},
+	} {
+		_, body := refusal(c.path, "obras")
+		if c.want == "" {
+			if body != nil {
+				t.Errorf("%s: %v", c.path, body)
+			}
+			continue
+		}
+		b, err := json.Marshal(body)
+		if err != nil || !strings.Contains(string(b), c.want) {
+			t.Errorf("%s: %s %v", c.path, b, err)
+		}
 	}
 }

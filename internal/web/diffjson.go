@@ -19,9 +19,11 @@ type islandFile struct {
 	Binary  bool   `json:"binary,omitempty"`
 	// Image: por su nombre es una imagen; la isla enseña antes y después y pide los datos con ?imagen=1 (comparar_imagenes.go).
 	Image bool `json:"image,omitempty"`
-	// Cells: «tabla» o «cuaderno»; la isla ofrece comparar por celdas y pide los datos con ?celdas=1 (comparar_celdas.go).
-	Cells     string `json:"cells,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	// Cells: «tabla», «cuaderno» o «documento» (un markdown); la isla ofrece comparar por celdas y pide los datos con ?celdas=1 (comparar_celdas.go).
+	Cells string `json:"cells,omitempty"`
+	// Generated: por su nombre lo escribe una herramienta; si cambia mucho, la isla pliega su diff (diff_generados.go).
+	Generated bool `json:"generated,omitempty"`
+	Truncated bool `json:"truncated,omitempty"`
 	// Pending: tiene líneas cambiadas pero su texto no viajó; la isla lo pide con ?archivo= al elegirlo.
 	Pending bool   `json:"pending,omitempty"`
 	Note    string `json:"note,omitempty"`
@@ -42,7 +44,7 @@ func diffJSON(w io.Writer, d jigd.Diff) error {
 	}{Added: d.Added, Removed: d.Removed, Label: d.Label, Files: make([]islandFile, 0, len(d.Files))}
 	for _, f := range d.Files {
 		file := islandFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Diff: f.Diff, Note: f.Note, Binary: f.Binary, Hash: fileHash(f),
-			Image: imageExt[strings.ToLower(path.Ext(f.Path))] != "", Cells: cellsKind(f.Path)}
+			Image: imageExt[strings.ToLower(path.Ext(f.Path))] != "", Cells: cellsKind(f.Path), Generated: isGenerated(f.Path)}
 		if f.Note == "archivo binario" {
 			file.Binary = true
 		}

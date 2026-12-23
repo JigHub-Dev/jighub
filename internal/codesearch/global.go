@@ -30,7 +30,8 @@ const GlobalProjects = 50
 var GlobalWall = 12 * time.Second
 
 const (
-	globalFiles    = 5  // archivos que se conservan por proyecto; el resto se ve en la búsqueda del proyecto
+	globalFiles    = 5  // archivos que se conservan por proyecto; el resto se pide con proyecto: y SkipFiles
+	oneFiles       = 30 // los que se conservan cuando se busca en un solo proyecto
 	globalMinLines = 10 // parte mínima de líneas de un proyecto
 	globalMinSlice = 200 * time.Millisecond
 	globalContext  = 2
@@ -84,6 +85,63 @@ func SplitRange(raw string) (string, Range) {
 	}
 	return keep.String(), r
 }
+
+// SplitTrunk aparta tronco: (o trunk:) de la consulta de una búsqueda guardada; "" es principal. Entre comillas es texto que
+// buscar.
+func SplitTrunk(raw string) (string, string) {
+	trunk := ""
+	var keep strings.Builder
+	rest := raw
+	for {
+		trimmed := strings.TrimLeft(rest, " \t")
+		gap := rest[:len(rest)-len(trimmed)]
+		if trimmed == "" {
+			break
+		}
+		tok, after := nextToken(trimmed)
+		rest = after
+		if key, val, found := strings.Cut(tok, ":"); found {
+			if key = strings.ToLower(key); key == "tronco" || key == "trunk" {
+				if val = strings.ToLower(strings.Trim(val, `"`)); val != "" {
+					trunk = val
+					continue
+				}
+			}
+		}
+		if keep.Len() > 0 {
+			keep.WriteString(gap)
+		}
+		keep.WriteString(tok)
+	}
+	if trunk == jigd.Principal {
+		trunk = ""
+	}
+	return keep.String(), trunk
+}
+
+// TrunkRef pasa el tronco: de la consulta a la forma de ref de una búsqueda en un @N: «v1@tip», o «v1@35» si ref ya traía el
+// número. Sin tronco: devuelve las dos como llegaron.
+func TrunkRef(raw, ref string) (string, string, error) {
+	rest, trunk := SplitTrunk(raw)
+	if trunk == "" {
+		return rest, ref, nil
+	}
+	if _, rng := SplitRange(rest); rng.Project == "" {
+		return "", "", errTrunkProject
+	}
+	if ref == "" {
+		return rest, trunk + "@tip", nil
+	}
+	if i := strings.LastIndex(ref, "@"); i > 0 {
+		if ref[:i] != trunk {
+			return "", "", &QueryError{Reason: "ref es de otro tronco que tronco:.", Hint: "Deja solo uno de los dos."}
+		}
+		return rest, ref, nil
+	}
+	return rest, trunk + "@" + strings.TrimPrefix(ref, "@"), nil
+}
+
+var errTrunkProject = &QueryError{Reason: "tronco: va con un proyecto.", Hint: "Por ejemplo proyecto:acme/web tronco:v1."}
 
 // Target es un proyecto que quien busca puede leer.
 type Target struct {
@@ -169,6 +227,8 @@ type ProjectHits struct {
 	Tx        uint64 // el @N que se miró: el último que tiene índice
 	Files     []FileResult
 	MoreFiles int // archivos con coincidencias que no van en Files
+	NextSkip  int // buscando en un solo proyecto, con qué SkipFiles se piden los siguientes; 0 si no quedan
+	unindexed bool
 	Lines     int
 	Cut       bool // llegó a su parte de las líneas: puede haber más
 	Partial   bool // no se miró entero
@@ -190,11 +250,12 @@ type Unsearched struct {
 type Across struct {
 	Hits       []ProjectHits
 	Unsearched []Unsearched
-	Searched   int    // proyectos en los que se buscó
-	Projects   int    // proyectos de esta tanda
-	Lines      int    // líneas coincidentes
-	Next       string // para seguir: el «organización/nombre» del último dado por mirado; "" si no quedan
-	Stopped    string // por qué no se llegó a todos los de la tanda (Stop…); "" si se llegó
+	Searched   int      // proyectos en los que se buscó
+	Projects   int      // proyectos de esta tanda
+	Lines      int      // líneas coincidentes
+	Stale      []Target // con el índice a medias: quien llama puede pedir que se complete
+	Next       string   // para seguir: el «organización/nombre» del último dado por mirado; "" si no quedan
+	Stopped    string   // por qué no se llegó a todos los de la tanda (Stop…); "" si se llegó
 	Elapsed    time.Duration
 }
 
@@ -203,12 +264,25 @@ type AcrossQuery struct {
 	Raw               string
 	Regex, Case, Word bool
 	After             string
+	// SkipFiles salta los primeros archivos con coincidencias de un proyecto; solo vale con proyecto:.
+	SkipFiles int
+	// At, si no es 0, es el @N que se mira en vez del último con índice; solo vale con proyecto: (cada proyecto tiene sus @N).
+	// Prepare pone al día su índice antes de buscar: un @N antiguo puede no tenerlo.
+	At      uint64
+	Prepare func(ctx context.Context, t Target, snap *Snapshot)
+	// Trunk es el tronco al que pertenece At cuando no es principal. agente: y las fichas de los cambios no valen en él.
+	Trunk string
 }
 
 // Everywhere busca en los proyectos que actor puede leer. Quien llama ya entró con Enter y apartó la memoria de una búsqueda.
 // Los errores de la consulta son *QueryError, *SyntaxError o *UnknownLangError; los del servidor, ErrBusy, ErrQuota o el que sea.
 func Everywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, db DB, jd TreeReader, actor authz.Actor, in AcrossQuery) (Across, error) {
-	rest, rng := SplitRange(strings.TrimSpace(in.Raw))
+	// Quien llama resuelve antes el tronco: de la consulta (TrunkRef); aquí solo queda el de principal, que no filtra.
+	plain, trunk := SplitTrunk(strings.TrimSpace(in.Raw))
+	if trunk != "" {
+		return Across{}, errTrunkProject
+	}
+	rest, rng := SplitRange(plain)
 	if len(in.After) <= maxAfter {
 		rng.After = in.After
 	}
@@ -232,7 +306,39 @@ func Everywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, db D
 	if err != nil {
 		return Across{}, err
 	}
-	return searchAcross(ctx, db, jd, targets, more, m, filt)
+	keep := filesPerProject{max: globalFiles}
+	if rng.Project != "" {
+		keep = filesPerProject{max: oneFiles, skip: min(max(in.SkipFiles, 0), DefaultMaxMatches), pages: true}
+		keep.at, keep.prepare, keep.trunk = in.At, in.Prepare, in.Trunk
+	}
+	// Con un lenguaje que no existe hay que llegar a Select, que es quien lo dice; y un @N antiguo puede no estar indexado.
+	_, unknown := resolveLangs(filt.Langs)
+	_, unknownNot := resolveLangs(filt.NotLangs)
+	keep.early = keep.at == 0 && len(unknown)+len(unknownNot) == 0
+	return searchAcross(ctx, db, jd, targets, more, m, filt, keep)
+}
+
+// filesPerProject dice qué archivos con coincidencias se conservan de cada proyecto.
+type filesPerProject struct {
+	max, skip int
+	early     bool // antes de pedir a jig la lista de archivos se pregunta al índice si puede haber algo
+	pages     bool // se puede seguir pidiendo (un solo proyecto)
+	at        uint64
+	trunk     string // tronco de at; "" es principal
+	prepare   func(ctx context.Context, t Target, snap *Snapshot)
+}
+
+// apply deja en h los archivos que tocan y cuenta los demás.
+func (k filesPerProject) apply(h *ProjectHits) {
+	from := min(k.skip, len(h.Files))
+	to := min(from+k.max, len(h.Files))
+	h.MoreFiles = len(h.Files) - to
+	if k.pages && h.MoreFiles > 0 {
+		h.NextSkip = to
+	}
+	if from > 0 || to < len(h.Files) {
+		h.Files = slices.Clone(h.Files[from:to]) // copia: lo demás no se retiene
+	}
 }
 
 // workSpent dice si la petición ya gastó el trabajo de una búsqueda.
@@ -243,7 +349,7 @@ func workSpent(ctx context.Context) bool {
 
 // searchAcross busca en los proyectos de una tanda, repartiendo entre ellos las líneas y el plazo de una búsqueda: lo que un
 // proyecto no gasta pasa a los siguientes.
-func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, more bool, m *Matcher, f Filters) (Across, error) {
+func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, more bool, m *Matcher, f Filters, keep filesPerProject) (Across, error) {
 	start := time.Now()
 	wall, cancel := context.WithDeadline(ctx, start.Add(GlobalWall))
 	defer cancel()
@@ -266,7 +372,7 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 		n := len(targets) - i
 		share := max(remaining/n, min(remaining, globalMinLines))
 		slice := max(left/time.Duration(n), min(left, globalMinSlice), time.Millisecond)
-		hits, why, err := searchOne(ctx, wall, db, jd, t, m, f, share, slice)
+		hits, why, err := searchOne(ctx, wall, db, jd, t, m, f, keep, share, slice)
 		var unknown *UnknownLangError
 		switch {
 		case ctx.Err() != nil:
@@ -295,6 +401,9 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why, NoIndex: why == whyNoIndex})
 			continue
 		}
+		if hits.unindexed && keep.at == 0 { // Stale pide el índice de la punta; el de un @N lo pide Prepare
+			res.Stale = append(res.Stale, t)
+		}
 		res.Searched++
 		res.Lines += hits.Lines
 		remaining -= hits.Lines
@@ -302,7 +411,11 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 		case len(hits.Files) > 0:
 			res.Hits = append(res.Hits, *hits)
 		case hits.Partial:
-			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: "no se miró entero: búscalo en su propia página"})
+			why := "no se miró entero: búscalo en su propia página"
+			if keep.at != 0 && hits.unindexed {
+				why = "ese @N aún no está indexado entero: repite la búsqueda en unos segundos"
+			}
+			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why})
 		}
 	}
 	if more {
@@ -314,7 +427,7 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 
 // searchOne busca en un proyecto ya autorizado, en el último @N que tiene índice: aquí no se indexa nada. why dice por qué no
 // se miró.
-func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Matcher, f Filters, maxLines int, slice time.Duration) (*ProjectHits, string, error) {
+func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Matcher, f Filters, keep filesPerProject, maxLines int, slice time.Duration) (*ProjectHits, string, error) {
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto
 		return nil, "no está enlazado con jig", nil
@@ -324,10 +437,28 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 	if err != nil {
 		return nil, "", err
 	}
-	if st.Tx == 0 {
+	tx := st.Tx
+	if keep.at != 0 {
+		tx = keep.at
+	}
+	if tx == 0 {
 		return nil, whyNoIndex, nil
 	}
-	snap, release, err := Read(rls.WithOrg(wall, p.OrgID), jd, p.ID, jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs), p.JigdProject, st.Tx)
+	if keep.early {
+		none, err := noneCanMatch(rls.WithOrg(wall, p.OrgID), db, p.ID, m.Need)
+		if err != nil {
+			return nil, "", err
+		}
+		if none { // mirado: no hace falta ni leer su lista de archivos
+			return &ProjectHits{Target: t, Tx: tx}, "", nil
+		}
+	}
+	// El árbol y los archivos de otro tronco se leen de él; el índice de texto va por contenido y se comparte.
+	reading, key := rls.WithOrg(jigd.WithTrunk(wall, keep.trunk), p.OrgID), jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs)
+	if keep.trunk != "" {
+		key += "|" + keep.trunk
+	}
+	snap, release, err := Read(reading, jd, p.ID, key, p.JigdProject, tx)
 	switch {
 	case errors.Is(err, ErrListTooBig):
 		return nil, "su lista de archivos no cabe en la memoria de este servidor", nil
@@ -337,26 +468,34 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 		return nil, "", err
 	}
 	defer release()
+	if keep.at != 0 && keep.prepare != nil {
+		keep.prepare(reading, t, snap)
+	}
 	files, _, err := Select(pctx, f, snap.Files)
 	if err != nil {
 		return nil, "", err
 	}
 	behind := false
-	if f.Agent != "" {
-		if files, behind, err = byAgent(rls.WithOrg(wall, p.OrgID), db, p.ID, f.Agent, files); err != nil {
+	switch {
+	case f.ByAuthor() && keep.trunk != "": // autoria_tronco.go
+		var unknown int
+		if files, unknown, err = ByAuthorInTrunk(reading, jd, p.JigdProject, tx, f, files); err != nil {
+			return nil, "", err
+		}
+		behind = unknown > 0
+	case f.ByAuthor():
+		if files, behind, err = byAuthor(rls.WithOrg(wall, p.OrgID), db, p.ID, f, files); err != nil {
 			return nil, "", err
 		}
 	}
-	r, err := Search(pctx, db, Request{Project: p.ID, Files: files, Matcher: m, Context: globalContext, MaxMatches: maxLines, Limit: slice})
+	r, err := Search(pctx, db, Request{Project: p.ID, Files: files, Matcher: m, Context: globalContext, MaxMatches: maxLines, Limit: slice,
+		Has: f.Has, HasNot: f.HasNot})
 	if err != nil {
 		return nil, "", err
 	}
-	h := &ProjectHits{Target: t, Tx: st.Tx, Files: r.Files, Lines: r.Lines, Cut: r.Cut && !r.Slow, Partial: behind || r.Slow || r.Broken > 0 || r.Unindexed > 0}
-	if len(h.Files) > globalFiles {
-		h.MoreFiles = len(h.Files) - globalFiles
-		h.Files = slices.Clone(h.Files[:globalFiles]) // copia: lo demás no se retiene
-	}
-	if len(h.Files) > 0 { // sin la ficha, el resultado sale igual
+	h := &ProjectHits{Target: t, Tx: tx, Files: r.Files, Lines: r.Lines, Cut: r.Cut && !r.Slow, Partial: behind || r.Slow || r.Broken > 0 || r.Unindexed > 0, unindexed: r.Unindexed > 0}
+	keep.apply(h)
+	if len(h.Files) > 0 && keep.trunk == "" { // sin la ficha, el resultado sale igual
 		if h.Last, err = lastChanges(pctx, db, p.ID, h.Files); err != nil {
 			slog.Warn("búsqueda entre proyectos: no se pudo leer quién tocó los archivos", "proyecto", t.Name(), "error", err)
 		}

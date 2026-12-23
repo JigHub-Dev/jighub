@@ -25,4 +25,15 @@ En **Administración, Estado**:
 - **Abrir un incidente** con un título, la parte afectada y qué está pasando.
 - **Publicar novedades** y **cerrarlo** cuando termine.
 
-Cada cambio pide confirmar que eres tú y queda en la auditoría. Los textos son planos y los puede leer cualquiera: no pongas direcciones, nombres de máquinas ni datos de nadie. Con la instalación en solo lectura no se pueden escribir incidentes.
+Cada cambio queda en la auditoría. Los textos son planos y los puede leer cualquiera: no pongas direcciones, nombres de máquinas ni datos de nadie. Con la instalación en solo lectura no se pueden escribir incidentes.
+
+## Sin entrar en la web
+
+- Desde la terminal: `jh instalacion estado` (con `publicar` o `retirar`) y `jh instalacion incidente abrir "Título" --texto "…" --parte web`,
+  `jh instalacion incidente nota <id> --texto "…"` y `jh instalacion incidente cerrar <id>`.
+- Para agentes: las herramientas MCP `instance_status_page`, `set_instance_status_page`, `open_service_incident` y
+  `update_service_incident`.
+- En la API: `GET` y `PUT /api/v1/instance/status-page`, y `POST …/incidents` y `…/incidents/{id}`.
+
+Pide la cuenta de quien administra la instalación, con un token sin límite de proyectos ni de organizaciones que
+lleve `instance.manage`.

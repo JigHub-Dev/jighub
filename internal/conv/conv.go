@@ -134,6 +134,8 @@ type Kind struct {
 	Subscribable bool
 	// MuteAll ofrece además silenciar lo dirigido a la persona (SubMutedAll).
 	MuteAll bool
+	// EveryComment ofrece a quien sigue el sujeto pedir además cada comentario nuevo (cada_comentario.go).
+	EveryComment bool
 }
 
 // Service reúne la base de datos y los tipos de sujeto registrados.
@@ -162,6 +164,9 @@ type Service struct {
 	Limits *NoticeLimits
 	// Meter son los topes de lo que se escribe (accounts.TextLimit). Nil: sin topes.
 	Meter Meter
+	// Tip dice la punta de un proyecto, para fijar los enlaces a líneas sin `@N` (enlaces_lineas.go). Nil: quedan como se
+	// escribieron.
+	Tip TipFunc
 	// PurgeEnabled elimina de verdad lo borrado (purga.go): con él, un borrado sigue contando en la cuota hasta que se
 	// elimina; sin él, la cuota vuelve al borrar y nada se elimina.
 	PurgeEnabled bool
@@ -189,6 +194,45 @@ type Meter interface {
 	// lo que ocupa en to.
 	Move(ctx context.Context, q *store.Queries, from, to, by uuid.UUID, out, in int) error
 }
+
+// Repeater es lo que un Meter puede además hacer (antispam): negar el mismo texto con enlaces pegado una y otra vez.
+type Repeater interface {
+	Repeated(ctx context.Context, q *store.Queries, project, by uuid.UUID, body string) error
+}
+
+// repeatedIn pregunta, dentro de la transacción de q y después de ChargeIn (que ya puso en fila las escrituras de la cuenta), si
+// ese texto de actor está repetido.
+func (s *Service) repeatedIn(ctx context.Context, q *store.Queries, actor Actor, project uuid.UUID, body string) error {
+	r, ok := s.Meter.(Repeater)
+	if !ok || actor.Kind == "system" || actor.UserID == nil || ctx.Value(chargedKey{}) != nil {
+		return nil
+	}
+	return r.Repeated(ctx, q, project, *actor.UserID, body)
+}
+
+// OpenCapper es un Meter que además cuenta cuántas cosas abiertas a la vez tiene una cuenta (accounts.TextLimit): reabrir
+// también ocupa sitio, y no pasa por Charge.
+type OpenCapper interface {
+	CheckOpen(ctx context.Context, q store.Querier, project, by uuid.UUID, kind string) error
+}
+
+// CheckOpenIn aplica el tope de abiertas antes de reabrir, dentro de la transacción de q. kind: WriteIssue o WriteDiscussion.
+func (s *Service) CheckOpenIn(ctx context.Context, q store.Querier, actor Actor, project uuid.UUID, kind string) error {
+	capper, ok := s.Meter.(OpenCapper)
+	if !ok || actor.Kind == "system" || actor.UserID == nil {
+		return nil
+	}
+	return capper.CheckOpen(ctx, q, project, *actor.UserID, kind)
+}
+
+type movingKey struct{}
+
+// Moving marca que lo que se escribe ya estaba abierto y solo cambia de sitio (un issue que pasa a discusión): no ocupa uno
+// más en los topes de abiertos.
+func Moving(ctx context.Context) context.Context { return context.WithValue(ctx, movingKey{}, true) }
+
+// IsMoving dice si ctx viene de Moving.
+func IsMoving(ctx context.Context) bool { v, _ := ctx.Value(movingKey{}).(bool); return v }
 
 type chargedKey struct{}
 
@@ -239,6 +283,14 @@ func (s *Service) StoredIn(ctx context.Context, q *store.Queries, project uuid.U
 		return nil
 	}
 	return s.Meter.Stored(ctx, q, project, bytes)
+}
+
+// Pool es la conexión del servicio, para quien registra con él y necesita su propia transacción; nil sin servicio.
+func (s *Service) Pool() *pgxpool.Pool {
+	if s == nil {
+		return nil
+	}
+	return s.pool
 }
 
 // ReleaseIn devuelve al proyecto, dentro de la transacción de q, los bytes de un texto que by escribió y se borra.
@@ -297,14 +349,35 @@ type Hook func(ctx context.Context, o Occurrence)
 // SetHook conecta quien quiere enterarse de lo que pasa en las conversaciones.
 func (s *Service) SetHook(h Hook) { s.hook = h }
 
+// Tell es Announce con datos: el gancho necesita saber de qué se trata.
+func (s *Service) Tell(ctx context.Context, sub Subject, actor Actor, kind string, data map[string]any) {
+	s.occurred(context.WithoutCancel(ctx), Occurrence{Subject: sub, Actor: actor, Kind: kind, Data: data})
+}
+
+// OccurredDiscussionOpened es lo que anuncia quien abre una discusión, cuando su texto ya está guardado.
+const OccurredDiscussionOpened = "discussion_opened"
+
+// OccurredDiscussionClosed y OccurredDiscussionReopened los anuncia quien cierra o reabre una discusión, ya guardado.
+const (
+	OccurredDiscussionClosed   = "discussion_closed"
+	OccurredDiscussionReopened = "discussion_reopened"
+)
+
 // Announce cuenta al gancho algo que no deja entrada propia en la línea de tiempo.
 func (s *Service) Announce(ctx context.Context, sub Subject, actor Actor, kind string) {
 	s.occurred(context.WithoutCancel(ctx), Occurrence{Subject: sub, Actor: actor, Kind: kind})
+	if kind == OccurredDiscussionOpened {
+		s.noticeAnnouncement(ctx, sub, actor)     // anuncios.go
+		s.NoticeDiscussionTopics(ctx, sub, actor) // discusiones_temas.go, después: no repite el anuncio
+	}
 }
 
 func (s *Service) occurred(ctx context.Context, o Occurrence) {
 	if s.hook != nil {
 		s.hook(ctx, o)
+	}
+	if name, _ := o.Data["label"].(string); name != "" && o.Kind == "labeled" {
+		s.noticeTopics(ctx, o.Subject, o.Actor, name) // discusiones_temas.go: quien sigue esa etiqueta en las discusiones
 	}
 }
 

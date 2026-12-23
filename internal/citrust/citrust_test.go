@@ -125,6 +125,22 @@ func TestPermisosYDuracion(t *testing.T) {
 	if _, err := NormalizePermissions(nil); err == nil {
 		t.Error("al menos un permiso")
 	}
+	// Lo que el canje no convierte en nada no se puede pedir en una política nueva, y el mensaje dice la salida.
+	for _, none := range []authz.Action{authz.ProjectComment, authz.ProjectChecks, authz.ProjectDeploy} {
+		_, err := NormalizePermissions([]authz.Action{authz.ProjectRead, none})
+		if err == nil || !strings.Contains(err.Error(), "token del agente") {
+			t.Errorf("%s: se esperaba el rechazo con la salida, fue %v", none, err)
+		}
+		// Las políticas que ya lo tienen siguen igual: el canje lo sigue reconociendo.
+		if !IsGrantable(none) {
+			t.Errorf("%s debe seguir reconocido en las políticas que ya lo tienen", none)
+		}
+	}
+	for _, o := range Offered {
+		if !IsGrantable(o) {
+			t.Errorf("%s se ofrece pero el canje no lo reconoce", o)
+		}
+	}
 	for _, g := range Grantable {
 		if !authz.IsTokenGrantable(g) {
 			t.Errorf("%s debe ser un permiso de token válido", g)

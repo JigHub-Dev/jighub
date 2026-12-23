@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/policy.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/policy.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What the network layer does to a request before the server sees it, and to the answer after: the
@@ -11,6 +11,7 @@ use super::auth::Principal;
 use super::config::Approvers;
 use super::scope::{self, Class, Where};
 use crate::caller::{Caller, Person};
+use crate::markers_ops::REF_KEYS;
 
 /// A request the network layer refuses itself, before or instead of asking the server.
 #[derive(Debug, Clone)]
@@ -90,6 +91,7 @@ fn acts_as_caller(op: &str) -> bool {
             | "project_create"
             | "import"
             | "git_import"
+            | "git_bundle_apply"
             | "project_delete"
             | "trunk_create"
             | "trunk_close"
@@ -181,6 +183,7 @@ pub(crate) fn prepare(
     };
     let class = scope::class_of_request(&op, &args)
         .ok_or_else(|| Refusal::invalid(format!("operación desconocida: {op}")))?;
+    drop_unreadable_lookups(who, &op, class, &mut args);
     // The scope is checked against one project and operations with a folder act on the folder's:
     // they must be the same, or a token of one project would reach another's folders.
     if let (Some(named), Some(folder)) = (str_arg(&args, "project"), project_of_folder(&args))
@@ -235,10 +238,13 @@ pub(crate) fn prepare(
     }
     let server_admin = scope::permits(&who.scopes, Class::Admin, "gc", Where::Global);
     // Whose a project is, and so whose runners work for it: only the server's administrator says it.
-    let makes = matches!(
-        op.as_str(),
-        "import" | "git_import" | "project_create" | "project_copy"
-    );
+    let bundle_makes =
+        op == "git_bundle_apply" && args.get("new").and_then(Value::as_bool) == Some(true);
+    let makes = bundle_makes
+        || matches!(
+            op.as_str(),
+            "import" | "git_import" | "project_create" | "project_copy"
+        );
     if makes || op == "project_group" {
         let named = args.get("group").is_some();
         if named && !scope::permits(&who.scopes, Class::Admin, "project_group", Where::Global) {
@@ -261,6 +267,7 @@ pub(crate) fn prepare(
     map.remove("owner_issuer");
     map.remove("owner_client");
     map.remove("source_writer");
+    map.remove("server_admin");
     if makes {
         map.insert("owner_issuer".into(), json!(who.iss));
         let client = who.client_id.as_deref().unwrap_or_default();
@@ -386,7 +393,7 @@ pub(crate) fn prepare(
             json!(scope::permits(&who.scopes, Class::Admin, "repair", at)),
         );
     }
-    if matches!(op.as_str(), "import" | "git_import" | "project_create") {
+    if bundle_makes || matches!(op.as_str(), "import" | "git_import" | "project_create") {
         // Without `admin` on the project, only the import roots and https may be read from.
         map.insert(
             "restricted".into(),
@@ -395,10 +402,26 @@ pub(crate) fn prepare(
     }
     if matches!(
         op.as_str(),
-        "import" | "git_import" | "git_push" | "project_create" | "project_copy"
+        "import"
+            | "git_import"
+            | "git_push"
+            | "git_bundle_apply"
+            | "project_create"
+            | "project_copy"
     ) {
         // Whatever the scope, a request from the network reads only from `[intake] import_roots`,
         // and a project it makes is born with `server_exec` off.
+        map.insert("over_network".into(), json!(true));
+        // `all:admin` or `all:*`, never a scope of one operation: who may name a folder of the
+        // disk of a server that only hosts.
+        let whole = jig_net::scope::permits(&who.scopes, &[], Where::Global);
+        map.insert("server_admin".into(), json!(whole));
+    }
+    // What brings content in and is not above: the disk's cap asks who came by the network.
+    if matches!(
+        op.as_str(),
+        "land" | "blob_put" | "git_bundle_put" | "git_bundle_apply"
+    ) {
         map.insert("over_network".into(), json!(true));
     }
     if matches!(op.as_str(), "mark_move" | "mark_delete") {
@@ -424,7 +447,10 @@ pub(crate) fn prepare(
             json!(who.human.clone().unwrap_or_else(|| who.sub.clone())),
         );
     }
-    if matches!(op.as_str(), "start" | "land" | "graft" | "revert") {
+    if matches!(
+        op.as_str(),
+        "start" | "land" | "graft" | "revert" | "git_bundle_apply"
+    ) {
         // What the token says replaces what the caller declares: the `human` of a network identity is
         // authenticated, not declared.
         match &who.human {
@@ -440,6 +466,11 @@ pub(crate) fn prepare(
     }
     let folder = str_arg(&args, "folder").map(str::to_string);
     request.insert("args".into(), args);
+    // Read by `record_cut`: what one who may not write on a project says is not kept in it.
+    request.remove("writes_project");
+    if let Some(p) = &project {
+        request.insert("writes_project".into(), json!(may_write_on(who, p)));
+    }
     // What the token verified, under a name only the transport writes (`Server::execute` discards any
     // `caller` a client puts in `args`).
     let mut caller = caller_of(who).to_value();
@@ -481,7 +512,8 @@ pub(crate) fn prepare(
 }
 
 /// Whether a request would read or make a working folder, or write files of the server's disk
-/// outside its store: a server that only hosts refuses it over the network, whatever the scopes.
+/// outside its store: a server that only hosts refuses it over the network, whatever the scopes, but
+/// for the `import` and `git_push` of its administrator (`server_admin`, which only [`prepare`] writes).
 pub(crate) fn needs_server_files(op: &str, args: &Value) -> bool {
     let has = |key: &str| args.get(key).is_some_and(|v| !v.is_null());
     if has("folder") || has("snapshot") {
@@ -495,14 +527,48 @@ pub(crate) fn needs_server_files(op: &str, args: &Value) -> bool {
         // Without the files in the request, `land` takes them from a folder.
         "land" => !has("files"),
         // A directory or a repository of the server's disk.
-        "export" | "git_export" | "git_push" | "import" => true,
+        "export" | "git_export" => true,
+        // Only read, and bound to `[intake] import_roots` by the server.
+        "import" | "git_push" => args.get("server_admin").and_then(Value::as_bool) != Some(true),
         _ => false,
     }
+}
+
+/// An operation of no project (`ping`, `projects`, the runners') and one that makes a project are not
+/// authorized on the one their arguments name: of one the caller may not read, nothing is looked up, or
+/// the refusal would tell it apart from one that does not exist.
+fn drop_unreadable_lookups(who: &Principal, op: &str, class: Class, args: &mut Value) {
+    let of_no_project =
+        matches!(op, "ping" | "projects" | "runner_revoke" | "token_revoke") || class == Class::Run;
+    if !(of_no_project || class == Class::Create)
+        || project_of(args).is_some_and(|p| scope::can_read(&who.scopes, &p))
+    {
+        return;
+    }
+    if let Some(map) = args.as_object_mut() {
+        map.remove("expect_project_id");
+        // `@name` lists its markers when it does not exist, and `v1@12` asks for its trunks.
+        for key in REF_KEYS.into_iter().chain(["trunk"]) {
+            map.remove(key);
+        }
+        // With no project there is nothing to resolve them in; a creation keeps the name it makes.
+        if of_no_project {
+            map.remove("project");
+            map.remove("folder");
+        }
+    }
+}
+
+/// Whether the token changes anything on `project`.
+fn may_write_on(who: &Principal, project: &str) -> bool {
+    let base = project.split('~').next().unwrap_or(project);
+    scope::writes_on(&who.scopes, base)
 }
 
 /// A report of stumbles over the network: who and which person come from the token. A token that does
 /// not reach the whole server reports to a project it reads: the one the request names, which then is
 /// that of every event, or else each event's own if the token reads it, and otherwise the first it does.
+/// An event is kept in a project only if the token may write on it.
 fn report_of_caller(who: &Principal, args: &mut Value) {
     let reads =
         |p: &str| scope::permits(&who.scopes, Class::Read, "cuts_report", Where::Project(p));
@@ -549,6 +615,13 @@ fn report_of_caller(who: &Principal, args: &mut Value) {
                     Some(p) => event.insert("project".into(), json!(p)),
                     None => event.remove("project"),
                 };
+            }
+            if event
+                .get("project")
+                .and_then(Value::as_str)
+                .is_some_and(|p| !may_write_on(who, p))
+            {
+                event.remove("project");
             }
         }
     }
@@ -612,6 +685,43 @@ pub(crate) fn redact_event(scopes: &[String], event: &mut Value) {
         fields.remove("by");
     }
 }
+
+/// Of a copy whose origin the caller may not read, only that it is one: no name, no id, no `@N`.
+pub(crate) fn hide_private_origin(
+    op: &str,
+    who: &Principal,
+    is_public: &dyn Fn(&str) -> bool,
+    response: &mut Value,
+) {
+    let hide = |origin: &mut Value| {
+        let named = origin["project"].as_str();
+        if named.is_some_and(|p| !scope::can_read(&who.scopes, p) && !is_public(p)) {
+            *origin = json!({"private": true, "text": PRIVATE_ORIGIN});
+            return true;
+        }
+        false
+    };
+    let Some(result) = response.get_mut("result") else {
+        return;
+    };
+    match op {
+        "project_info" => {
+            if result.get_mut("origin").is_some_and(hide) {
+                result["derived_from"] = result["origin"].clone();
+            }
+        }
+        "projects" => {
+            if let Some(map) = result.get_mut("origins").and_then(Value::as_object_mut) {
+                for origin in map.values_mut() {
+                    hide(origin);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+const PRIVATE_ORIGIN: &str = "copia de un proyecto privado";
 
 /// Removes from an answer what a network caller must not learn or see: the server's own paths, and
 /// projects its token cannot read.
@@ -690,8 +800,8 @@ pub(crate) fn finish(prepared: &Prepared, who: &Principal, response: &mut Value)
                 }
             }
         }
-        // Where the working folder is on the server's disk.
-        "reapply" => {
+        // Where the working folder, or the Git mirror, is on the server's disk.
+        "reapply" | "git_mirror" => {
             if let Some(map) = result.as_object_mut() {
                 map.remove("path");
             }
@@ -758,6 +868,17 @@ pub(crate) fn prepare_anonymous(
     {
         return Err(denied());
     }
+    // The list is of no project: whatever it names is not looked up (`drop_unreadable_lookups`).
+    if op == "projects"
+        && let Some(map) = args.as_object_mut()
+    {
+        for key in REF_KEYS
+            .into_iter()
+            .chain(["expect_project_id", "trunk", "project"])
+        {
+            map.remove(key);
+        }
+    }
     let project = str_arg(&args, "project").map(str::to_string);
     match (op.as_str(), &project) {
         ("projects", _) => {}
@@ -765,6 +886,8 @@ pub(crate) fn prepare_anonymous(
         _ => return Err(denied()),
     }
     request.insert("args".into(), args);
+    // A stranger writes on nothing.
+    request.insert("writes_project".into(), json!(false));
     Ok((
         Prepared {
             request: Value::Object(request),

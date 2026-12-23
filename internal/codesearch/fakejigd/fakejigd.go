@@ -209,6 +209,8 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"tx": tx, "parent": tx - 1, "agent": r["agent"], "kind": r["kind"], "motive": r["motive"], "task": r["task"], "folder": "f",
 			"time_unix_ms": r["time_unix_ms"], "files": len(s.touched(tx)), "links": map[string]any{"in": []any{}, "out": []any{}},
 			"agent_says": map[string]any{"motive": r["motive"]}, "server_saw": map[string]any{"batch_size": 1}, "changes": s.touched(tx)}, nil
+	case "markers": // sin marcadores: la búsqueda los mira cuando «en» no es un @N
+		return map[string]any{"project": s.repo.Project, "tip": tip, "reserved": []any{}, "markers": []any{}, "deleted": []any{}}, nil
 	case "git_index":
 		return map[string]any{"project": s.repo.Project, "from": 1, "to": tip, "tip": tip, "exported_up_to": 0, "more": false, "entries": []any{}}, nil
 	case "cat":

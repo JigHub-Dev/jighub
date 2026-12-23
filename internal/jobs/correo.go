@@ -46,7 +46,7 @@ func (w *flushMailWorker) Timeout(*river.Job[FlushMailArgs]) time.Duration { ret
 // queda descartado y avisa.
 func (w *flushMailWorker) Work(ctx context.Context, _ *river.Job[FlushMailArgs]) error {
 	return candado.ASolas(ctx, w.pool, "jighub:correo", func(ctx context.Context) error {
-		m, failed := *w.m, 0
+		m, failed := w.m.Copia(), 0
 		m.Status = w.pool
 		var last error
 		if send := w.m.Transport; send != nil {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +48,9 @@ func (e overTime) Error() string {
 }
 func (e overTime) Unwrap() error          { return ErrQuota }
 func (e overTime) RetryIn() time.Duration { return e.retry }
+
+// Budget es cuánto tiempo de búsqueda cabe a cada persona y en qué ventana.
+func Budget() (most, window time.Duration) { return budgetTime, budgetWindow }
 
 // QuotaHint dice cuánto tiempo de búsqueda cabe y, según err, cuánto falta para volver a buscar.
 func QuotaHint(err error) string {
@@ -127,6 +132,8 @@ type Request struct {
 	MaxMatches int // se deja de buscar al llegar a tantas líneas coincidentes (1000)
 	// Limit, si no es cero, acorta el plazo de esta llamada: la búsqueda entre proyectos reparte el suyo (global.go).
 	Limit time.Duration
+	// Has y HasNot son los contiene: y -contiene: de la consulta (Filters).
+	Has, HasNot []string
 }
 
 // FileResult es un archivo con coincidencias.
@@ -331,6 +338,7 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	if req.Matcher.Literal == "" {
 		workers = 1
 	}
+	holds := contentFilter(req.Has, req.HasNot)
 	res := Result{Considered: len(req.Files)}
 	maxMatches := req.MaxMatches
 	if maxMatches <= 0 {
@@ -442,8 +450,9 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 					}()
 					defer obs.Rescue("codesearch.busqueda")
 					if !over() {
-						if found[i] = find(req.Matcher, text, req.Context, stop); found[i] != nil {
-							got.Add(int64(found[i].Matches))
+						if r := find(req.Matcher, text, req.Context, stop); r != nil && holds(text) {
+							found[i] = r
+							got.Add(int64(r.Matches))
 						}
 					}
 					done = true
@@ -472,4 +481,28 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	}
 	res.Elapsed = time.Since(start)
 	return res, nil
+}
+
+// contentFilter dice si el texto de un archivo lleva todo lo de has y nada de not, sin distinguir mayúsculas.
+func contentFilter(has, not []string) func(text string) bool {
+	lower := func(list []string) []string {
+		out := make([]string, len(list))
+		for i, s := range list {
+			out[i] = strings.ToLower(s)
+		}
+		return out
+	}
+	has, not = lower(has), lower(not)
+	return func(text string) bool {
+		if len(has)+len(not) == 0 {
+			return true
+		}
+		text = strings.ToLower(text)
+		for _, s := range has {
+			if !strings.Contains(text, s) {
+				return false
+			}
+		}
+		return !slices.ContainsFunc(not, func(s string) bool { return strings.Contains(text, s) })
+	}
 }

@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"regexp"
@@ -27,7 +28,8 @@ import (
 // (jigd.QuienPrueba), queda apuntado en el vínculo y no cambia: si las pruebas corren solas (ahora, o cuando vuelva la máquina),
 // cuando @verde cubre el @N, aunque después se apaguen o la máquina no vuelva (entonces lo cierra una persona); si solo se corren
 // a mano o no las corre nadie, al entrar; si no se pudo saber, se decide en la pasada siguiente. Los vínculos anteriores a esta
-// regla esperan @verde. Si el @N se revierte, el issue se reabre con un evento en su línea de tiempo. Un `jig reapply @N`
+// regla esperan @verde. Si el @N se revierte, el issue se reabre con un evento en su línea de tiempo; si el
+// arreglo se repone (repuesto.go), sigue o vuelve a estar cerrado. Un `jig reapply @N`
 // escribe otro land con el mismo motivo, que se decide de nuevo (salvo lo que escribió jighub: su marca ya está usada). La reversión también reabre lo que una persona cerró sin esperar
 // las pruebas (CloseWithoutTests), salvo que después se haya reabierto y vuelto a cerrar.
 //
@@ -42,6 +44,12 @@ const itemPat = `(?:[\w.-]+/)?[\w.-]*#\d+`
 
 var fixRe = regexp.MustCompile(`(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|corrige[n]?|corregid[oa]s?|cierra[n]?|cerrad[oa]s?|resuelve[n]?|arregla[n]?|arreglad[oa]s?)\b(?:[ \t]*:[ \t]*|[ \t]+)((?:` + itemPat + `)(?:[ \t]*(?:,|y|and|&)[ \t]*(?:` + itemPat + `))*)`)
 var itemRe = regexp.MustCompile(`(?:([\w.-]+)/)?([\w.-]*)#(\d+)`)
+
+// SinCierres quita de text las palabras de cierre y deja las menciones: `fixes #5` queda en `#5`.
+func SinCierres(text string) string { return fixRe.ReplaceAllString(text, "$1") }
+
+// foreignRe es `org/proyecto#N` u `org/proyecto@N`: Mentions no da los de otra organización, que se citan pero no se cierran.
+var foreignRe = regexp.MustCompile(`[\w.-]+/[\w.-]+[#@]\d`)
 
 // Mention es un `#N` encontrado en un texto de jig.
 type Mention struct {
@@ -151,7 +159,7 @@ func decide(quien jigd.Pruebas) string {
 }
 
 // Reconcile pone al día el enlace entre issues y lands: lee los lands nuevos del índice del tronco (que ya debe estar al día),
-// cierra los issues de los `fixes #N` a los que ya les toca y reabre los de los que se revirtieron.
+// cierra los issues de los `fixes #N` a los que ya les toca, reabre los de los que se revirtieron y vuelve a cerrar los repuestos.
 func (s *Service) Reconcile(ctx context.Context, proj store.Project, p conv.Project, v Verde) error {
 	when := decide(v.Pruebas)
 	if err := s.scan(ctx, proj, p, when); err != nil {
@@ -166,7 +174,12 @@ func (s *Service) Reconcile(ctx context.Context, proj store.Project, p conv.Proj
 	if v.Green != nil {
 		green = *v.Green
 	}
-	if err := s.closePending(ctx, p, green); err != nil {
+	notices, err := s.restoreReverted(ctx, p)
+	if err == nil {
+		err = s.closePending(ctx, p, green)
+	}
+	s.tellHolders(ctx, notices)
+	if err != nil {
 		return err
 	}
 	return s.reopenReverted(ctx, p)
@@ -237,7 +250,7 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 	mentions := Mentions(text, p.Slug, p.OrgSlug, old)
 	// `jig start "arregla #12"`: el land salió de ese issue, pero no lo cierra por sí solo.
 	task := Mentions(r.Task, p.Slug, p.OrgSlug, old)
-	if len(mentions)+len(task)+len(confirmed) == 0 {
+	if len(mentions)+len(task)+len(confirmed) == 0 && !foreignRe.MatchString(text) {
 		return nil
 	}
 	for i, m := range append(mentions, task...) {
@@ -336,14 +349,29 @@ const esperaAutoria = 5 * time.Minute
 
 // mayClose dice si el land @tx de este proyecto puede cerrar issues de target: hace falta saber qué cuenta lo entró (en lo que
 // escribe jighub, quien unió; si no, internal/autoria, nunca el nombre que declara jig) y que esa cuenta pueda allí.
+//
+// Fuera de su proyecto tiene que constar además que podía cerrar allí con el acceso con que unió, no solo con su cuenta: un token
+// limitado a un proyecto no cierra en otro. Solo consta de lo confirmado al unir (change_marks.closes), que se mira contra el
+// token; de un motivo suelto no se sabe con qué acceso entró, y queda la cita.
 func (s *Service) mayClose(ctx context.Context, project uuid.UUID, tx uint64, target uuid.UUID) (verdict, error) {
 	var who *uuid.UUID
 	mark, err := s.q.ChangeMarkByTx(ctx, store.ChangeMarkByTxParams{ProjectID: project, Tx: int64(tx)})
 	switch {
 	case err == nil:
 		who = mark.MergerID
+		if target != project {
+			var seen []Confirmado
+			if err := json.Unmarshal(mark.Closes, &seen); err != nil {
+				return unknownYet, err
+			}
+			if !slices.ContainsFunc(seen, func(c Confirmado) bool { return c.Project == target }) {
+				return no, nil
+			}
+		}
 	case !errors.Is(err, pgx.ErrNoRows):
 		return unknownYet, err
+	case target != project:
+		return no, nil
 	default:
 		c, err := autoria.DeCambio(ctx, s.q, project, tx)
 		if err != nil {
@@ -363,10 +391,23 @@ func (s *Service) mayClose(ctx context.Context, project uuid.UUID, tx uint64, ta
 	if err != nil {
 		return unknownYet, err
 	}
-	if s.MayCloseFrom == nil || s.MayCloseFrom(ctx, u, target) {
+	// Un fallo al comprobarlo no es un no: ni se deja en mención ni se reabre, se vuelve a mirar.
+	may, err := s.mayCloseAs(ctx, u, target)
+	if err != nil {
+		return unknownYet, err
+	}
+	if may {
 		return yes, nil
 	}
 	return no, nil
+}
+
+// mayCloseAs es MayCloseFrom; sin él, sí.
+func (s *Service) mayCloseAs(ctx context.Context, account store.User, target uuid.UUID) (bool, error) {
+	if s.MayCloseFrom == nil {
+		return true, nil
+	}
+	return s.MayCloseFrom(ctx, account, target)
 }
 
 // closePending cierra los issues de los `fixes` pendientes a los que les toca: los de al entrar y los que esperaban @verde hasta
@@ -383,14 +424,17 @@ func (s *Service) closePending(ctx context.Context, p conv.Project, green uint64
 	for _, l := range links {
 		txs = append(txs, l.Tx)
 	}
-	rev, err := s.revertedSet(ctx, p, txs)
+	states, err := s.revertStates(ctx, p, txs)
 	if err != nil {
 		return err
 	}
 	for _, l := range links {
 		state := "closed"
-		if rev[l.Tx] {
-			state = "skipped" // se revirtió antes de cerrar nada
+		st := states[l.Tx]
+		if st.by != 0 {
+			state = "reverted" // se revirtió antes de cerrar nada; si se repone, lo recoge restoreReverted
+		} else if EsperaVerde(l.CloseWhen) && uint64(st.last) > green {
+			continue // repuesto: espera a que @verde cubra lo que lo repuso
 		} else {
 			// El permiso vale donde se va a cerrar: un issue transferido cambió de proyecto, y poder cerrar en el que nombra el
 			// texto no basta.
@@ -419,7 +463,16 @@ func (s *Service) closePending(ctx context.Context, p conv.Project, green uint64
 				}
 				continue
 			}
-			err = s.closeWith(ctx, target, number, conv.System, Resolved, 0, landRef{Tx: uint64(l.Tx), Project: p})
+			open := true
+			if st.last != 0 { // repuesto: mientras esperaba, alguien pudo tocar el issue
+				if _, open, err = s.untouched(ctx, p, target, number, l); err != nil {
+					return err
+				}
+			}
+			err = ErrState
+			if open {
+				err = s.closeWith(ctx, target, number, conv.System, Resolved, 0, landRef{Tx: uint64(l.Tx), Project: p})
+			}
 			switch {
 			case err == nil:
 			case errors.Is(err, ErrState), errors.Is(err, ErrNotFound): // ya estaba cerrado por otra razón, o el issue desapareció
@@ -503,13 +556,13 @@ func (s *Service) reopenReverted(ctx context.Context, p conv.Project) error {
 	for _, l := range links {
 		txs = append(txs, l.Tx)
 	}
-	rev, err := s.revertedBy(ctx, p, txs)
+	states, err := s.revertStates(ctx, p, txs)
 	if err != nil {
 		return err
 	}
 	for _, l := range links {
-		by, ok := rev[l.Tx]
-		if !ok {
+		by := states[l.Tx].by
+		if by == 0 {
 			continue
 		}
 		target, number, err := s.linkTarget(ctx, p, l.IssueProjectID, int(l.IssueNumber))
@@ -527,49 +580,35 @@ func (s *Service) reopenReverted(ctx context.Context, p conv.Project) error {
 		}
 		if i.Open() || !ours {
 			// Lo reabrió o lo cerró otra cosa: el enlace queda como revertido sin tocar el issue.
-		} else {
-			data := map[string]any{"tx": uint64(l.Tx), "revert": uint64(by)}
-			if target.ID != p.ID {
-				data["project"] = p.Slug
-			}
-			revert := landRef{Tx: uint64(by), Project: p}
-			if byHand {
-				data["closed_by"], revert.closedBy, revert.reverted = i.ClosedBy, i.ClosedBy, uint64(l.Tx)
-			}
-			if err := s.reopenWith(ctx, target, i.Number, conv.System, data, revert); err != nil {
+			if err := s.q.SetIssueLandLinkState(ctx, store.SetIssueLandLinkStateParams{ProjectID: p.ID, IssueProjectID: l.IssueProjectID, IssueNumber: l.IssueNumber, Tx: l.Tx, Rel: l.Rel, State: "reverted"}); err != nil {
 				return err
 			}
+			continue
 		}
-		if err := s.q.SetIssueLandLinkState(ctx, store.SetIssueLandLinkStateParams{ProjectID: p.ID, IssueProjectID: l.IssueProjectID, IssueNumber: l.IssueNumber, Tx: l.Tx, Rel: l.Rel, State: "reverted"}); err != nil {
+		// El arreglo volvió a entrar antes de mirar la reversión: no se reabre.
+		again, err := s.standingFix(ctx, p, target, number, l, by)
+		if err != nil {
+			return err
+		}
+		if again != nil {
+			if err := s.passClosure(ctx, p, target, number, l, *again); err != nil {
+				return err
+			}
+			continue
+		}
+		data := map[string]any{"tx": uint64(l.Tx), "revert": uint64(by)}
+		if target.ID != p.ID {
+			data["project"] = p.Slug
+		}
+		revert := landRef{Tx: uint64(by), Project: p}
+		if byHand { // cerrado a mano: se reabre, pero a la cola no vuelve solo (no dejó nada guardado)
+			data["closed_by"], revert.closedBy, revert.reverted = i.ClosedBy, i.ClosedBy, uint64(l.Tx)
+		}
+		if err := s.reopenByRevert(ctx, p, target, l, i, uint64(by), data, revert); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *Service) revertedBy(ctx context.Context, p conv.Project, txs []int64) (map[int64]int64, error) {
-	rows, err := s.q.RevertsOf(ctx, store.RevertsOfParams{ProjectID: p.ID, Column2: txs})
-	if err != nil {
-		return nil, err
-	}
-	out := map[int64]int64{}
-	for _, r := range rows {
-		if r.OfTx != nil {
-			if cur, ok := out[*r.OfTx]; !ok || r.Tx < cur {
-				out[*r.OfTx] = r.Tx
-			}
-		}
-	}
-	return out, nil
-}
-
-func (s *Service) revertedSet(ctx context.Context, p conv.Project, txs []int64) (map[int64]bool, error) {
-	by, err := s.revertedBy(ctx, p, txs)
-	set := map[int64]bool{}
-	for k := range by {
-		set[k] = true
-	}
-	return set, err
 }
 
 // LandLink es un land relacionado con un issue.
@@ -602,13 +641,21 @@ func (s *Service) Lands(ctx context.Context, p conv.Project, number int) ([]Land
 	out := make([]LandLink, 0, len(rows))
 	for _, r := range rows {
 		l := LandLink{Tx: uint64(r.Tx), Rel: r.Rel, State: r.State, CloseWhen: r.CloseWhen, ProjectID: r.ProjectID, NotClosed: r.NotClosed}
+		revertedBy := r.RevertedBy
+		if revertedBy != 0 { // la reversión puede estar revertida
+			states, err := s.revertStates(ctx, conv.Project{ID: r.ProjectID}, []int64{r.Tx})
+			if err != nil {
+				return nil, err
+			}
+			revertedBy = states[r.Tx].by
+		}
 		if r.ProjectID != p.ID {
 			if !conv.CanRead(ctx, p.ID, r.ProjectID) {
 				if r.Rel == "refs" {
 					continue
 				}
 				l.Hidden = true
-				l.RevertedBy = uint64(r.RevertedBy)
+				l.RevertedBy = uint64(revertedBy)
 				out = append(out, l)
 				continue
 			}
@@ -626,7 +673,7 @@ func (s *Service) Lands(ctx context.Context, p conv.Project, number int) ([]Land
 		if r.LandedAt.Valid {
 			l.At = r.LandedAt.Time
 		}
-		l.RevertedBy = uint64(r.RevertedBy)
+		l.RevertedBy = uint64(revertedBy)
 		out = append(out, l)
 	}
 	return out, nil

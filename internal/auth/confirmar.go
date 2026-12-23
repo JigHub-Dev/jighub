@@ -24,7 +24,7 @@ import (
 // (confirmar.go).
 
 // ConfirmTTL es lo que vale una confirmación.
-const ConfirmTTL = 10 * time.Minute
+const ConfirmTTL = 2 * time.Hour
 
 // Proof es con qué se demostró la identidad.
 type Proof string

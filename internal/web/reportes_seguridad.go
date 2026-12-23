@@ -7,6 +7,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -121,7 +122,7 @@ func (s *Server) secReportFail(w http.ResponseWriter, r *http.Request, err error
 	case errors.As(err, &invalid):
 		s.fail(w, r, http.StatusUnprocessableEntity, "No se puede", invalid.Error())
 	case errors.As(err, &limit):
-		s.fail(w, r, http.StatusTooManyRequests, "No se puede", limit.Error())
+		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), "No se puede", limit.Error())
 	default:
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusServiceUnavailable, "No se puede", "Falló la base de datos. Vuelve a intentarlo en unos segundos.")
@@ -173,7 +174,7 @@ func (s *Server) secReportCreate(w http.ResponseWriter, r *http.Request, ref Pro
 		s.secReportForm(w, r, ref, &u, http.StatusUnprocessableEntity, in, invalid.Error())
 		return
 	case errors.As(err, &limit):
-		s.secReportForm(w, r, ref, &u, http.StatusTooManyRequests, in, limit.Error())
+		s.secReportForm(w, r, ref, &u, limitStatus(w, r, err, http.StatusTooManyRequests), in, limit.Error())
 		return
 	case err != nil:
 		s.secReportFail(w, r, err)
@@ -255,6 +256,12 @@ func (s *Server) secReportState(w http.ResponseWriter, r *http.Request, ref Proj
 	}
 	s.secAudit(r, ref, u, audit.SecurityReportState, id, report.State)
 	s.secNotify(r, ref, id, u.ID, secreports.Reporter(report), secreports.NoticeState)
+	spam := report.State == secreports.Dismissed && r.PostFormValue("spam") != "" && u.Kind != "agent" && report.ReporterID != u.ID
+	if spam || report.State == secreports.Open { // reabrirlo quita la marca
+		if err := s.com.SetSecurityReportSpam(r.Context(), report.ReporterID, ref.Project.ID, id, spam, &u.ID); err != nil {
+			slog.Error("no se pudo anotar el spam de un reporte de seguridad", "reporte", id, "error", err)
+		}
+	}
 	s.secBack(w, r, ref, id, "Estado cambiado.")
 }
 

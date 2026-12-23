@@ -337,7 +337,7 @@ func (s *Service) UpdateApp(ctx context.Context, c accounts.Caller, id uuid.UUID
 	return app, err
 }
 
-// RotateSecret emite otro secreto de cliente y anula el anterior al instante. Devuelve el nuevo, que no se vuelve a mostrar.
+// RotateSecret emite otro secreto de cliente y devuelve el nuevo, que no se vuelve a mostrar. El anterior sigue valiendo 24\n// horas; rotar otra vez lo anula ya.
 func (s *Service) RotateSecret(ctx context.Context, c accounts.Caller, id uuid.UUID) (store.OauthApp, string, error) {
 	app, err := s.appFor(ctx, c, id)
 	if err != nil {

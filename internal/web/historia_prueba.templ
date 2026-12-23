@@ -1,0 +1,172 @@
+package web
+
+import (
+	"strconv"
+	"time"
+
+	"jighub/internal/web/ui"
+)
+
+templ testHistoryView(vm TestHistoryVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Historia de una prueba</h1>
+					<p class="mono reversion-resumen">{ vm.H.Prueba }</p>
+					{{ kind, label, detail := testStatus(vm.H.Estado) }}
+					<p>
+						@ui.Pill(kind, label)
+						<span class="mut">{ detail }</span>
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
+				</div>
+			</header>
+			@testFacts(vm)
+			if len(vm.H.Nombres) > 1 {
+				@ui.Panel(ui.PanelProps{Title: "Casa con varias pruebas"}) {
+					<p class="mut panel-nota">Lo de esta página las junta. Elige una para verla sola.</p>
+					<ul class="rutas" role="list">
+						for _, n := range vm.H.Nombres {
+							<li class="mono"><a href={ templ.SafeURL(testHref(vm.Proj.Base(), n)) }>{ n }</a></li>
+						}
+					</ul>
+				}
+			}
+			if len(vm.H.Reversiones) > 0 {
+				@ui.Panel(ui.PanelProps{Title: "Cambios revertidos por ella"}) {
+					<ul class="reversiones" role="list">
+						for _, r := range vm.H.Reversiones {
+							<li class="reversion">
+								<p class="reversion-motivo">
+									<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.Tx, 10)) }>{ "@" + strconv.FormatUint(r.Tx, 10) }</a>
+									@ui.Agent(r.Agent)
+									<span>{ r.Motive }</span>
+									@ui.TimeEl(time.UnixMilli(r.TimeMs))
+								</p>
+								<p class="reversion-acciones">
+									<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.RevertTx, 10)) }>Informe de la reversión</a>
+								</p>
+							</li>
+						}
+					</ul>
+				}
+			}
+			if len(vm.H.Incidentes) + len(vm.H.Retenidas) + len(vm.H.Reintentos) > 0 {
+				@ui.Panel(ui.PanelProps{Title: "Incidentes, sospechas y reintentos"}) {
+					<ul class="corridas" role="list">
+						for _, in := range vm.H.Incidentes {
+							<li>
+								if in.Sigue {
+									@ui.PillIcon("peligro", "triangle-alert", "abierto")
+								} else {
+									@ui.PillIcon("neutro", "check", "cerrado")
+								}
+								<a href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(in.ID, 10)) }>Incidente #{ strconv.FormatInt(in.ID, 10) }</a>
+								<span class="corrida-hora">@ui.TimeEl(time.UnixMilli(in.OpenedMs))</span>
+							</li>
+						}
+						for _, h := range vm.H.Retenidas {
+							<li>
+								@ui.PillIcon("aviso", "eye", "sin revertir")
+								<span class="reciente-motivo">Sospecha sobre <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a></span>
+								<span class="corrida-hora">@ui.TimeEl(time.UnixMilli(h.TimeMs))</span>
+							</li>
+						}
+						for _, x := range vm.H.Reintentos {
+							<li>
+								@ui.PillIcon("aviso", "triangle-alert", "pasó al repetir")
+								<span class="mono">{ "@" + strconv.FormatUint(x.Tip, 10) }</span>
+								<span class="corrida-hora">@ui.TimeEl(x.At)</span>
+							</li>
+						}
+					</ul>
+				}
+			}
+			@ui.Panel(ui.PanelProps{Title: "Lo que jig no deja saber"}) {
+				<ul class="rutas" role="list">
+					for _, l := range vm.H.Limites() {
+						<li>{ l }</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ testFacts(vm TestHistoryVM) {
+	<dl class="vivo-datos" aria-label="Datos de la prueba">
+		<div>
+			<dt>Última vez que falló</dt>
+			<dd>
+				if vm.H.Ultima.IsZero() {
+					<span class="mut">no consta</span>
+				} else {
+					@ui.TimeEl(vm.H.Ultima)
+				}
+			</dd>
+		</div>
+		if vm.H.Desde != 0 {
+			<div>
+				<dt>Puede venir desde</dt>
+				<dd>
+					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.H.Desde, 10)) }>{ "@" + strconv.FormatUint(vm.H.Desde, 10) }</a>
+					if vm.H.Primera != nil {
+						<small>vista primero en { "@" + strconv.FormatUint(vm.H.Primera.Tip, 10) } · @ui.TimeEl(vm.H.Primera.Cuando)</small>
+					}
+				</dd>
+			</div>
+		}
+		if vm.H.Rojas > 0 {
+			<div>
+				<dt>Corridas rojas desde el último verde</dt>
+				<dd>
+					{ strconv.Itoa(vm.H.Vieron) } de { strconv.Itoa(vm.H.Sabidas) } la vieron
+					if vm.H.Reintentadas > 0 {
+						<small>{ strconv.Itoa(vm.H.Reintentadas) } pasando al repetir</small>
+					}
+				</dd>
+			</div>
+		}
+		if c := vm.H.Cuenta; c != nil {
+			<div>
+				<dt>Cuentas de jig</dt>
+				<dd>
+					{ plural(c.Fails, "fallo", "fallos") }
+					<small>pasó al reintentar { strconv.Itoa(c.FlakyPasses) } · rojas seguidas { strconv.Itoa(c.Consecutive) }</small>
+				</dd>
+			</div>
+		}
+		if vm.H.Archivo != "" {
+			<div>
+				<dt>Archivo</dt>
+				<dd class="mono reversion-resumen">{ vm.H.Archivo }:{ strconv.Itoa(vm.H.Linea) }</dd>
+			</div>
+		}
+		<div>
+			<dt>Quién la tiene</dt>
+			<dd>
+				if vm.OwnerName != "" {
+					{ ui.NombreVisible(vm.OwnerName) }
+					<small>tomó el incidente</small>
+				} else if len(vm.Repairs) == 0 {
+					<span class="mut">nadie que conste</span>
+				}
+				for _, a := range vm.Repairs {
+					if a.ClaimedBy != nil {
+						<small>reparación { a.ID }: { a.ClaimedBy.Agent }</small>
+					} else {
+						<small>reparación { a.ID }: sin tomar</small>
+					}
+				}
+				if vm.CanClaim {
+					<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.H.Incidentes[0].ID, 10) + "/tomar") }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el incidente", Icon: "check", Type: "submit", Small: true})
+					</form>
+				}
+			</dd>
+		</div>
+	</dl>
+}

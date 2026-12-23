@@ -24,23 +24,39 @@ type Key struct {
 	public []byte // punto sin comprimir, 65 bytes
 }
 
-// NewKey deriva la clave VAPID de la clave de la instalación: la misma en todos los procesos y tras reiniciar, sin guardar nada.
+// NewKey deriva la clave VAPID de la clave de la instalación: la misma en todos los procesos y tras reiniciar.
 func NewKey(master []byte) (*Key, error) {
+	raw, err := Derive(master)
+	if err != nil {
+		return nil, err
+	}
+	return parseKey(raw)
+}
+
+// Derive da la parte privada en crudo, la que internal/llaves guarda para que cambiar la maestra no la cambie.
+func Derive(master []byte) ([]byte, error) {
 	for i := range byte(8) { // un valor fuera del orden de la curva es rarísimo: se pasa al siguiente
 		m := hmac.New(sha256.New, master)
 		m.Write([]byte("jighub:vapid:v1"))
 		m.Write([]byte{i})
-		priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), m.Sum(nil))
-		if err != nil {
-			continue
+		raw := m.Sum(nil)
+		if _, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), raw); err == nil {
+			return raw, nil
 		}
-		public, err := priv.PublicKey.Bytes()
-		if err != nil {
-			return nil, err
-		}
-		return &Key{priv: priv, public: public}, nil
 	}
 	return nil, errors.New("push: no se pudo derivar la clave VAPID")
+}
+
+func parseKey(raw []byte) (*Key, error) {
+	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), raw)
+	if err != nil {
+		return nil, errors.New("push: la clave VAPID guardada no vale")
+	}
+	public, err := priv.PublicKey.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	return &Key{priv: priv, public: public}, nil
 }
 
 // Public es la clave pública en base64url, lo que pide PushManager.subscribe.

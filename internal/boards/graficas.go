@@ -36,6 +36,8 @@ type Dimension struct{ Key, Label string }
 type Bar struct {
 	Label        string
 	Open, Closed int
+	// Points son los puntos (o el campo de esfuerzo) de los ítems del grupo; PointsDone, los de los cerrados.
+	Points, PointsDone float64
 }
 
 // Total es abiertos más cerrados.
@@ -49,6 +51,9 @@ type Breakdown struct {
 	Folded int
 	// Total y Closed cuentan ítems, una vez cada uno: en el reparto por persona la suma de las filas puede ser mayor.
 	Total, Closed int
+	// Effort es cómo se llama lo que se suma en Points; vacío si no hay nada que sumar.
+	Effort             string
+	Points, PointsDone float64
 }
 
 // Dimensions son los repartos que ofrece el tablero: primero sus campos, después lo integrado.
@@ -78,13 +83,18 @@ func (d *Data) Breakdown(by string, items []Item) (Breakdown, bool) {
 		return out, false
 	}
 	out.Total, out.Closed = Totals(items)
+	if out.Effort = d.EffortName(items); out.Effort != "" {
+		out.Points, out.PointsDone = d.SumEffort(items)
+	}
 	switch by {
 	case ByOpen, ByAssignee, ByType, ByProject, ByMilestone:
 	default:
 		for _, f := range d.Fields {
 			if f.ID.String() == by {
 				for _, p := range d.ProgressOf(f, items) {
-					out.Rows = append(out.Rows, Bar{Label: p.Title, Open: p.Total - p.Closed, Closed: p.Closed})
+					bar := Bar{Label: p.Title, Open: p.Total - p.Closed, Closed: p.Closed}
+					bar.Points, bar.PointsDone = d.SumEffort(withValue(f, p.Key, items))
+					out.Rows = append(out.Rows, bar)
 				}
 			}
 		}
@@ -105,6 +115,12 @@ func (d *Data) Breakdown(by string, items []Item) (Breakdown, bool) {
 			b.Open++
 		} else {
 			b.Closed++
+		}
+		if v, ok := d.EffortOf(it); ok {
+			b.Points += v
+			if !it.Open() {
+				b.PointsDone += v
+			}
 		}
 	}
 	for _, it := range items {
@@ -148,6 +164,35 @@ func (d *Data) Breakdown(by string, items []Item) (Breakdown, bool) {
 	return out, true
 }
 
+// withValue son los ítems de una opción o iteración del campo; con key vacía, los que no tienen ninguna de las suyas.
+func withValue(f Field, key string, items []Item) []Item {
+	known := map[string]bool{}
+	for _, o := range f.Options {
+		known[o.ID.String()] = true
+	}
+	for _, i := range f.Iterations {
+		known[i.ID.String()] = true
+	}
+	var out []Item
+	for _, it := range items {
+		k := ""
+		if v, ok := it.Values[f.ID]; ok {
+			if f.Kind == KindSelect {
+				k = v.OptionID.String()
+			} else {
+				k = v.IterationID.String()
+			}
+		}
+		if !known[k] {
+			k = ""
+		}
+		if k == key {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // fold junta en «Otros» los grupos que pasan del tope.
 func (b *Breakdown) fold() {
 	if len(b.Rows) <= MaxChartRows {
@@ -157,6 +202,8 @@ func (b *Breakdown) fold() {
 	for _, r := range b.Rows[MaxChartRows:] {
 		other.Open += r.Open
 		other.Closed += r.Closed
+		other.Points += r.Points
+		other.PointsDone += r.PointsDone
 		b.Folded++
 	}
 	b.Rows = append(b.Rows[:MaxChartRows:MaxChartRows], other)
@@ -184,6 +231,7 @@ type Tally struct {
 	Closed    bool
 	ClosedOn  time.Time
 	N         int
+	Points    float64
 }
 
 // Tallies cuenta los ítems que tienen una iteración del campo f.
@@ -203,15 +251,33 @@ func Tallies(f Field, items []Item) []Tally {
 	return out
 }
 
+// EffortTallies es Tallies con los puntos de cada ítem (EffortOf).
+func (d *Data) EffortTallies(f Field, items []Item) []Tally {
+	var out []Tally
+	for _, it := range items {
+		t := Tallies(f, []Item{it})
+		if len(t) == 0 {
+			continue
+		}
+		t[0].Points, _ = d.EffortOf(it)
+		out = append(out, t[0])
+	}
+	return out
+}
+
 // ArchivedTallies cuenta los issues cerrados y archivados del tablero que tienen iteración en el campo, solo de los proyectos
-// que readable deja ver. Sin ellos, una automatización que archiva lo cerrado borraría lo hecho del avance.
-func (s *Service) ArchivedTallies(ctx context.Context, b Board, fieldID uuid.UUID, readable func(uuid.UUID) bool) ([]Tally, error) {
-	rows, err := s.pool.Query(ctx, `SELECT bi.project_id, v.iteration_id, (i.closed_at AT TIME ZONE 'UTC')::date, count(*)::int
+// que readable deja ver. Sin ellos, una automatización que archiva lo cerrado borraría lo hecho del avance. effort es el campo
+// numérico que mide el esfuerzo del tablero (Data.EffortField); uuid.Nil: los puntos salen de la estimación de los issues.
+func (s *Service) ArchivedTallies(ctx context.Context, b Board, fieldID uuid.UUID, readable func(uuid.UUID) bool, effort uuid.UUID) ([]Tally, error) {
+	rows, err := s.pool.Query(ctx, `SELECT bi.project_id, v.iteration_id, (i.closed_at AT TIME ZONE 'UTC')::date, count(*)::int,
+  COALESCE(sum(CASE WHEN $3::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+    THEN (CASE WHEN EXISTS (SELECT 1 FROM project_estimates pe WHERE pe.project_id = bi.project_id) THEN i.estimate END)::float8
+    ELSE (SELECT ev.number_value FROM board_values ev WHERE ev.item_id = bi.id AND ev.field_id = $3::uuid) END), 0)::float8
 FROM board_items bi
 JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
 JOIN board_values v ON v.item_id = bi.id AND v.field_id = $2
 WHERE bi.board_id = $1 AND bi.archived_at IS NOT NULL AND i.state = 'closed' AND v.iteration_id IS NOT NULL AND jighub_asunto_abierto(bi.project_id, 'issue')
-GROUP BY 1, 2, 3`, b.ID, fieldID)
+GROUP BY 1, 2, 3`, b.ID, fieldID, effort)
 	if err != nil {
 		return nil, err
 	}
@@ -219,11 +285,12 @@ GROUP BY 1, 2, 3`, b.ID, fieldID)
 	var project, iteration uuid.UUID
 	var day *time.Time
 	var n int
-	_, err = pgx.ForEachRow(rows, []any{&project, &iteration, &day, &n}, func() error {
+	var points float64
+	_, err = pgx.ForEachRow(rows, []any{&project, &iteration, &day, &n, &points}, func() error {
 		if readable == nil || !readable(project) {
 			return nil
 		}
-		t := Tally{Iteration: iteration, Closed: true, N: n}
+		t := Tally{Iteration: iteration, Closed: true, N: n, Points: points}
 		if day != nil {
 			t.ClosedOn = dayOf(*day)
 		}
@@ -240,6 +307,8 @@ type IterationProgress struct {
 	Start, End    time.Time
 	Current       bool
 	Total, Closed int
+	// Points y PointsDone son lo mismo en puntos (Data.EffortTallies); cero si no hay nada que sumar.
+	Points, PointsDone float64
 }
 
 // IterationsProgress da hechos y total de cada iteración del campo, por fecha. Con más de MaxChartIterations se queda con las
@@ -259,8 +328,10 @@ func IterationsProgress(f Field, tallies []Tally, today time.Time) (rows []Itera
 	for _, t := range tallies {
 		if i, ok := idx[t.Iteration]; ok {
 			rows[i].Total += t.N
+			rows[i].Points += t.Points
 			if t.Closed {
 				rows[i].Closed += t.N
+				rows[i].PointsDone += t.Points
 			}
 		}
 	}

@@ -65,7 +65,7 @@ func TestAvisosDeFiltros(t *testing.T) {
 	pass := func(after time.Duration, want int, what string) {
 		t.Helper()
 		now = now.Add(after)
-		sent, err := FilterAlerts(ctx, q, hub, now)
+		sent, err := FilterAlerts(ctx, pool, q, hub, now)
 		if err != nil || sent != want {
 			t.Fatalf("%s: %d avisos, se esperaban %d (%v)", what, sent, want, err)
 		}

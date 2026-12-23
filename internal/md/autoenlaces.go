@@ -22,6 +22,8 @@ import (
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"jighub/internal/campoerr"
 )
 
 const (
@@ -54,9 +56,9 @@ type Autolinker interface{ Autolinks() []Autolink }
 // la pinta.
 func CheckAutolink(prefix, tmpl string) error {
 	if err := checkAutolinkPrefix(prefix); err != nil {
-		return err
+		return campoerr.Con(err, campoerr.Dato{Field: "prefix", Expected: "empieza por letra, sigue con letras sin tilde, números, - o _, y no acaba en número", Min: 2, Max: MaxAutolinkPrefix})
 	}
-	return checkAutolinkURL(tmpl)
+	return campoerr.Con(checkAutolinkURL(tmpl), campoerr.Dato{Field: "url_template", Expected: "https:// o http:// con <num> en la ruta o los parámetros, en ASCII y sin usuario", Max: MaxAutolinkURL})
 }
 
 func checkAutolinkPrefix(prefix string) error {
@@ -122,7 +124,7 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 func MergeAutolinks(project, org []Autolink) []Autolink {
 	out := slices.Clone(project)
 	for _, o := range org {
-		if !slices.ContainsFunc(project, func(p Autolink) bool { return p.Prefix == o.Prefix }) {
+		if !slices.ContainsFunc(project, func(p Autolink) bool { return strings.EqualFold(p.Prefix, o.Prefix) }) {
 			out = append(out, o)
 		}
 	}
@@ -166,8 +168,11 @@ func findAutolinks(s string, rules []Autolink, max int) []autoHit {
 				continue
 			}
 		}
-		for _, r := range rules {
-			if !strings.HasPrefix(s[i:], r.Prefix) {
+		// Las mayúsculas dan igual; si dos reglas solo se distinguen en ellas, gana la escrita igual.
+		for n := 0; n < 2*len(rules); n++ {
+			r, exact := rules[n%len(rules)], n < len(rules)
+			head := s[i:min(len(s), i+len(r.Prefix))]
+			if exact && head != r.Prefix || !exact && !strings.EqualFold(head, r.Prefix) {
 				continue
 			}
 			j := i + len(r.Prefix)
@@ -221,6 +226,27 @@ func AutolinkText(s string, rules []Autolink) string {
 		prev = h.to
 	}
 	b.WriteString(stdhtml.EscapeString(s[prev:]))
+	return b.String()
+}
+
+// AutolinkRefs son solo los enlaces de las referencias de un texto, sin repetir y separados por un espacio: para un título o un
+// motivo que ya es un enlace, que las pone al lado en vez de dentro. "" si no hay ninguna.
+func AutolinkRefs(s string, rules []Autolink) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, h := range findAutolinks(s, usableAutolinks(rules), maxAutolinked) {
+		if seen[h.href] {
+			continue
+		}
+		seen[h.href] = true
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		writeAutolink(&b, s[h.from:h.to], h.href)
+	}
 	return b.String()
 }
 

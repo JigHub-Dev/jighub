@@ -13,6 +13,7 @@ type maskCfg struct {
 	dqMulti  bool        // las comillas dobles pueden ocupar varias líneas (Rust)
 	rust     bool        // `'a` es un lifetime y `r#"…"#` una cadena cruda
 	hashWord bool        // `#` solo es comentario al principio de palabra (shell: `$#` y `${#x}` no lo son)
+	verbatim bool        // `@"…"` es una cadena literal de varias líneas donde la comilla se escribe doble (C#)
 }
 
 // mask devuelve src con los comentarios y las cadenas reemplazados por espacios (los saltos de línea se conservan), así que
@@ -107,6 +108,24 @@ func mask(src string, c maskCfg) string {
 				continue
 			}
 		}
+		// C#: @"…", $@"…" y @$"…". No hay escapes con `\` y `""` es una comilla.
+		if c.verbatim && ch == '"' && (i > 0 && b[i-1] == '@' || i > 1 && b[i-1] == '$' && b[i-2] == '@') {
+			j := i + 1
+			for j < n {
+				if b[j] == '"' {
+					if j+1 < n && b[j+1] == '"' {
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				j++
+			}
+			blank(i, j)
+			i = j
+			continue
+		}
 		// cadenas de tres comillas
 		if c.triple && (ch == '"' || ch == '\'') && has(i, string([]byte{ch, ch, ch})) {
 			q := string([]byte{ch, ch, ch})
@@ -176,6 +195,7 @@ var (
 	maskC      = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, quotes: `"'`}
 	maskJS     = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, quotes: `"'`, multi: "`"}
 	maskJava   = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, quotes: `"'`, triple: true}
+	maskCSharp = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, quotes: `"'`, triple: true, verbatim: true}
 	maskKotlin = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, nest: true, quotes: `"'`, triple: true}
 	maskSwift  = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, nest: true, quotes: `"'`, triple: true}
 	maskRust   = maskCfg{line: []string{"//"}, block: [][2]string{{"/*", "*/"}}, nest: true, quotes: `"`, dqMulti: true, rust: true}

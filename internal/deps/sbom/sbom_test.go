@@ -115,3 +115,17 @@ func TestEmpty(t *testing.T) {
 		}
 	}
 }
+
+// Lo que falta en la lista va escrito dentro del documento.
+func TestNotaDeLoQueFalta(t *testing.T) {
+	d := Doc{Project: "demo", Tx: 1, Created: doc.Created, Note: "Lista incompleta."}
+	for _, write := range []func(io.Writer, Doc) error{SPDX, CycloneDX} {
+		var b bytes.Buffer
+		if err := write(&b, d); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(b.Bytes(), []byte("Lista incompleta.")) {
+			t.Errorf("sin la nota: %s", b.String())
+		}
+	}
+}

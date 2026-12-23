@@ -17,10 +17,10 @@ import (
 // ImportIssues importa los issues del origen en el proyecto y espera a que termine. Es lo mismo que hace Start, pero sin goroutine ni
 // estado en memoria: lo usa un trabajo de la cola, que ya lleva su propia cuenta. progress se llama más o menos cada segundo con el
 // avance. Un issue que falla se cuenta y se sigue; un límite de peticiones agotado devuelve *RateLimitError.
-func (m *Manager) ImportIssues(ctx context.Context, prov Provider, p conv.Project, includeClosed bool, by string, check func(context.Context) error, progress func(Run)) (Run, error) {
+func (m *Manager) ImportIssues(ctx context.Context, prov Provider, p conv.Project, includeClosed bool, by string, byID uuid.UUID, check func(context.Context) error, progress func(Run)) (Run, error) {
 	o := prov.Origin()
 	x := &run{done: make(chan struct{}), r: Run{ID: "sync", ProjectID: p.ID, OrgID: p.OrgID, Kind: o.Kind, Name: o.Name, Repo: o.Repo, Server: o.Server,
-		IncludeClosed: includeClosed, Authenticated: prov.Authenticated(), By: by, ByID: uuid.Nil, Status: Running, StartedAt: m.Now()}}
+		IncludeClosed: includeClosed, Authenticated: prov.Authenticated(), By: by, ByID: byID, Status: Running, StartedAt: m.Now()}}
 	stop := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
@@ -91,6 +91,12 @@ func (g *GitLab) Project() GitLabProject { return g.project }
 // decodifica el JSON en out.
 func (g *GitLab) GetJSON(ctx context.Context, rest string, q url.Values, out any) error {
 	_, err := g.get(ctx, g.projectPath(rest, q), out)
+	return err
+}
+
+// List lee una lista que GitLab entrega entera de una vez (las páginas de la wiki), de hasta items elementos.
+func (g *GitLab) List(ctx context.Context, rest string, items int, fn func(item json.RawMessage) error) error {
+	_, err := g.listN(ctx, g.projectPath(rest, nil), items, fn)
 	return err
 }
 

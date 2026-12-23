@@ -1,0 +1,286 @@
+"""Cliente de jighub sobre ``urllib``: token, reintento de los 429, errores, ETag."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from email.utils import parsedate_to_datetime
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Tuple
+from urllib.parse import urlencode, urlsplit
+
+from . import types_gen as T
+from .errors import JighubError, NotModifiedError
+from .page import expand_path, follow
+from .services_gen import ChangesService, CodeService, GeneratedClient, IssuesService
+from .transport import RequestOptions, ResponseInfo
+
+VERSION = "0.1.0"
+
+_MAX_RESPONSE_BYTES = 64 << 20
+_MAX_CACHE_ENTRIES = 256
+
+
+def _origin(url: str) -> Tuple[str, str, int]:
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
+
+
+class _KeepTokenAtHome(urllib.request.HTTPRedirectHandler):
+    """urllib repite todas las cabeceras al seguir una redirección: el token solo sigue dentro del mismo origen."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        auth = req.unredirected_hdrs.get("Authorization")
+        if new is not None and auth and _origin(newurl) == _origin(req.full_url):
+            new.add_unredirected_header("Authorization", auth)
+        return new
+
+
+class CodeServiceWithRaw(CodeService):
+    """Servicio de código con lo que no sale de la especificación: los bytes de un archivo y recorrer las búsquedas."""
+
+    def file_raw(
+        self, org: str, project: str, path: str, ref: Optional[str] = None,
+        trunk: Optional[str] = None, *, options: Optional[RequestOptions] = None,
+    ) -> bytes:
+        """Los bytes de un archivo tal cual (``?format=raw``, hasta 2 MiB).
+
+        ``ref`` es ``tip`` (lo que hay si no se pone) o un número de cambio (``12`` o ``@12``). Para el archivo con sus
+        metadatos usa ``file``. ``trunk`` es el tronco del que se lee (sin él, el principal). Permiso del token: ``project.read``.
+        """
+        url = expand_path("/api/v1/projects/{org}/{project}/file", {"org": org, "project": project})
+        query = {"format": "raw", "path": path, "ref": ref, "trunk": trunk}
+        return self._c.request("GET", url, query=query, raw=True, options=options)
+
+    def search_code_pages(self, q: str, *, after: Optional[str] = None, **params: Any) -> Iterator[T.CodeSearch]:
+        """``search_code`` en todos los proyectos, siguiendo ``next`` hasta el final."""
+        return follow(after, lambda cursor: self.search_code(q, after=cursor, **params))
+
+    def search_uses_pages(
+        self, project: str, name: str, *, after: Optional[str] = None, **params: Any
+    ) -> Iterator[T.SymbolUses]:
+        """``search_uses`` en todos los proyectos, siguiendo ``next`` hasta el final."""
+        return follow(after, lambda cursor: self.search_uses(project, name, after=cursor, **params))
+
+
+class ChangesServiceWithPages(ChangesService):
+    """Cambios, con el recorrido de la búsqueda en todos los proyectos."""
+
+    def search_changes_pages(self, q: str, *, after: Optional[str] = None, **params: Any) -> Iterator[T.ChangeSearch]:
+        """``search_changes``, siguiendo ``next`` hasta el final."""
+        return follow(after, lambda cursor: self.search_changes(q, after=cursor, **params))
+
+
+class IssuesServiceWithThread(IssuesService):
+    """Issues, con el recorrido del hilo."""
+
+    def thread_all(
+        self, org: str, project: str, number: str, *, options: Optional[RequestOptions] = None
+    ) -> Iterator[T.Comment]:
+        """Todos los comentarios del hilo de un issue, pidiendo páginas según se recorren."""
+
+        def fetch(cursor: Optional[str]) -> T.Issue:
+            return self.get(org, project, number, limit=100, cursor=cursor, options=options)
+
+        for issue in follow(None, fetch, "thread_next_cursor"):
+            yield from issue.get("thread") or []
+
+
+class Client(GeneratedClient):
+    """Cliente de una instalación de jighub. Los servicios (``client.changes``, ``client.issues``…) salen de la especificación.
+
+    ``base_url`` es la raíz de la instalación (``https://hub.example.com``); ``token`` es ``jh_pat_…`` de una persona o
+    ``jh_agt_…`` de un agente (sin token el cliente es anónimo y solo lee proyectos públicos). Un 429 se reintenta
+    ``max_retries`` veces respetando Retry-After, si no pide esperar más de ``max_retry_wait`` segundos. ``etag_cache``
+    guarda en memoria las lecturas con su ETag y las revalida.
+    """
+
+    code: CodeServiceWithRaw
+    changes: ChangesServiceWithPages
+    issues: IssuesServiceWithThread
+
+    def __init__(
+        self,
+        base_url: str,
+        token: Optional[str] = None,
+        *,
+        user_agent: Optional[str] = None,
+        max_retries: int = 3,
+        max_retry_wait: float = 60.0,
+        timeout: float = 30.0,
+        etag_cache: bool = False,
+        opener: Optional[Any] = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        super().__init__()
+        # urllib también abre file: y ftp:, que no tienen sentido aquí.
+        if urlsplit(base_url).scheme not in ("http", "https"):
+            raise ValueError("jighub: base_url tiene que empezar por https:// o http://")
+        self.code = CodeServiceWithRaw(self)
+        self.changes = ChangesServiceWithPages(self)
+        self.issues = IssuesServiceWithThread(self)
+        self._base = base_url.rstrip("/")
+        self._token = (token or "").strip()
+        agent = "jighub-python/" + VERSION
+        self._user_agent = f"{user_agent.strip()} {agent}" if user_agent else agent
+        self._max_retries = max(max_retries, 0)
+        self._max_retry_wait = max_retry_wait
+        self._timeout = timeout
+        self._cache: Optional[Dict[str, Tuple[str, bytes]]] = {} if etag_cache else None
+        self._opener = opener or urllib.request.build_opener(_KeepTokenAtHome)
+        self._sleep = sleep
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        raw: bool = False,
+        options: Optional[RequestOptions] = None,
+    ) -> Any:
+        options = options or RequestOptions()
+        url = self._base + path + _query_string(query)
+        data = None if body is None else json.dumps(body).encode()
+        use_cache = self._cache is not None and method == "GET" and not raw and not options.if_none_match
+        hit = self._cache.get(url) if use_cache and self._cache is not None else None
+        if_none_match = options.if_none_match or (hit[0] if hit else None)
+
+        attempt = 0
+        while True:
+            attempt += 1
+            status, headers, content = self._send(method, url, data, if_none_match, options.headers)
+            if options.on_response:
+                options.on_response(_response_info(status, headers, attempt))
+
+            if status == 429:
+                wait = _retry_after(headers, attempt)
+                if attempt <= self._max_retries and wait is not None and wait <= self._max_retry_wait:
+                    self._sleep(wait)
+                    continue
+                raise _error_from(status, headers, content, wait)
+            if status == 304:
+                if hit:
+                    return _decode(hit[1])
+                raise NotModifiedError(headers.get("X-Request-Id") or "")
+            if not 200 <= status <= 299:
+                raise _error_from(status, headers, content)
+            if raw:
+                return content
+            result = _decode(content)
+            etag = headers.get("ETag")
+            if use_cache and etag:
+                self._remember(url, etag, content)
+            return result
+
+    def _send(
+        self,
+        method: str,
+        url: str,
+        data: Optional[bytes],
+        if_none_match: Optional[str],
+        extra: Optional[Mapping[str, str]],
+    ) -> Tuple[int, Any, bytes]:
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Accept", "application/json")
+        req.add_header("User-Agent", self._user_agent)
+        if self._token:
+            req.add_unredirected_header("Authorization", "Bearer " + self._token)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        if if_none_match:
+            req.add_header("If-None-Match", if_none_match)
+        for key, value in (extra or {}).items():
+            if key.lower() == "authorization":
+                req.add_unredirected_header("Authorization", value)
+            else:
+                req.add_header(key, value)
+        try:
+            with self._opener.open(req, timeout=self._timeout) as res:
+                return res.status, res.headers, _read(res)
+        except urllib.error.HTTPError as error:  # urllib lanza todo lo que no es 2xx, también el 304
+            with error:
+                return error.code, error.headers, _read(error)
+
+    def _remember(self, url: str, etag: str, content: bytes) -> None:
+        if self._cache is None:
+            return
+        if url not in self._cache and len(self._cache) >= _MAX_CACHE_ENTRIES:
+            del self._cache[next(iter(self._cache))]
+        self._cache[url] = (etag, content)
+
+
+def _read(res: Any) -> bytes:
+    content = res.read(_MAX_RESPONSE_BYTES + 1)
+    if len(content) > _MAX_RESPONSE_BYTES:
+        raise ValueError("jighub: la respuesta pasa de 64 MiB")
+    return content
+
+
+def _query_string(query: Optional[Mapping[str, Any]]) -> str:
+    """Los parámetros sin valor (None o vacíos) no se mandan."""
+    pairs = []
+    for key, value in (query or {}).items():
+        if value is None or value == "":
+            continue
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        pairs.append((key, value))
+    return "?" + urlencode(pairs) if pairs else ""
+
+
+def _decode(content: bytes) -> Any:
+    if not content.strip():
+        return None
+    try:
+        return json.loads(content)
+    except ValueError as error:
+        raise ValueError("jighub: respuesta que no se entiende") from error
+
+
+def _number(value: Optional[str]) -> Optional[int]:
+    return int(value) if value and value.isdigit() else None
+
+
+def _response_info(status: int, headers: Any, attempts: int) -> ResponseInfo:
+    return ResponseInfo(
+        status=status,
+        headers=headers,
+        etag=headers.get("ETag") or "",
+        request_id=headers.get("X-Request-Id") or "",
+        attempts=attempts,
+        rate_limit=_number(headers.get("X-RateLimit-Limit")),
+        rate_remaining=_number(headers.get("X-RateLimit-Remaining")),
+        rate_reset=_number(headers.get("X-RateLimit-Reset")),
+    )
+
+
+def _retry_after(headers: Any, attempt: int) -> Optional[float]:
+    """Retry-After en segundos (número o fecha). Sin la cabecera, 1, 2, 4…; None si no se entiende."""
+    value = (headers.get("Retry-After") or "").strip()
+    if not value:
+        return float(2 ** min(attempt - 1, 6))
+    if value.isdigit():
+        return float(value)
+    try:
+        return max(parsedate_to_datetime(value).timestamp() - time.time(), 0.0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_from(status: int, headers: Any, content: bytes, retry_after: Optional[float] = None) -> JighubError:
+    text = content.decode("utf-8", "replace").strip()
+    error: Dict[str, Any] = {}
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+            error = parsed["error"]
+    except ValueError:
+        pass  # no era de la API (un proxy, por ejemplo)
+    code = error.get("code") or ""
+    message = error.get("message") or ("" if code else text[:200])
+    request_id = error.get("request_id") or headers.get("X-Request-Id") or ""
+    return JighubError(status, code, message, request_id, error.get("details"), retry_after)

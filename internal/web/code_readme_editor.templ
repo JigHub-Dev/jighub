@@ -5,11 +5,12 @@ import (
 	"jighub/internal/web/ui"
 )
 
-// El cuadro de un README: plantillas, botones de bloques y vista previa al lado. Sin JavaScript quedan las plantillas y el
-// botón «Vista previa», que envían el formulario; la isla «edicion» añade lo demás y refresca la vista al escribir.
-templ readmeEditor(vm EditVM) {
+// El cuadro con vista previa al lado (Markdown, tablas, mapas y cuadernos) y, en un README, plantillas y bloques. Sin
+// JavaScript quedan las plantillas y el botón «Vista previa», que envían el formulario; la isla «edicion» añade lo demás,
+// refresca la vista al escribir y, en un cuaderno, deja editar por celdas.
+templ previewEditor(vm EditVM) {
 	{{ html, problem := vm.Preview(ctx) }}
-	<div class={ "ed-readme", templ.KV("ed-readme-activo", vm.ReadmeActive()) } data-readme data-modo={ vm.Mode } data-vista-url={ vm.RefBase + "/vista-previa-readme" } data-ver="escribir">
+	<div class={ "ed-readme", templ.KV("ed-readme-activo", vm.PreviewActive()), templ.KV("ed-md", vm.MarkdownActive()) } data-readme data-modo={ vm.Mode } data-vista-url={ vm.RefBase + "/vista-previa-archivo" } data-ver="escribir">
 		<div class="ed-plantillas" role="group" aria-labelledby="ed-plantillas-t" data-plantillas hidden?={ !vm.ShowTemplates() }>
 			<span id="ed-plantillas-t" class="ed-grupo-t">Partir de una plantilla de README</span>
 			for _, t := range readmeTemplates {
@@ -57,12 +58,12 @@ templ editTextArea(vm EditVM) {
 	<div class="campo">
 		<label class="sr" for="ed-texto">Contenido del archivo</label>
 		<textarea class="entrada mono ed-texto" id="ed-texto" name="contenido" rows="26" wrap={ editWrap(vm) } spellcheck="false" autocomplete="off" autocapitalize="off" autofocus?={ vm.Mode == "editar" } data-edicion-texto aria-describedby="ed-teclas">{ "\n" + vm.Content }</textarea>
-		<p id="ed-teclas" class="campo-ayuda" data-edicion-teclas hidden>Tab inserta sangría; para salir del cuadro con el teclado, pulsa Esc y después Tab. Ctrl+Intro o ⌘+Intro guarda.</p>
+		<p id="ed-teclas" class="campo-ayuda" data-edicion-teclas hidden>Tab inserta sangría; para salir del cuadro con el teclado, pulsa Esc y después Tab. Intro conserva la sangría, Ctrl+/ o ⌘+/ comenta las líneas, Ctrl+F o ⌘+F busca y reemplaza, y Ctrl+Intro o ⌘+Intro guarda.</p>
 	</div>
 }
 
 func editWrap(vm EditVM) string {
-	if vm.ReadmeActive() {
+	if vm.MarkdownActive() {
 		return "soft"
 	}
 	return "off"

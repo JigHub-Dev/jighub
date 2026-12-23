@@ -18,7 +18,7 @@ templ globalChangesPage(vm GlobalChangesVM) {
 					<input id="buscar-q" class="entrada" type="search" name="q" value={ vm.Q } placeholder="Palabras del motivo, «una frase», -palabra…" autocomplete="off" spellcheck="false" enterkeyhint="search"/>
 					<button type="submit" class="btn btn-primario">Buscar</button>
 				</div>
-				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>agente:ana</code> <code>-agente:ana</code> <code>persona:ana</code> <code>tipo:reversión</code> <code>desde:2026-12-01</code> <code>hasta:2026-12-31</code>. <a href="/ayuda/buscar-cambios">Cómo funciona</a></p>
+				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>agente:ana</code> <code>-agente:ana</code> <code>persona:ana</code> <code>ruta:internal/auth</code> <code>tipo:reversión</code> <code>desde:2026-12-01</code> <code>hasta:2026-12-31</code>. <a href="/ayuda/buscar-cambios">Cómo funciona</a></p>
 			</form>
 			if vm.ErrReason != "" {
 				<div class="busq-error" role="alert">
@@ -56,6 +56,9 @@ templ globalChangesPage(vm GlobalChangesVM) {
 												<span>{ c.Agent }</span>
 												if c.Task != "" {
 													<span>{ c.Task }</span>
+												}
+												if c.Refs != nil {
+													@c.Refs
 												}
 												@ui.TimeEl(c.At)
 												if c.Notes {

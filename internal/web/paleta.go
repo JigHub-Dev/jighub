@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/community"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -68,6 +69,7 @@ type palette struct {
 	s      *Server
 	ctx    context.Context
 	actor  authz.Actor
+	viewer *store.User // nil: sin sesión
 	q      paletteQuery
 	raw    string
 	refs   []ProjectRef // lo visible: primero lo reciente y después lo de actividad más nueva
@@ -77,8 +79,9 @@ type palette struct {
 	seen   []string // las entradas de `rec` que se pueden ver
 	groups []PaletteGroup
 	note   string
-	cut    bool // quedaron cambios sin mirar (paletteCutNote)
-	only   bool // «Ir a un archivo»: solo archivos del proyecto en el que se está
+	cut    bool   // quedaron cambios sin mirar (paletteCutNote)
+	only   bool   // «Ir a un archivo»: solo archivos del proyecto en el que se está
+	trunk  string // con only, el tronco que se está mirando, si no es principal
 }
 
 func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
@@ -91,8 +94,8 @@ func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	raw := []rune(strings.TrimSpace(v.Get("q")))
 	raw = raw[:min(len(raw), 100)]
-	p := &palette{s: s, ctx: ctx, actor: actorOf(u), raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{},
-		only: v.Get("solo") == "archivos"}
+	p := &palette{s: s, ctx: ctx, actor: actorOf(u), viewer: u, raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{},
+		only: v.Get("solo") == "archivos", trunk: v.Get("tronco")}
 	recent := strings.Split(v.Get("rec"), ",")
 	if err := p.load(v.Get("en"), recent[:min(len(recent), paletteMaxRecent)]); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "no se pudieron leer los proyectos"})
@@ -571,7 +574,12 @@ func (p *palette) wiki(refs []ProjectRef, text string, elsewhere bool) {
 		return
 	}
 	ids, by := refIDs(refs)
-	rows, err := p.s.q.PaletteWiki(p.ctx, store.PaletteWikiParams{ProjectIds: ids, Patterns: containsPatterns(text), MaxRows: paletteMaxCandidates})
+	in := store.PaletteWikiParams{ProjectIds: ids, Patterns: containsPatterns(text), ViewerIds: []uuid.UUID{}, MaxRows: paletteMaxCandidates}
+	if p.viewer != nil {
+		root := community.Root(*p.viewer)
+		in.Viewer, in.ViewerIds = &root, []uuid.UUID{root, p.viewer.ID}
+	}
+	rows, err := p.s.q.PaletteWiki(p.ctx, in)
 	if err != nil {
 		slog.Warn("paleta: wiki", "error", err)
 		return
@@ -660,6 +668,10 @@ func (p *palette) goToFile() {
 	terms := q.Terms()
 	if len(terms) == 0 && len(q.Paths) == 0 {
 		p.note = "Escribe parte del nombre o de la ruta del archivo."
+		return
+	}
+	if name, tip, ok := p.otherTrunk(); ok {
+		p.goToTrunkFile(name, tip)
 		return
 	}
 	if p.st.Tip == 0 {

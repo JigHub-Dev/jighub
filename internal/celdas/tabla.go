@@ -3,9 +3,11 @@ package celdas
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
+	"jighub/internal/blame"
 	"jighub/internal/tabular"
 )
 
@@ -17,6 +19,7 @@ const (
 	cellRunes     = 300
 	rowContext    = 2
 	renameSample  = 100
+	maxMoveRows   = 100_000 // filas sin alinear por lado entre las que se buscan las movidas
 )
 
 // Table es la comparación de dos tablas. Las cuentas son de todo el archivo aunque no todo se mande.
@@ -26,13 +29,15 @@ type Table struct {
 	Added   int   `json:"added"`
 	Removed int   `json:"removed"`
 	Changed int   `json:"changed"`
+	Moved   int   `json:"moved,omitempty"` // iguales en otro sitio
 }
 
-// Col es una columna. Old es su nombre de antes si cambió.
+// Col es una columna. Old es su nombre de antes si cambió y From el sitio que ocupaba (desde 1) si se movió.
 type Col struct {
 	Name string `json:"name"`
 	Old  string `json:"old,omitempty"`
-	Op   string `json:"op,omitempty"` // add | del | ren
+	Op   string `json:"op,omitempty"` // add | del | ren | mov
+	From int    `json:"from,omitempty"`
 }
 
 // Row es una fila: A es su número de antes y B el de ahora (desde 1, sin contar el encabezado). En un «gap», N es cuántas filas
@@ -52,7 +57,10 @@ type Cell struct {
 	C bool   `json:"c,omitempty"`
 }
 
-type column struct{ old, new int } // -1: no está en ese lado
+type column struct {
+	old, new int // -1: no está en ese lado
+	moved    bool
+}
 
 func readTable(data []byte, sep rune) (*tabular.Table, error) {
 	if data == nil || blank(data) {
@@ -128,7 +136,23 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 	for i, row := range cur.Rows {
 		b[i] = key(row, true)
 	}
-	steps, approx, err := align(ctx, a, b, func(i, j, _, _ int) int {
+	match, err := blame.Match(ctx, a, b)
+	if err != nil {
+		res.Why = "Hay demasiadas diferencias para alinear las filas."
+		return res
+	}
+	// Una fila movida es la que está igual, en las columnas comunes, en otro sitio. Una fila en blanco no identifica nada.
+	var moved map[int]int
+	if len(common) > 0 {
+		movable := func(i int) bool {
+			return slices.ContainsFunc(common, func(c column) bool { return cellAt(old.Rows[i], c.old) != "" })
+		}
+		var found bool
+		if moved, found = movedRows(a, b, match, movable, maxMoveRows); !found {
+			addNote(&res, "Hay demasiadas filas distintas para reconocer las movidas: salen como quitadas y añadidas.")
+		}
+	}
+	steps, approx := pairUp(a, b, match, moved, func(i, j, _, _ int) int {
 		if len(common) == 0 {
 			return 0
 		}
@@ -143,10 +167,6 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 		}
 		return n
 	})
-	if err != nil {
-		res.Why = "Hay demasiadas diferencias para alinear las filas."
-		return res
-	}
 	if approx {
 		addNote(&res, "Hay tantas diferencias que el alineado de filas es aproximado.")
 	}
@@ -157,6 +177,9 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 	ops := make([]string, len(steps))
 	for k, s := range steps {
 		switch {
+		case s.moved:
+			ops[k] = opMov
+			t.Moved++
 		case s.i < 0:
 			ops[k] = opAdd
 			t.Added++
@@ -201,6 +224,8 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 			out = Col{Name: cellAt(cur.Header, c.new), Op: opAdd}
 		case c.new < 0:
 			out = Col{Name: cellAt(old.Header, c.old), Op: opDel}
+		case c.moved:
+			out = Col{Name: cur.Header[c.new], Op: opMov, From: c.old + 1}
 		case old.Header[c.old] != cur.Header[c.new]:
 			out = Col{Name: cur.Header[c.new], Old: old.Header[c.old], Op: opRen}
 		default:
@@ -270,7 +295,8 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 			sentChanges++
 		}
 	}
-	if total := t.Added + t.Removed + t.Changed; sentChanges < total {
+	total := t.Added + t.Removed + t.Changed + t.Moved
+	if sentChanges < total {
 		addNote(&res, "Se muestran "+strconv.Itoa(sentChanges)+" de "+strconv.Itoa(total)+" filas con cambios. El resto está en Líneas.")
 	} else if gap > 0 && total > 0 {
 		t.Rows = append(t.Rows, Row{Op: opGap, N: gap})
@@ -282,14 +308,14 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 	for _, c := range t.Cols {
 		sameCols = sameCols && c.Op == opSame
 	}
-	if t.Added+t.Removed+t.Changed == 0 && sameCols {
+	if total == 0 && sameCols {
 		addNote(&res, "Las filas y las columnas son iguales. Lo que cambió es el formato (comillas, fin de línea o separador): míralo en Líneas.")
 	}
 	return res
 }
 
-// columns alinea las columnas por su nombre. Una quitada y una nueva en el mismo sitio de dos tablas igual de anchas, o con casi
-// los mismos valores, es la misma con otro nombre.
+// columns alinea las columnas por su nombre. Una quitada y una nueva con el mismo nombre es la misma, movida. Una quitada y una
+// nueva en el mismo sitio de dos tablas igual de anchas, o con casi los mismos valores, es la misma con otro nombre.
 func columns(ctx context.Context, old, cur *tabular.Table) ([]column, error) {
 	ids := intern{}
 	names := func(h []string) []int32 {
@@ -317,7 +343,23 @@ func columns(ctx context.Context, old, cur *tabular.Table) ([]column, error) {
 	for _, i := range dels {
 		isDel[i] = true
 	}
+	// Movidas: por nombre y en orden, sin comparar unas con otras. Sin nombre no hay con qué reconocerlas.
+	free := map[string][]int{}
+	for _, i := range dels {
+		if old.Header[i] != "" {
+			free[old.Header[i]] = append(free[old.Header[i]], i)
+		}
+	}
+	moved := map[int]int{} // columna de ahora → la de antes
 	for _, j := range adds {
+		if q := free[cur.Header[j]]; len(q) > 0 {
+			moved[j], used[q[0]], free[cur.Header[j]] = q[0], true, q[1:]
+		}
+	}
+	for _, j := range adds {
+		if _, is := moved[j]; is {
+			continue
+		}
 		if old.Cols == cur.Cols && isDel[j] && !used[j] {
 			renamed[j], used[j] = j, true
 			continue
@@ -337,7 +379,7 @@ func columns(ctx context.Context, old, cur *tabular.Table) ([]column, error) {
 	flush := func(upTo int) {
 		for ; next < upTo; next++ {
 			if isDel[next] && !used[next] {
-				out = append(out, column{next, -1})
+				out = append(out, column{old: next, new: -1})
 			}
 		}
 	}
@@ -348,16 +390,20 @@ func columns(ctx context.Context, old, cur *tabular.Table) ([]column, error) {
 		}
 	}
 	for j := range cur.Header {
+		if i, ok := moved[j]; ok {
+			out = append(out, column{old: i, new: j, moved: true})
+			continue
+		}
 		i, ok := match[j]
 		if !ok {
 			i, ok = renamed[j]
 		}
 		if !ok {
-			out = append(out, column{-1, j})
+			out = append(out, column{old: -1, new: j})
 			continue
 		}
 		flush(i)
-		out = append(out, column{i, j})
+		out = append(out, column{old: i, new: j})
 	}
 	flush(len(old.Header))
 	return out, nil

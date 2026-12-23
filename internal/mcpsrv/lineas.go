@@ -3,6 +3,7 @@ package mcpsrv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -11,10 +12,11 @@ import (
 // line_history: por qué cambios pasó un tramo de un archivo. Es GET …/line-history, con sus permisos y topes.
 
 type lineHistoryInput struct {
-	Project string `json:"project" jsonschema:"organización/proyecto"`
+	Project string `json:"project" jsonschema:"org/proyecto"`
 	Path    string `json:"path" jsonschema:"ruta del archivo"`
 	Lines   string `json:"lines" jsonschema:"una línea (12) o un tramo (12-30) del archivo tal como está en change"`
-	Change  uint64 `json:"change,omitempty" jsonschema:"mirar desde @N; sin él, la punta del tronco"`
+	Change  any    `json:"change,omitempty" jsonschema:"mirar desde @N o un marcador (verde, v1.0); sin él, la punta del tronco"`
+	Trunk   string `json:"trunk,omitempty" jsonschema:"otro tronco (sin él, principal); change es entonces un @N suyo"`
 	textInput
 }
 
@@ -30,8 +32,15 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 		return "", errors.New("faltan «path» y «lines» (12 o 12-30)")
 	}
 	q := url.Values{"path": {in.Path}, "lines": {strings.TrimSpace(in.Lines)}}
-	if in.Change > 0 {
-		q.Set("ref", strconv.FormatUint(in.Change, 10))
+	ref, err := refArg(in.Change)
+	if err != nil {
+		return "", err
+	}
+	if ref != "" {
+		q.Set("ref", ref)
+	}
+	if v := strings.TrimSpace(in.Trunk); v != "" {
+		q.Set("trunk", v)
 	}
 	var d struct {
 		Path    string `json:"path"`
@@ -39,16 +48,21 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 		From    int    `json:"from"`
 		To      int    `json:"to"`
 		Changes []struct {
-			Tx         uint64 `json:"tx"`
-			Agent      string `json:"agent"`
-			Human      string `json:"human"`
-			Motive     string `json:"motive"`
-			Path       string `json:"path"`
-			OldPath    string `json:"old_path"`
-			From       int    `json:"from"`
-			To         int    `json:"to"`
-			Born       bool   `json:"born"`
-			FormatOnly bool   `json:"format_only"`
+			Tx        uint64 `json:"tx"`
+			Agent     string `json:"agent"`
+			Human     string `json:"human"`
+			Motive    string `json:"motive"`
+			Path      string `json:"path"`
+			OldPath   string `json:"old_path"`
+			From      int    `json:"from"`
+			To        int    `json:"to"`
+			Born      bool   `json:"born"`
+			MovedFrom *struct {
+				Path string `json:"path"`
+				From int    `json:"from"`
+				To   int    `json:"to"`
+			} `json:"moved_from"`
+			FormatOnly bool `json:"format_only"`
 			Rows       []struct {
 				Kind string `json:"kind"`
 				Text string `json:"text"`
@@ -90,6 +104,9 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 		if c.OldPath != "" {
 			t.line("renombrado desde %s", t.path(c.OldPath))
 		}
+		if m := c.MovedFrom; m != nil {
+			t.line("movidas tal cual desde %s, líneas %d-%d (lo anterior es de allí)", t.path(m.Path), m.From, m.To)
+		}
 		for _, row := range c.Rows {
 			if t.b.Len() >= lineHistoryOutput {
 				t.line("(diff cortado por tamaño)")
@@ -112,6 +129,143 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 	t.line("\n%s", d.Why)
 	if n := d.Next; n != nil {
 		t.line("Para seguir: change=%d, path=%q, lines=%q.", n.Ref, n.Path, n.Lines)
+	}
+	return t.finish(), nil
+}
+
+// line_authors: la autoría línea a línea de un archivo. Es GET …/blame, con sus permisos y topes.
+
+type lineAuthorsInput struct {
+	Project        string `json:"project" jsonschema:"org/proyecto"`
+	Path           string `json:"path" jsonschema:"ruta del archivo"`
+	Change         any    `json:"change,omitempty" jsonschema:"mirar en @N o un marcador (verde, v1.0); sin él, la punta del tronco"`
+	SkipFormatting bool   `json:"skip_formatting,omitempty" jsonschema:"saltar los cambios de solo formato que lista el proyecto"`
+	FollowMoves    bool   `json:"follow_moves,omitempty" jsonschema:"las líneas movidas tal cual, a nombre de quien las escribió"`
+	Lines          string `json:"lines,omitempty" jsonschema:"solo esa línea (12) o ese tramo (12-30)"`
+	textInput
+}
+
+// lineSpan lee «12» o «12-30»; sin nada, 0 y 0 (todo).
+func lineSpan(v string) (from, to int, err error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, 0, nil
+	}
+	a, b, both := strings.Cut(v, "-")
+	from, errA := strconv.Atoi(a)
+	to, errB := from, error(nil)
+	if both {
+		to, errB = strconv.Atoi(b)
+	}
+	if errA != nil || errB != nil || from < 1 || to < from {
+		return 0, 0, errors.New("«lines» es una línea (12) o un tramo (12-30)")
+	}
+	return from, to, nil
+}
+
+func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string, error) {
+	base, err := projectPath(in.Project)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(in.Path) == "" {
+		return "", errors.New("falta «path»")
+	}
+	from, to, err := lineSpan(in.Lines)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{"path": {in.Path}}
+	ref, err := refArg(in.Change)
+	if err != nil {
+		return "", err
+	}
+	if ref != "" {
+		q.Set("ref", ref)
+	}
+	if in.SkipFormatting {
+		q.Set("skip_formatting", "true")
+	}
+	if in.FollowMoves {
+		q.Set("follow_moves", "true")
+	}
+	var d struct {
+		Tx        uint64 `json:"tx"`
+		Lines     int    `json:"lines"`
+		Truncated bool   `json:"truncated"`
+		Ranges    []struct {
+			From    int     `json:"from"`
+			To      int     `json:"to"`
+			Tx      *uint64 `json:"tx"`
+			Agent   string  `json:"agent"`
+			Human   string  `json:"human"`
+			Motive  string  `json:"motive"`
+			Skipped *uint64 `json:"skipped"`
+			MovedIn *uint64 `json:"moved_in"`
+			Source  string  `json:"moved_from"`
+		} `json:"ranges"`
+		Authors []struct {
+			Agent string `json:"agent"`
+			Lines int    `json:"lines"`
+		} `json:"authors"`
+	}
+	if err := s.get(ctx, base+"/blame?"+q.Encode(), &d); err != nil {
+		return "", err
+	}
+	if from > d.Lines {
+		return "", fmt.Errorf("el archivo tiene %d líneas: no hay línea %d", d.Lines, from)
+	}
+	t := newText(ctx, in.textInput)
+	t.line("Autoría en @%d, %d líneas. El motivo de un @N va la primera vez que sale.", d.Tx, d.Lines)
+	t.open()
+	told := map[string]bool{}
+	if len(d.Authors) > 1 && from == 0 {
+		shares := make([]string, len(d.Authors))
+		for i, a := range d.Authors {
+			shares[i] = t.inline(a.Agent, 80) + " " + strconv.Itoa(a.Lines)
+		}
+		t.line("Líneas por agente: %s", strings.Join(shares, ", "))
+	}
+	for _, r := range d.Ranges {
+		if from > 0 {
+			if r.To < from || r.From > to {
+				continue
+			}
+			r.From, r.To = max(r.From, from), min(r.To, to)
+		}
+		if t.b.Len() >= lineHistoryOutput {
+			end := d.Lines
+			if from > 0 {
+				end = min(to, d.Lines)
+			}
+			t.line("No cabe más: sigue con lines=\"%d-%d\" y change=%d.", r.From, end, d.Tx)
+			break
+		}
+		change := "sin @N"
+		if r.Tx != nil {
+			change = "@" + strconv.FormatUint(*r.Tx, 10)
+		}
+		who := t.inline(r.Agent, 80)
+		if r.Human != "" {
+			who += " (de " + t.inline(r.Human, 80) + ")"
+		}
+		if r.Skipped != nil {
+			who += ", saltado @" + strconv.FormatUint(*r.Skipped, 10) + " por ser solo formato"
+		}
+		if r.MovedIn != nil {
+			who += ", movido en @" + strconv.FormatUint(*r.MovedIn, 10) + " desde " + t.path(r.Source)
+		}
+		// El mismo @N, con el mismo autor, no se vuelve a contar: un archivo repite los mismos en muchos tramos.
+		if said := change + " " + who; r.Tx != nil && told[said] {
+			t.line("%d-%d %s", r.From, r.To, change)
+		} else {
+			told[said] = true
+			t.line("%d-%d %s %s: %s", r.From, r.To, change, who, t.inline(r.Motive, 200))
+		}
+	}
+	t.close()
+	if d.Truncated {
+		t.line("El archivo es demasiado largo: la autoría está recortada.")
 	}
 	return t.finish(), nil
 }

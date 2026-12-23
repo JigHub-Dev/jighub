@@ -37,6 +37,7 @@ const (
 	// maxDirectory es lo más que ocupa el índice de un zip de siete archivos, con mucho margen; cada imagen suma imageRecord.
 	maxDirectory = 32 << 10
 	imageRecord  = 192
+	fileRecord   = imageRecord + maxNameBytes // un adjunto lleva además su nombre
 	// Con 0xFFFF registros o bytes de índice archive/zip busca un registro zip64, que cambiaría lo que checkEnd acaba de mirar.
 	zip64Mark = 0xFFFF
 )
@@ -45,7 +46,36 @@ const (
 type Archive struct {
 	files  map[string]*zip.File
 	images []ImageRef
+	docs   []FileRef
 	max    Limits
+}
+
+// FileRef es un adjunto del archivo: como ImageRef, y el nombre de descarga tal como venga (quien lo guarde lo limpia).
+type FileRef struct {
+	Comment string
+	ID      uuid.UUID
+	Name    string
+	file    *zip.File
+}
+
+// Files son los adjuntos que lleva, en el orden del zip.
+func (a *Archive) Files() []FileRef { return a.docs }
+
+// ReadFile son los bytes de ref, con el tope de un adjunto.
+func (a *Archive) ReadFile(ref FileRef) ([]byte, error) {
+	rc, err := ref.file.Open()
+	if err != nil {
+		return nil, Invalid("no se pudo abrir un archivo adjunto")
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, a.max.FileBytes+1))
+	if err != nil {
+		return nil, Invalid("un archivo adjunto está dañado")
+	}
+	if int64(len(b)) > a.max.FileBytes {
+		return nil, Invalid("un archivo adjunto pasa de %d MiB", a.max.FileBytes>>20)
+	}
+	return b, nil
 }
 
 // ImageRef es una imagen del archivo: su identificador en el origen y el del comentario que la publicó.
@@ -78,9 +108,12 @@ func (a *Archive) ReadImage(ref ImageRef) ([]byte, error) {
 // reImage es el nombre de la entrada de una imagen: solo identificadores, nada que sirva de ruta.
 var reImage = regexp.MustCompile(`^` + ImagesDir + `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
+// reFile es el de un adjunto, con la misma forma.
+var reFile = regexp.MustCompile(`^` + FilesDir + `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+
 // checkEnd mira el final del zip antes de dárselo a archive/zip, que carga el índice entero en memoria: aquí se acota cuánto
 // índice puede haber. No se admiten comentarios, datos delante ni zip64, que una exportación no lleva.
-func checkEnd(r io.ReaderAt, size int64, images int) error {
+func checkEnd(r io.ReaderAt, size int64, images, files int) error {
 	if size < endLen {
 		return Invalid("no es un zip")
 	}
@@ -93,8 +126,9 @@ func checkEnd(r io.ReaderAt, size int64, images int) error {
 		return Invalid("no es un zip, o lleva un comentario o datos al final")
 	}
 	records, dirSize, dirAt := int(le.Uint16(end[10:])), int64(le.Uint32(end[12:])), int64(le.Uint32(end[16:]))
-	if records < len(names) || records > len(names)+images || records == zip64Mark || dirSize == zip64Mark ||
-		dirSize > maxDirectory+int64(records-len(names))*imageRecord || dirAt+dirSize != size-endLen {
+	extra := records - len(names)
+	if extra < 0 || extra > images+files || records == zip64Mark || dirSize == zip64Mark ||
+		dirSize > maxDirectory+int64(min(extra, images))*imageRecord+int64(min(extra, files))*fileRecord || dirAt+dirSize != size-endLen {
 		return Invalid("el índice del zip no es el de una exportación")
 	}
 	return nil
@@ -105,7 +139,7 @@ func Open(r io.ReaderAt, size int64, max Limits) (*Archive, error) {
 	if size > max.ArchiveBytes {
 		return nil, Invalid("pasa de %d MiB", max.ArchiveBytes>>20)
 	}
-	if err := checkEnd(r, size, max.Images); err != nil {
+	if err := checkEnd(r, size, max.Images, max.Files); err != nil {
 		return nil, err
 	}
 	zr, err := zip.NewReader(r, size)
@@ -114,11 +148,11 @@ func Open(r io.ReaderAt, size int64, max Limits) (*Archive, error) {
 		return nil, Invalid("el zip está dañado o no es de una exportación")
 	}
 	a := &Archive{files: map[string]*zip.File{}, max: max}
-	var total, pictures uint64
+	var total, pictures, attached uint64
 	seen := map[uuid.UUID]bool{}
 	for _, f := range zr.File {
-		image := reImage.FindStringSubmatch(f.Name)
-		if image == nil && (!slices.Contains(names, f.Name) || a.files[f.Name] != nil) {
+		image, doc := reImage.FindStringSubmatch(f.Name), reFile.FindStringSubmatch(f.Name)
+		if image == nil && doc == nil && (!slices.Contains(names, f.Name) || a.files[f.Name] != nil) {
 			return nil, Invalid("lleva archivos que una exportación no tiene")
 		}
 		if (f.Method != zip.Deflate && f.Method != zip.Store) || f.Flags&1 != 0 {
@@ -129,6 +163,26 @@ func Open(r io.ReaderAt, size int64, max Limits) (*Archive, error) {
 		}
 		if total += f.UncompressedSize64; total > uint64(max.TotalBytes) {
 			return nil, Invalid("descomprimido pasa de %d MiB", max.TotalBytes>>20)
+		}
+		if doc != nil {
+			id, err := uuid.Parse(doc[2])
+			if err != nil || seen[id] {
+				return nil, Invalid("un archivo adjunto se repite")
+			}
+			seen[id] = true
+			if len(f.Comment) > maxNameBytes {
+				return nil, Invalid("un archivo adjunto trae un nombre demasiado largo")
+			}
+			if f.UncompressedSize64 > uint64(max.FileBytes) {
+				return nil, Invalid("un archivo adjunto pasa de %d MiB", max.FileBytes>>20)
+			}
+			if attached += f.UncompressedSize64; attached > uint64(max.FilesBytes) {
+				return nil, Invalid("los archivos adjuntos pasan de %d MiB", max.FilesBytes>>20)
+			}
+			if a.docs = append(a.docs, FileRef{Comment: doc[1], ID: id, Name: f.Comment, file: f}); len(a.docs) > max.Files {
+				return nil, Invalid("lleva más de %d archivos adjuntos", max.Files)
+			}
+			continue
 		}
 		if image == nil {
 			a.files[f.Name] = f

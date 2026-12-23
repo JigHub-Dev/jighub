@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/auth"
@@ -111,7 +110,6 @@ func TestRealJigLoginSinProyectos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proyectos.Enqueue = func(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 	srv.SetOnboarding(proyectos)
 	svc, _ := auth.New(admin, q, cfg.BaseURL, false)
 	e := &devEnv{env: &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: admin}}
@@ -155,13 +153,13 @@ func TestRealJigLoginSinProyectos(t *testing.T) {
 	m := nuevaMaquina(t, "203.0.113.7")
 	device, user := e.begin(t, m, "jig")
 	b := expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "Todavía no tienes proyectos que marcar")
-	if !strings.Contains(strings.Join(strings.Fields(b), " "), `value="todo" checked`) {
-		t.Error("sin proyectos, «Todos» sale marcado")
+	if marcado(b, "alcance", "todo") || !marcado(b, "alcance", "algunos") {
+		t.Error("sin proyectos, «Todos» no viene marcado: lo elige la persona")
 	}
 	// «Solo los que marque» sin nada marcado sigue sin aprobar.
 	expect(t, e.cpost(t, "/dispositivo/aprobar", url.Values{"user_code": {user}, "permiso": {"project.land"}, "alcance": {"algunos"}}), 200, "No se aprobó")
 	expect(t, e.cpost(t, "/dispositivo/aprobar", url.Values{"user_code": {user}, "permiso": {"project.land"}, "alcance": {"todo"}}), 200,
-		"Máquina conectada", "Todavía no tienes proyectos")
+		"Máquina conectada", "Todavía no tienes proyectos", "pulsa Aceptar")
 
 	got, out := e.poll(t, m, "jig", device)
 	if got != 200 {

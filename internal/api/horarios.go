@@ -59,8 +59,26 @@ type landStatusJSON struct {
 	Reasons []landReasonJSON `json:"reasons"`
 	// Until es como pronto cuándo dejan de oponerse todos los motivos; falta si de alguno no se sabe.
 	Until *time.Time `json:"until,omitempty"`
+	// WaitingWontHelp: algún motivo no se va solo (permisos, proyecto archivado); «jh esperar turno» deja de esperar.
+	WaitingWontHelp bool `json:"waiting_wont_help,omitempty"`
 	// TrunkRules son los límites por tronco: con ellos `can_land` puede ser verdad y aun así haber troncos donde no.
 	TrunkRules []trunkRuleJSON `json:"trunk_rules,omitempty"`
+	// Freezes son las ventanas de congelación que rigen o vienen.
+	Freezes []landFreezeJSON `json:"freezes,omitempty"`
+	// Paths contesta por cada `path` preguntado; NeedsApproval, que alguna cae en una zona protegida.
+	Paths         []landPathJSON `json:"paths,omitempty"`
+	NeedsApproval bool           `json:"needs_approval,omitempty"`
+	ZonesUnknown  bool           `json:"zones_unknown,omitempty"`
+	OwnersUnread  string         `json:"owners_unread_reason,omitempty"`
+	// Underneath va solo con `since`: lo que entró desde ese @N en los `path` preguntados (cambios_debajo.go).
+	Underneath *underJSON `json:"underneath,omitempty"`
+	// Others va solo con `path` y para miembros: quién más está ahora en esas rutas (ajenos_ruta.go). OthersUnread, lo que no
+	// se pudo leer.
+	Others       []otherWorkJSON `json:"others,omitempty"`
+	OthersUnread []string        `json:"others_unread,omitempty"`
+	// TrunkRed va con un incidente abierto en principal; no cambia `can_land`. TrunkRedUnknown: jig no contestó.
+	TrunkRed        *trunkRedJSON `json:"trunk_red,omitempty"`
+	TrunkRedUnknown bool          `json:"trunk_red_unknown,omitempty"`
 }
 
 type trunkRuleJSON struct {
@@ -77,7 +95,11 @@ type agentTrunksJSON struct {
 }
 
 func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
-	_, p, _, good := a.projectFor(w, r, c)
+	org, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	q, good := a.landQueryOf(w, r)
 	if !good {
 		return
 	}
@@ -92,6 +114,7 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 	if p.ArchivedAt.Valid {
 		no("El proyecto está archivado.")
 	}
+	out.WaitingWontHelp = len(out.Reasons) > 0 // hasta aquí, solo lo que el tiempo no arregla
 	if a.gate != nil {
 		for _, v := range a.gate.Vetos(ctx, c.actor, p) {
 			reason := landReasonJSON{Reason: v.Motivo}
@@ -111,6 +134,40 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 			out.TrunkRules = append(out.TrunkRules, rule)
 		}
+	}
+	frozen := a.landFreezes(ctx, c, p, q.Trunk, &out)
+	if q.Trunk != "" {
+		trunkExcluded(q.Trunk, frozen, &out)
+	}
+	if err := a.landPaths(ctx, org, p, q, &out); err != nil {
+		a.failProp(w, err)
+		return
+	}
+	if since := r.URL.Query().Get("since"); since != "" {
+		if a.t.JD == nil || p.JigdUnlinkedName != nil || q.Trunk != "" && q.Trunk != "principal" {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "since solo mira el tronco principal de un proyecto con tronco.")
+			return
+		}
+		u, good := a.underWatchOf(w, ctx, p, since, r.URL.Query()["path"], nil)
+		if !good {
+			return
+		}
+		u.Except = r.URL.Query()["except_agent"]
+		under, good := a.underneath(w, ctx, p, u)
+		if !good {
+			return
+		}
+		out.Underneath = &under
+	}
+	if len(q.Paths) > 0 && a.member(ctx, c, p) {
+		mine := r.URL.Query()["except_agent"]
+		if !c.actor.IsHuman() {
+			mine = append(mine, c.actor.Handle)
+		}
+		out.Others, out.OthersUnread = a.othersOn(ctx, p, q.Paths, mine)
+	}
+	if q.Trunk == "" || q.Trunk == "principal" {
+		out.TrunkRed, out.TrunkRedUnknown = a.trunkRed(ctx, c, p, q.Paths)
 	}
 	out.CanLand = len(out.Reasons) == 0
 	for _, x := range out.Reasons {
@@ -213,8 +270,12 @@ func init() {
 	if pathParamDocs["handle"] == "" {
 		pathParamDocs["handle"] = "Nombre de usuario de una cuenta."
 	}
-	docs["GET "+projectGroup+"/land-status"] = opDoc{Tag: tTronco, Summary: "Si ahora puedes entrar cambios aquí", Perm: authz.ProjectRead, Resp: landStatusJSON{},
-		Desc: "De quien llama. `reasons` junta todo lo que se opone (permiso, revisión exigida, archivado, horario del agente y los demás frenos) y `until` dice como pronto cuándo vuelve a poder. No mira el socket local de una persona, que no pasa por jighub."}
+	docs["GET "+projectGroup+"/land-status"] = opDoc{Tag: tTronco, Summary: "Si ahora puedes entrar cambios aquí y qué reglas te afectan", Perm: authz.ProjectRead, Resp: landStatusJSON{},
+		Query: []Param{{Name: "path", In: "query", Type: "string", Desc: "Ruta que vas a cambiar; se repite, hasta 50."},
+			{Name: "trunk", In: "query", Type: "string", Desc: "Tronco de destino: su congelación y los límites de tu cuenta pasan a contar en `can_land`."},
+			{Name: "since", In: "query", Type: "string", Desc: "Tu base (@N): `underneath` dice qué entró desde entonces en los `path`, que pueden llevar líneas (src/a.go:10-40)."},
+			{Name: "except_agent", In: "query", Type: "string", Desc: "Tu agente de jig: lo suyo no cuenta en `underneath` ni en `others`. Se repite."}},
+		Desc: "De quien llama. `reasons` junta todo lo que se opone (permiso, revisión exigida, archivado, horario del agente y los demás frenos) y `until` dice como pronto cuándo vuelve a poder. `freezes` son las ventanas de congelación que rigen o vienen. Con `path`, `paths` dice qué zonas protegidas (lo que las toque espera a una persona) y qué responsables de CODEOWNERS cubren cada ruta. Con un incidente abierto en principal, `trunk_red` dice cuál, quién lo tiene, qué rutas preguntadas tocan lo mismo que los sospechosos y qué hacer (no cambia `can_land`). A los miembros, `others` dice además quién está ahora en esas rutas (borradores sin entrar, avisos de intención y propuestas abiertas; hasta 20). No reserva nada. No mira el socket local de una persona, que no pasa por jighub."}
 	docs["GET /api/v1/agents/{handle}/hours"] = opDoc{Tag: tCuenta, Summary: "Horario de un agente", Perm: authz.UserRead, Resp: agentHoursJSON{},
 		Desc: "Para el propio agente, su responsable o quien administra la organización responsable. Solo se lee: lo cambia una persona en la web."}
 	docs["GET /api/v1/agents/{handle}/trunks"] = opDoc{Tag: tCuenta, Summary: "Troncos donde puede entrar un agente", Perm: authz.UserRead, Resp: agentTrunksJSON{},

@@ -17,7 +17,7 @@ import (
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("POST /admin/cuentas/suspender", s.adminOnly(s.fresh(s.adminSuspendMany)))
+		g.HandleFunc("POST /admin/cuentas/suspender", s.adminOnly(s.adminSuspendMany))
 	})
 }
 

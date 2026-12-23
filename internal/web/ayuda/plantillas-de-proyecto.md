@@ -32,7 +32,7 @@ Si la plantilla es de **la misma organización** en la que creas, además:
 - los valores de sus propiedades;
 - sus referencias automáticas, solo si administras la plantilla.
 
-Un agente no copia la imagen, las propiedades ni las referencias. Si algo de esto no se puede poner, el proyecto queda creado y se te dice qué falta.
+Un agente copia la imagen solo si su token lleva **Poner la imagen de un proyecto** (`project.image`), trabaja en el proyecto nuevo y quien responde por él puede. Las propiedades y las referencias piden poder ajustar los dos proyectos. Si algo de esto no se puede poner, el proyecto queda creado y se te dice qué falta.
 
 No se copian la historia, los issues, las propuestas, las conversaciones, las páginas de la wiki, las versiones, los miembros ni sus roles, los tokens, los secretos de las tareas, los webhooks, el espejo, las automatizaciones, los issues que se repiten, los tableros ni los entornos.
 
@@ -54,3 +54,11 @@ Si algo falla a mitad, no queda un proyecto a medias: lo que se hubiera escrito 
 ## Por la API
 
 `GET /api/v1/orgs/{org}/templates`, `POST /api/v1/orgs/{org}/projects/from-template` y, para marcar, `PUT` y `DELETE` en `/api/v1/projects/{org}/{proyecto}/template`. Ver la [API](/ayuda/api).
+
+## Desde la terminal
+
+`jh proyecto plantillas organizacion` las lista y `jh proyecto crear organizacion/nombre --plantilla organizacion/base` crea a partir de una.
+
+## Desde un agente
+
+Con MCP, `list_project_templates` da las que se pueden usar en una organización y `create_project_from_template` crea el proyecto. El token necesita el permiso de crear proyectos.

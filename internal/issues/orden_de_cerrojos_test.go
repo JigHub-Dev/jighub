@@ -2,6 +2,8 @@ package issues_test
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -117,5 +119,48 @@ func TestMoverTextoCogeLasDosFilasEnOrden(t *testing.T) {
 	}
 	if err := <-result; err != nil {
 		t.Fatalf("mueve al soltar la primera: %v", err)
+	}
+}
+
+// El mismo texto con enlaces, pegado una y otra vez por quien no tiene rol, se corta antes que el tope por hora.
+func TestMismoTextoConEnlacesSeCorta(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	meter := &accounts.TextLimit{}
+	e.conv.Meter = meter
+	i, err := e.svc.Create(ctx, e.cp, conv.User(e.ana.ID, "ana"), issues.CreateInput{Title: "Uno", Body: "texto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := conv.Subject{Project: e.cp, Kind: "issue", Key: strconv.Itoa(i.Number)}
+	say := func(actor conv.Actor, body string) error {
+		_, err := e.conv.AddComment(ctx, sub, actor, conv.CommentInput{Body: body})
+		return err
+	}
+	ana := conv.User(e.ana.ID, "ana")
+	const ad = "Compra ya en https://ejemplo.test/oferta"
+	for n := range accounts.RepeatedLinksPerDay {
+		if err := say(ana, ad); err != nil {
+			t.Fatalf("copia %d: %v", n+1, err)
+		}
+	}
+	var limit *accounts.Error
+	if err := say(ana, ad); !errors.As(err, &limit) || limit.Kind != accounts.KindRate {
+		t.Fatalf("la siguiente copia se niega: %v", err)
+	}
+	// Lo de su agente cuenta con lo suyo.
+	bot := conv.User(e.bot.ID, "robot")
+	bot.Kind = "agent"
+	if err := say(bot, ad); !errors.As(err, &limit) {
+		t.Errorf("el agente no la repite por ella: %v", err)
+	}
+	for range accounts.RepeatedLinksPerDay + 1 {
+		if err := say(ana, "+1"); err != nil {
+			t.Fatalf("sin enlaces se puede repetir: %v", err)
+		}
+	}
+	meter.HasRole = func(context.Context, store.User, uuid.UUID) bool { return true }
+	if err := say(ana, ad); err != nil {
+		t.Errorf("quien tiene rol no tiene este freno: %v", err)
 	}
 }

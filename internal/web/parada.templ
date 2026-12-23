@@ -1,0 +1,83 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// swarmHaltSection va en la pantalla Enjambre, fuera de lo que se refresca solo: el estado y, a quien gestiona el proyecto,
+// parar o reanudar.
+templ swarmHaltSection(base string, h swarmHaltVM, member, manage bool) {
+	if h.Halted {
+		<section class="seccion" aria-labelledby="parada">
+			<h2 id="parada">Enjambre parado</h2>
+			<p>
+				Los agentes leen y preguntan, pero no toman tareas, no entran cambios, no proponen ni lanzan.
+				if member {
+					<span class="mut">{ h.Note() }</span>
+				}
+			</p>
+			if manage {
+				@ui.Form(ui.FormProps{Action: base + "/enjambre/reanudar"}) {
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar el enjambre", Type: "submit"})
+					</div>
+				}
+			}
+		</section>
+	} else if manage {
+		<details class="seccion">
+			<summary>Parar el enjambre</summary>
+			<p class="mut">Todos los agentes de este proyecto dejan de tomar tareas, entrar cambios, proponer y lanzar. Siguen leyendo y preguntando.</p>
+			@ui.Form(ui.FormProps{Action: base + "/enjambre/parar"}) {
+				@ui.TextInput(ui.FieldProps{ID: "parada-motivo", Name: "motivo", Label: "Motivo", Optional: true})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Parar el enjambre", Type: "submit"})
+				</div>
+			}
+		</details>
+	}
+}
+
+// agentHaltSection es el aviso de parada en la página de un agente.
+templ agentHaltSection(base, handle, reason, since string) {
+	<section class="seccion" aria-labelledby="parado">
+		<h2 id="parado">Parado</h2>
+		<p>
+			{ "@" + handle } lee y pregunta, pero no toma tareas, no entra cambios, no propone ni lanza.
+			<span class="mut">{ (swarmHaltVM{Since: since, Reason: reason}).Note() }</span>
+		</p>
+		@ui.Form(ui.FormProps{Action: base + "/parada"}) {
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Type: "submit"})
+			</div>
+		}
+	</section>
+}
+
+// agentsHaltForm va en la lista de agentes de Ajustes: parar todos y, si hay alguno parado, reanudarlos.
+templ agentsHaltForm(vm AgentsVM) {
+	if anyHaltable(vm.Agents) {
+		<details class="seccion">
+			<summary>Parar todos</summary>
+			<p class="mut">Tus agentes dejan de tomar tareas, entrar cambios, proponer y lanzar en todos los proyectos. Siguen leyendo y preguntando.</p>
+			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/parar-todos"}) {
+				@ui.TextInput(ui.FieldProps{ID: "parar-todos-motivo", Name: "motivo", Label: "Motivo", Optional: true})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Parar todos", Type: "submit"})
+				</div>
+			}
+		</details>
+	}
+	if n := haltedCount(vm.Agents); n > 0 {
+		<section class="seccion" aria-labelledby="parados">
+			<h2 id="parados">Agentes parados: { strconv.Itoa(n) }</h2>
+			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/reanudar-todos"}) {
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar todos", Type: "submit"})
+				</div>
+			}
+		</section>
+	}
+}

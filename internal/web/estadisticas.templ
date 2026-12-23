@@ -14,6 +14,8 @@ templ statsPage(vm StatsVM) {
 				<div>
 					<h1>Estadísticas</h1>
 					<p>El tronco visto en el tiempo: cuánto estuvo en verde, qué se revirtió, cuánto tardó en recuperarse y qué pruebas fallan. Son hechos del tronco, no una puntuación.</p>
+					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/gasto") }>Gasto de tokens de los agentes y cuánto rinde</a></p>
+					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/estadisticas?formato=csv&dias=" + strconv.Itoa(vm.Dias)) } download>Descargar las cifras en CSV</a></p>
 					if vm.CanSettings {
 						<p><a href={ templ.SafeURL(vm.Proj.Base() + "/trafico") }>Tráfico: visitas a las páginas del proyecto</a></p>
 					}
@@ -34,10 +36,36 @@ templ statsPage(vm StatsVM) {
 				}
 				@statsLands(vm)
 				@statsCambios(vm)
+				@statsRevision(vm)
+				@statsCostPanel(vm)
 				if vm.Enabled {
 					@statsPruebas(vm)
 				}
 				@statsReversion(vm)
+			</div>
+		</div>
+	}
+}
+
+// statsTroncoPage son las cifras de los cambios de otro tronco.
+templ statsTroncoPage(vm StatsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Estadísticas de <span class="mono">{ vm.Cifras.Tronco }</span></h1>
+					<p>Lo que entró en este tronco desde que nació. El tiempo en verde, las pruebas, las carpetas y los choques solo se calculan en principal.</p>
+					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/estadisticas?formato=csv&tronco=" + qs(vm.Cifras.Tronco) + "&dias=" + strconv.Itoa(vm.Dias)) } download>Descargar las cifras en CSV</a></p>
+				</div>
+				<nav class="rango" aria-label="Rango de días">
+					for _, r := range vm.Rangos {
+						<a href={ templ.SafeURL(r.Href) } { actualRango(r.Actual)... }>{ strconv.Itoa(r.Dias) } días</a>
+					}
+				</nav>
+			</header>
+			<div class="vivo">
+				@statsLands(vm)
+				@statsCambios(vm)
 			</div>
 		</div>
 	}
@@ -384,11 +412,13 @@ templ statsCambios(vm StatsVM) {
 	if vm.Cifras.Recortado {
 		<p class="panel-nota">Hay muchos cambios en este rango: solo cuentan los { strconv.Itoa(estadisticas.TopeCambios) } movimientos más recientes del tronco, y los primeros días no salen completos.</p>
 	}
-	@statsDesglose(vm, "Cambios por agente", "Agente", vm.Cifras.Agentes, vm.Cifras.Miembro)
+	@statsDesglose(vm, "Cambios por agente", "Agente", vm.Cifras.Agentes, vm.Cifras.ConChoques())
 	if vm.Cifras.Miembro {
 		@statsDesglose(vm, "Cambios por persona", "Persona", vm.Cifras.Personas, false)
 	}
-	@statsDesglose(vm, "Cambios por carpeta", "Carpeta", vm.Cifras.Ruta, vm.Cifras.Miembro)
+	if vm.Cifras.Tronco == "" {
+		@statsDesglose(vm, "Cambios por carpeta", "Carpeta", vm.Cifras.Ruta, vm.Cifras.ConChoques())
+	}
 }
 
 templ statsDesglose(vm StatsVM, titulo, columna string, t estadisticas.Tabla, choques bool) {

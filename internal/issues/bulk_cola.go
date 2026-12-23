@@ -52,6 +52,8 @@ func (s *Service) bulkQueue(ctx context.Context, p conv.Project, numbers []int, 
 			switch {
 			case in && it.Changed:
 				err = ErrQueueChanged
+			case in && it.Exhausted():
+				err = ErrQueueExhausted
 			case in && it.Priority == priority:
 				res.Skipped = append(res.Skipped, n)
 				continue

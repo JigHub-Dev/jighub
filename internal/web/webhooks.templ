@@ -101,6 +101,38 @@ templ hookListPage(vm WebhooksVM) {
 	}
 }
 
+// hookDailyForm enciende el parte diario al chat de un webhook de proyecto.
+templ hookDailyForm(vm WebhooksVM) {
+	<section class="seccion" aria-labelledby="hk-parte-t">
+		<h2 id="hk-parte-t">Parte diario</h2>
+		<p class="mut">
+			Un mensaje al día con cuántos cambios entraron, cuántos se revirtieron, el tronco en rojo, los atascos y cuántas cosas esperan a
+			una persona, con sus enlaces. Sin títulos, motivos, gasto ni texto escrito por nadie, y solo si pasó algo. Se arma con los
+			permisos de quien lo guarda y se apaga solo si esa persona deja de poder cambiar este webhook o de ser miembro del proyecto, o
+			si su cuenta se suspende o se borra. También se apaga si un agente manda el webhook a otro destino o lo vuelve a encender
+			estando apagado o en pausa.
+		</p>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/parte") }>
+			<label class="opcion">
+				<input type="checkbox" name="parte" value="si" checked?={ vm.Hook.Daily != nil }/>
+				<span>Enviar el parte diario</span>
+			</label>
+			<div class="campo">
+				<label for="hk-hora">A esta hora</label>
+				<select class="entrada" id="hk-hora" name="hora">
+					for i := range 24 {
+						<option value={ fmt.Sprint(i) } selected?={ i == vm.DailyHour }>{ fmt.Sprintf("%02d:00", i) }</option>
+					}
+				</select>
+			</div>
+			@ui.TextInput(ui.FieldProps{ID: "hk-zona", Name: "zona", Label: "Zona horaria", Value: vm.DailyZone, Hint: "Como «America/Bogota», «Europe/Madrid» o «UTC»."})
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar el parte diario", Type: "submit"})
+			</div>
+		</form>
+	</section>
+}
+
 func hookURLHint(private bool) string {
 	if private {
 		return "Esta instalación también entrega a http y a redes privadas."
@@ -182,12 +214,13 @@ templ hookFields(vm WebhooksVM, h *HookRow) {
 				<input type="checkbox" name="aparte" value={ t.Name } checked?={ h != nil && hasEvent(h.Events, t.Name) }/>
 				<span>
 					También: { t.Label }
-					<small>Solo si se marca: «Todos los eventos» no lo incluye. Lleva cuántos resultados hay, de qué herramienta y en qué cambio.</small>
+					<small>{ webhooks.ExplicitNote(t.Name) }</small>
 				</span>
 			</label>
 		}
 	}
 	@ui.TextInput(ui.FieldProps{ID: "hk-etiquetas", Name: "etiquetas", Label: "Etiquetas (opcional, separadas por comas)", Value: hookLabelsValue(h), Placeholder: "bug, seguridad", Hint: "Solo llegan los eventos de cambios, issues y propuestas que lleven alguna de estas etiquetas del proyecto, sin distinguir mayúsculas. Vacío recibe todo. Los eventos sin etiqueta, como el tronco en rojo o un incidente, llegan siempre."})
+	@ui.TextInput(ui.FieldProps{ID: "hk-rutas", Name: "rutas", Label: "Rutas (opcional, separadas por comas)", Value: hookPathsValue(h), Placeholder: "src/, docs/**/*.md", Hint: "Los avisos de cambios del tronco (entró, revertido, comprobación, reparo) y los de propuestas solo llegan si tocan alguno de estos archivos, carpetas/ o patrones. Vacío recibe todo. Los demás eventos llegan igual."})
 	@hookTemplateFields(vm, h)
 }
 
@@ -261,6 +294,13 @@ func hookLabelsValue(h *HookRow) string {
 	return strings.Join(h.Labels, ", ")
 }
 
+func hookPathsValue(h *HookRow) string {
+	if h == nil {
+		return ""
+	}
+	return strings.Join(h.Paths, ", ")
+}
+
 func hookFormatChecked(h *HookRow, f string) bool {
 	if h == nil {
 		return f == "json"
@@ -326,7 +366,7 @@ templ hookDetailPage(vm WebhooksVM) {
 						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar prueba", Type: "submit", Icon: "arrow-right"})
 					</form>
 					<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/secreto") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar secreto", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El secreto anterior deja de valer ahora mismo. ¿Rotarlo?"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar secreto", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Durante 24 horas las entregas van firmadas con el nuevo y con el anterior. ¿Rotarlo?"}})
 					</form>
 					if vm.Hook.Active && !vm.Hook.Paused() {
 						<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/activo") }>
@@ -353,6 +393,9 @@ templ hookDetailPage(vm WebhooksVM) {
 					</div>
 				</form>
 			</section>
+			if !vm.Org && webhooks.IsChat(vm.Hook.Format) {
+				@hookDailyForm(vm)
+			}
 			<section class="seccion" aria-labelledby="hk-his-t">
 				<h2 id="hk-his-t">Historial de entregas</h2>
 				<p class="mut">Se guardan 30 días. «Reenviar» manda el mismo evento otra vez, con el mismo identificador, aunque el webhook esté pausado.</p>

@@ -7,7 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/codesearch"
 	"jighub/internal/community"
+	"jighub/internal/issues"
 	"jighub/internal/store"
 )
 
@@ -25,6 +27,8 @@ type GlobalSearchVM struct {
 
 	Discussions []DiscussionHitVM
 	DiscTotal   int
+	DiscProblem string // un filtro que no se entiende, o por qué no se pudo buscar
+	Saved       SavedSearchesVM
 	WikiHits    []WikiHitVM
 	WikiTotal   int
 	Topics      []community.TopicCount
@@ -46,8 +50,12 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 		vm.Kind = "todo"
 	}
 	vm.Page = s.liteUser(w, r, up, "inicio", "Buscar", Crumb{Label: "Buscar"})
-	if len([]rune(vm.Text)) > 80 {
-		vm.Text = string([]rune(vm.Text)[:80])
+	textMax := 80
+	if f, err := codesearch.ParseDiscussionQuery(vm.Text); err != nil || f.Qualified {
+		textMax = orgAllDiscText // con filtros hace falta más sitio
+	}
+	if len([]rune(vm.Text)) > textMax {
+		vm.Text = string([]rune(vm.Text)[:textMax])
 	}
 	if vm.Text != "" {
 		var projTotal int
@@ -72,7 +80,17 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 			"personas":    capCount(len(vm.People), searchPeopleLimit),
 			"orgs":        capCount(len(vm.Orgs), searchOrgsLimit),
 		}
-		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+vm.WikiTotal+len(vm.Topics) == 0
+		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+vm.WikiTotal+len(vm.Topics) == 0 && vm.DiscProblem == ""
+	}
+	if vm.Kind == "discusiones" {
+		current := vm.Text
+		if vm.DiscProblem != "" {
+			current = ""
+		}
+		vm.Saved = s.savedViewsBar(r, up, issues.ViewDiscussions, current)
+		if kind, text := s.takeFlash(w, r); text != "" {
+			vm.Page.Flash, vm.Page.FlashKind = text, kind
+		}
 	}
 	s.render(w, r, http.StatusOK, globalSearchPage(vm))
 }

@@ -214,6 +214,14 @@ WHERE project_id = sqlc.arg(project_id)::uuid AND kind = 'propuesta' AND subject
 UPDATE reputation_marks SET note = ''
 WHERE project_id = sqlc.arg(project_id)::uuid AND kind = 'propuesta-unida' AND ref = sqlc.arg(ref)::text AND note = sqlc.arg(title)::text;
 
+-- El título de un lote de reemplazo es el de sus propuestas (internal/reemplazo): se quita de la fila de esta y de las del
+-- mismo lote que no llegaron a tener propuesta.
+-- name: ScrubProposalTitleBatches :exec
+UPDATE replace_batch_items SET title = '(título eliminado)'
+WHERE title = sqlc.arg(title)::text AND (project_id = sqlc.arg(project_id)::uuid AND proposal = sqlc.arg(number)::integer
+  OR proposal IS NULL AND batch_id IN (SELECT b.batch_id FROM replace_batch_items b
+     WHERE b.project_id = sqlc.arg(project_id)::uuid AND b.proposal = sqlc.arg(number)::integer));
+
 -- Como ScrubIssueTitleDeliveries y ScrubSubjectTitleDeliveries, para una propuesta. El proyecto de una entrega es su
 -- project_id; solo en las anteriores a esa columna se reconoce por el webhook o por el nombre que lleva la carga.
 -- name: ScrubProposalTitleDeliveries :exec

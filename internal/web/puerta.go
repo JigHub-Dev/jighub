@@ -174,8 +174,9 @@ type SignupVM struct {
 }
 
 func (s *Server) signupVM(r *http.Request) SignupVM {
-	vm := SignupVM{AuthPage: AuthPage{Title: "Crear una cuenta", Origin: s.origin, Signup: s.cfg.Signup, Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}, Mail: s.accessMail != nil}
-	if s.cfg.Signup == auth.SignupOpen {
+	policy := s.signupPolicy(r.Context())
+	vm := SignupVM{AuthPage: AuthPage{Title: "Crear una cuenta", Origin: s.origin, Signup: policy, Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}, Mail: s.accessMail != nil}
+	if policy == auth.SignupOpen {
 		full, err := s.auth.Full(r.Context())
 		if err != nil {
 			slog.ErrorContext(r.Context(), "puerta: no se pudo contar las cuentas", "error", err)
@@ -186,7 +187,7 @@ func (s *Server) signupVM(r *http.Request) SignupVM {
 			vm.Providers = s.providerLinks("")
 		}
 	}
-	if s.cfg.Signup == auth.SignupClosed {
+	if policy == auth.SignupClosed {
 		vm.Title = "No se admiten cuentas nuevas"
 	}
 	return vm
@@ -217,7 +218,7 @@ func (s *Server) signupInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := inviteTokenRe.FindString(formVal(r, "invitacion"))
-	if token == "" || s.cfg.Signup == auth.SignupClosed {
+	if token == "" || s.signupPolicy(r.Context()) == auth.SignupClosed {
 		vm := s.signupVM(r)
 		vm.InviteError = "Eso no es un enlace ni un código de invitación. Empieza por «jh_inv_» o es una dirección que acaba así."
 		s.render(w, r, http.StatusUnprocessableEntity, signupPage(vm))
@@ -244,13 +245,13 @@ func codePaths(purpose string) (cookie, start, code, next string) {
 }
 
 // mailAllowed dice si el correo se ofrece para ese propósito.
-func (s *Server) mailAllowed(purpose string) bool {
-	return s.accessMail != nil && (purpose == auth.CodeRecover || s.cfg.Signup == auth.SignupOpen)
+func (s *Server) mailAllowed(ctx context.Context, purpose string) bool {
+	return s.accessMail != nil && (purpose == auth.CodeRecover || s.signupPolicy(ctx) == auth.SignupOpen)
 }
 
 func (s *Server) codeStart(purpose string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.mailAllowed(purpose) {
+		if !s.mailAllowed(r.Context(), purpose) {
 			s.notFound(w, r)
 			return
 		}
@@ -476,7 +477,7 @@ func (s *Server) signupRequest(w http.ResponseWriter, r *http.Request) (req begi
 		return req, code, false
 	}
 	c, err := r.Cookie(signupCodeCookie)
-	if err != nil || !s.mailAllowed(auth.CodeSignup) {
+	if err != nil || !s.mailAllowed(r.Context(), auth.CodeSignup) {
 		s.rechazo(r, "sin-cookie")
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "El alta venció: vuelve a escribir tu correo."})
 		return req, code, false
@@ -588,7 +589,7 @@ func (s *Server) signupAccountFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := s.ceremonyID(r)
-	if err != nil || !s.mailAllowed(auth.CodeSignup) {
+	if err != nil || !s.mailAllowed(r.Context(), auth.CodeSignup) {
 		s.rechazo(r, "sin-cookie")
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "El alta venció: vuelve a escribir tu correo."})
 		return

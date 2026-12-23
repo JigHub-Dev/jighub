@@ -10,8 +10,8 @@ import (
 
 // Política «exigir 2FA o passkey» (organizations.require_strong_auth).
 //
-// Con la política encendida, una persona miembro de la organización que no tiene ninguna passkey ni un TOTP confirmado
-// no puede hacer nada con los proyectos ni con la organización: ni leer lo público, ni con la sesión web ni con un token
+// Con la política encendida, una persona miembro de la organización, o colaboradora externa (un rol vigente a su nombre en
+// un proyecto de ella), que no tiene ninguna passkey ni un TOTP confirmado no puede hacer nada con los proyectos ni con la organización: ni leer lo público, ni con la sesión web ni con un token
 // (un token no es un segundo factor: sale de la sesión de una persona y no prueba nada sobre ella). Un agente no tiene
 // segundo factor propio: la política recae en su responsable persona, y si este no cumple, el agente queda fuera con él.
 // Un agente que responde ante una organización (sin persona) no se bloquea. Todo esto es una sola consulta SQL

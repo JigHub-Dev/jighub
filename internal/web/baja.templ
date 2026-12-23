@@ -14,7 +14,7 @@ templ closeAccountPage(vm ClosingVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Borrar la cuenta</h1>
-					<p>{ "@" + vm.Plan.Handle }. No se puede deshacer. Si quieres conservar una copia, <a href="/ajustes/datos">descarga antes tus datos</a>.</p>
+					<p>{ "@" + vm.Plan.Handle }. No se puede deshacer. Después no podrás descargar nada: <a href="/ayuda/llevarse-todo">llévate todo</a> y <a href="/ajustes/datos">descarga antes tus datos</a>.</p>
 				</div>
 			</header>
 			@settingsTabs("datos")
@@ -61,6 +61,7 @@ templ closingOffNotice(contact string) {
 	} else {
 		<p>Todavía no puedes borrar tu cuenta aquí; escríbenos. { "Contacto: " + contact + "." }</p>
 	}
+	<p>Mientras tanto puedes <a href="/ayuda/llevarse-todo">llevarte todo</a> y salir de los proyectos y organizaciones donde participas.</p>
 }
 
 templ closingEffects(p accounts.ClosingPlan) {
@@ -85,6 +86,9 @@ templ closingEffects(p accounts.ClosingPlan) {
 				</li>
 			}
 			<li>Tus preferencias, avisos, estrellas, listas y respuestas guardadas.</li>
+			<li>Tus fragmentos, con sus comentarios, y tu página de patrocinio.</li>
+			<li>Tus reacciones y tus votos.</li>
+			<li>Lo que dejaste esperando se anula: uniones automáticas, traspasos pedidos, invitaciones sin contestar, turnos en la cola, preguntas de tus agentes, exportaciones e importaciones de archivos.</li>
 			if len(p.Leaves) > 0 {
 				<li>
 					{ "Sales de: " + strings.Join(p.Leaves, ", ") + "." }
@@ -115,7 +119,8 @@ templ closingForm(p accounts.ClosingPlan, jigIDs map[uuid.UUID]string) {
 		@ui.Form(ui.FormProps{Action: "/ajustes/borrar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
 			if len(p.Projects) > 0 {
 				<p>
-					Estos proyectos se borran con su código y su historia. Si quieres que alguno siga, para aquí: invita a otra
+					Estos proyectos se borran con todo: código, historia, issues, propuestas, wiki, versiones, paquetes y sitio.
+					Para guardar una copia, <a href="/ayuda/llevarse-todo">expórtalos antes</a>. Si quieres que alguno siga, para aquí: invita a otra
 					persona a su organización, hazla dueña cuando acepte y vuelve. Se quedará con la organización entera.
 				</p>
 				<fieldset class="opciones">
@@ -128,6 +133,9 @@ templ closingForm(p accounts.ClosingPlan, jigIDs map[uuid.UUID]string) {
 								Borrar { pr.Name }
 								if pr.Others > 0 {
 									<small>{ plural(pr.Others, "persona más tiene acceso y lo pierde", "personas más tienen acceso y lo pierden") }</small>
+								}
+								if len(pr.Also) > 0 {
+									<small>También desaparece de { strings.Join(pr.Also, ", ") }: es el mismo proyecto de jig.</small>
 								}
 							</span>
 						</label>

@@ -243,6 +243,13 @@ func RenderWith(src []byte, o Options) (string, error) {
 // RenderReadme convierte un README (o unas notas de versión) en HTML seguro. Es el único camino para un documento con HTML:
 // quien lo muestre no necesita saber nada más que dónde vive (para resolver sus enlaces, imágenes y vídeos relativos).
 func RenderReadme(src []byte, o HTMLOptions) (string, error) {
+	if o.FrontMatter {
+		o.FrontMatter = false
+		if table, rest, ok := splitFrontMatter(src); ok {
+			out, err := RenderReadme(rest, o)
+			return table + out, err
+		}
+	}
 	ctx := owner(o.Ctx)
 	sent := o
 	sent.Ctx = nil // el contexto no viaja

@@ -1,0 +1,50 @@
+/* El tablero. Solo clases que crea la isla tablero: viaja con ella (web/build.mjs), no en app.css. Lo que también pinta el
+   servidor se queda en app.css. */
+.tab-ayuda { padding: 0 var(--e3) var(--e2); color: var(--texto-3); font-size: var(--t-micro) }
+.tab-col-sobre { outline: 2px solid var(--foco); outline-offset: -2px }
+.tab-movible { cursor: grab }
+.tab-cab { display: flex; align-items: flex-start; gap: var(--e2) }
+.tab-cab > a, .tab-cab > .tab-titulo { flex: 1; min-width: 0 }
+.tab-mandos { display: flex; flex: none; margin: -6px -6px -6px 0 }
+.tab-asa { display: none; place-items: center; width: 44px; height: 44px; color: var(--texto-3); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab }
+@media (any-pointer: coarse) { .tab-asa { display: grid } }
+.tab-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e1) var(--e3); color: var(--texto-3) }
+.tab-pie:empty { display: none }
+.tab-cerrada a { font-weight: 500; color: var(--texto-2) }
+.tab-fantasma { position: fixed; z-index: 50; list-style: none; margin: 0; pointer-events: none; box-shadow: var(--sombra-flotante); border-color: var(--accion) }
+html.tab-arrastrando, html.tab-arrastrando * { cursor: grabbing !important; user-select: none; -webkit-user-select: none }
+.tab-estado { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }
+.tab-error { padding: var(--e2) var(--e3); margin-bottom: var(--e3); border-radius: var(--r-control); background: var(--peligro-fondo); color: var(--peligro-texto); font-size: var(--t-pequeno) }
+/* Diálogo «Mover»: centrado en pantallas anchas, hoja inferior en las estrechas. */
+.tab-dialogo { width: min(22rem, calc(100vw - 2rem)); max-height: min(36rem, 85dvh); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-elevada); color: var(--texto); box-shadow: var(--sombra-flotante) }
+.tab-dialogo::backdrop { background: rgb(0 0 0 / .45) }
+.tab-dialogo-cuerpo { display: grid; gap: var(--e3); padding: var(--e4) }
+.tab-dialogo h2 { font: 600 var(--t-subtitulo)/1.3 var(--f-titulo) }
+.tab-dialogo h3 { font: 600 var(--t-micro)/1.4 var(--f-ui); color: var(--texto-3) }
+.tab-dialogo-titulo { color: var(--texto-2); font-size: var(--t-pequeno); overflow-wrap: anywhere; margin-top: calc(-1 * var(--e2)) }
+.tab-dialogo-orden { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) }
+.tab-dialogo-pos { margin-left: auto; color: var(--texto-3); font-size: var(--t-pequeno) }
+.tab-dialogo ul { list-style: none; display: grid; gap: var(--e1); margin-top: calc(-1 * var(--e2)) }
+.tab-destino { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); width: 100%; min-height: 40px; padding: var(--e2) var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); text-align: left; cursor: pointer }
+.tab-destino:hover:not(:disabled) { background: var(--sup-hover) }
+.tab-destino:disabled { cursor: default; color: var(--texto-3); background: transparent }
+.tab-actual { font-size: var(--t-micro) }
+.tab-dialogo-teclas { color: var(--texto-3); font-size: var(--t-micro) }
+@media (pointer: coarse) { .tab-destino { min-height: 44px } .tab-dialogo-teclas { display: none } }
+.tab-pestanas { display: none }
+@media (max-width: 48rem) {
+  .tab-pestanas { position: sticky; top: 0; z-index: 5; display: flex; gap: var(--e1); margin-bottom: var(--e2); padding: var(--e2) 0; overflow-x: auto; background: var(--sup-panel) }
+  .tab-pestanas button { display: inline-flex; align-items: center; gap: var(--e2); flex: 1 0 auto; justify-content: center; min-height: 44px; padding: 0 var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto-2); font-weight: 500; white-space: nowrap }
+  .tab-pestanas button[aria-current] { border-color: var(--accion); background: var(--accion-suave); color: var(--accion-texto) }
+  .tab-pestanas button[data-sobre] { outline: 2px solid var(--foco); outline-offset: -2px }
+  .tab-estado:not(:empty) { position: fixed; z-index: 40; left: var(--e3); right: var(--e3); bottom: var(--e3); width: auto; height: auto; clip: auto; padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-elevada); box-shadow: var(--sombra-flotante); font-size: var(--t-pequeno) }
+  .tab-dialogo { width: 100%; max-width: 100%; margin-bottom: 0; border-width: 1px 0 0; border-radius: var(--r-panel) var(--r-panel) 0 0 }
+}
+.tab-titulo { color: var(--texto); font-weight: 600; font-size: var(--t-cuerpo); line-height: 1.35; overflow-wrap: anywhere }
+.tab-nuevo { padding: var(--e2) var(--e3) var(--e3); border-top: 1px solid var(--borde) }
+.tab-nuevo > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--texto-2); font-weight: 500 }
+.tab-nuevo form, .tab-nuevo label { display: grid; gap: var(--e1) }
+.tab-nuevo form { gap: var(--e3) }
+.tab-nuevo .entrada { width: 100%; min-width: 0 }
+.tab-pasado { color: var(--peligro-texto); font-weight: 600 }
+.tab-pestanas .tab-pasado { font-size: var(--t-micro) }

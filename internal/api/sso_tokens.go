@@ -13,7 +13,7 @@ import (
 )
 
 // ssoAllows es el corte de entrada de las rutas de una organización para un token sin autorizar con SSO
-// (authz/sso_tokens.go). Se decide por la organización de la dirección y no por el proyecto: uno privado y uno que no existe
+// (authz/sso_tokens.go) o cerrado allí por ser de un agente que no cumple (authz/recorte_tokens.go). Se decide por la organización de la dirección y no por el proyecto: uno privado y uno que no existe
 // contestan igual. Leer lo público sigue pasando: un proyecto público y, sin proyecto, lo que se sirve sin token.
 func (a *API) ssoAllows(w http.ResponseWriter, r *http.Request, c caller, open bool) bool {
 	slug := r.PathValue("org")
@@ -36,7 +36,12 @@ func (a *API) ssoAllows(w http.ResponseWriter, r *http.Request, c caller, open b
 		broken()
 		return false
 	}
-	if !shut {
+	cut, err := a.d.Authz.TokenCut(r.Context(), c.actor, org.ID)
+	if err != nil {
+		broken()
+		return false
+	}
+	if !shut && !cut {
 		return true
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -49,12 +54,20 @@ func (a *API) ssoAllows(w http.ResponseWriter, r *http.Request, c caller, open b
 			return true
 		}
 	}
-	fail(w, http.StatusForbidden, "sso_required", ssoNeeded(a.d.BaseURL, org.Slug))
+	if cut {
+		failDetails(w, http.StatusForbidden, "agent_access_closed", "No entras: "+authz.TokenCutReason+".",
+			policyDetails{Reason: "org_policy", Policy: "token_cut", Organization: org.Slug,
+				How: "Lo aprueba un dueño de la organización, o se emite un token nuevo que cumpla lo que exige."})
+		return false
+	}
+	failDetails(w, http.StatusForbidden, "sso_required", ssoNeeded(a.d.BaseURL, org.Slug),
+		policyDetails{Reason: "org_policy", Policy: "sso", Organization: org.Slug, How: ssoNeeded(a.d.BaseURL, org.Slug)})
 	return false
 }
 
 // ssoNeeded dice dónde se autoriza.
 func ssoNeeded(base, org string) string {
 	return "La organización exige inicio de sesión único (SSO) y este token no está autorizado. Autorízalo en " +
-		strings.TrimRight(base, "/") + "/orgs/" + url.PathEscape(org) + "/autorizaciones."
+		strings.TrimRight(base, "/") + "/orgs/" + url.PathEscape(org) + "/autorizaciones." +
+		" Lo autoriza el titular del token (el de un agente, quien responde por él: díselo); después vale el mismo token."
 }

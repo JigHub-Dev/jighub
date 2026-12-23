@@ -17,6 +17,7 @@ type citationJSON struct {
 
 func (a *API) registerCitation() {
 	a.handle("GET /api/v1/projects/{org}/{project}/citation", a.any(a.citation))
+	a.handle("GET /api/v1/projects/{org}/{project}/relations", a.any(a.authorRelations)) // relacion_autor.go
 }
 
 func init() {

@@ -49,41 +49,7 @@ templ symUsesBody(vm SymUsesVM) {
 		} else {
 			<p class="sim-estado" role="status">{ vm.Headline }</p>
 			for _, p := range vm.Projects {
-				<section aria-label={ p.Name }>
-					<h3 class="sim-sub">
-						<a href={ templ.SafeURL(p.Href) }>{ p.Name }</a>
-						<span class="cuenta mono">{ at(p.Tx) }</span>
-					</h3>
-					<ul class="sim-ref-archivos">
-						for _, f := range p.Files {
-							<li>
-								<p class="sim-ref-ruta">
-									<a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a>
-									<span class="mut">{ strconv.Itoa(f.Count) }</span>
-									if f.Sure {
-										<span class="sim-tipo sim-tipo-def">seguro</span>
-									} else {
-										<span class="sim-tipo">posible</span>
-									}
-								</p>
-								if f.Why != "" {
-									<p class="sim-nota">Posible porque { f.Why }.</p>
-								}
-								<ul class="sim-ref-lineas">
-									for _, o := range f.Imports {
-										@symUseLine(o, true)
-									}
-									for _, o := range f.Lines {
-										@symUseLine(o, false)
-									}
-								</ul>
-							</li>
-						}
-					</ul>
-					if p.Note != "" {
-						<p class="sim-nota">{ p.Note }.</p>
-					}
-				</section>
+				@symUsesProject(p)
 			}
 			if vm.Stopped != "" {
 				<p class="sim-nota" role="note">@ui.Icon("info") { vm.Stopped }</p>
@@ -108,6 +74,44 @@ templ symUsesBody(vm SymUsesVM) {
 			sin compilar. <a href={ templ.SafeURL(vm.TextURL) }>Buscar «{ vm.Name }» como texto en todos los proyectos</a>.
 		</p>
 	</div>
+}
+
+templ symUsesProject(p SymUsesProjectVM) {
+	<section aria-label={ p.Name }>
+		<h3 class="sim-sub">
+			<a href={ templ.SafeURL(p.Href) }>{ p.Name }</a>
+			<span class="cuenta mono">{ at(p.Tx) }</span>
+		</h3>
+		<ul class="sim-ref-archivos">
+			for _, f := range p.Files {
+				<li>
+					<p class="sim-ref-ruta">
+						<a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a>
+						<span class="mut">{ strconv.Itoa(f.Count) }</span>
+						if f.Sure {
+							<span class="sim-tipo sim-tipo-def">seguro</span>
+						} else {
+							<span class="sim-tipo">posible</span>
+						}
+					</p>
+					if f.Why != "" {
+						<p class="sim-nota">Posible porque { f.Why }.</p>
+					}
+					<ul class="sim-ref-lineas">
+						for _, o := range f.Imports {
+							@symUseLine(o, true)
+						}
+						for _, o := range f.Lines {
+							@symUseLine(o, false)
+						}
+					</ul>
+				</li>
+			}
+		</ul>
+		if p.Note != "" {
+			<p class="sim-nota">{ p.Note }.</p>
+		}
+	</section>
 }
 
 templ symUseLine(o SymOccVM, isImport bool) {

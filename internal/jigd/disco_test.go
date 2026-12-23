@@ -17,7 +17,7 @@ func TestDiscoLlenoNoDejaEntrarContenidoEnJig(t *testing.T) {
 	}
 	authz.WatchDiskFile(flag)
 	ctx := context.Background()
-	for _, op := range []string{"project_create", "git_import", "project_copy", "blob_put", "git_push"} {
+	for _, op := range []string{"project_create", "project_copy", "blob_put"} {
 		if admit(ctx, op, nil) == nil || admit(authz.AsSystem(ctx), op, nil) == nil {
 			t.Errorf("%s debe quedar fuera con el disco lleno", op)
 		}

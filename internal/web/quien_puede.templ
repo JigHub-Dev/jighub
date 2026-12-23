@@ -1,0 +1,189 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/accounts"
+	"jighub/internal/web/ui"
+)
+
+templ orgAccessPageView(vm OrgAccessVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Quién puede qué", "Qué puede hoy cada persona y cada agente, y de dónde le viene.")
+			<p><a href={ templ.SafeURL(vm.Base + "/revision") }>Revisar lo que lleva tiempo sin usarse</a> y retirarlo.</p>
+			<form method="get" action={ templ.SafeURL(vm.Base) } class="form form-ancho">
+				@ui.TextInput(ui.FieldProps{ID: "a-proyecto", Name: "proyecto", Label: "Un proyecto", Value: vm.Report.Project, Optional: true, Hint: "Todos los que pueden algo en él."})
+				@ui.TextInput(ui.FieldProps{ID: "a-cuenta", Name: "cuenta", Label: "Una cuenta", Value: vm.Report.Account, Optional: true, Hint: "Todo lo de esa persona o agente. No se combina con el proyecto."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+				</div>
+			</form>
+			if vm.Error != "" {
+				@ui.Flash("aviso", vm.Error)
+			} else {
+				@accessReportBody(vm.AccessReportVM)
+			}
+			<p class="mut"><a href="/ayuda/quien-puede">Qué cuenta el informe y qué no</a>.</p>
+		</div>
+	}
+}
+
+templ projectAccessReportView(vm ProjectAccessReportVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Quién puede qué en { vm.Ref.Project.Name }</h1>
+					<p>Qué puede hoy cada persona y cada agente, y de dónde le viene. <a href="/ayuda/quien-puede">Qué cuenta y qué no</a>.</p>
+				</div>
+			</header>
+			@projSettingsTabs(vm.ProjectSettingsVM)
+			@accessReportBody(vm.AccessReportVM)
+		</div>
+	}
+}
+
+templ ownAccessPageView(vm OwnAccessVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Mis accesos</h1>
+					<p>Qué puedes en cada organización y proyecto, y de dónde te viene. <a href="/ayuda/quien-puede">Qué cuenta y qué no</a>.</p>
+				</div>
+			</header>
+			@settingsTabs("accesos")
+			if len(vm.Agents) > 0 {
+				<p>
+					Ver: <a href="/ajustes/accesos">lo mío</a>
+					for _, a := range vm.Agents {
+						· <a href={ templ.SafeURL("/ajustes/accesos?agente=" + a) }>{ "@" + a }</a>
+					}
+				</p>
+			}
+			if vm.Agent != "" {
+				<h2 class="aviso-bloque">Lo de { "@" + vm.Agent }</h2>
+			}
+			@accessReportBody(vm.AccessReportVM)
+		</div>
+	}
+}
+
+templ accessReportBody(vm AccessReportVM) {
+	if vm.Report.Public {
+		<p class="mut">El proyecto es público: además de estas cuentas, lo lee cualquiera, también sin cuenta.</p>
+	}
+	if vm.Report.Truncated {
+		@ui.Flash("aviso", "El informe está recortado a "+strconv.Itoa(accounts.MaxAccessRows)+" filas. Filtra por proyecto o por cuenta.")
+	}
+	if vm.Report.Hidden > 0 {
+		<p class="mut">Hay { strconv.Itoa(vm.Report.Hidden) } más que desde esta sesión no se pueden abrir.</p>
+	}
+	if len(vm.Report.Rows) == 0 {
+		@ui.EmptyState("No hay permisos que enseñar", "Nada de lo que se pide tiene un rol dado.", nil)
+	} else {
+		<section class="seccion" aria-label="Permisos">
+			<div class="fila-acciones">
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar CSV", Icon: "arrow-down", Small: true, Href: vm.file("csv"), Attrs: templ.Attributes{"hx-boost": "false"}})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar JSON", Icon: "arrow-down", Small: true, Href: vm.file("json"), Attrs: templ.Attributes{"hx-boost": "false"}})
+			</div>
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr><th scope="col">Cuenta</th><th scope="col">Dónde</th><th scope="col">Rol hoy</th><th scope="col">De dónde le viene</th></tr>
+					</thead>
+					<tbody>
+						for _, x := range vm.Report.Rows {
+							<tr>
+								<td>
+									<span class="mono">{ "@" + x.Account }</span>
+									if x.Kind == "agent" {
+										<small>Agente de { x.Responsible }</small>
+									}
+								</td>
+								<td class="mono">{ accessWhere(x) }</td>
+								<td>{ accessRole(x.Role) }</td>
+								<td>
+									<ul role="list">
+										for _, src := range x.Sources {
+											<li>{ src.Text() }</li>
+										}
+									</ul>
+									for _, n := range x.Notes {
+										<small>{ n }</small>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	}
+	if len(vm.Report.Pending) > 0 {
+		<section class="seccion" aria-labelledby="pend-t">
+			<h2 id="pend-t">Todavía sin usar</h2>
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr><th scope="col">Para quién</th><th scope="col">Proyecto</th><th scope="col">Rol</th><th scope="col">Vence</th></tr>
+					</thead>
+					<tbody>
+						for _, p := range vm.Report.Pending {
+							<tr>
+								<td>
+									if p.Account != "" {
+										<span class="mono">{ "@" + p.Account }</span>
+										<small>Invitación sin contestar</small>
+									} else {
+										Quien tenga el enlace
+										if p.Note != "" {
+											<small>{ p.Note }</small>
+										}
+									}
+								</td>
+								<td class="mono">{ p.Project }</td>
+								<td>{ accessRole(p.Role) }</td>
+								<td>{ p.ExpiresAt.Format(accounts.AccessDateLayout) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	}
+	if len(vm.Report.Credentials) > 0 {
+		<section class="seccion" aria-labelledby="cred-t">
+			<h2 id="cred-t">Credenciales</h2>
+			<p class="mut">No suman permisos: cada una puede como mucho lo que su titular. Los tokens personales de la gente no salen aquí.</p>
+			<div class="tabla-envoltura">
+				<table class="tabla">
+					<thead>
+						<tr><th scope="col">Qué es</th><th scope="col">Nombre</th><th scope="col">Titular</th><th scope="col">Proyectos</th><th scope="col">Último uso</th></tr>
+					</thead>
+					<tbody>
+						for _, c := range vm.Report.Credentials {
+							<tr>
+								<td>{ credentialLabels[c.Kind] }</td>
+								<td>
+									{ c.Name }
+									if c.Pending {
+										<small><b>Espera aprobación: todavía no entra.</b></small>
+									}
+								</td>
+								<td class="mono">{ c.Account }</td>
+								<td class="mono">
+									for _, p := range c.Projects {
+										<span>{ p } </span>
+									}
+								</td>
+								<td>{ accessUsed(c) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	}
+}

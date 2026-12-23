@@ -26,6 +26,9 @@ import (
 //	GET|PUT|DELETE /api/v1/projects/{org}/{project}/watch       observar (nivel)
 //	GET         /api/v1/users/{user}                            perfil público
 //	PUT|DELETE  /api/v1/users/{user}/follow                     seguir a una cuenta
+//	GET         /api/v1/users/{user}/followers|following        quién la sigue y a quién sigue (seguidores.go)
+//	GET         /api/v1/users/{user}/work                       qué ha hecho en lo que puedes leer (trabajo_de_cuenta.go)
+//	GET         /api/v1/users/{user}/contributions              el año por semanas y en qué proyectos (perfil_actividad.go)
 //	GET         /api/v1/orgs/{org}/profile                      perfil público de una organización
 //	PUT|DELETE  /api/v1/orgs/{org}/follow                       seguir a una organización
 //	GET         /api/v1/explore                                 Explorar, con los parámetros de la web
@@ -48,7 +51,13 @@ func (a *API) registerCommunity() {
 	a.handle("GET /api/v1/users/{user}", a.any(a.userProfile))
 	a.handle("PUT /api/v1/users/{user}/follow", a.need(a.followUser(true)))
 	a.handle("DELETE /api/v1/users/{user}/follow", a.need(a.followUser(false)))
+	a.registerFollowLists()                                                        // seguidores.go
+	a.handle("GET /api/v1/users/{user}/work", a.any(a.userWork))                   // trabajo_de_cuenta.go
+	a.handle("GET /api/v1/users/{user}/contributions", a.any(a.userContributions)) // perfil_actividad.go
 	a.handle("GET /api/v1/orgs/{org}/profile", a.any(a.orgPublicProfile))
+	a.handle("GET /api/v1/orgs/{org}/membership", a.need(a.orgListingGet))
+	a.handle("PUT /api/v1/orgs/{org}/membership", a.need(a.orgListingPut))
+	a.registerOrgOnProfile() // org_en_perfil.go
 	a.handle("PUT /api/v1/orgs/{org}/follow", a.need(a.followOrg(true)))
 	a.handle("DELETE /api/v1/orgs/{org}/follow", a.need(a.followOrg(false)))
 	a.handle("GET /api/v1/explore", a.any(a.exploreProjects))
@@ -78,6 +87,8 @@ type followJSON struct {
 	Handle    string `json:"handle"`
 	Following bool   `json:"following"`
 	Followers int    `json:"followers"`
+	// Announcements: de una organización que sigues, si te avisan de sus anuncios.
+	Announcements *bool `json:"announcements,omitempty"`
 }
 
 type profileStatsJSON struct {
@@ -86,6 +97,7 @@ type profileStatsJSON struct {
 	Reverted int  `json:"reverted"`
 	Projects int  `json:"projects"`
 	GreenPct *int `json:"green_pct"` // null: todavía no hay ninguno verificado
+	Merged   int  `json:"merged_proposals"`
 }
 
 type profileJSON struct {
@@ -102,6 +114,17 @@ type profileJSON struct {
 	Following      *bool            `json:"following,omitempty"` // solo con token: si tú la sigues
 	Stats          profileStatsJSON `json:"stats"`
 	URL            string           `json:"url"`
+	// Lo demás que enseña la página (perfil_publico.go).
+	Status        *ownStatusJSON     `json:"status,omitempty"`
+	Links         []ownLinkJSON      `json:"links"`
+	Pins          []string           `json:"pins"` // organización/proyecto
+	Readme        string             `json:"readme,omitempty"`
+	ReadmeProject string             `json:"readme_project,omitempty"`
+	Agents        []accountRefJSON   `json:"agents"` // de una persona: los que publicó
+	Organizations []accountOrgJSON   `json:"organizations"`
+	Badges        []accountBadgeJSON `json:"badges"`
+	// RecognizedHelp es la ayuda sin commits que le anotaron en proyectos que puedes leer (reconocidas.go).
+	RecognizedHelp []accountCreditJSON `json:"recognized_help"`
 }
 
 type orgProfileJSON struct {
@@ -110,10 +133,27 @@ type orgProfileJSON struct {
 	Description string `json:"description,omitempty"`
 	Followers   int    `json:"followers"`
 	Following   *bool  `json:"following,omitempty"` // solo con token
-	Projects    int    `json:"projects"`            // los que puedes leer
-	URL         string `json:"url"`
+	// AnnouncementNotices: si pediste el aviso de sus anuncios. Solo con token.
+	AnnouncementNotices *bool `json:"announcement_notices,omitempty"`
+	Projects            int   `json:"projects"` // los que puedes leer
+	// HelpWanted son sus proyectos públicos con tareas para empezar libres.
+	HelpWanted []helpWantedJSON `json:"help_wanted,omitempty"`
+	URL        string           `json:"url"`
 	// DiscussionsProject es el proyecto del que salen sus discusiones, si puedes leerlo.
 	DiscussionsProject string `json:"discussions_project,omitempty"`
+	// Qué hace y quién está (org_pagina.go). Con un proyecto `perfil`, readme va vacío y readme_project dice de dónde sale.
+	Website        string           `json:"website,omitempty"`
+	VerifiedDomain string           `json:"verified_domain,omitempty"`
+	Links          []ownLinkJSON    `json:"links"`
+	Pins           []string         `json:"pins"` // organización/proyecto
+	Readme         string           `json:"readme,omitempty"`
+	ReadmeProject  string           `json:"readme_project,omitempty"`
+	People         []orgPersonJSON  `json:"people"`
+	Releases       []orgReleaseJSON `json:"releases"`
+	MemberReadme   string           `json:"member_readme,omitempty"`
+	ImageURL       string           `json:"image_url,omitempty"` // org_imagen.go
+	Location       string           `json:"location,omitempty"`
+	ContactEmail   string           `json:"contact_email,omitempty"` // el que un dueño publicó en la página
 }
 
 type exploreProjectJSON struct {
@@ -130,11 +170,17 @@ type exploreProjectJSON struct {
 	Green       *bool      `json:"green"`  // última corrida del verificador; null: ninguna
 	LastGreenAt *time.Time `json:"last_green_at,omitempty"`
 	URL         string     `json:"url"`
+	// Week solo viene con orden=semana: por qué el proyecto sale esta semana.
+	Week *community.Week `json:"week,omitempty"`
+	// HelpWanted: tareas para empezar libres. Si viene, el proyecto busca ayuda (busca_ayuda.go).
+	HelpWanted int `json:"help_wanted,omitempty"`
 }
 
 type topicJSON struct {
-	Topic    string `json:"topic"`
-	Projects int    `json:"projects"`
+	Topic         string `json:"topic"`
+	Projects      int    `json:"projects"`
+	Organizations int    `json:"organizations"`
+	Moving        int    `json:"moving"` // proyectos del tema con cambios en verde esta semana
 }
 
 // ---- común ----
@@ -157,7 +203,7 @@ func (a *API) failCommunity(w http.ResponseWriter, err error) {
 		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
 		fail(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case community.IsUser(err):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
 	}
@@ -352,7 +398,7 @@ func (a *API) watchPut(w http.ResponseWriter, r *http.Request, c caller) {
 	case community.WatchAll, community.WatchExceptions, community.WatchNone:
 		a.setWatch(w, r, c, in.Level)
 	default:
-		fail(w, http.StatusUnprocessableEntity, "invalid", "level debe ser todo, excepciones o silencio.")
+		failChoice(w, http.StatusUnprocessableEntity, "invalid", "level", []string{community.WatchAll, community.WatchExceptions, community.WatchNone})
 	}
 }
 
@@ -478,6 +524,14 @@ func (a *API) userProfile(w http.ResponseWriter, r *http.Request, c caller) {
 	if pct, has := st.GreenPct(); has {
 		out.Stats.GreenPct = &pct
 	}
+	users := make([]uuid.UUID, len(fam))
+	for i, u := range fam {
+		users[i] = u.ID
+	}
+	if out.Stats.Merged, err = com.MergedProposals(ctx, users, ids); err != nil {
+		a.failCommunity(w, err)
+		return
+	}
 	if n, err := a.d.Q.CountFollowersOfUser(ctx, &who.ID); err == nil {
 		out.Followers = int(n)
 	}
@@ -489,6 +543,11 @@ func (a *API) userProfile(w http.ResponseWriter, r *http.Request, c caller) {
 			out.Following = &f
 		}
 	}
+	if err := a.publicExtras(ctx, com, c, actor, viewer, who, fam, ids, &out); err != nil {
+		a.failCommunity(w, err)
+		return
+	}
+	out.RecognizedHelp = a.recognizedHelp(ctx, com, who, visible)
 	ok(w, out)
 }
 
@@ -557,6 +616,14 @@ func (a *API) orgPublicProfile(w http.ResponseWriter, r *http.Request, c caller)
 		}
 	}
 	out := orgProfileJSON{Slug: org.Slug, Name: org.Name, Description: org.Description, Projects: n, URL: a.webURL("/" + org.Slug)}
+	if out.HelpWanted, err = a.orgHelpWanted(ctx, c, com, org, visible); err != nil {
+		a.failCommunity(w, err)
+		return
+	}
+	if err := a.orgPage(ctx, c, com, org, &out); err != nil {
+		a.failCommunity(w, err)
+		return
+	}
 	if p, on := accounts.OrgDiscussionsProject(ctx, a.d.Q, a.d.Authz, org, c.actor); on {
 		out.DiscussionsProject = p.Slug
 	}
@@ -566,6 +633,9 @@ func (a *API) orgPublicProfile(w http.ResponseWriter, r *http.Request, c caller)
 	if viewer != nil {
 		if f, err := a.d.Q.IsFollowingOrg(ctx, store.IsFollowingOrgParams{FollowerID: viewer.ID, FolloweeOrgID: &org.ID}); err == nil {
 			out.Following = &f
+		}
+		if on, err := com.OrgAnnouncements(ctx, viewer.ID, org.ID); err == nil {
+			out.AnnouncementNotices = &on
 		}
 	}
 	ok(w, out)
@@ -581,6 +651,23 @@ func (a *API) followOrg(follow bool) handler {
 		u, good := a.self(w, r, c, authz.UserCommunity)
 		if !good {
 			return
+		}
+		// ?announcements= pide o quita el aviso de sus anuncios, que es de personas; sin él se queda como estaba.
+		var notices *bool
+		if follow {
+			switch r.URL.Query().Get("announcements") {
+			case "":
+			case "true", "false":
+				on := r.URL.Query().Get("announcements") == "true"
+				if on && u.Kind != "person" {
+					fail(w, http.StatusForbidden, "people_only", "Los avisos de anuncios son de personas: un agente sigue, pero no los pide.")
+					return
+				}
+				notices = &on
+			default:
+				failChoice(w, http.StatusBadRequest, "invalid_request", "announcements", []string{"true", "false"})
+				return
+			}
 		}
 		tie := community.TieNone
 		if !follow {
@@ -601,6 +688,20 @@ func (a *API) followOrg(follow bool) handler {
 			return
 		}
 		out := followJSON{Kind: "org", Handle: org.Slug, Following: follow}
+		if follow {
+			if notices != nil {
+				if err := com.SetOrgAnnouncements(ctx, u.ID, org.ID, *notices); err != nil {
+					a.failCommunity(w, err)
+					return
+				}
+			}
+			on, err := com.OrgAnnouncements(ctx, u.ID, org.ID)
+			if err != nil {
+				a.failCommunity(w, err)
+				return
+			}
+			out.Announcements = &on
+		}
 		if seen { // de lo que ya no se ve no se cuenta nada
 			n, err := a.d.Q.CountFollowersOfOrg(ctx, &org.ID)
 			if err != nil {
@@ -620,7 +721,17 @@ func (a *API) exploreProjects(w http.ResponseWriter, r *http.Request, c caller) 
 	if !good {
 		return
 	}
-	refs, err := com.ExploreRefs(r.Context(), community.ParseExploreQuery(r.URL.Query()))
+	// La web ignora lo que no reconoce en la dirección; aquí se dice.
+	v := r.URL.Query()
+	if !knownChoice(w, http.StatusUnprocessableEntity, "invalid", "orden", v.Get("orden"), community.ExploreSorts) ||
+		!knownChoice(w, http.StatusUnprocessableEntity, "invalid", "trabajando", v.Get("trabajando"), []string{community.AgentsWith, community.AgentsWithout}) ||
+		!knownChoice(w, http.StatusUnprocessableEntity, "invalid", "verde", v.Get("verde"), []string{"1"}) ||
+		!knownChoice(w, http.StatusUnprocessableEntity, "invalid", "ayuda", v.Get("ayuda"), []string{"1"}) {
+		return
+	}
+	query := community.ParseExploreQuery(v)
+	query.Viewer = a.helpViewer(r.Context(), c)
+	refs, err := com.ExploreRefs(r.Context(), query)
 	if err != nil {
 		a.failCommunity(w, err)
 		return
@@ -635,7 +746,28 @@ func (a *API) exploreProjects(w http.ResponseWriter, r *http.Request, c caller) 
 		a.failCommunity(w, err)
 		return
 	}
-	ok(w, Page[exploreProjectJSON]{Data: a.exploreItems(cards), NextCursor: pg.NextCursor})
+	items := a.exploreItems(cards)
+	if err := a.markHelpWanted(r.Context(), c, com, cards, items); err != nil {
+		a.failCommunity(w, err)
+		return
+	}
+	if query.Sort == community.SortWeek {
+		ids := make([]uuid.UUID, len(cards))
+		for i, cd := range cards {
+			ids[i] = cd.Project.ID
+		}
+		week, err := com.WeekOf(r.Context(), ids)
+		if err != nil {
+			a.failCommunity(w, err)
+			return
+		}
+		for i, id := range ids {
+			if wk, has := week[id]; has {
+				items[i].Week = &wk
+			}
+		}
+	}
+	ok(w, Page[exploreProjectJSON]{Data: items, NextCursor: pg.NextCursor})
 }
 
 // exploreItems es un proyecto de cada tarjeta, como los devuelven Explorar y las colecciones.
@@ -656,14 +788,14 @@ func (a *API) topicList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	topics, err := com.Topics(r.Context(), topicsMax)
+	topics, err := com.TopicDirectory(r.Context(), topicsMax)
 	if err != nil {
 		a.failCommunity(w, err)
 		return
 	}
 	out := make([]topicJSON, 0, len(topics))
 	for _, t := range topics {
-		out = append(out, topicJSON{Topic: t.Topic, Projects: t.N})
+		out = append(out, topicJSON{Topic: t.Topic, Projects: t.Projects, Organizations: t.Organizations, Moving: t.Moving})
 	}
 	if pg, good := paginate(w, r, out, func(t topicJSON) string { return t.Topic }, seqKey); good {
 		ok(w, pg)

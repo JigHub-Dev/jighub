@@ -108,7 +108,7 @@ func (s *Server) exportRows(ctx context.Context, p store.Project, u store.User) 
 }
 
 func (s *Server) issueExportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
-	if !s.exportGate(w, r, ref, u) || !s.confirmedFor(w, r, *u, ref.Base()+"/issues/exportar") {
+	if !s.exportGate(w, r, ref, u) {
 		return
 	}
 	pg, err := s.issuePage0(r.Context(), ref, u, "Exportar issues", Crumb{Label: "Exportar"})
@@ -139,7 +139,7 @@ func (s *Server) issueExportStatus(w http.ResponseWriter, r *http.Request, ref P
 
 func (s *Server) issueExportRequest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	back := ref.Base() + "/issues/exportar"
-	if !s.exportGate(w, r, ref, u) || !s.confirmedFor(w, r, *u, back) {
+	if !s.exportGate(w, r, ref, u) {
 		return
 	}
 	if s.refuseFull(w, r, u) || !s.formOrFail(w, r) {
@@ -159,7 +159,7 @@ func (s *Server) issueExportRequest(w http.ResponseWriter, r *http.Request, ref 
 
 func (s *Server) issueExportDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	back := ref.Base() + "/issues/exportar"
-	if !s.exportGate(w, r, ref, u) || !s.confirmedFor(w, r, *u, back) {
+	if !s.exportGate(w, r, ref, u) {
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))

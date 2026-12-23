@@ -18,6 +18,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
@@ -77,15 +78,22 @@ func (s *Service) CreateScimToken(ctx context.Context, c Caller, org store.Organ
 	if err != nil {
 		return "", store.ScimToken{}, err
 	}
+	instance, err := politica.Read(ctx, s.q)
+	if err != nil {
+		return "", store.ScimToken{}, err
+	}
 	most := ScimMaxTTL
 	if rules.MaxTokenDays != nil {
 		most = min(most, time.Duration(*rules.MaxTokenDays)*24*time.Hour)
+	}
+	if life := instance.TokenLife(); life > 0 {
+		most = min(most, life)
 	}
 	if ttl == 0 {
 		ttl = most
 	}
 	if ttl > most && most < ScimMaxTTL {
-		return "", store.ScimToken{}, invalid("La organización admite tokens de %d días como mucho (Reglas).", *rules.MaxTokenDays)
+		return "", store.ScimToken{}, invalid("Las reglas de la organización o de la instalación admiten tokens de %d días como mucho.", int(most.Hours()/24))
 	}
 	if ttl < time.Hour || ttl > ScimMaxTTL {
 		return "", store.ScimToken{}, invalid("El vencimiento va de 1 hora a %d días.", int(ScimMaxTTL.Hours()/24))

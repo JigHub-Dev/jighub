@@ -22,9 +22,10 @@ import (
 	"jighub/internal/twofactor"
 )
 
-// «Confirma que eres tú» (docs/CUENTAS-Y-PERMISOS.md). Es la única comprobación previa a un cambio sensible: la ruta se
-// envuelve con s.fresh, o el manejador llama a s.requireConfirmed cuando solo algunos de sus casos lo son. La decisión
-// (10 minutos, lo más fuerte que tenga la cuenta) vive en internal/auth/confirmar.go.
+// «Confirma que eres tú» (docs/CUENTAS-Y-PERMISOS.md). Por defecto no se pide: solo en lo que cambia cómo entra la persona,
+// crea una credencial o no tiene vuelta atrás, además del SSO y de hacer administrador. La lista está en
+// confirmar_rutas_test.go; pedirlo en algo nuevo hay que justificarlo allí. La ruta se envuelve con s.fresh, o el manejador
+// llama a s.requireConfirmed cuando solo algunos de sus casos lo son. Cuánto dura lo decide internal/auth/confirmar.go.
 
 const confirmPath = "/ajustes/confirmar"
 
@@ -66,11 +67,6 @@ func (s *Server) requireConfirmed(w http.ResponseWriter, r *http.Request, u stor
 		s.askConfirm(w, r, u)
 	}
 	return ok
-}
-
-// confirmedPublic pide confirmar si el formulario deja un proyecto público (expone el código); hacerlo privado o interno, no.
-func (s *Server) confirmedPublic(w http.ResponseWriter, r *http.Request, u store.User) bool {
-	return formVal(r, "visibilidad") != authz.VisPublic || s.requireConfirmed(w, r, u)
 }
 
 // askConfirm responde a una petición que necesita confirmación. A un GET lo manda a la pantalla y después vuelve. A un POST

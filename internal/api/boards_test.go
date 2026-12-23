@@ -196,8 +196,8 @@ func TestBoardsAPI(t *testing.T) {
 	}
 
 	// ajustes, cierre y anónimos
-	// Publicar pide confirmar la identidad, cosa que un token no puede: la API lo niega sin cambiar nada más.
-	if code, obj, _ := f.send("PATCH", base+"/1", maint, `{"title":"Otro","visibility":"public"}`); code != 403 || errCode(obj) != "web_only" {
+	// Publicar pide project.visibility en el token (boards_publicar_test.go): sin él, un no, sin cambiar nada más.
+	if code, obj, _ := f.send("PATCH", base+"/1", maint, `{"title":"Otro","visibility":"public"}`); code != 403 || errCode(obj) != "forbidden" {
 		t.Fatalf("publicar por la API: %d %v", code, obj)
 	}
 	if _, err := f.pool.Exec(context.Background(), `UPDATE boards SET visibility = 'public'`); err != nil {

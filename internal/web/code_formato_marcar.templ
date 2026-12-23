@@ -1,0 +1,41 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// Apuntar un cambio en la lista de solo formato o quitarlo (code_formato_marcar.go).
+templ formatMarkPage(vm FormatMarkVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Solo formato: <span class="mono">{ at(vm.Tx) }</span></h1>
+					if vm.Motive != "" {
+						<p>{ vm.Motive }</p>
+					}
+				</div>
+			</header>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			<p>
+				if vm.Listed {
+					Este cambio está en <code>.jighub/autoria-ignorar</code>: la autoría lo salta y atribuye cada línea a quien había escrito lo que dice.
+				} else {
+					Si este cambio solo dio formato, apúntalo en <code>.jighub/autoria-ignorar</code> para que la autoría lo salte. Una línea que además cambió lo que dice sigue siendo suya.
+				}
+				if !vm.Direct {
+					Aquí no entras directo al tronco: al confirmar se crea una propuesta.
+				}
+			</p>
+			<form class="form-acciones" method="post" action={ templ.SafeURL(vm.Action) }>
+				if vm.Listed {
+					<input type="hidden" name="accion" value="quitar"/>
+					<button class="btn btn-primario" type="submit">Quitar de la lista</button>
+				} else {
+					<button class="btn btn-primario" type="submit">Marcar como solo formato</button>
+				}
+				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+			</form>
+		</div>
+	}
+}

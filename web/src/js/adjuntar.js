@@ -63,18 +63,25 @@ let serie = 0
 async function sube(t, archivos) {
   const url = destino()
   if (!url) return
+  // Cada fallo se guarda con su archivo: el de una imagen no lo tapa el «añadida» de la siguiente.
+  const fallos = []
+  let puestas = 0
+  const falla = (f, por) => {
+    fallos.push(`«${f.name}»: ${por}`)
+    dice(t, fallos.join(' '))
+  }
   for (const f of archivos) {
     if (!TIPOS.includes(f.type)) {
-      dice(t, 'Solo imágenes JPG, PNG, WebP o GIF.')
+      falla(f, 'solo se admiten imágenes JPG, PNG, WebP o GIF. Guárdala en uno de esos formatos.')
       continue
     }
     if (f.size > TOPE) {
-      dice(t, 'La imagen pesa más de 4 MB. Redúcela y vuelve a subirla.')
+      falla(f, 'pesa más de 4 MB. Redúcela y vuelve a subirla.')
       continue
     }
     if ((t.value.match(/-\/imagen\//g) || []).length >= POR_TEXTO) {
-      dice(t, 'Como mucho 10 imágenes por texto.')
-      return
+      falla(f, `no se añadió: van como mucho ${POR_TEXTO} imágenes por texto.`)
+      break
     }
     const marca = `![Subiendo imagen ${++serie}…]()`
     escribe(t, marca)
@@ -88,14 +95,16 @@ async function sube(t, archivos) {
       const datos = await r.json().catch(() => ({}))
       if (!r.ok || !datos.markdown) throw new Error(datos.error || 'No se pudo subir la imagen. Recarga la página y prueba otra vez.')
       cambia(t, marca, datos.markdown)
-      dice(t, 'Imagen añadida. La verán los demás cuando guardes el texto.')
+      puestas++
+      dice(t, fallos.join(' '))
     } catch (e) {
       cambia(t, marca, '')
-      dice(t, e instanceof TypeError ? 'No se pudo subir la imagen: revisa la conexión.' : e.message)
+      falla(f, e instanceof TypeError ? 'no se pudo subir: revisa la conexión y vuelve a adjuntarla.' : e.message)
     } finally {
       if (form) form.dataset.subiendo = Number(form.dataset.subiendo) - 1
     }
   }
+  if (puestas) dice(t, [...fallos, `${puestas === 1 ? 'Imagen añadida. La' : 'Imágenes añadidas. Las'} verán los demás cuando guardes el texto.`].join(' '))
 }
 
 document.addEventListener('paste', (e) => {

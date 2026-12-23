@@ -32,8 +32,8 @@ func (c *cuerpoTardio) Read(p []byte) (int, error) {
 // Quien queda suspendida mientras su formulario llega ya no propone ni usa el editor.
 func TestSuspendidaMientrasLlegaElFormulario(t *testing.T) {
 	for path, form := range map[string]url.Values{
-		"/equipo/jig/propuestas":          {"titulo": {"Una guía"}, "modo": {"archivo"}, "ruta": {"docs/guia.md", "", ""}, "contenido": {"# Guía\n", "", ""}},
-		"/equipo/jig/vista-previa-readme": {"ruta": {"README.md"}, "contenido": {"# Hola\n"}},
+		"/equipo/jig/propuestas":           {"titulo": {"Una guía"}, "modo": {"archivo"}, "ruta": {"docs/guia.md", "", ""}, "contenido": {"# Guía\n", "", ""}},
+		"/equipo/jig/vista-previa-archivo": {"ruta": {"README.md"}, "contenido": {"# Hola\n"}},
 	} {
 		e := newEnv(t)
 		e.login(t)

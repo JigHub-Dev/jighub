@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
@@ -17,6 +19,18 @@ type orgRulesJSON struct {
 	RequireReview     bool   `json:"require_review"`
 	MaxTokenDays      *int32 `json:"max_token_days"`
 	RequireStrongAuth bool   `json:"require_strong_auth"`
+	// RequireVerifiedDomain: solo entran como miembro cuentas con correo de un dominio verificado de la organización.
+	RequireVerifiedDomain bool `json:"require_verified_domain"`
+	// MinApprovals son los vistos buenos que la organización pide para unir en todos sus proyectos; 0, no los pide.
+	MinApprovals int `json:"min_approvals"`
+	// DismissOnPush: el visto bueno cae al entrar una versión nueva.
+	DismissOnPush bool `json:"dismiss_on_push"`
+	// RequireResolved: no se une con conversaciones por línea sin resolver.
+	RequireResolved bool `json:"require_resolved"`
+	// SessionMaxHours: horas que vale una sesión web para lo de la organización; 0 es sin límite. No afecta a los tokens.
+	SessionMaxHours int32 `json:"session_max_hours"`
+	// VerifiedDomainEmailOnly: los avisos por correo de la organización solo salen a sus dominios verificados.
+	VerifiedDomainEmailOnly bool `json:"verified_domain_email_only"`
 }
 
 type projectRuleJSON struct {
@@ -50,10 +64,13 @@ func (a *API) registerRules() {
 	a.handle("GET /api/v1/orgs/{org}/rules", a.need(a.orgRules))
 	a.handle("GET /api/v1/orgs/{org}/rules/violations", a.need(a.orgRuleViolations))
 	a.handle("GET /api/v1/projects/{org}/{project}/rules", a.need(a.projectRules))
+	a.handle("GET /api/v1/projects/{org}/{project}/rules/history", a.need(a.ruleHistory))  // historial_reglas.go
+	a.handle("GET /api/v1/projects/{org}/{project}/rules/simulate", a.any(a.zoneSimulate)) // simular_zona.go
 }
 
 func orgRulesOut(org store.Organization, r store.OrgRule) orgRulesJSON {
-	return orgRulesJSON{MaxVisibility: r.MaxVisibility, RequireReview: r.RequireReview, MaxTokenDays: r.MaxTokenDays, RequireStrongAuth: org.RequireStrongAuth}
+	return orgRulesJSON{MaxVisibility: r.MaxVisibility, RequireReview: r.RequireReview, MaxTokenDays: r.MaxTokenDays, RequireStrongAuth: org.RequireStrongAuth,
+		RequireVerifiedDomain: r.MemberDomainOnly, SessionMaxHours: org.SessionMaxHours, VerifiedDomainEmailOnly: org.MailVerifiedDomainsOnly}
 }
 
 func (a *API) orgRules(w http.ResponseWriter, r *http.Request, c caller) {
@@ -66,7 +83,25 @@ func (a *API) orgRules(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las reglas.")
 		return
 	}
-	ok(w, orgRulesOut(org, rules))
+	out := orgRulesOut(org, rules)
+	if !a.withReviewFloor(w, r, org.ID, &out) {
+		return
+	}
+	ok(w, out)
+}
+
+// withReviewFloor añade a las reglas de la organización los vistos buenos que pide.
+func (a *API) withReviewFloor(w http.ResponseWriter, r *http.Request, org uuid.UUID, out *orgRulesJSON) bool {
+	if a.d.Accounts == nil {
+		return true
+	}
+	floor, err := a.d.Accounts.ReviewFloor(r.Context(), org)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las reglas.")
+		return false
+	}
+	out.MinApprovals, out.DismissOnPush, out.RequireResolved = floor.MinApprovals, floor.DismissOnPush, floor.RequireResolved
+	return true
 }
 
 func (a *API) projectRules(w http.ResponseWriter, r *http.Request, c caller) {
@@ -88,7 +123,11 @@ func (a *API) projectRules(w http.ResponseWriter, r *http.Request, c caller) {
 	if own.MaxTokenDays != nil && (eff.MaxTokenDays == nil || *own.MaxTokenDays < *eff.MaxTokenDays) {
 		eff.MaxTokenDays = own.MaxTokenDays
 	}
-	ok(w, projectRulesJSON{Organization: orgRulesOut(org, rules), Project: projectRuleJSON{RequireReview: own.RequireReview, MaxTokenDays: own.MaxTokenDays}, Effective: eff})
+	orgOut := orgRulesOut(org, rules)
+	if !a.withReviewFloor(w, r, p.OrgID, &orgOut) {
+		return
+	}
+	ok(w, projectRulesJSON{Organization: orgOut, Project: projectRuleJSON{RequireReview: own.RequireReview, MaxTokenDays: own.MaxTokenDays}, Effective: eff})
 }
 
 func (a *API) orgRuleViolations(w http.ResponseWriter, r *http.Request, c caller) {
@@ -129,12 +168,7 @@ func violationsOut(rep accounts.RuleReport) []ruleViolationJSON {
 		out = append(out, ruleViolationJSON{Rule: "visibility", Kind: "project", Project: p.Slug, Name: p.Visibility, Fix: "Un dueño lo cierra en los ajustes del proyecto, en la web."})
 	}
 	for _, p := range rep.Stopped(true) {
-		if p.Mirror {
-			out = append(out, ruleViolationJSON{Rule: "review", Kind: "mirror", Project: p.Slug, Blocked: true, Fix: "Quita el espejo entrante del proyecto o la revisión exigida."})
-		}
-		if p.Derived {
-			out = append(out, ruleViolationJSON{Rule: "review", Kind: "upstream_pull", Project: p.Slug, Blocked: true, Fix: "Trae lo del original con una propuesta o quita la revisión exigida."})
-		}
+		out = append(out, ruleViolationJSON{Rule: "review", Kind: "upstream_pull", Project: p.Slug, Blocked: true, Fix: "Trae lo del original con una propuesta o quita la revisión exigida."})
 	}
 	for _, t := range rep.Tokens {
 		end := t.ExpiresAt.Time

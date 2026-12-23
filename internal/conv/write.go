@@ -25,10 +25,12 @@ type CtxLine struct {
 	New  int    `json:"new,omitempty"`
 	Text string `json:"text"`
 	Sel  bool   `json:"sel,omitempty"` // una de las líneas comentadas
+	// Cell es la celda o la fila comentada, en un comentario sobre una celda (celda.go).
+	Cell int `json:"cell,omitempty"`
 }
 
 // Anchor ubica un comentario en el diff de un land: archivo, lado (`old` o `new`) y número de línea, con su contexto. Sobre un
-// rango, Start es la primera línea y Line la última; 0 (o igual a Line), una sola.
+// rango, Start es la primera línea y Line la última; 0 (o igual a Line), una sola. Line 0 es el archivo entero (FileAnchor).
 type Anchor struct {
 	Tx    uint64
 	Path  string
@@ -42,7 +44,7 @@ type Anchor struct {
 type CommentInput struct {
 	Body     string
 	ThreadID *uuid.UUID // respuesta a un hilo; nil abre uno nuevo
-	Anchor   *Anchor    // comentario por línea; solo al abrir un hilo
+	Anchor   *Anchor    // comentario por línea o sobre un archivo entero; solo al abrir un hilo
 	// Pending deja el comentario como pendiente de una revisión por lotes (lote.go): solo su autor lo ve hasta PublishPending.
 	// Solo vale para un hilo nuevo por línea de un land, escrito por una persona.
 	Pending bool
@@ -63,8 +65,18 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 	if err := s.Writable(ctx, sub); err != nil {
 		return store.ConvComment{}, err
 	}
+	body = s.pinLines(ctx, sub, body, "")
 	if in.Pending && (sub.Kind != "land" && sub.Kind != "proposal" || actor.Kind != "user" || actor.UserID == nil || in.Anchor == nil || in.ThreadID != nil) {
 		return store.ConvComment{}, ErrBadPending
+	}
+	// Primera contribución (retencion.go): el comentario espera en la cola y aquí no se escribe nada.
+	if held, err := s.Holds(ctx, sub.Project, actor); err != nil {
+		return store.ConvComment{}, err
+	} else if held {
+		if in.Pending {
+			return store.ConvComment{}, ErrHeldReview
+		}
+		return store.ConvComment{}, s.holdComment(ctx, sub, actor, body, in)
 	}
 	var refs *reading
 	if !in.Pending {
@@ -87,19 +99,9 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 			root = &r
 			p.ThreadID = in.ThreadID
 		} else if in.Anchor != nil {
-			a := in.Anchor
-			if a.Path == "" || a.Line < 1 || (a.Side != "old" && a.Side != "new") {
-				return ErrBadAnchor
-			}
-			start, err := RangeStart(a.Start, a.Line)
-			if err != nil {
+			if err := setAnchor(&p, in.Anchor); err != nil {
 				return err
 			}
-			if start > 0 {
-				p.AnchorStart = ptr(int32(start))
-			}
-			ctxJSON, _ := json.Marshal(clipContext(a.Ctx))
-			p.AnchorTx, p.AnchorPath, p.AnchorSide, p.AnchorLine, p.AnchorCtx = ptr(int64(a.Tx)), &a.Path, &a.Side, ptr(int32(a.Line)), ctxJSON
 		}
 		if in.Pending {
 			p.PendingBy = actor.UserID
@@ -107,11 +109,17 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 		if err := s.ChargeIn(ctx, q, actor, sub.Project.ID, WriteComment, len(body)+len(p.AnchorCtx)); err != nil {
 			return err
 		}
+		if err := s.repeatedIn(ctx, q, actor, sub.Project.ID, body); err != nil {
+			return err
+		}
 		c, err := q.InsertComment(ctx, p)
 		if err != nil {
 			return err
 		}
 		out = c
+		if err := s.MarkReleased(ctx, c.ID.String()); err != nil {
+			return err
+		}
 		if in.Pending {
 			// Un pendiente no avisa, no deja referencias ni suscribe a nadie: todo eso ocurre al enviar la revisión (lote.go).
 			return nil
@@ -162,11 +170,57 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 	if err == nil && !in.Pending {
 		cid := out.ID
 		s.occurred(ctx, Occurrence{Subject: sub, Actor: actor, Kind: "comment", CommentID: &cid, Body: body})
-		if sub.Kind == "discussion" {
+		if sub.Kind == "discussion" || s.offersEveryComment(sub) {
 			s.noticeDiscussionFollowers(ctx, sub, actor, out)
 		}
 	}
 	return out, err
+}
+
+// holdComment comprueba lo que comprobaría la publicación (el hilo, la línea) y deja el comentario en la cola.
+func (s *Service) holdComment(ctx context.Context, sub Subject, actor Actor, body string, in CommentInput) error {
+	if in.ThreadID != nil {
+		r, err := s.q.GetComment(ctx, *in.ThreadID)
+		if err != nil || r.ThreadID != nil || r.Role != "comment" || r.PendingBy != nil || r.ProjectID != sub.Project.ID || r.SubjectKind != sub.Kind || r.SubjectKey != sub.Key {
+			return ErrBadThread
+		}
+	} else if in.Anchor != nil {
+		if err := setAnchor(&store.InsertCommentParams{}, in.Anchor); err != nil {
+			return err
+		}
+	}
+	h := Held{Kind: HeldKindComment, SubjectKind: sub.Kind, SubjectKey: sub.Key, Body: body, Extra: HeldExtra{Thread: in.ThreadID}}
+	if in.Anchor != nil && in.ThreadID == nil {
+		a := *in.Anchor
+		a.Ctx = clipContext(a.Ctx)
+		h.Extra.Anchor = &a
+	}
+	return s.Hold(ctx, sub.Project, actor, h)
+}
+
+// ErrNotInChange: se quiso comentar entero un archivo que el cambio no toca.
+var ErrNotInChange error = rangeError("ese archivo no está entre los que cambian")
+
+// FileAnchor ancla un comentario a un archivo entero: sin línea ni contexto. Se guarda con anchor_line 0 (la columna no
+// admite nulo junto a anchor_path) y del lado nuevo, así que entra en los hilos del diff como los de línea. Quien llama
+// comprueba que el archivo esté en el cambio.
+func FileAnchor(tx uint64, path string) *Anchor { return &Anchor{Tx: tx, Path: path, Side: "new"} }
+
+// setAnchor deja en p la línea, el rango o el archivo que se comenta.
+func setAnchor(p *store.InsertCommentParams, a *Anchor) error {
+	if a.Path == "" || a.Line < 0 || (a.Side != "old" && a.Side != "new") || (a.Line == 0 && len(a.Ctx) > 0) {
+		return ErrBadAnchor
+	}
+	start, err := RangeStart(a.Start, a.Line)
+	if err != nil {
+		return err
+	}
+	if start > 0 {
+		p.AnchorStart = ptr(int32(start))
+	}
+	ctxJSON, _ := json.Marshal(clipContext(a.Ctx))
+	p.AnchorTx, p.AnchorPath, p.AnchorSide, p.AnchorLine, p.AnchorCtx = ptr(int64(a.Tx)), &a.Path, &a.Side, ptr(int32(a.Line)), ctxJSON
+	return nil
 }
 
 // maxContextLine es lo que se guarda de cada línea de alrededor de la comentada: un archivo de una sola línea de 1 MiB no deja
@@ -290,8 +344,14 @@ func (s *Service) EditComment(ctx context.Context, id uuid.UUID, actor Actor, bo
 	before, err := s.q.GetComment(ctx, id)
 	if err != nil {
 		before = store.ConvComment{} // la transacción dirá que no está
-	} else if err := s.guard(ctx, Subject{Project: Project{ID: before.ProjectID}, Kind: before.SubjectKind, Key: before.SubjectKey}, actor, before.Role != "comment"); err != nil {
-		return store.ConvComment{}, err
+	} else {
+		sub := Subject{Project: Project{ID: before.ProjectID}, Kind: before.SubjectKind, Key: before.SubjectKey}
+		if err := s.guard(ctx, sub, actor, before.Role != "comment"); err != nil {
+			return store.ConvComment{}, err
+		}
+		if body != before.Body && !before.DeletedAt.Valid && pendingVisible(before, actor) {
+			body = s.pinLines(ctx, sub, body, before.Body)
+		}
 	}
 	refs, err := read(ctx, body)
 	if err == nil {
@@ -301,6 +361,7 @@ func (s *Service) EditComment(ctx context.Context, id uuid.UUID, actor Actor, bo
 		return store.ConvComment{}, err
 	}
 	var out store.ConvComment
+	changed := false
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		old, err := q.GetComment(ctx, id)
 		if err != nil || old.DeletedAt.Valid || !pendingVisible(old, actor) {
@@ -310,9 +371,29 @@ func (s *Service) EditComment(ctx context.Context, id uuid.UUID, actor Actor, bo
 			return err
 		}
 		out, err = s.applyEdit(ctx, q, old, actor, body, refs)
+		changed = old.Body != body
 		return err
 	})
+	if err == nil && changed {
+		s.tellTouched(ctx, out, actor, OccurredCommentEdited)
+	}
 	return out, err
+}
+
+// OccurredCommentEdited y OccurredCommentDeleted son lo que el gancho oye de un comentario ya publicado que cambia o se borra.
+const (
+	OccurredCommentEdited  = "comment_edited"
+	OccurredCommentDeleted = "comment_deleted"
+)
+
+// tellTouched lo cuenta al gancho, ya guardado y sin el texto. La descripción, las revisiones y los borradores no son
+// comentarios.
+func (s *Service) tellTouched(ctx context.Context, c store.ConvComment, actor Actor, kind string) {
+	if c.Role != "comment" || c.PendingBy != nil {
+		return
+	}
+	id := c.ID
+	s.occurred(context.WithoutCancel(ctx), Occurrence{Subject: subjectOf(c), Actor: actor, Kind: kind, CommentID: &id})
 }
 
 // applyEdit guarda el texto anterior en el historial, pone el nuevo y avisa de lo que cambió. Es la parte común de
@@ -322,6 +403,9 @@ func (s *Service) applyEdit(ctx context.Context, q *store.Queries, old store.Con
 		return old, nil
 	}
 	if err := s.ChargeIn(ctx, q, actor, old.ProjectID, WriteComment, len(body)); err != nil {
+		return old, err
+	}
+	if err := s.repeatedIn(ctx, q, actor, old.ProjectID, body); err != nil {
 		return old, err
 	}
 	pending := old.PendingBy != nil // un borrador no deja historial ni avisa: nadie lo ha visto todavía
@@ -378,6 +462,7 @@ func (s *Service) ToggleTask(ctx context.Context, id uuid.UUID, actor Actor, n, 
 		return store.ConvComment{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	outside := ctx // el gancho corre ya sin la transacción
 	ctx, end := db.WithTx(ctx, tx)
 	defer end()
 	// Dos clics a la vez sobre el mismo texto se atienden uno tras otro: el segundo ve la revisión nueva.
@@ -405,7 +490,11 @@ func (s *Service) ToggleTask(ctx context.Context, id uuid.UUID, actor Actor, n, 
 	if err != nil {
 		return out, err
 	}
-	return out, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	s.tellTouched(outside, out, actor, OccurredCommentEdited)
+	return out, nil
 }
 
 // DeleteComment borra un comentario sin perder su historial: queda marcado y su texto en el historial.
@@ -421,11 +510,15 @@ func (s *Service) DeleteComment(ctx context.Context, id uuid.UUID, actor Actor) 
 		if err != nil {
 			return err
 		}
+		if err := s.checkReadOnly(ctx, subjectOf(seen)); err != nil {
+			return err
+		}
 		if byAuthor, _, err = s.writerOf(ctx, seen, *actor.UserID); err != nil {
 			return err
 		}
 	}
-	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	var gone store.ConvComment // lo borrado que ya se había visto
+	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		// La fila queda bloqueada: dos borrados a la vez se atienden uno tras otro y el segundo ya no la encuentra. La cuota se
 		// devuelve una sola vez, por lo que de verdad se borró.
 		old, err := q.LockComment(ctx, id)
@@ -460,8 +553,13 @@ func (s *Service) DeleteComment(ctx context.Context, id uuid.UUID, actor Actor) 
 		if err := retire(ctx, q, old, actor); err != nil {
 			return err
 		}
+		gone = old
 		return q.SetDeletedByAuthor(ctx, store.SetDeletedByAuthorParams{ID: old.ID, ByAuthor: byAuthor})
 	})
+	if err == nil {
+		s.tellTouched(ctx, gone, actor, OccurredCommentDeleted)
+	}
+	return err
 }
 
 // retire marca como borrado un texto ya bloqueado: guarda la copia en el historial y suelta sus referencias. La cuota la ajusta
@@ -554,6 +652,7 @@ func (s *Service) SetDescription(ctx context.Context, sub Subject, actor Actor, 
 		if err := s.guard(ctx, sub, actor, true); err != nil {
 			return err
 		}
+		body = s.pinLines(ctx, sub, body, before)
 	}
 	refs, err := read(ctx, body)
 	if err == nil {
@@ -798,7 +897,16 @@ func (s *Service) SyncSourceRefs(ctx context.Context, sub Subject, text string) 
 		if err := q.DeleteRefsOfSource(ctx, store.DeleteRefsOfSourceParams{ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key}); err != nil {
 			return err
 		}
-		return s.storeRefs(ctx, q, sub, nil, toks)
+		had, err := foreignRefsOfSource(ctx, sub)
+		if err != nil {
+			return err
+		}
+		var news []foreignRef
+		if err := s.storeRefs(ctx, q, sub, nil, nil, toks, nil, &news); err != nil {
+			return err
+		}
+		s.cited(ctx, sub, Actor{}, nil, slices.DeleteFunc(news, func(r foreignRef) bool { return had[r.refTarget] }))
+		return nil
 	})
 }
 
@@ -841,12 +949,22 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 	if err != nil {
 		return err
 	}
+	had, err := q.ListForeignRefTargetsOfComment(ctx, &c.ID)
+	if err != nil {
+		return err
+	}
+	kept := map[refTarget]bool{}
+	for _, h := range had {
+		kept[refTarget{h.TargetProjectID, h.TargetKind, h.TargetKey}] = true
+	}
 	if err := q.DeleteRefsOfComment(ctx, &c.ID); err != nil {
 		return err
 	}
-	if err := s.storeRefs(ctx, q, sub, &c.ID, toks); err != nil {
+	var news []foreignRef
+	if err := s.storeRefs(ctx, q, sub, &c.ID, actor.UserID, toks, kept, &news); err != nil {
 		return err
 	}
+	s.cited(ctx, sub, actor, &c.ID, news)
 	if err := attachImages(ctx, q, sub, c, actor, body); err != nil {
 		return err
 	}
@@ -950,8 +1068,44 @@ func (s *Service) target(ctx context.Context, q store.Querier, kind string, proj
 	return Kind{}, false, nil
 }
 
-// storeRefs guarda como referencias cruzadas los `@N`, `#N` y `proyecto@N` que apuntan a algo que existe.
-func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, commentID *uuid.UUID, toks []md.Token) error {
+// Citas a otro proyecto en una hora: a un mismo issue, cambio o propuesta, y en total. Pasado el tope el texto entra igual,
+// sin cita.
+const (
+	maxForeignRefsSubjectHour = 20
+	maxForeignRefsProjectHour = 100
+)
+
+type refTarget struct {
+	project   uuid.UUID
+	kind, key string
+}
+
+// mayCite dice si el texto puede dejar una cita nueva en el proyecto to. Un comentario la deja solo si quien lo escribe lee
+// ese proyecto (para quien no, no existe) y no está bloqueado allí. El motivo de un cambio (commentID nil) no consta quién lo
+// escribió al indexarlo: en otra organización solo cita proyectos públicos.
+func (s *Service) mayCite(ctx context.Context, q *store.Queries, sub Subject, commentID, author *uuid.UUID, to store.Project, t refTarget) (bool, error) {
+	if commentID != nil {
+		if !CanRead(ctx, sub.Project.ID, t.project) {
+			return false, nil
+		}
+		if author != nil {
+			if blocked, err := blockedFrom(ctx, q, *author, to.ID, to.OrgID); err != nil || blocked {
+				return false, err
+			}
+		}
+	} else if to.OrgID != sub.Project.OrgID && to.Visibility != "public" {
+		return false, nil
+	}
+	n, err := q.CountRecentForeignRefs(ctx, store.CountRecentForeignRefsParams{TargetProjectID: t.project, ProjectID: sub.Project.ID, TargetKind: t.kind, TargetKey: t.key})
+	if err != nil {
+		return false, err
+	}
+	return n.Subject < maxForeignRefsSubjectHour && n.Total < maxForeignRefsProjectHour, nil
+}
+
+// storeRefs guarda como referencias cruzadas los `@N`, `#N` y `proyecto@N` que apuntan a algo que existe. kept son las citas a
+// otros proyectos que ese comentario ya tenía, y author, quien lo escribe.
+func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, commentID, author *uuid.UUID, toks []md.Token, kept map[refTarget]bool, news *[]foreignRef) error {
 	orgSlug := sub.Project.OrgSlug
 	for _, t := range toks {
 		var kind string
@@ -963,7 +1117,7 @@ func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, 
 		default:
 			continue
 		}
-		target := sub.Project.ID
+		org := sub.Project.OrgID
 		if t.Org != "" {
 			if orgSlug == "" && sub.Project.OrgID != uuidNil {
 				if o, err := q.OrgByID(ctx, sub.Project.OrgID); err == nil {
@@ -976,34 +1130,70 @@ func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, 
 					return err
 				}
 				if !slices.Contains(mine, t.Org) {
-					continue // `otra-org/proyecto#7`: no hay referencias entre organizaciones
+					o, ok, err := orgNamed(ctx, q, t.Org)
+					if err != nil {
+						return err
+					}
+					if !ok || t.Project == "" || sub.Project.OrgID == uuidNil {
+						continue
+					}
+					org = o.ID
 				}
 			}
 		}
-		if t.Project != "" {
-			if sub.Project.OrgID == uuidNil {
-				continue
+		save := func(ctx context.Context) error {
+			target := sub.Project.ID
+			if t.Project != "" {
+				if org == uuidNil {
+					return nil
+				}
+				p, err := antes.Project(ctx, q, org, t.Project)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				} else if err != nil {
+					return err
+				}
+				target = p.ID
 			}
-			p, err := antes.Project(ctx, q, sub.Project.OrgID, t.Project)
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue
-			} else if err != nil {
+			key := strconv.FormatUint(t.Num, 10)
+			k, ok, err := s.target(ctx, q, kind, target, key)
+			if err != nil {
 				return err
 			}
-			target = p.ID
+			if !ok || target == sub.Project.ID && k.Name == sub.Kind && key == sub.Key {
+				return nil // no existe, o se referencia a sí mismo
+			}
+			to := refTarget{target, k.Name, key}
+			fresh := target != sub.Project.ID && !kept[to]
+			var toOrg uuid.UUID
+			if fresh {
+				p, err := q.ProjectByID(ctx, target)
+				if err != nil {
+					return err
+				}
+				if ok, err := s.mayCite(ctx, q, sub, commentID, author, p, to); err != nil || !ok {
+					return err
+				}
+				toOrg = p.OrgID
+			}
+			if err := q.InsertRef(ctx, store.InsertRefParams{
+				ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key, CommentID: commentID,
+				TargetProjectID: target, TargetKind: k.Name, TargetKey: key,
+			}); err != nil {
+				return err
+			}
+			if fresh {
+				*news = append(*news, foreignRef{to, toOrg})
+			}
+			return nil
 		}
-		key := strconv.FormatUint(t.Num, 10)
-		k, ok, err := s.target(ctx, q, kind, target, key)
+		var err error
+		if org == sub.Project.OrgID {
+			err = save(ctx)
+		} else {
+			err = db.Seeing(ctx, org, "citar un proyecto de otra organización: saber si existe y si quien escribe lo lee", save)
+		}
 		if err != nil {
-			return err
-		}
-		if !ok || target == sub.Project.ID && k.Name == sub.Kind && key == sub.Key {
-			continue // no existe, o se referencia a sí mismo
-		}
-		if err := q.InsertRef(ctx, store.InsertRefParams{
-			ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key, CommentID: commentID,
-			TargetProjectID: target, TargetKind: k.Name, TargetKey: key,
-		}); err != nil {
 			return err
 		}
 	}

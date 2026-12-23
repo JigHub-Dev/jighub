@@ -34,7 +34,10 @@ func (s *Service) markMerged(ctx context.Context, p store.Project, arg store.Mer
 		if row, err = q.MergeProposal(in, arg); err != nil {
 			return err
 		}
-		return audit.Write(in, q, ev)
+		if err := audit.Write(in, q, ev); err != nil {
+			return err
+		}
+		return s.queueRestack(in, q, p, int(arg.Number)) // puesta_al_dia.go
 	})
 	return row, err
 }

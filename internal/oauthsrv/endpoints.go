@@ -109,7 +109,7 @@ func (s *Service) HandleIntrospect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, inactive)
 		return
 	}
-	scopes := intersect(intersect(row.TokenScopes, row.GrantScopes), app.Scopes)
+	scopes := intersect(intersect(row.TokenScopes, row.GrantScopes), s.appCap(app.Dynamic, row.Resource, app.Scopes))
 	out := map[string]any{"active": true, "scope": strings.Join(scopes, " "), "client_id": app.ClientID, "username": row.Handle, "sub": row.UserID.String(),
 		"token_type": map[string]string{"access": "Bearer", "refresh": "refresh_token"}[row.Kind], "exp": row.TokenExpiresAt.Time.Unix(), "iat": row.TokenCreatedAt.Time.Unix(), "iss": s.Issuer}
 	aud := row.Resource
@@ -348,8 +348,8 @@ func (s *Service) MCPMetadataURL() string {
 	return s.Issuer + "/.well-known/oauth-protected-resource/mcp"
 }
 
-// MCPScopes son los alcances que sirven a las herramientas MCP: leer, comentar y proponer. Aprobar, unir o ajustar no
-// se pueden hacer por MCP.
+// MCPScopes son los alcances que el recurso MCP anuncia. Lo demás que una persona puede dejarle a un cliente no se anuncia:
+// se marca al autorizarlo (mcp_opcionales.go).
 var MCPScopes = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.OrgRead, authz.UserRead}
 
 // HandleResourceMetadata es GET /.well-known/oauth-protected-resource[/api/v1|/mcp] (RFC 9728): dice a un cliente qué servidor

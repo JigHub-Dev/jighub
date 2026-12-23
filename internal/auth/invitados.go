@@ -43,7 +43,7 @@ func (s *Service) invitedAccount(ctx context.Context, q store.Querier, invitedBy
 	if admin, err := s.fromAdmin(ctx, q, invitedBy); err != nil || admin {
 		return false, err
 	}
-	if policy != SignupInvite && policy != SignupOpen {
+	if policy = s.policyNow(ctx, q, policy); policy != SignupInvite && policy != SignupOpen {
 		return true, ErrInviteClosed
 	}
 	return true, s.roomFor(ctx, q, invitedBy)

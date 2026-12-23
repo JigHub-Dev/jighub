@@ -73,6 +73,7 @@ func ProjectSections(base string) []NavSection {
 			it("tablero", "Tablero", "list-tree", "/issues/tablero"),
 			it("filtros", "Filtros", "funnel", "/filtros"),
 			it("hitos", "Hitos", "tag", "/hitos"),
+			it("hoja-de-ruta", "Hoja de ruta", "clock", "/hoja-de-ruta"),
 			it("etiquetas", "Etiquetas", "tag", "/etiquetas"),
 		}},
 		{NavItem: it("propuestas", "Propuestas", "git-compare", "/propuestas"), Sub: []NavItem{
@@ -174,6 +175,9 @@ func accountNav(p ShellProps) []NavItem {
 	out := []NavItem{
 		{Key: "ajustes-cuenta", Label: "Ajustes de la cuenta", Icon: "sliders-horizontal", Href: "/ajustes/perfil"},
 		{Key: "ayuda", Label: "Ayuda", Icon: "circle-help", Href: "/ayuda"},
+	}
+	if p.News {
+		out = append(out, NavItem{Key: "novedades", Label: "Novedades sin leer", Icon: "circle-dot", Href: "/ayuda/novedades"})
 	}
 	if p.Admin {
 		out = append(out,
@@ -383,6 +387,9 @@ func accountLabel(p ShellProps) string {
 	s := "Cuenta de " + p.User.Name
 	if p.ModBadge > 0 {
 		s += ", " + Tally(p.ModBadge) + " reportes por moderar"
+	}
+	if p.News {
+		s += ", hay novedades sin leer"
 	}
 	return s
 }

@@ -11,7 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/diferido"
+	"jighub/internal/notify"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -40,6 +45,7 @@ var (
 	ErrFilterTriage     = errors.New("los filtros compartidos los cambia quien puede clasificar issues (rol Contribuidor o superior)")
 	ErrFilterAlertLimit = errors.New("ya tienes 10 filtros con aviso en este proyecto: apaga alguno")
 	ErrFilterBroad      = errors.New("ese filtro tiene más de 500 issues: estréchalo para activar el aviso")
+	ErrFilterToken      = errors.New("con este token no se puede encender un aviso: usa uno personal o de agente que siga vigente")
 )
 
 // FilterUser es quien usa los filtros de un proyecto.
@@ -47,6 +53,8 @@ type FilterUser struct {
 	ID     uuid.UUID // uuid.Nil: sin sesión
 	Name   string    // lo que vale `yo` en la búsqueda
 	Triage bool      // project.land
+	// Token es el alcance del token con el que se pide; nil con una sesión. Lo que deje actuando más tarde queda limitado a él.
+	Token *authz.TokenScope
 }
 
 // SavedFilter es un filtro que quien mira puede ver: compartido o suyo.
@@ -208,6 +216,12 @@ func (s *Service) UpdateFilter(ctx context.Context, p conv.Project, u FilterUser
 	if in.Pinned != nil {
 		pinned = *in.Pinned
 	}
+	// Antes de cambiarla: con un token, el aviso propio no puede pasar a evaluar lo que él pide con más alcance del que tiene.
+	if search != f.Search && f.Alert && u.Token != nil {
+		if err := s.narrowFilterAlert(ctx, u, id); err != nil {
+			return SavedFilter{}, err
+		}
+	}
 	n, err := s.q.UpdateIssueFilter(ctx, store.UpdateIssueFilterParams{ProjectID: p.ID, ID: id, Name: name, Search: search, Pinned: pinned})
 	switch {
 	case isTaken(err):
@@ -226,18 +240,21 @@ func (s *Service) UpdateFilter(ctx context.Context, p conv.Project, u FilterUser
 }
 
 // DeleteFilter borra un filtro y sus avisos.
-func (s *Service) DeleteFilter(ctx context.Context, p conv.Project, u FilterUser, id uuid.UUID) error {
+func (s *Service) DeleteFilter(ctx context.Context, p conv.Project, u FilterUser, by authz.Actor, id uuid.UUID) error {
 	if _, err := s.editable(ctx, p, u, id); err != nil {
 		return err
 	}
-	n, err := s.q.DeleteIssueFilter(ctx, store.DeleteIssueFilterParams{ProjectID: p.ID, ID: id})
-	if err == nil && n == 0 {
-		return ErrFilter
-	}
-	return err
+	return papelera.Delete(ctx, s.pool, by, papelera.What{Kind: papelera.IssueFilter, ID: id, Org: p.OrgID, Project: p.ID}, func(ctx context.Context, tx pgx.Tx) error {
+		n, err := store.New(tx).DeleteIssueFilter(ctx, store.DeleteIssueFilterParams{ProjectID: p.ID, ID: id})
+		if err == nil && n == 0 {
+			return ErrFilter
+		}
+		return err
+	})
 }
 
-// SetFilterAlert enciende o apaga el aviso de u en un filtro que ve. Lo que ya cumple al encenderlo no se avisa.
+// SetFilterAlert enciende o apaga el aviso de u en un filtro que ve. Lo que ya cumple al encenderlo no se avisa. Encendido con
+// un token, queda limitado a él (filtros_alcance.go).
 func (s *Service) SetFilterAlert(ctx context.Context, p conv.Project, u FilterUser, id uuid.UUID, on bool) error {
 	f, err := s.Filter(ctx, p, u, id)
 	if err != nil {
@@ -249,10 +266,30 @@ func (s *Service) SetFilterAlert(ctx context.Context, p conv.Project, u FilterUs
 	if !on {
 		return s.q.DeleteIssueFilterAlert(ctx, store.DeleteIssueFilterAlertParams{FilterID: id, UserID: u.ID})
 	}
-	if f.Alert {
-		return nil
+	limit, err := diferido.Of(ctx, s.pool, u.ID, u.Token)
+	if errors.Is(err, diferido.ErrNoLimit) {
+		return ErrFilterToken
+	} else if err != nil {
+		return err
 	}
-	found, over, err := Matching(ctx, s.q, p, ParseQuery(f.Search).Resolve(u.Name), MaxFilterMatches)
+	if f.Alert {
+		return s.takeFilterAlert(ctx, u, id, limit)
+	}
+	var within []authz.Actor
+	if limit.Kind != "" {
+		owner, err := s.q.GetUser(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		var alive bool
+		if within, alive, err = diferido.Actors(ctx, s.pool, s.Now(), authz.ActorOf(owner), limit); err != nil {
+			return err
+		} else if !alive {
+			return ErrFilterToken
+		}
+	}
+	// Con la misma vara que la pasada de fondo, no con lo que alcance esta petición: si no, la diferencia saldría como aviso.
+	found, over, err := Matching(ctx, s.q, u.ID, p, ParseQuery(f.Search).Resolve(u.Name), MaxFilterMatches, within...)
 	if err != nil {
 		return err
 	}
@@ -274,7 +311,20 @@ func (s *Service) SetFilterAlert(ctx context.Context, p conv.Project, u FilterUs
 		if n >= MaxFilterAlerts {
 			return ErrFilterAlertLimit
 		}
-		return q.CreateIssueFilterAlert(ctx, store.CreateIssueFilterAlertParams{FilterID: id, ProjectID: p.ID, UserID: u.ID, Seen: seen})
+		if err := q.CreateIssueFilterAlert(ctx, store.CreateIssueFilterAlertParams{FilterID: id, ProjectID: p.ID, UserID: u.ID, Seen: seen}); err != nil {
+			return err
+		}
+		if limit.Kind == "" {
+			return nil
+		}
+		tx, ok := db.TxFrom(ctx)
+		if !ok {
+			return errors.New("filtros: sin transacción")
+		}
+		// Solo la fila sin límite: la de otro token encendida a la vez se queda con el suyo.
+		_, err = tx.Exec(ctx, writeAlertLimit+` WHERE a.filter_id = $1 AND a.user_id = $2 AND a.token_kind = ''`,
+			id, u.ID, limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs)
+		return err
 	})
 }
 
@@ -284,10 +334,49 @@ type FilterMatch struct {
 	AuthorID *uuid.UUID
 }
 
-// Matching da los issues de p que cumplen query, sin cuerpos ni etiquetas. Con más de max responde over y ninguno.
-func Matching(ctx context.Context, qr store.Querier, p conv.Project, query Query, max int) (found []FilterMatch, over bool, err error) {
+// Matching da los issues de p que cumplen query tal como los ve ahora la cuenta user, sin cuerpos ni etiquetas. Lo de otros
+// proyectos (sub-issues, bloqueos) cuenta solo si ella los lee: el aviso corre sin petición suya, y ni puede dar por libre o
+// terminado lo que en su pantalla no lo está ni contar lo que no ve. within son los límites del token con el que se encendió
+// (diferido.Actors): otro proyecto cuenta solo si además lo alcanzan todos. Con más de max responde over y ninguno.
+func Matching(ctx context.Context, qr store.Querier, user uuid.UUID, p conv.Project, query Query, max int, within ...authz.Actor) (found []FilterMatch, over bool, err error) {
 	s := &Service{q: qr}
+	// Sin poder comprobar un permiso no hay resultado: darlo por no leído cambiaría qué entra en el filtro.
+	var unchecked error
+	reader, base := notify.NewReader(qr), ctx
+	ctx = conv.WithReadable(ctx, func(_ context.Context, id uuid.UUID) bool {
+		ok, err := reader.User(base, user, id)
+		if ok && err == nil {
+			ok, err = diferido.AllRead(base, qr, within, id)
+		}
+		if err != nil {
+			unchecked = err
+		}
+		return ok && err == nil
+	})
+	// `cola:` cuenta solo si ella es miembro, y también quien encendió el aviso con su token.
+	ctx = conv.WithMember(ctx, func(_ context.Context, id uuid.UUID) bool {
+		u, err := qr.GetUser(base, user)
+		if err != nil {
+			unchecked = err
+			return false
+		}
+		pr, err := qr.GetProjectByID(base, id)
+		if err != nil {
+			unchecked = err
+			return false
+		}
+		az, in := authz.New(qr), authz.WithoutOrigin(authz.WithSession(base, nil))
+		for _, a := range append([]authz.Actor{authz.ActorOf(u)}, within...) {
+			if !az.Member(in, a, authz.ProjectRes(pr)) {
+				return false
+			}
+		}
+		return true
+	})
 	params, empty, err := s.params(ctx, []conv.Project{p}, query)
+	if err == nil {
+		err = unchecked
+	}
 	if err != nil || empty {
 		return nil, false, err
 	}

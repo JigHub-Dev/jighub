@@ -58,31 +58,46 @@ func TestLoSensiblePideConfirmar(t *testing.T) {
 	// Cada ruta sensible enseña la confirmación en vez de actuar. El id no importa: la puerta va antes que la búsqueda.
 	id := uuid.NewString()
 	rutas := []string{
-		"/ajustes/tokens", "/ajustes/tokens/" + id + "/rotar",
-		"/ajustes/agentes/robot/tokens", "/ajustes/agentes/robot/tokens/" + id + "/rotar",
-		"/orgs/equipo/agentes/robot/tokens", "/orgs/equipo/agentes/robot/tokens/" + id + "/rotar",
-		"/orgs/equipo/seguridad/scim/tokens", "/orgs/equipo/seguridad/scim/tokens/" + id + "/revocar",
-		"/orgs/equipo/aplicaciones/politica", "/orgs/equipo/aplicaciones/aprobar", "/orgs/equipo/aplicaciones/" + id + "/quitar",
-		"/orgs/equipo/identidad-ci", "/orgs/equipo/identidad-ci/" + id + "/estado", "/equipo/jig/ajustes/ci",
-		"/orgs/equipo/reglas", "/equipo/jig/ajustes/reglas", "/orgs/equipo/reglas/revocar", "/equipo/jig/ajustes/reglas/revocar",
-		"/orgs/equipo/redes", "/orgs/equipo/autorizaciones", "/admin/organizaciones/equipo/redes/quitar", "/orgs/equipo/proyectos-nuevos",
-		"/orgs/equipo/referencias", "/orgs/equipo/referencias/" + id + "/editar", "/orgs/equipo/referencias/" + id + "/quitar",
-		"/ajustes/desarrollador/aplicaciones", "/ajustes/desarrollador/aplicaciones/" + id + "/secreto",
-		"/orgs/equipo/aplicaciones", "/orgs/equipo/aplicaciones/" + id + "/secreto",
-		"/ajustes/seguridad/passkey/" + id + "/quitar", "/ajustes/seguridad/identidad/" + id + "/quitar", "/ajustes/seguridad/asegurar",
-		"/ajustes/dos-pasos/iniciar", "/ajustes/dos-pasos/confirmar", "/ajustes/dos-pasos/codigos", "/ajustes/dos-pasos/desactivar",
-		"/admin/cuentas/beto/administrador", "/admin/cuentas/beto/correo", "/admin/cuentas/beto/espacio", "/admin/cuentas/beto/agentes", "/admin/organizaciones/equipo/plan",
-		"/orgs/equipo/facturacion/limites", "/orgs/equipo/facturacion/limites/quitar",
+		"/ajustes/tokens",
+		"/ajustes/tokens/" + id + "/rotar",
+		"/ajustes/agentes/robot/tokens",
+		"/ajustes/agentes/robot/tokens/" + id + "/rotar",
+		"/orgs/equipo/agentes/robot/tokens",
+		"/orgs/equipo/agentes/robot/tokens/" + id + "/rotar",
+		"/orgs/equipo/seguridad/scim/tokens",
+		"/orgs/equipo/identidad-ci",
+		"/orgs/equipo/identidad-ci/" + id + "/estado",
+		"/equipo/jig/ajustes/ci",
+		"/ajustes/desarrollador/aplicaciones",
+		"/ajustes/desarrollador/aplicaciones/" + id + "/secreto",
+		"/orgs/equipo/aplicaciones",
+		"/orgs/equipo/aplicaciones/" + id + "/secreto",
+		"/ajustes/seguridad/passkey/" + id + "/quitar",
+		"/ajustes/seguridad/identidad/" + id + "/quitar",
+		"/ajustes/seguridad/asegurar",
+		"/ajustes/dos-pasos/iniciar",
+		"/ajustes/dos-pasos/confirmar",
+		"/ajustes/dos-pasos/codigos",
+		"/ajustes/dos-pasos/desactivar",
+		"/admin/cuentas/beto/administrador",
+		"/admin/cuentas/beto/correo",
 		"/orgs/equipo/miembros/" + beto.ID.String() + "/rol",
-		"/orgs/equipo/seguridad/tokens-agente/" + id + "/quitar", "/orgs/equipo/seguridad/tokens-agente/quitar-todos",
-		"/orgs/equipo/seguridad", "/orgs/equipo/seguridad/sso", "/orgs/equipo/seguridad/sso/activar", "/orgs/equipo/seguridad/sso/desactivar",
-		"/orgs/equipo/seguridad/sso/borrar", "/orgs/equipo/seguridad/sso/exigir", "/orgs/equipo/seguridad/sso/clave/rotar",
-		"/orgs/equipo/seguridad/sso/dominios", "/orgs/equipo/seguridad/sso/dominios/" + id + "/verificar", "/orgs/equipo/seguridad/sso/dominios/" + id + "/quitar",
-		"/orgs/equipo/seguridad/sso/saml", "/orgs/equipo/seguridad/sso/saml/certificado/preparar",
-		"/orgs/equipo/seguridad/sso/saml/certificado/activar", "/orgs/equipo/seguridad/sso/saml/certificado/descartar",
-		"/orgs/equipo/auditoria/envio", "/orgs/equipo/auditoria/envio/" + id, "/orgs/equipo/auditoria/envio/" + id + "/estado",
-		"/orgs/equipo/auditoria/envio/" + id + "/reanudar", "/orgs/equipo/auditoria/envio/" + id + "/secreto",
-		"/orgs/equipo/auditoria/envio/" + id + "/borrar", "/admin/auditoria/envio", "/admin/auditoria/envio/" + id + "/borrar",
+		"/orgs/equipo/seguridad/sso",
+		"/orgs/equipo/seguridad/sso/activar",
+		"/orgs/equipo/seguridad/sso/desactivar",
+		"/orgs/equipo/seguridad/sso/borrar",
+		"/orgs/equipo/seguridad/sso/exigir",
+		"/orgs/equipo/seguridad/sso/clave/rotar",
+		"/orgs/equipo/seguridad/sso/dominios",
+		"/orgs/equipo/seguridad/sso/dominios/" + id + "/verificar",
+		"/orgs/equipo/seguridad/sso/dominios/" + id + "/quitar",
+		"/orgs/equipo/seguridad/sso/saml",
+		"/orgs/equipo/seguridad/sso/saml/certificado/preparar",
+		"/orgs/equipo/seguridad/sso/saml/certificado/activar",
+		"/orgs/equipo/seguridad/sso/saml/certificado/descartar",
+		"/orgs/equipo/seguridad/sso/grupos",
+		"/orgs/equipo/seguridad/sso/grupos/atributo",
+		"/orgs/equipo/seguridad/sso/grupos/" + id + "/quitar",
 	}
 	for _, p := range rutas {
 		w := e.cpost(t, p, url.Values{"nombre": {"escrito a mano"}, "rol": {"owner"}, "cargo": {"dar"}, "correo": {"nueva@otra.test"}, "activa": {"si"}})
@@ -142,7 +157,7 @@ func TestLoSensiblePideConfirmar(t *testing.T) {
 		t.Fatalf("confirmación auditada: %d", n)
 	}
 
-	// La confirmación es de esa sesión y vence a los 10 minutos.
+	// La confirmación es de esa sesión y vence a las 2 horas.
 	confirmada := e.cookie
 	e.cookie = e.sesionSinConfirmar(t, "ana")
 	expect(t, e.cpost(t, "/ajustes/tokens", form), 200, pideConfirmar)
@@ -382,4 +397,19 @@ func TestConfirmarVolviendoAEntrarPorSSO(t *testing.T) {
 	if w := e.do(t, "GET", "/ajustes/tokens", nil, ses); w.Code != http.StatusSeeOther {
 		t.Fatalf("el token anterior sigue valiendo: %d", w.Code)
 	}
+}
+
+// Un secreto escrito a mano no vuelve en la página de confirmación: se escribe otra vez al enviar.
+func TestElSecretoNoVuelveEnLaConfirmacion(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	_, codes := e.activarTOTP(t)
+	e.cookie = e.sesionSinConfirmar(t, "ana")
+	const sso, secreto = "/orgs/equipo/seguridad/sso", "secreto-escrito-a-mano"
+	b := expect(t, e.cpost(t, sso, url.Values{"nombre": {"Okta"}, "client_secret": {secreto}}), 200, pideConfirmar, `name="s.client_secret" value="1"`)
+	if strings.Contains(b, secreto) {
+		t.Fatal("el secreto volvió en la pantalla de confirmación")
+	}
+	pending := url.Values{"volver": {sso}, "accion": {sso}, "c.nombre": {"Okta"}, "s.client_secret": {"1"}, "codigo": {codes[0]}}
+	expect(t, e.cpost(t, "/ajustes/confirmar", pending), 200, "Confirmado", `name="nombre" value="Okta"`, `name="client_secret" type="password"`)
 }

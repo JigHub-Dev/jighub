@@ -1,0 +1,61 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/analysis"
+	"jighub/internal/web/ui"
+)
+
+// propAnalysisDigest resume en la página de la propuesta los informes de la versión. Lo que dice un resultado vino en el
+// informe: se pinta como texto.
+templ propAnalysisDigest(files string, rev int, d *analysis.ProposalDigest) {
+	<section aria-labelledby="prop-analisis">
+		<h3 id="prop-analisis">Análisis de la versión { strconv.Itoa(rev) }</h3>
+		<ul>
+			for _, t := range d.Tools {
+				<li>
+					{ t.Tool }
+					if t.Category != "" {
+						<span class="mut">({ t.Category })</span>
+					}
+					: { plural(t.Results, "resultado", "resultados") }, { strconv.Itoa(t.New) } sin estar en el principal
+					if t.By != "" {
+						<span class="mut">{ " " }(enviado por { t.By })</span>
+					}
+					if t.Cut {
+						<span class="mut">{ " " }El informe no cupo entero.</span>
+					}
+				</li>
+			}
+			if d.HasCoverage {
+				<li>
+					if !d.Measured {
+						Cobertura enviada sin las líneas cambiadas.
+					} else if d.Changed == 0 {
+						La cobertura no mide ninguna de las líneas cambiadas.
+					} else {
+						Cobertura de lo cambiado: { analysisPercent(d.Covered, d.Changed) } ({ strconv.FormatInt(d.Covered, 10) } de { strconv.FormatInt(d.Changed, 10) } líneas)
+					}
+				</li>
+			}
+		</ul>
+		if len(d.New) > 0 {
+			<ul>
+				for _, f := range d.New {
+					<li>
+						{{ kind, label := analysisBadge(analysis.Finding{Severity: f.Severity, Level: f.Level}) }}
+						@ui.Pill(kind, label)
+						<span class="mono">{ analysisWhere(analysis.Finding{Path: f.Path, Line: int(f.Line)}) }</span>
+						<div>{ f.Message }</div>
+						<div class="mut mono">{ f.Tool } { f.RuleID }</div>
+					</li>
+				}
+			</ul>
+			if d.NNew > len(d.New) {
+				<p class="mut">Se nombran { strconv.Itoa(len(d.New)) } de { strconv.Itoa(d.NNew) }.</p>
+			}
+		}
+		<p><a href={ templ.SafeURL(files) }>Verlo sobre las líneas en «Archivos»</a></p>
+	</section>
+}

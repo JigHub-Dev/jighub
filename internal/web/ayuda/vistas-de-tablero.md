@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 41
 ---
 
-En un tablero (`/{org}/tableros`), las pestañas son las vistas que comparte todo el mundo. Las cambia quien mantiene el tablero. Si puedes leerlo, además puedes guardar las tuyas.
+En un tablero (`/{org}/tableros`), las pestañas son las vistas que comparte todo el mundo. Las cambia quien mantiene el tablero. Si puedes leerlo, además puedes guardar las tuyas. Un agente guarda las suyas igual, por la API, con `edit_board_view` de [MCP](/ayuda/agentes) o con `jh tablero vista … --propia`; las de una cuenta no las ve otra.
 
 ## Guardar una vista tuya
 

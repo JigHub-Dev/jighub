@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/authz"
+	"jighub/internal/quota"
 	"jighub/internal/store"
 )
 
@@ -114,7 +117,7 @@ func (s *Runs) Trigger(ctx context.Context, p store.Project, now time.Time) erro
 			failed = append(failed, err)
 		}
 	}
-	for _, d := range defs.Tasks {
+	for _, d := range ordered(defs.Tasks) {
 		if d.Triggered(EventLand) {
 			note(s.advance(ctx, p, d, tip, TriggerLand))
 		}
@@ -129,7 +132,7 @@ func (s *Runs) Trigger(ctx context.Context, p store.Project, now time.Time) erro
 				return err
 			}
 		}
-		for _, d := range at.Tasks {
+		for _, d := range ordered(at.Tasks) {
 			if d.Triggered(EventGreen) {
 				note(s.advance(ctx, p, d, green, TriggerGreen))
 			}
@@ -139,13 +142,49 @@ func (s *Runs) Trigger(ctx context.Context, p store.Project, now time.Time) erro
 	return errors.Join(failed...)
 }
 
-// ready dice si una tarea puede lanzarse sola: solo si alguien que administra aceptó esta definición.
-func (s *Runs) ready(ctx context.Context, p store.Project, d Definition) (map[string]string, bool, error) {
+// chain mira, al salir bien una ejecución, si hay automáticas que la piden, y las lanza sin esperar a la vuelta del reloj.
+// Sin las definiciones recordadas (proceso recién arrancado) no mira nada: lo hace el reloj.
+func (s *Runs) chain(ctx context.Context, p store.Project, done store.TaskRun) {
+	if p.ArchivedAt.Valid || p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
+		return
+	}
+	s.mu.Lock()
+	defs := s.loads[p.ID]
+	s.mu.Unlock()
+	if !slices.ContainsFunc(defs.Tasks, func(d Definition) bool {
+		return slices.Contains(d.Needs, done.Task) && (d.Triggered(EventLand) || d.Triggered(EventGreen))
+	}) {
+		return
+	}
+	// Quien preguntó por la que acabó puede irse ya: lanzar la siguiente es cosa de jighub.
+	ctx, cancel := context.WithTimeout(authz.AsSystem(context.WithoutCancel(ctx)), 10*time.Second)
+	defer cancel()
+	if err := s.Trigger(ctx, p, time.Now()); err != nil {
+		slog.WarnContext(ctx, "tareas: la que pedía a la que acabó saldrá con el reloj", "proyecto", p.Slug, "tarea", done.Task, "error", err)
+	}
+}
+
+// ready dice si una tarea puede lanzarse sola sobre @tx: solo si alguien que administra aceptó esta definición y, donde hay
+// secretos, ese código.
+func (s *Runs) ready(ctx context.Context, p store.Project, d Definition, tx uint64) (map[string]string, bool, error) {
 	if d.Runnable() != nil {
 		return nil, false, nil
 	}
 	ok, err := s.Secrets.Approved(ctx, p.ID, d.Name, d.Fingerprint())
-	if err != nil || !ok {
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		return nil, false, s.unaccepted(ctx, p, d, tx, nil)
+	}
+	if hold, err := s.Clearance(ctx, p, d, tx); err != nil || hold.Waiting() {
+		if err == nil {
+			s.held(ctx, p, d, tx, hold, nil)
+		}
+		return nil, false, err
+	}
+	// Con el entorno bloqueado no se lanza ni se marca: al quitarlo sale sobre lo último.
+	if why, err := s.locked(ctx, p, d.Environment, tx); err != nil || why != "" {
 		return nil, false, err
 	}
 	env, err := d.Env(nil)
@@ -162,6 +201,37 @@ func (s *Runs) ready(ctx context.Context, p store.Project, d Definition) (map[st
 
 // advance es `land` y `green`: como mucho una en marcha y una esperando; la que espera se cambia por la más nueva.
 func (s *Runs) advance(ctx context.Context, p store.Project, d Definition, tx uint64, trigger string) error {
+	if m, err := taskMark(ctx, s.q, p.ID, d.Name, markAuto); err != nil || uint64(m.Tx) >= tx {
+		return err
+	}
+	ok, err := s.Secrets.Approved(ctx, p.ID, d.Name, d.Fingerprint())
+	if err != nil || d.Runnable() != nil {
+		return err
+	}
+	if !ok {
+		return s.unaccepted(ctx, p, d, tx, nil)
+	}
+	if len(d.Needs) > 0 {
+		if tx, err = s.neededTx(ctx, p, d, tx); err != nil || tx == 0 {
+			return err
+		}
+	}
+	tip := tx
+	tx, hold, err := s.runnableTx(ctx, p, d, tip)
+	if err != nil {
+		return err
+	}
+	if hold.Waiting() {
+		s.held(ctx, p, d, tip, hold, nil)
+	}
+	if tx == 0 {
+		return nil
+	}
+	if tx != tip { // se retrocedió a lo aprobado: allí también tiene que haber salido bien lo que pide
+		if unmet, err := s.Unmet(ctx, p.ID, d.Needs, tx); err != nil || len(unmet) > 0 {
+			return err
+		}
+	}
 	due := func(q *store.Queries) (bool, error) {
 		m, err := taskMark(ctx, q, p.ID, d.Name, markAuto)
 		if err != nil || uint64(m.Tx) >= tx {
@@ -176,7 +246,7 @@ func (s *Runs) advance(ctx context.Context, p store.Project, d Definition, tx ui
 	if ok, err := due(s.q); err != nil || !ok {
 		return err
 	}
-	values, ok, err := s.ready(ctx, p, d)
+	values, ok, err := s.ready(ctx, p, d, tx)
 	if err != nil || !ok {
 		return err
 	}
@@ -207,21 +277,57 @@ func (s *Runs) advance(ctx context.Context, p store.Project, d Definition, tx ui
 	return s.launch(ctx, p, newRun{def: d, tx: tx, values: values, trigger: trigger, still: due})
 }
 
+// neededTx es, para `land` y `green` de una tarea con `needs`, el @N más nuevo hasta bound en el que salió bien todo lo que
+// pide, con la misma definición y sin revertir. Cero: ninguno todavía. Así no se crea nada que tenga que esperar, y una tarea
+// lenta no deja a la siguiente sin correr nunca porque siempre hay un @N más nuevo.
+func (s *Runs) neededTx(ctx context.Context, p store.Project, d Definition, bound uint64) (uint64, error) {
+	latest, err := s.q.LatestTxWithNeeds(ctx, store.LatestTxWithNeedsParams{ProjectID: p.ID, Needs: d.Needs, MaxTx: int64(bound)})
+	if err != nil || latest <= 0 {
+		return 0, err
+	}
+	tx := uint64(latest)
+	if tx == bound {
+		return tx, nil
+	}
+	if m, err := taskMark(ctx, s.q, p.ID, d.Name, markAuto); err != nil || uint64(m.Tx) >= tx {
+		return 0, err
+	}
+	at, err := Load(ctx, s.Jig, p.JigdProject, tx)
+	if err != nil {
+		return 0, err
+	}
+	if old, ok := at.Find(d.Name); !ok || old.Fingerprint() != d.Fingerprint() {
+		return 0, nil
+	}
+	if reverted, err := s.reverted(ctx, p, tx); err != nil || reverted {
+		return 0, err
+	}
+	return tx, nil
+}
+
+// reverted dice si ese @N del tronco se revirtió.
+func (s *Runs) reverted(ctx context.Context, p store.Project, tx uint64) (bool, error) {
+	log, err := s.Jig.Log(ctx, p.JigdProject, tx, tx, 1)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range log.Records {
+		if r.Tx == tx && r.RevertedBy != nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // DropReverted cancela la automática que esperaba sobre un @N que se revirtió.
 func (s *Runs) DropReverted(ctx context.Context, p store.Project, run store.TaskRun) error {
 	if run.State != RunQueued || run.TriggerKind != TriggerLand && run.TriggerKind != TriggerGreen {
 		return nil
 	}
-	log, err := s.Jig.Log(ctx, p.JigdProject, uint64(run.Tx), uint64(run.Tx), 1)
-	if err != nil {
+	if reverted, err := s.reverted(ctx, p, uint64(run.Tx)); err != nil || !reverted {
 		return err
 	}
-	for _, r := range log.Records {
-		if r.Tx == uint64(run.Tx) && r.RevertedBy != nil {
-			return s.revoke(ctx, p, run, fmt.Sprintf("@%d se revirtió antes de empezar.", run.Tx))
-		}
-	}
-	return nil
+	return s.revoke(ctx, p, run, fmt.Sprintf("@%d se revirtió antes de empezar.", run.Tx))
 }
 
 // once crea la ejecución si por ese suceso no se creó ya una desde since.
@@ -233,7 +339,7 @@ func (s *Runs) once(ctx context.Context, p store.Project, d Definition, tx uint6
 	if ok, err := pending(s.q); err != nil || !ok {
 		return err
 	}
-	values, ok, err := s.ready(ctx, p, d)
+	values, ok, err := s.ready(ctx, p, d, tx)
 	if err != nil || !ok {
 		return err
 	}
@@ -247,7 +353,7 @@ func (s *Runs) scheduled(ctx context.Context, p store.Project, d Definition, tip
 // releases lanza las tareas de las versiones publicadas hace poco en el tronco principal, con la definición de su @N, que tiene
 // que ser la de la punta (tip): publicar una versión sobre un @N viejo no resucita una definición anterior.
 func (s *Runs) releases(ctx context.Context, p store.Project, now time.Time, tip Defs) error {
-	rows, err := s.q.ListReleases(ctx, store.ListReleasesParams{ProjectID: p.ID, Column2: false})
+	rows, err := s.q.ListReleaseHeads(ctx, store.ListReleaseHeadsParams{ProjectID: p.ID, Column2: false}) // sin las notas: no hacen falta
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -262,7 +368,7 @@ func (s *Runs) releases(ctx context.Context, p store.Project, now time.Time, tip
 		if err != nil {
 			return err
 		}
-		for _, d := range defs.Tasks {
+		for _, d := range ordered(defs.Tasks) {
 			if at, ok := tip.Find(d.Name); !d.Triggered(EventRelease) || !ok || at.Fingerprint() != d.Fingerprint() {
 				continue
 			}
@@ -276,8 +382,17 @@ func (s *Runs) releases(ctx context.Context, p store.Project, now time.Time, tip
 
 // launch crea una automática y la envía. Que ya no haga falta, o que esperen demasiadas, no es un fallo.
 func (s *Runs) launch(ctx context.Context, p store.Project, n newRun) error {
+	// Una automática solo sustituye a otras automáticas, y no a una sobre un @N más nuevo.
+	n.supersedes = func(old store.TaskRun) bool { return Automatic(old) && uint64(old.Tx) <= n.tx }
 	run, err := s.create(ctx, p, n, nil)
 	if errors.Is(err, errNoNeed) {
+		return nil
+	}
+	// Sin cupo este mes no es un fallo: queda dicho en el registro y «Plan y facturación» enseña el cupo agotado. La que sale
+	// con cada cambio se vuelve a mirar en la vuelta siguiente, y sale en cuanto haya cupo.
+	var full *quota.Exceeded
+	if errors.As(err, &full) {
+		slog.DebugContext(ctx, "tareas: sin cupo de ejecuciones, no se lanzó sola", "proyecto", p.Slug, "tarea", n.def.Name)
 		return nil
 	}
 	if isInvalid(err) {

@@ -15,18 +15,21 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
-	"jighub/internal/db"
 	"jighub/internal/issues"
 	"jighub/internal/notify"
+	"jighub/internal/papelera"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
 const (
+	EveryDay   = "day"
 	EveryWeek  = "week"
 	EveryMonth = "month"
 
@@ -41,7 +44,7 @@ const (
 
 var (
 	ErrRecurringNotFound = errors.New("no existe esa repetición")
-	ErrSchedule          = errors.New("la frecuencia es cada semana (un día) o cada mes (del 1 al 31), a una hora de 0 a 23 UTC")
+	ErrSchedule          = errors.New("la frecuencia es cada día, cada semana o cada dos (uno o varios días) o cada mes (del 1 al 31), a una hora de 0 a 23 UTC")
 	ErrTemplate          = errors.New("el proyecto no tiene esa plantilla de issue")
 	ErrTemplateRequired  = errors.New("este proyecto exige una plantilla para abrir issues: elige una")
 	ErrTemplateBody      = errors.New("con una plantilla, el texto sale de ella: deja la descripción vacía")
@@ -56,16 +59,29 @@ var (
 var Weekdays = []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
 
 // NextDate es la primera fecha del calendario estrictamente posterior a after, en UTC. Un día del mes que el mes no tiene
-// cae en su último día.
-func NextDate(every string, weekday, monthDay, hour int, after time.Time) time.Time {
+// cae en su último día. Cada dos semanas, las semanas (de lunes a domingo) que tocan las marca prev, la fecha anterior; sin
+// prev vale la primera que llegue.
+func NextDate(every string, weekdays []int, everyWeeks, monthDay, hour int, prev, after time.Time) time.Time {
 	after = after.UTC()
 	y, m, d := after.Date()
-	if every == EveryWeek {
-		t := time.Date(y, m, d, hour, 0, 0, 0, time.UTC).AddDate(0, 0, (weekday-int(after.Weekday())+7)%7)
+	if every == EveryDay {
+		t := time.Date(y, m, d, hour, 0, 0, 0, time.UTC)
 		if !t.After(after) {
-			t = t.AddDate(0, 0, 7)
+			t = t.AddDate(0, 0, 1)
 		}
 		return t
+	}
+	if every == EveryWeek {
+		t := time.Date(y, m, d, hour, 0, 0, 0, time.UTC)
+		week := func(t time.Time) int64 { return (t.Unix()/86400 + 3) / 7 } // 1970-01-01 fue jueves
+		// Tres semanas bastan: cada dos, el hueco más largo entre dos fechas es de catorce días.
+		for i := range 22 {
+			c := t.AddDate(0, 0, i)
+			if c.After(after) && slices.Contains(weekdays, int(c.Weekday())) && (everyWeeks < 2 || prev.IsZero() || (week(c)-week(prev))%2 == 0) {
+				return c
+			}
+		}
+		return t.AddDate(0, 0, 7) // sin días no hay fila: validSchedule pide uno
 	}
 	for i := 0; ; i++ {
 		first := time.Date(y, m+time.Month(i), 1, hour, 0, 0, 0, time.UTC)
@@ -84,10 +100,26 @@ type RecurringInput struct {
 	Labels    []string
 	Assignees []string
 	Type      string
-	Every     string // week | month
-	Weekday   int    // con week: 0 domingo … 6 sábado
-	Day       int    // con month: 1 a 31
-	Hour      int    // UTC
+	Every     string // day | week | month
+	Weekdays  []int  // con week: uno o varios, 0 domingo … 6 sábado
+	// EveryWeeks, con week: 2 es cada dos semanas; 0 o 1, cada semana.
+	EveryWeeks int
+	Day        int // con month: 1 a 31
+	Hour       int // UTC
+	// SkipIfOpen: no abrir otro mientras el anterior que creó siga abierto. nil, al crear, es true.
+	SkipIfOpen *bool
+	// MaxOpen: cuántas abiertas a la vez con SkipIfOpen en false; 0 es DefaultMaxOpen.
+	MaxOpen int
+	// Queue mete el issue en la cola de agentes, con Priority (alta, normal o baja), lo que pide saber y, para repartirlo, las
+	// carpetas que toca, su talla (pequeña, mediana, grande) y el nivel mínimo (bajo, medio, alto).
+	Queue    bool
+	Priority string
+	Needs    []string
+	Folders  []string
+	Size     string
+	Level    string
+	// Plan son las tareas de un plan: el título y el texto son los del issue padre.
+	Plan []issues.PlanTask
 }
 
 // Recurring es una repetición guardada, con los nombres de lo que señala.
@@ -103,7 +135,8 @@ type Recurring struct {
 	TypeID     *uuid.UUID
 	Type       string
 	Every      string
-	Weekday    int
+	Weekdays   []int // con week, de lunes a domingo
+	EveryWeeks int
 	Day        int
 	Hour       int
 	CreatedBy  *uuid.UUID
@@ -114,19 +147,61 @@ type Recurring struct {
 	NextAt     time.Time
 	LastAt     *time.Time
 	LastNumber int
+	SkipIfOpen bool
+	// SkippedAt es la última fecha saltada porque SkippedNumber seguía abierto; nil si desde entonces creó uno.
+	SkippedAt     *time.Time
+	SkippedNumber int
+	MaxOpen       int
+	Queue         bool
+	Priority      int
+	Needs         []string
+	Folders       []string
+	Size, Level   int               // 0: sin decir (issues.SizeLabel, issues.LevelLabel)
+	Plan          []issues.PlanTask // con los nombres de hoy de sus etiquetas
+	// Hold dice por qué está esperando sin apagarse (HoldText); vacío si nada lo impide.
+	Hold string
 
-	limit tokenLimit
+	stored      []storedTask
+	openNumbers []int32
+	limit       tokenLimit
 }
 
 // TokenLimited dice si actúa con los límites del token con el que se creó o se encendió.
 func (r Recurring) TokenLimited() bool { return r.limit.Kind != "" }
 
+// SkipNote dice por qué se saltó la última fecha; vacío si no se saltó.
+func (r Recurring) SkipNote() string {
+	if r.SkippedAt == nil {
+		return ""
+	}
+	when := r.SkippedAt.UTC().Format("02/01/2006 15:04 UTC")
+	if !r.SkipIfOpen {
+		return fmt.Sprintf("El %s no se abrió otro: ya había %d abiertas, el tope; la última, el #%d.", when, r.MaxOpen, r.SkippedNumber)
+	}
+	return fmt.Sprintf("El %s no se abrió otro: el #%d seguía abierto.", when, r.SkippedNumber)
+}
+
 // Schedule dice cuándo se crea, en llano y con la zona horaria.
 func (r Recurring) Schedule() string {
 	at := fmt.Sprintf("a las %02d:00 UTC", r.Hour)
+	if r.Every == EveryDay {
+		return "cada día " + at
+	}
 	if r.Every == EveryWeek {
-		day := Weekdays[((r.Weekday%7)+7)%7]
-		return "cada " + day + " " + at
+		var days string
+		for i, d := range r.Weekdays {
+			switch {
+			case i > 0 && i == len(r.Weekdays)-1:
+				days += " y "
+			case i > 0:
+				days += ", "
+			}
+			days += Weekdays[((d%7)+7)%7]
+		}
+		if r.EveryWeeks == 2 {
+			return "cada dos semanas, " + days + " " + at
+		}
+		return "cada " + days + " " + at
 	}
 	s := fmt.Sprintf("el día %d de cada mes %s", r.Day, at)
 	if r.Day > 28 {
@@ -137,9 +212,10 @@ func (r Recurring) Schedule() string {
 
 const recurringSelect = `SELECT r.id, r.project_id, r.title, r.body, r.template, r.label_ids,
     array(SELECT l.name FROM labels l WHERE l.id = ANY(r.label_ids) ORDER BY lower(l.name)), r.assignees, r.type_id,
-    coalesce(t.name, ''), r.every, r.weekday, r.month_day, r.hour, r.created_by, coalesce(c.handle, ''), r.created_at, r.enabled,
-    r.disabled_reason, r.next_at, r.last_at, coalesce(r.last_number, 0),
-    r.token_kind, r.token_ref, r.token_perms, r.token_projects, r.token_orgs
+    coalesce(t.name, ''), r.every, r.weekdays, r.every_weeks, r.month_day, r.hour, r.created_by, coalesce(c.handle, ''), r.created_at, r.enabled,
+    r.disabled_reason, r.next_at, r.last_at, coalesce(r.last_number, 0), r.skip_if_open, r.skipped_at, coalesce(r.skipped_number, 0),
+    r.token_kind, r.token_ref, r.token_perms, r.token_projects, r.token_orgs, r.max_open, r.queue, r.priority, r.needs, r.plan,
+    r.open_numbers, r.folders, r.size, r.level
 FROM recurring_issues r
 LEFT JOIN issue_types t ON t.id = r.type_id
 LEFT JOIN users c ON c.id = r.created_by`
@@ -147,9 +223,10 @@ LEFT JOIN users c ON c.id = r.created_by`
 func scanRecurring(row pgx.Row) (Recurring, error) {
 	var r Recurring
 	err := row.Scan(&r.ID, &r.ProjectID, &r.Title, &r.Body, &r.Template, &r.LabelIDs, &r.Labels, &r.Assignees, &r.TypeID,
-		&r.Type, &r.Every, &r.Weekday, &r.Day, &r.Hour, &r.CreatedBy, &r.Owner, &r.CreatedAt, &r.Enabled,
-		&r.Reason, &r.NextAt, &r.LastAt, &r.LastNumber,
-		&r.limit.Kind, &r.limit.Ref, &r.limit.Perms, &r.limit.Projects, &r.limit.Orgs)
+		&r.Type, &r.Every, &r.Weekdays, &r.EveryWeeks, &r.Day, &r.Hour, &r.CreatedBy, &r.Owner, &r.CreatedAt, &r.Enabled,
+		&r.Reason, &r.NextAt, &r.LastAt, &r.LastNumber, &r.SkipIfOpen, &r.SkippedAt, &r.SkippedNumber,
+		&r.limit.Kind, &r.limit.Ref, &r.limit.Perms, &r.limit.Projects, &r.limit.Orgs,
+		&r.MaxOpen, &r.Queue, &r.Priority, &r.Needs, &r.stored, &r.openNumbers, &r.Folders, &r.Size, &r.Level)
 	return r, err
 }
 
@@ -163,7 +240,8 @@ func (s *Service) loadRecurring(ctx context.Context, project, id uuid.UUID) (Rec
 
 // ListRecurring devuelve las repeticiones del proyecto, de la más vieja a la más nueva.
 func (s *Service) ListRecurring(ctx context.Context, actor authz.Actor, cp conv.Project) ([]Recurring, error) {
-	if _, err := s.manage(ctx, actor, cp); err != nil {
+	p, err := s.sees(ctx, actor, cp)
+	if err != nil {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, recurringSelect+` WHERE r.project_id = $1 ORDER BY r.created_at, r.id`, cp.ID)
@@ -179,7 +257,19 @@ func (s *Service) ListRecurring(ctx context.Context, actor authz.Actor, cp conv.
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if !out[i].Enabled {
+			continue
+		}
+		if out[i].Hold, err = s.held(ctx, p, out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, s.planLabelNames(ctx, cp, out)
 }
 
 // Templates son las plantillas de issue del proyecto en la punta del tronco.
@@ -229,8 +319,11 @@ func validSchedule(in RecurringInput) bool {
 		return false
 	}
 	switch in.Every {
+	case EveryDay:
+		return true
 	case EveryWeek:
-		return in.Weekday >= 0 && in.Weekday <= 6
+		return in.EveryWeeks >= 0 && in.EveryWeeks <= 2 && len(in.Weekdays) > 0 &&
+			!slices.ContainsFunc(in.Weekdays, func(d int) bool { return d < 0 || d > 6 })
 	case EveryMonth:
 		return in.Day >= 1 && in.Day <= 31
 	}
@@ -240,7 +333,7 @@ func validSchedule(in RecurringInput) bool {
 // resolveRecurring convierte lo pedido en una repetición, comprobando que existe lo que señala y que actor puede pedirlo.
 func (s *Service) resolveRecurring(ctx context.Context, actor authz.Actor, p store.Project, cp conv.Project, in RecurringInput) (Recurring, error) {
 	r := Recurring{ProjectID: p.ID, Title: strings.Join(strings.Fields(in.Title), " "), Body: strings.TrimSpace(in.Body),
-		Template: strings.TrimSpace(in.Template), Every: in.Every, Hour: in.Hour, Day: 1, LabelIDs: []uuid.UUID{}}
+		Template: strings.TrimSpace(in.Template), Every: in.Every, Hour: in.Hour, Day: 1, Weekdays: []int{}, EveryWeeks: 1, LabelIDs: []uuid.UUID{}}
 	if p.IssuesOff {
 		return r, issues.ErrSectionOff
 	}
@@ -248,16 +341,58 @@ func (s *Service) resolveRecurring(ctx context.Context, actor authz.Actor, p sto
 		return r, issues.ErrTitle
 	}
 	if !validSchedule(in) {
-		return r, ErrSchedule
+		return r, campoerr.Con(ErrSchedule, scheduleField(in))
 	}
-	if r.Every == EveryWeek {
-		r.Weekday = in.Weekday
-	} else {
+	r.MaxOpen, r.Needs, r.Folders = DefaultMaxOpen, []string{}, []string{}
+	fit := len(in.Folders) > 0 || in.Size != "" || in.Level != ""
+	if in.MaxOpen != 0 {
+		if in.MaxOpen < 2 || in.MaxOpen > MaxMaxOpen || in.SkipIfOpen == nil || *in.SkipIfOpen {
+			return r, ErrMaxOpen
+		}
+		r.MaxOpen = in.MaxOpen
+	}
+	if len(in.Plan) > 0 && (r.Template != "" || len(in.Assignees) > 0 || strings.TrimSpace(in.Type) != "" || in.Queue || in.Priority != "" || len(in.Needs) > 0 || fit) {
+		return r, ErrPlanExtras
+	}
+	switch {
+	case in.Queue:
+		r.Queue = true
+		var err error
+		if r.Priority, err = issues.ParsePriority(in.Priority); err != nil {
+			return r, err
+		}
+		if r.Needs, err = issues.ParseSkills(in.Needs, issues.QueueNeedsMax); err != nil {
+			return r, err
+		}
+		if r.Folders, err = issues.ParseFolders(in.Folders, issues.QueueFoldersMax); err != nil {
+			return r, err
+		}
+		if r.Size, err = issues.ParseSize(in.Size); err != nil {
+			return r, err
+		}
+		if r.Level, err = issues.ParseLevel(in.Level); err != nil {
+			return r, err
+		}
+	case in.Priority != "" || len(in.Needs) > 0 || fit:
+		return r, ErrQueueFields
+	}
+	switch r.Every {
+	case EveryWeek:
+		r.Weekdays, r.EveryWeeks = weekOrder(in.Weekdays), max(in.EveryWeeks, 1)
+	case EveryMonth:
 		r.Day = in.Day
 	}
 	cat, err := s.Templates(ctx, p)
 	if err != nil {
 		return r, err
+	}
+	if len(in.Plan) > 0 {
+		if !cat.BlankEnabled {
+			return r, ErrTemplateRequired
+		}
+		if r.stored, err = s.resolvePlan(ctx, cp, in); err != nil {
+			return r, err
+		}
 	}
 	if r.Template == "" {
 		if !cat.BlankEnabled {
@@ -280,7 +415,11 @@ func (s *Service) resolveRecurring(ctx context.Context, actor authz.Actor, p sto
 	labelNames := clean(in.Labels, "")
 	r.Assignees = clean(in.Assignees, "@")
 	if len(labelNames) > maxRecurLabels || len(r.Assignees) > maxRecurAssign {
-		return r, ErrTooManyPicked
+		picked := badLabels
+		if len(labelNames) <= maxRecurLabels {
+			picked = badAssignees
+		}
+		return r, campoerr.Con(ErrTooManyPicked, picked)
 	}
 	if len(labelNames) > 0 {
 		all, err := s.labels.Effective(ctx, cp)
@@ -296,13 +435,13 @@ func (s *Service) resolveRecurring(ctx context.Context, actor authz.Actor, p sto
 				}
 			}
 			if !found {
-				return r, ErrLabel
+				return r, campoerr.Con(ErrLabel, badLabels)
 			}
 		}
 	}
 	if len(r.Assignees) > 0 {
 		if err := s.issues.CheckAssignees(ctx, cp, r.Assignees); err != nil {
-			return r, err
+			return r, assigneeField(err, badAssignees)
 		}
 	}
 	if name := strings.TrimSpace(in.Type); name != "" {
@@ -312,13 +451,27 @@ func (s *Service) resolveRecurring(ctx context.Context, actor authz.Actor, p sto
 		}
 		r.TypeID, r.Type = &t.ID, t.Name
 	}
+	if r.Work() {
+		return r, s.mayWork(ctx, actor, p)
+	}
 	return r, s.mayOpen(ctx, actor, p, r.picked())
+}
+
+// weekOrder deja los días de lunes a domingo y sin repetir.
+func weekOrder(days []int) []int {
+	out := slices.Clone(days)
+	slices.SortFunc(out, func(a, b int) int { return (a+6)%7 - (b+6)%7 })
+	return slices.Compact(out)
 }
 
 // CreateRecurring guarda una repetición a nombre de actor. El primer issue se crea en la próxima fecha.
 func (s *Service) CreateRecurring(ctx context.Context, actor authz.Actor, cp conv.Project, in RecurringInput) (Recurring, error) {
-	p, err := s.manage(ctx, actor, cp)
+	work := in.Queue || len(in.Plan) > 0
+	p, err := s.sees(ctx, actor, cp)
 	if err != nil {
+		return Recurring{}, err
+	}
+	if err := s.authorize(ctx, actor, p, cp, work); err != nil {
 		return Recurring{}, err
 	}
 	r, err := s.resolveRecurring(ctx, actor, p, cp, in)
@@ -329,7 +482,8 @@ func (s *Service) CreateRecurring(ctx context.Context, actor authz.Actor, cp con
 	if err != nil {
 		return r, err
 	}
-	next := NextDate(r.Every, r.Weekday, r.Day, r.Hour, s.now())
+	next := NextDate(r.Every, r.Weekdays, r.EveryWeeks, r.Day, r.Hour, time.Time{}, s.now())
+	skip := in.SkipIfOpen == nil || *in.SkipIfOpen
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($2::text || current_schema() || ':' || $1::uuid::text, 0))`, p.ID, recurringSchema); err != nil {
 			return err
@@ -341,27 +495,36 @@ func (s *Service) CreateRecurring(ctx context.Context, actor authz.Actor, cp con
 		if n >= MaxRecurring {
 			return ErrTooManyRecurring
 		}
+		var plan any // NULL sin plan
+		if len(r.stored) > 0 {
+			plan = r.stored
+		}
 		return tx.QueryRow(ctx, `INSERT INTO recurring_issues (project_id, title, body, template, label_ids, assignees, type_id, every,
-    weekday, month_day, hour, created_by, next_at, token_kind, token_ref, token_perms, token_projects, token_orgs)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
-			p.ID, r.Title, r.Body, r.Template, r.LabelIDs, r.Assignees, r.TypeID, r.Every, r.Weekday, r.Day, r.Hour,
-			actor.ID, next, limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs).Scan(&r.ID)
+    weekdays, month_day, hour, created_by, next_at, token_kind, token_ref, token_perms, token_projects, token_orgs, skip_if_open,
+    max_open, queue, priority, needs, plan, folders, size, level, every_weeks)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28) RETURNING id`,
+			p.ID, r.Title, r.Body, r.Template, r.LabelIDs, r.Assignees, r.TypeID, r.Every, r.Weekdays, r.Day, r.Hour,
+			actor.ID, next, limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs, skip, r.MaxOpen, r.Queue, r.Priority,
+			r.Needs, plan, r.Folders, r.Size, r.Level, r.EveryWeeks).Scan(&r.ID)
 	})
 	if err != nil {
 		return r, err
 	}
-	s.recordRecurring(ctx, actor, cp, audit.AutomationCreated, r.ID, map[string]any{"cada": r.Every, "con_token": limit.Kind != ""})
-	return s.loadRecurring(ctx, p.ID, r.ID)
+	s.recordRecurring(ctx, actor, cp, audit.AutomationCreated, r.ID, map[string]any{"cada": r.Every, "con_token": limit.Kind != "",
+		"en_cola": r.queued(), "tareas": len(r.stored)})
+	out, err := s.loadRecurring(ctx, p.ID, r.ID)
+	if err != nil {
+		return out, err
+	}
+	one := []Recurring{out}
+	err = s.planLabelNames(ctx, cp, one)
+	return one[0], err
 }
 
 // SetRecurringEnabled pausa o enciende. Encenderla la deja a nombre de actor (con los límites de su token, si es un token) y
 // la próxima fecha es la siguiente desde ahora: no recupera las saltadas. Dice false si ya estaba así.
 func (s *Service) SetRecurringEnabled(ctx context.Context, actor authz.Actor, cp conv.Project, id uuid.UUID, on bool) (bool, error) {
-	p, err := s.manage(ctx, actor, cp)
-	if err != nil {
-		return false, err
-	}
-	r, err := s.loadRecurring(ctx, p.ID, id)
+	p, r, err := s.own(ctx, actor, cp, id)
 	if err != nil {
 		return false, err
 	}
@@ -392,7 +555,8 @@ func (s *Service) SetRecurringEnabled(ctx context.Context, actor authz.Actor, cp
 	if err != nil {
 		return false, err
 	}
-	next := NextDate(r.Every, r.Weekday, r.Day, r.Hour, s.now())
+	// Cada dos semanas sigue en las mismas semanas que antes de la pausa.
+	next := NextDate(r.Every, r.Weekdays, r.EveryWeeks, r.Day, r.Hour, r.NextAt, s.now())
 	tag, err := s.pool.Exec(ctx, `UPDATE recurring_issues SET enabled = true, disabled_reason = '', created_by = $3, next_at = $4,
     checked_at = NULL, token_kind = $5, token_ref = $6, token_perms = $7, token_projects = $8, token_orgs = $9
 WHERE project_id = $1 AND id = $2 AND NOT enabled`, p.ID, id, actor.ID, next, limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs)
@@ -403,18 +567,53 @@ WHERE project_id = $1 AND id = $2 AND NOT enabled`, p.ID, id, actor.ID, next, li
 	return true, nil
 }
 
+// SetRecurringSkipIfOpen cambia si se salta la fecha mientras el anterior siga abierto. No cambia a nombre de quién está.
+// Quitarlo hace que abra más: pide lo mismo que abrir ese issue a mano. Dice false si ya estaba así.
+func (s *Service) SetRecurringSkipIfOpen(ctx context.Context, actor authz.Actor, cp conv.Project, id uuid.UUID, on bool) (bool, error) {
+	p, r, err := s.own(ctx, actor, cp, id)
+	if err != nil {
+		return false, err
+	}
+	if r.SkipIfOpen == on {
+		return false, nil
+	}
+	if !on {
+		if err := s.mayOpen(ctx, actor, p, r.picked()); err != nil {
+			return false, err
+		}
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE recurring_issues SET skip_if_open = $3, skipped_at = NULL, skipped_number = NULL
+WHERE project_id = $1 AND id = $2 AND skip_if_open <> $3`, p.ID, id, on)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
+	}
+	s.recordRecurring(ctx, actor, cp, audit.AutomationUpdated, id, map[string]any{"saltar_si_sigue_abierto": on})
+	return true, nil
+}
+
+// skip salta la fecha cumplida porque ya hay abiertas las que se toleran: avanza a next y lo anota. Otra pasada que ya
+// avanzó la fecha no deja nada que cambiar.
+func (s *Service) skip(ctx context.Context, r Recurring, open []int32, next, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE recurring_issues SET next_at = $3, skipped_at = $4, skipped_number = $5, open_numbers = $6
+WHERE id = $1 AND enabled AND next_at = $2`, r.ID, r.NextAt, next, now, open[len(open)-1], open)
+	return err
+}
+
 // DeleteRecurring borra una repetición. Los issues que creó se quedan.
 func (s *Service) DeleteRecurring(ctx context.Context, actor authz.Actor, cp conv.Project, id uuid.UUID) error {
-	p, err := s.manage(ctx, actor, cp)
+	p, _, err := s.own(ctx, actor, cp, id)
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM recurring_issues WHERE project_id = $1 AND id = $2`, p.ID, id)
+	err = papelera.Delete(ctx, s.pool, actor, papelera.What{Kind: papelera.RecurringIssue, ID: id, Org: p.OrgID, Project: p.ID}, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM recurring_issues WHERE project_id = $1 AND id = $2`, p.ID, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrRecurringNotFound
+		}
+		return err
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrRecurringNotFound
 	}
 	s.recordRecurring(ctx, actor, cp, audit.AutomationDeleted, id, nil)
 	return nil
@@ -489,23 +688,33 @@ func (s *Service) runRecurring(ctx context.Context, id uuid.UUID) (int, error) {
 	if r.NextAt.After(now) {
 		return 0, nil
 	}
-	in, reason, err := s.compose(ctx, r, p, cp)
+	// Parado, congelado o sin sitio en la cola: la fecha no avanza y al levantarse se crea uno.
+	if code, err := s.held(ctx, p, r); err != nil || code != "" {
+		return 0, err
+	}
+	b, reason, err := s.prepare(ctx, r, p, cp)
 	if err != nil {
 		return 0, err
 	}
 	if reason != "" {
 		return 0, s.disableRecurring(ctx, r, p, cp, reason)
 	}
-	// La fecha siguiente es la primera futura: si se saltaron varias, se crea un solo issue. Avanzarla es lo primero de la
-	// transacción que lo crea: otra pasada espera en la fila, ya no la encuentra igual y no crea nada.
-	next := NextDate(r.Every, r.Weekday, r.Day, r.Hour, now)
-	in.Lock = func(ctx context.Context, _ store.Querier) error {
-		tx, ok := db.TxFrom(ctx)
-		if !ok {
-			return errors.New("issues repetidos: sin transacción")
-		}
-		tag, err := tx.Exec(ctx, `UPDATE recurring_issues SET next_at = $3, last_at = $4 WHERE id = $1 AND enabled AND next_at = $2`,
-			r.ID, r.NextAt, next, now)
+	// La fecha siguiente es la primera futura: si se saltaron varias, se crea un solo issue.
+	next := NextDate(r.Every, r.Weekdays, r.EveryWeeks, r.Day, r.Hour, r.NextAt, now)
+	// Después de componerlo: lo que la apaga (la plantilla, el texto) se sabe aunque el anterior siga abierto.
+	open, err := s.stillOpen(ctx, r)
+	if err != nil {
+		return 0, err
+	}
+	if len(open) >= r.OpenCap() {
+		slog.Info("issues repetidos: fecha saltada, hay anteriores abiertas", "repeticion", r.ID, "abiertas", len(open))
+		return 0, s.skip(ctx, r, open, next, now)
+	}
+	// Avanzar la fecha va al principio de la transacción que lo crea: otra pasada (o «lanzar ahora») espera en la fila, ya no
+	// la encuentra igual y no crea nada.
+	lock := func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE recurring_issues SET next_at = $3, last_at = $4, skipped_at = NULL, skipped_number = NULL
+WHERE id = $1 AND enabled AND next_at = $2 AND last_at IS NOT DISTINCT FROM $5`, r.ID, r.NextAt, next, now, r.LastAt)
 		if err != nil {
 			return err
 		}
@@ -514,25 +723,17 @@ func (s *Service) runRecurring(ctx context.Context, id uuid.UUID) (int, error) {
 		}
 		return nil
 	}
-	in.InTx = func(ctx context.Context, _ store.Querier, number int) error {
-		tx, ok := db.TxFrom(ctx)
-		if !ok {
-			return errors.New("issues repetidos: sin transacción")
-		}
-		_, err := tx.Exec(ctx, `UPDATE recurring_issues SET last_number = $2 WHERE id = $1`, r.ID, number)
-		return err
-	}
 	author := conv.User(owner.ID, owner.Handle)
 	if owner.Kind == "agent" {
 		author.Kind = "agent"
 	}
-	_, err = s.issues.Create(ctx, cp, author, in)
+	_, err = s.emit(ctx, cp, author, b, lock, remember(r.ID, open))
 	switch {
 	case err == nil:
 		return 1, nil
-	case errors.Is(err, errTaken), errors.Is(err, issues.ErrSectionOff):
+	case errors.Is(err, errTaken), errors.Is(err, issues.ErrSectionOff), errors.Is(err, issues.ErrQueueFull):
 		return 0, nil
-	case errors.Is(err, issues.ErrTitle), errors.Is(err, conv.ErrTooLong):
+	case errors.Is(err, issues.ErrTitle), errors.Is(err, issues.ErrPlan), errors.Is(err, conv.ErrTooLong):
 		return 0, s.disableRecurring(ctx, r, p, cp, ReasonContent)
 	}
 	// Pasajero (cupo de escritura, una importación en marcha, la base): la fecha no avanzó y se reintenta.
@@ -564,6 +765,9 @@ func (s *Service) checkRecurring(ctx context.Context, r Recurring, p store.Proje
 		return u, ReasonOwner, nil
 	}
 	allowed := func(actor authz.Actor) error {
+		if r.Work() { // quien responde por trabajo del enjambre es una persona que hoy ordena la cola
+			return s.mayWork(ctx, actor, p)
+		}
 		if err := s.may(ctx, actor, p); err != nil {
 			return err
 		}
@@ -603,6 +807,9 @@ func (s *Service) compose(ctx context.Context, r Recurring, p store.Project, cp 
 			return in, "", err
 		}
 		t, found := issues.FindTemplate(cat.Templates, r.Template)
+		if !found && slices.Contains(cat.Unread, r.Template) {
+			return in, "", fmt.Errorf("issues repetidos: no se pudo leer la plantilla «%s»; se reintenta", r.Template)
+		}
 		if !found {
 			return in, ReasonTemplate, nil
 		}
@@ -670,53 +877,22 @@ func templateBody(t issues.Template) string {
 }
 
 // disableRecurring apaga una repetición y lo audita. Si es porque quien la puso ya no puede (sin acceso, cuenta suspendida o
-// desactivada), avisa además en la bandeja a quien mantiene el proyecto, sin decir de la cuenta ni del motivo. El apagado y los
-// avisos van en la misma transacción y solo los hace quien la encuentra encendida: se avisa una vez.
+// desactivada), avisa además en la bandeja a quien mantiene el proyecto, sin decir de la cuenta ni del motivo.
 func (s *Service) disableRecurring(ctx context.Context, r Recurring, p store.Project, cp conv.Project, code string) error {
-	var tell []uuid.UUID
-	kind := string(notify.KindRecurringOff)
+	const update = `UPDATE recurring_issues SET enabled = false, disabled_reason = $2 WHERE id = $1 AND enabled`
+	var off bool
+	var err error
 	if code == ReasonOwner {
-		people, err := notify.AuthzDirectory{Q: s.q, A: s.authz}.Approvers(ctx, p)
-		if err != nil {
-			return err
-		}
-		readers := notify.NewReader(s.q)
-		for _, user := range people {
-			sees, err := readers.UserSees(ctx, user, kind, p.ID)
-			if err != nil {
-				return err
-			}
-			if sees {
-				tell = append(tell, user)
-			}
-		}
+		full := cp.OrgSlug + "/" + cp.Slug
+		off, err = s.turnOff(ctx, p, offNotice{
+			kind: notify.KindRecurringOff, subject: "repeticion " + r.ID.String(), href: "/" + full + "/ajustes/issues-repetidos",
+			title: "Se apagó un issue que se repite en " + full + ": «" + r.Title + "». Quien lo puso ya no puede abrirlo.",
+		}, update, r.ID, code)
+	} else {
+		var tag pgconn.CommandTag
+		tag, err = s.pool.Exec(ctx, update, r.ID, code)
+		off = tag.RowsAffected() > 0
 	}
-	full := cp.OrgSlug + "/" + cp.Slug
-	title := "Se apagó un issue que se repite en " + full + ": «" + r.Title + "». Quien lo puso ya no puede abrirlo."
-	href, subject := "/"+full+"/ajustes/issues-repetidos", "repeticion "+r.ID.String()
-	off := false
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE recurring_issues SET enabled = false, disabled_reason = $2 WHERE id = $1 AND enabled`, r.ID, code)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		off = true
-		q := store.New(tx)
-		for _, user := range tell {
-			_, err := q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
-				UserID: user, ProjectID: &p.ID, Kind: kind, Subject: subject, Title: title, Href: href, Detail: []byte("{}"),
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				_, err = q.InsertNotification(ctx, store.InsertNotificationParams{
-					UserID: user, ProjectID: &p.ID, Kind: kind, Urgency: string(notify.Immediate), Subject: subject, Title: title, Href: href, Detail: []byte("{}"),
-				})
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	})
 	if err != nil || !off {
 		return err
 	}

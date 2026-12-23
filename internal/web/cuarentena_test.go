@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,40 @@ func TestCuentaDadaDeBajaQueVuelveNoEntra(t *testing.T) {
 		t.Fatalf("antes de nada el token ya no vale: %d", got)
 	}
 
+	// Lo que enseña su perfil, y un correo que esperaba en la cola.
+	w.sql(t, `UPDATE users SET bio = 'zzbiografia', company = 'zzempresa', display_name = 'zzNombre' WHERE handle = 'carla'`)
+	w.sql(t, `INSERT INTO profile_status (user_id, message) VALUES ($1, 'zzestado')`, carla.ID)
+	w.sql(t, `INSERT INTO security_mails (user_id, address, subject, body, href) VALUES ($1, 'carla@example.com', 'aviso', 'cuerpo', '/ajustes')`, carla.ID)
+	visit := func(path string) int {
+		r := httptest.NewRequest(http.MethodGet, origin+path, nil)
+		res := httptest.NewRecorder()
+		w.h.ServeHTTP(res, r)
+		return res.Code
+	}
+	public := []string{"/u/carla", "/u/carla.atom", "/u/carla/tarjeta.png", "/u/carla/listas", "/api/v1/users/carla", "/api/v1/users/carla/fragments"}
+	for _, path := range public {
+		if got := visit(path); got != http.StatusOK {
+			t.Fatalf("antes de nada %s: %d", path, got)
+		}
+	}
+	queued := func() int {
+		t.Helper()
+		rows, err := w.q.ListPendingSecurityMails(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range rows {
+			if m.Handle == "carla" {
+				n++
+			}
+		}
+		return n
+	}
+	if queued() == 0 {
+		t.Fatal("la prueba no dejó ningún correo en la cola")
+	}
+
 	listed(t, dir, purgados.NewRow(purgados.Account, uuid.Nil, carla.ID))
 	start := func(purge bool) {
 		t.Helper()
@@ -76,10 +111,32 @@ func TestCuentaDadaDeBajaQueVuelveNoEntra(t *testing.T) {
 	}
 	expect(t, w.as(w.ana).get(t, "/ajustes/perfil"), http.StatusOK) // solo la anotada
 
+	// Para los demás no existe, tampoco para quien administra, y no queda nada de su perfil.
+	for _, path := range public {
+		if got := visit(path); got != http.StatusNotFound {
+			t.Errorf("apartada, %s: %d", path, got)
+		}
+	}
+	w.sql(t, `UPDATE users SET is_instance_admin = true WHERE handle = 'ana'`)
+	expect(t, w.as(w.ana).get(t, "/u/carla"), http.StatusNotFound)
+	w.sql(t, `UPDATE users SET is_instance_admin = false WHERE handle = 'ana'`)
+	for _, mark := range []string{"zzbiografia", "zzempresa", "zzNombre", "zzestado"} {
+		if found := columnsWith(t, w, mark); len(found) != 0 {
+			t.Errorf("%s sigue en %v", mark, found)
+		}
+	}
+	if n := queued(); n != 0 {
+		t.Errorf("siguen en cola %d correos suyos", n)
+	}
+
 	// Reversible: sin la línea, la cuenta vuelve a estar como estaba.
 	listed(t, dir)
 	start(false)
 	expect(t, w.as(w.carla).get(t, "/ajustes/perfil"), http.StatusOK)
+	expect(t, w.as(w.ana).get(t, "/u/carla"), http.StatusOK, "zzbiografia", "zzNombre")
+	if queued() == 0 {
+		t.Error("soltada, su correo no volvió a la cola")
+	}
 }
 
 func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
@@ -117,11 +174,19 @@ func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
 	w.ve(t, page, nil, http.StatusNotFound)
 	w.ve(t, issuesDeJig+"/1", w.ana, http.StatusOK)
 
-	// Un texto cierra el proyecto entero, también para su dueña.
-	listed(t, dir, purgados.NewRow(purgados.Comment, w.project.ID, comment))
+	// Un título (sus copias no se apartan una a una) cierra el proyecto entero, también para su dueña.
+	listed(t, dir, purgados.Entry{At: time.Now().UTC().Truncate(time.Second), Kind: purgados.IssueTitle, Project: w.project.ID, Number: 1,
+		From: time.Unix(0, 0), To: purgados.StillCurrent()})
 	start()
 	w.ve(t, issuesDeJig+"/1", w.ana, http.StatusNotFound)
 	w.ve(t, issuesDeJig+"/1", nil, http.StatusNotFound)
+
+	// Un comentario se aparta él solo.
+	listed(t, dir, purgados.NewRow(purgados.Comment, w.project.ID, comment))
+	start()
+	if res := w.as(w.ana).get(t, issuesDeJig+"/1"); res.Code != http.StatusOK || strings.Contains(res.Body.String(), "zzcomentarioanotado") {
+		t.Errorf("el comentario apartado: %d", res.Code)
+	}
 	w.ve(t, page, nil, http.StatusOK) // lo que dejó de estar en la lista se suelta
 
 	// Quien administra lo ve y lo vuelve a eliminar, confirmándolo.
@@ -135,12 +200,15 @@ func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
 	}
 	line := strings.TrimSpace(string(b))
 	expect(t, w.cpost(t, screen+"/cuarentena", url.Values{"linea": {line}}), http.StatusOK, "No se puede deshacer")
-	if w.count(t, `SELECT count(*) FROM conv_comments WHERE body = 'zzcomentarioanotado'`) != 1 {
+	if w.count(t, `SELECT count(*) FROM quarantine_stash WHERE original = 'zzcomentarioanotado'`) != 1 {
 		t.Fatal("borró sin confirmar")
 	}
 	expect(t, w.cpost(t, screen+"/cuarentena", url.Values{"linea": {line}, "confirmar": {"si"}}), http.StatusSeeOther)
 	if w.count(t, `SELECT count(*) FROM conv_comments WHERE body = 'zzcomentarioanotado'`) != 0 {
 		t.Error("confirmado y sigue el texto")
+	}
+	if w.count(t, `SELECT count(*) FROM quarantine_stash`) != 0 {
+		t.Error("confirmado y sigue guardado")
 	}
 	w.ve(t, issuesDeJig+"/1", nil, http.StatusOK)
 }

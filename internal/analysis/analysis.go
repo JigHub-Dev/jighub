@@ -1,5 +1,5 @@
 // Package analysis guarda lo que dicen los informes de análisis que jighub RECIBE sobre un @N: resultados SARIF 2.1.0 y
-// cobertura (perfil de Go, lcov, Cobertura XML y JaCoCo XML). jighub no ejecuta ningún analizador (docs/diseno/RESULTADOS-DE-ANALISIS.md).
+// cobertura (perfil de Go, lcov, y Cobertura, JaCoCo y Clover en XML). jighub no ejecuta ningún analizador (docs/diseno/RESULTADOS-DE-ANALISIS.md).
 //
 // El informe es entrada hostil: se lee en flujo y con topes (sarif.go, coverage.go), el texto queda sin caracteres de control
 // ni invisibles y las rutas son relativas al proyecto (clean.go).
@@ -12,9 +12,12 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +31,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/checks"
 	"jighub/internal/db"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -85,7 +89,7 @@ var (
 	ErrState    = errors.New("ya está así")
 	ErrReason   = errors.New("escribe el motivo, de hasta 500 caracteres")
 	ErrCursor   = errors.New("la lista cambió desde que empezaste a leerla: pídela desde el principio")
-	ErrTooBig   = errors.New("el informe pasa de los topes de tamaño, anidado o cantidad")
+	ErrTooBig   = errors.New(fmt.Sprintf("el informe pasa de los topes de tamaño, anidado o cantidad (por envío, como mucho %d MiB sin comprimir, %d ejecuciones, %d resultados, %d archivos y %d niveles de anidado): repártelo por categorías", MaxRaw>>20, MaxRuns, MaxResults, MaxFiles, MaxDepth))
 	ErrLimit    = errors.New("el proyecto llegó al tope de resultados de análisis guardados")
 	ErrUnlinked = errors.New("el proyecto no está enlazado con jig")
 )
@@ -108,6 +112,8 @@ type Service struct {
 	// OnAlert, si no es nil, se llama tras guardar un informe con hallazgos de seguridad graves nuevos (webhooks). by es quien
 	// lo envió.
 	OnAlert func(ctx context.Context, p store.Project, by string, a Alert)
+	// OnRegression, si no es nil, se llama cuando un informe del tronco baja la cobertura o trae errores nuevos (seguir.go).
+	OnRegression func(ctx context.Context, p store.Project, by string, r Regression)
 }
 
 // Report es un informe guardado.
@@ -150,6 +156,7 @@ type Finding struct {
 	Message     string
 	DismissedAt *time.Time
 	DismissedBy string
+	Cause       string // categoría del descarte (motivos.go)
 	Reason      string
 }
 
@@ -218,6 +225,15 @@ func (s *Service) SaveSARIF(ctx context.Context, p store.Project, tx uint64, cat
 	if grave { // antes de la transacción: se pregunta por los permisos de cada uno
 		to = s.audience(ctx, p)
 	}
+	// Quien pidió los avisos de errores nuevos (seguir.go): lo que había se lee antes de sustituirlo.
+	watch := s.followers(ctx, p)
+	var before map[string]map[string]bool
+	if s.watching(watch) {
+		var err error
+		if before, err = s.errorBaseline(ctx, p.ID, tx, Category(category), tools); err != nil {
+			slog.WarnContext(ctx, "análisis: no se pudo leer lo que había", "proyecto", p.Slug, "error", err)
+		}
+	}
 	var alert Alert
 	out, err := s.save(ctx, p, list, func(ctx context.Context, t pgx.Tx, added []Report) error {
 		if grave {
@@ -227,6 +243,9 @@ func (s *Service) SaveSARIF(ctx context.Context, p store.Project, tx uint64, cat
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(before) > 0 {
+		s.noticeNewErrors(ctx, p, by.ID, tx, Category(category), watch, before, tools)
 	}
 	if alert.Count > 0 && s.OnAlert != nil {
 		s.OnAlert(ctx, p, s.handle(ctx, by.ID), alert)
@@ -241,11 +260,24 @@ func (s *Service) SaveCoverage(ctx context.Context, p store.Project, tx uint64, 
 	for _, f := range c.Files {
 		size += int64(len(f.Path)) + rowBytes + int64(len(f.Hit)+len(f.Miss))/2*coverRowBytes
 	}
+	watch := s.followers(ctx, p)
+	var old Report
+	compare := false
+	if s.watching(watch) {
+		all, err := s.Reports(ctx, p.ID)
+		if err != nil {
+			slog.WarnContext(ctx, "análisis: no se pudo leer lo que había", "proyecto", p.Slug, "error", err)
+		}
+		old, compare = previous(all, KindCoverage, format, Category(category), tx)
+	}
 	out, err := s.save(ctx, p, []pending{{files: c.Files, report: store.InsertAnalysisReportParams{ProjectID: p.ID, Tx: int64(tx),
 		Kind: KindCoverage, Tool: format, Category: Category(category), UploadedBy: &by, Results: int32(len(c.Files)),
 		Omitted: int32(c.Omitted), Unplaced: int32(c.Unmatched), LinesTotal: c.Total, LinesCovered: c.Covered, Bytes: size + rowBytes}}}, nil)
 	if err != nil {
 		return Report{}, err
+	}
+	if compare {
+		s.noticeCoverage(ctx, p, by, tx, format, old, c.Covered, c.Total, watch)
 	}
 	s.Recheck(ctx, p, by, tx)
 	out[0].UnplacedFiles = c.UnmatchedFiles
@@ -352,7 +384,7 @@ func (s *Service) save(ctx context.Context, p store.Project, list []pending, bef
 		all = slices.DeleteFunc(all, func(r Report) bool { return r.ID == id })
 	}
 	if over(all) {
-		return nil, ErrLimit
+		return nil, limitError(all)
 	}
 	var out []Report
 	for _, r := range all {
@@ -383,6 +415,22 @@ func over(all []Report) bool {
 		}
 	}
 	return len(all) > MaxReports || found > MaxFindings || bytes > MaxBytes
+}
+
+// limitError dice qué quedaría guardado, los topes y qué hacer: a este punto solo quedan informes vigentes y los recién
+// enviados, que no se borran solos.
+func limitError(all []Report) error {
+	var bytes int64
+	found := 0
+	for _, r := range all {
+		bytes += r.Bytes
+		if r.Kind == KindSARIF {
+			found += r.Results
+		}
+	}
+	return fmt.Errorf("%w: con este envío quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+
+		"Los vigentes no se borran solos: borra alguno que ya no sirva («jh analisis borrar» o DELETE …/analysis/reports/{id}) o envía menos",
+		ErrLimit, len(all), MaxReports, found, MaxFindings, (bytes+1<<20-1)>>20, MaxBytes>>20)
 }
 
 // excess son los informes que hay que borrar para volver a los topes: los no vigentes, del más viejo al más nuevo, sin tocar
@@ -479,10 +527,13 @@ func (s *Service) Findings(ctx context.Context, project uuid.UUID, f Filter) ([]
 	for i, r := range rows {
 		out[i] = Finding{ID: r.ID, ReportID: r.ReportID, Tx: uint64(r.Tx), Tool: r.Tool, Category: r.Category, RuleID: r.RuleID,
 			RuleName: r.RuleName, Help: r.Help, HelpURL: r.HelpUrl, Level: r.Level, Severity: r.Severity, Security: r.Security,
-			Path: r.Path, Line: int(r.Line), EndLine: int(r.EndLine), Message: r.Message, DismissedBy: r.DismissedHandle, Reason: r.DismissReason}
+			Path: r.Path, Line: int(r.Line), EndLine: int(r.EndLine), Message: r.Message, DismissedBy: r.DismissedHandle, Reason: r.DismissReason, Cause: r.DismissCause}
 		if r.DismissedAt.Valid {
 			at := r.DismissedAt.Time
 			out[i].DismissedAt = &at
+			if out[i].Cause == "" {
+				out[i].Cause = CauseOther
+			}
 		}
 	}
 	return out, nil
@@ -524,29 +575,96 @@ func (s *Service) Files(ctx context.Context, project uuid.UUID, ids []uuid.UUID,
 	return out, nil
 }
 
-// Dismiss descarta un resultado con su motivo: vale también para los siguientes envíos. Quien llama comprueba que by mantiene.
-func (s *Service) Dismiss(ctx context.Context, p store.Project, id uuid.UUID, by authz.Actor, reason, ip string) error {
+// Dismiss descarta un resultado con su categoría y su motivo: vale también para los siguientes envíos. Quien llama comprueba
+// que by mantiene. Un agente no descarta lo que cuenta para el umbral de gravedad puesto: sería aflojarlo.
+func (s *Service) Dismiss(ctx context.Context, p store.Project, id uuid.UUID, by authz.Actor, category, reason, ip string) error {
+	_, err := s.DismissMany(ctx, p, []uuid.UUID{id}, by, category, reason, ip)
+	return err
+}
+
+// DismissMany descarta varios con la misma categoría y motivo, o ninguno: basta uno que no exista o que quien llama no pueda
+// descartar. Da cuántos descartes nuevos quedaron; los que ya estaban descartados no cuentan.
+func (s *Service) DismissMany(ctx context.Context, p store.Project, ids []uuid.UUID, by authz.Actor, category, reason, ip string) (int, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || !utf8.ValidString(reason) || utf8.RuneCountInString(reason) > MaxReason || strings.ContainsRune(reason, 0) {
-		return ErrReason
+		return 0, ErrReason
 	}
-	return s.triaged(ctx, p, by, s.change(ctx, p, by, ip, audit.AnalysisDismissed, map[string]any{"motivo": reason}, func(q *store.Queries, detail map[string]any) error {
-		f, err := finding(ctx, q, p.ID, id, detail)
+	category, err := cause(category)
+	if err != nil {
+		return 0, err
+	}
+	ids = slices.Clone(ids)
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	ids = slices.Compact(ids)
+	if len(ids) == 0 || len(ids) > MaxBatch {
+		return 0, ErrBatch
+	}
+	done := 0
+	detail := map[string]any{"motivo": reason, "clase": category}
+	err = s.triaged(ctx, p, by, s.change(ctx, p, by, ip, audit.AnalysisDismissed, detail, func(q *store.Queries, detail map[string]any) error {
+		have, err := q.CountAnalysisDismissals(ctx, p.ID)
 		if err != nil {
 			return err
 		}
-		if n, err := q.CountAnalysisDismissals(ctx, p.ID); err != nil {
-			return err
-		} else if n >= MaxDismissals {
-			return ErrLimit
+		var set Settings
+		var thresholds []Threshold
+		if by.Kind == "agent" {
+			if set, err = settingsOf(ctx, q, p.ID); err != nil {
+				return err
+			}
+			if thresholds, err = thresholdsOf(ctx, q, p.ID); err != nil {
+				return err
+			}
 		}
-		n, err := q.DismissAnalysisFinding(ctx, store.DismissAnalysisFindingParams{ProjectID: p.ID, Tool: f.Tool, Category: f.Category,
-			Fingerprint: f.Fingerprint, Reason: reason, DismissedBy: &by.ID})
-		if err == nil && n == 0 {
+		which := []string{}
+		for _, id := range ids {
+			f, err := finding(ctx, q, p.ID, id, detail)
+			if err != nil {
+				return err
+			}
+			if by.Kind == "agent" {
+				if set.GateSeverity != "" && f.Rank <= gateRank[set.GateSeverity] {
+					return &AgentError{Msg: "Este resultado cuenta para el umbral de gravedad del proyecto («" + set.GateSeverity + "»): un agente no lo descarta. Arréglalo en el código o pide a una persona que mantenga el proyecto que lo descarte. No se cambió nada."}
+				}
+				if slices.ContainsFunc(thresholds, func(t Threshold) bool {
+					return (t.Blocks || t.Trunk) && t.Kind == ThresholdFindings && (t.Tool == "" || strings.EqualFold(t.Tool, f.Tool)) && f.Rank <= findingRank[t.Level]
+				}) {
+					return &AgentError{Msg: "Este resultado cuenta para un umbral que bloquea la unión de propuestas o que se mira en el principal: un agente no lo descarta. Arréglalo en el código o pide a una persona que mantenga el proyecto que lo descarte. No se cambió nada."}
+				}
+			}
+			if int(have)+done >= MaxDismissals {
+				return ErrLimit
+			}
+			n, err := q.DismissAnalysisFinding(ctx, store.DismissAnalysisFindingParams{ProjectID: p.ID, Tool: f.Tool, Category: f.Category,
+				Fingerprint: f.Fingerprint, Reason: reason, DismissedBy: &by.ID})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				continue
+			}
+			if err := q.SetAnalysisDismissalCause(ctx, store.SetAnalysisDismissalCauseParams{ProjectID: p.ID, Tool: f.Tool,
+				Category: f.Category, Fingerprint: f.Fingerprint, Cause: category}); err != nil {
+				return err
+			}
+			done++
+			which = append(which, f.Tool+" "+f.RuleID+" "+f.Path)
+		}
+		if done == 0 {
 			return ErrState
 		}
-		return err
+		if len(ids) > 1 {
+			delete(detail, "herramienta")
+			delete(detail, "regla")
+			delete(detail, "ruta")
+			detail["cuantos"], detail["resultados"] = done, which
+		}
+		return nil
 	}))
+	if err != nil {
+		return 0, err
+	}
+	return done, nil
 }
 
 // Reopen deshace un descarte.
@@ -557,14 +675,19 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, id uuid.UUID, by 
 			return err
 		}
 		n, err := q.ReopenAnalysisFinding(ctx, store.ReopenAnalysisFindingParams{ProjectID: p.ID, Tool: f.Tool, Category: f.Category, Fingerprint: f.Fingerprint})
-		if err == nil && n == 0 {
+		if err != nil {
+			return err
+		}
+		if n == 0 {
 			return ErrState
 		}
-		return err
+		return q.DeleteAnalysisDismissalCause(ctx, store.DeleteAnalysisDismissalCauseParams{ProjectID: p.ID, Tool: f.Tool,
+			Category: f.Category, Fingerprint: f.Fingerprint})
 	}))
 }
 
-// DeleteReport borra un informe (uno enviado por error). Sus descartes se quedan.
+// DeleteReport borra un informe (uno enviado por error). Sus descartes se quedan. Un agente no borra un informe de una clase
+// que tiene umbral puesto: el check se calcularía sin él. Lo que sí borra queda en la papelera del proyecto.
 func (s *Service) DeleteReport(ctx context.Context, p store.Project, id uuid.UUID, by authz.Actor, ip string) error {
 	var was []uint64 // su @N: el check que dependía de él se vuelve a mirar
 	if all, err := s.Reports(ctx, p.ID); err == nil {
@@ -575,12 +698,77 @@ func (s *Service) DeleteReport(ctx context.Context, p store.Project, id uuid.UUI
 		}
 	}
 	return s.triaged(ctx, p, by, s.change(ctx, p, by, ip, audit.AnalysisReportDeleted, map[string]any{"informe": id.String()}, func(q *store.Queries, _ map[string]any) error {
+		if by.Kind == "agent" {
+			if err := keepGated(ctx, q, p.ID, id); err != nil {
+				return err
+			}
+		}
 		n, err := q.DeleteAnalysisReport(ctx, store.DeleteAnalysisReportParams{ProjectID: p.ID, ID: id})
 		if err == nil && n == 0 {
 			return ErrNotFound
 		}
 		return err
-	}), was...)
+	}, func(ctx context.Context, tx pgx.Tx) error { return keepRemoved(ctx, tx, p, id, by) }), was...)
+}
+
+// RestoreReport devuelve un informe de la papelera y vuelve a mirar su check. Quién puede lo comprueba quien llama.
+func (s *Service) RestoreReport(ctx context.Context, p store.Project, entry uuid.UUID, by authz.Actor) error {
+	if _, err := papelera.Restore(ctx, s.Pool, papelera.Scope{Org: p.OrgID, Project: p.ID}, entry); err != nil {
+		return err
+	}
+	var was []uint64
+	all, _ := s.Reports(ctx, p.ID) // sin la lista, triaged mira los vigentes
+	for _, r := range all {
+		was = append(was, r.Tx)
+	}
+	return s.triaged(ctx, p, by, nil, was...)
+}
+
+// keepRemoved copia a la papelera el informe que borra un agente. Lo que hay allí sigue contando contra el tope del proyecto:
+// borrar y volver a enviar no es una forma de ocupar sin límite.
+func keepRemoved(ctx context.Context, tx pgx.Tx, p store.Project, id uuid.UUID, by authz.Actor) error {
+	if by.IsHuman() {
+		return nil
+	}
+	var size, held int64
+	err := tx.QueryRow(ctx, `SELECT bytes, coalesce((SELECT sum((data->>'bytes')::bigint) FROM trash_entries WHERE project_id = $1 AND kind = $3), 0)::bigint
+		FROM analysis_report WHERE project_id = $1 AND id = $2`, p.ID, id, string(papelera.AnalysisReport)).Scan(&size, &held)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if held+size > MaxBytes {
+		return &AgentError{Msg: "La papelera de informes de este proyecto está llena: pide a una persona que mantenga el proyecto que elimine lo viejo (`jh quitado`). No se borró nada."}
+	}
+	return papelera.Keep(ctx, tx, by, papelera.What{Kind: papelera.AnalysisReport, ID: id, Org: p.OrgID, Project: p.ID, Bytes: size})
+}
+
+// keepGated niega a un agente borrar el informe id si su clase tiene umbral.
+func keepGated(ctx context.Context, q *store.Queries, project, id uuid.UUID) error {
+	set, err := settingsOf(ctx, q, project)
+	if err != nil {
+		return err
+	}
+	all, err := reports(ctx, q, project)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(all, func(r Report) bool { return r.ID == id })
+	if i < 0 {
+		return ErrNotFound
+	}
+	thresholds, err := thresholdsOf(ctx, q, project)
+	if err != nil {
+		return err
+	}
+	switch {
+	case all[i].Kind == KindSARIF && set.GateSeverity != "", all[i].Kind == KindCoverage && set.GateCoverage > 0,
+		slices.ContainsFunc(thresholds, func(t Threshold) bool { return t.onTrunk(all[i]) }):
+		return &AgentError{Msg: "El proyecto pide un umbral a estos informes: un agente no los borra, porque el check se calcularía sin ellos. Si el informe está mal, envía el bueno del mismo @N, herramienta y categoría (lo sustituye) o pide a una persona que mantenga el proyecto que lo borre. No se cambió nada."}
+	}
+	return nil
 }
 
 func finding(ctx context.Context, q *store.Queries, project, id uuid.UUID, detail map[string]any) (store.GetAnalysisFindingRow, error) {
@@ -594,9 +782,9 @@ func finding(ctx context.Context, q *store.Queries, project, id uuid.UUID, detai
 	return f, err
 }
 
-// change hace un cambio de una persona y lo deja en la auditoría, en la misma transacción.
+// change hace un cambio de una persona y lo deja en la auditoría, en la misma transacción. before corre antes, en ella.
 func (s *Service) change(ctx context.Context, p store.Project, by authz.Actor, ip, action string, detail map[string]any,
-	do func(*store.Queries, map[string]any) error) error {
+	do func(*store.Queries, map[string]any) error, before ...func(context.Context, pgx.Tx) error) error {
 	tx, err := db.Begin(ctx, s.Pool)
 	if err != nil {
 		return err
@@ -605,6 +793,11 @@ func (s *Service) change(ctx context.Context, p store.Project, by authz.Actor, i
 	q := store.New(tx)
 	if err := q.LockAnalysisProject(ctx, p.ID); err != nil {
 		return err
+	}
+	for _, f := range before {
+		if err := f(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := do(q, detail); err != nil {
 		return err

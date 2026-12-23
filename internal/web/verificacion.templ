@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"jighub/internal/historiaprueba"
 	"jighub/internal/jigd"
 	"jighub/internal/web/ui"
 )
@@ -28,6 +29,7 @@ templ verifyPage(vm VerifyVM) {
 					</p>
 				</div>
 				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Rotas por archivo", Href: vm.Proj.Base() + "/verificacion/ruta"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Incidentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
 				</div>
 			</header>
@@ -229,11 +231,11 @@ templ verifyIncident(vm VerifyVM) {
 		}
 		if len(vm.Incident.Fails) > 0 {
 			<h3>Pruebas que fallan ({ strconv.Itoa(len(vm.Incident.Fails)) })</h3>
-			@failList(vm.Incident.Fails[:min(len(vm.Incident.Fails), failsShown)])
+			@failList(vm.Proj.Base(), vm.Incident.Fails[:min(len(vm.Incident.Fails), failsShown)])
 			if len(vm.Incident.Fails) > failsShown {
 				<details id="inc-fallos" data-recuerda>
 					<summary>Ver las otras { strconv.Itoa(len(vm.Incident.Fails) - failsShown) }</summary>
-					@failList(vm.Incident.Fails[failsShown:])
+					@failList(vm.Proj.Base(), vm.Incident.Fails[failsShown:])
 				</details>
 			}
 		}
@@ -250,6 +252,14 @@ templ verifyIncident(vm VerifyVM) {
 		<footer class="incidente-pie">
 			if vm.Incident.Claimed {
 				@ui.PillIcon("info", "users", "lo lleva "+ui.NombreVisible(vm.Incident.OwnerName))
+				if vm.Incident.Stale {
+					@ui.PillIcon("aviso", "eye", "sin señales")
+					if vm.Incident.CanClaim {
+						<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Incident.ID, 10) + "/tomar") }>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el relevo", Icon: "check", Type: "submit", Small: true})
+						</form>
+					}
+				}
 			} else {
 				@ui.PillIcon("aviso", "eye", "sin dueño")
 				if vm.Incident.CanClaim {
@@ -263,11 +273,11 @@ templ verifyIncident(vm VerifyVM) {
 	</section>
 }
 
-templ failList(fails []jigd.TestFailure) {
+templ failList(base string, fails []jigd.TestFailure) {
 	<ul class="rutas" role="list">
 		for _, f := range fails {
 			<li class="mono">
-				{ f.Test }
+				<a href={ templ.SafeURL(testHref(base, f.Test)) }>{ f.Test }</a>
 				if f.File != "" {
 					<span class="mut"> { f.File }:{ strconv.Itoa(f.Line) }</span>
 				}
@@ -311,7 +321,7 @@ templ verifyHeld(vm VerifyVM) {
 					<p>{ h.Why() } { h.State() }</p>
 					if len(h.Tests) > 0 {
 						<p class="mut">Pruebas que fallan</p>
-						@failList(failures(h.Tests, nil))
+						@failList(vm.Proj.Base(), failures(h.Tests, nil))
 					}
 					if len(h.Said) > 0 {
 						<p class="mut">Lo que dijo jig</p>
@@ -420,8 +430,11 @@ templ verifyRuns(vm VerifyVM) {
 
 templ verifyTests(vm VerifyVM) {
 	@ui.Panel(ui.PanelProps{Title: "Pruebas que han fallado"}) {
+		if len(vm.Tests) >= historiaprueba.JigDa {
+			<p class="mut panel-nota">jig entrega { strconv.Itoa(historiaprueba.JigDa) } como mucho, en orden alfabético: puede haber más.</p>
+		}
 		if len(vm.Tests) == 0 {
-			<p class="mut">Ninguna prueba ha fallado.</p>
+			<p class="mut">El verificador no da ninguna prueba: solo guarda las que fallan seguidas o han pasado al reintentar.</p>
 		} else {
 			<ul class="corridas" role="list">
 				for _, t := range vm.Tests {
@@ -431,7 +444,7 @@ templ verifyTests(vm VerifyVM) {
 						} else {
 							@ui.PillIcon("neutro", "circle-x", burbuja(t.Fails)+" fallos")
 						}
-						<span class="mono reciente-motivo" title={ t.Name }>{ t.Name }</span>
+						<a class="mono reciente-motivo" title={ t.Name } href={ templ.SafeURL(testHref(vm.Proj.Base(), t.Name)) }>{ t.Name }</a>
 						<span class="corrida-hora">@ui.TimeEl(t.Last)</span>
 					</li>
 				}

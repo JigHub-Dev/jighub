@@ -35,8 +35,6 @@ func (f *failure) Error() string { return f.msg }
 var errCanceled = errors.New("migración cancelada")
 
 const (
-	// codePoll es cada cuánto se mira si la importación del código ya terminó.
-	codePoll = 3 * time.Second
 	// minWait y maxWait acotan lo que se espera cuando el origen pide esperar.
 	minWait     = 5 * time.Second
 	maxWait     = 2 * time.Hour
@@ -67,7 +65,7 @@ func (s *Service) note(ctx context.Context, id uuid.UUID, format string, a ...an
 
 // Run hace (o continúa) una migración. Cada pieza queda anotada en la base y es idempotente: tras un reinicio, un reintento o una
 // reanudación sigue donde se quedó y lo ya traído no se duplica. Devuelve una espera mayor que cero cuando hay que volver a llamarla
-// más tarde sin gastar un intento (el origen pidió esperar, o el código sigue importándose), y un error cuando conviene reintentar.
+// más tarde sin gastar un intento (el origen pidió esperar), y un error cuando conviene reintentar.
 // `final` es el último intento que concede la cola.
 func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Duration, error) {
 	m, err := s.Q.GetMigration(ctx, id)
@@ -212,7 +210,8 @@ type runner struct {
 	cp     conv.Project
 	loaded bool
 	ix     *CommitIndex
-	token  string // el del origen, en claro y solo mientras corre
+	token  string            // el del origen, en claro y solo mientras corre
+	tally  issueimport.Tally // archivos copiados fuera de la pieza de issues (copiar.go)
 
 	labelCache map[string]uuid.UUID // etiquetas del proyecto por nombre en minúsculas
 }
@@ -240,6 +239,9 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 	if r.prov, err = r.s.openProvider(cur.Provider, cur.Repo, token); err != nil {
 		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "El origen de la migración no es válido."))}
 	}
+	if c, ok := r.assetClient(); ok && r.s.IssueMgr != nil {
+		r.s.IssueMgr.Prepare(c)
+	}
 	if err := r.s.checkServer(ctx, r.prov); err != nil {
 		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "No se pudo comprobar el servidor de origen."))}
 	}
@@ -259,6 +261,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		if err := r.loadProject(ctx, *cur.ProjectID); err != nil {
 			return 0, err
 		}
+		r.presentation(ctx)
 	}
 	for _, piece := range cur.Pieces {
 		step, err := r.s.Q.GetMigrationStep(ctx, store.GetMigrationStepParams{MigrationID: cur.ID, Piece: piece})
@@ -328,14 +331,12 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		}
 		pr.flush(ctx, true)
 		detail := pr.summary()
-		if pr.opened != "" {
-			detail = strings.TrimSuffix(detail, ".") + ". " + pr.opened
-		}
 		if err := r.s.Q.SetMigrationStepState(ctx, store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepDone, Detail: detail}); err != nil {
 			return 0, err
 		}
 		r.s.note(ctx, cur.ID, "%s: %s", PieceTitleFor(r.m.Provider, piece), detail)
 	}
+	r.relink(ctx)
 	r.s.finish(ctx, cur, StDone, "Migración lista", "", "")
 	return 0, nil
 }
@@ -393,7 +394,7 @@ func (r *runner) handle(ctx context.Context, piece string, pr *progress, err err
 // skipWithoutToken omite la pieza que el origen no deja leer sin token y sigue con las demás.
 func (r *runner) skipWithoutToken(ctx context.Context, piece string, err error) bool {
 	var pe *PermanentError
-	if r.m.TokenSealed != nil || piece == PieceCode || !errors.As(err, &pe) || pe.Code != CodeAuth {
+	if r.m.TokenSealed != nil || !errors.As(err, &pe) || pe.Code != CodeAuth {
 		return false
 	}
 	detail := "Se omitió: el origen pide un token para leerlo. Para traerlo, repite la migración hacia este proyecto con un token de solo lectura."
@@ -430,9 +431,6 @@ func (r *runner) loadProject(ctx context.Context, id uuid.UUID) error {
 }
 
 func (r *runner) runPiece(ctx context.Context, piece string, pr *progress) (time.Duration, error) {
-	if piece == PieceCode {
-		return r.codePiece(ctx, pr)
-	}
 	if !r.loaded {
 		return 0, &failure{code: "sin-proyecto", permanent: true, msg: "La migración no tiene proyecto de destino todavía."}
 	}
@@ -452,50 +450,7 @@ func (r *runner) runPiece(ctx context.Context, piece string, pr *progress) (time
 	case PieceDiscussions:
 		return 0, r.discussionsPiece(ctx, pr)
 	}
-	return 0, &failure{code: "pieza", permanent: true, msg: "Pieza desconocida: " + piece}
-}
-
-// codePiece espera a la importación del código que encargó Start. No hace nada con git: lo hace internal/onboarding.
-func (r *runner) codePiece(ctx context.Context, pr *progress) (time.Duration, error) {
-	if r.m.ImportID == nil {
-		return 0, &failure{code: "sin-importacion", permanent: true, msg: "La migración no tiene importación de código."}
-	}
-	imp, err := r.s.Q.GetImport(ctx, *r.m.ImportID)
-	if err != nil {
-		return 0, err
-	}
-	switch imp.State {
-	case onboarding.StDone:
-		if imp.ProjectID == nil {
-			return 0, &failure{code: "sin-proyecto", permanent: true, msg: "La importación terminó sin proyecto."}
-		}
-		if err := r.s.Q.SetMigrationProject(ctx, store.SetMigrationProjectParams{ID: r.m.ID, ProjectID: imp.ProjectID}); err != nil {
-			return 0, err
-		}
-		if err := r.loadProject(ctx, *imp.ProjectID); err != nil {
-			return 0, err
-		}
-		pr.detail = "El código entró con su historia"
-		if imp.CommitsImported != nil {
-			pr.detail = fmt.Sprintf("El código entró con su historia: %d cambios", *imp.CommitsImported)
-		}
-		return 0, nil
-	case onboarding.StCanceled: // reanudar la migración no la revive
-		return 0, &failure{code: "codigo", permanent: true, msg: "La importación del código se canceló. Para traerlo, empieza otra migración."}
-	case onboarding.StFailed:
-		msg := imp.Error
-		if msg == "" {
-			msg = "La importación falló."
-		}
-		msg = "La importación del código no terminó: " + oneLine(motivo.Limpio(msg))
-		if onboarding.GitImportOpen() {
-			msg += " Reanuda la migración para seguir donde se quedó."
-		}
-		return 0, &failure{code: "codigo", permanent: true, msg: msg}
-	}
-	pr.detail = imp.Detail
-	pr.flush(ctx, true)
-	return codePoll, nil
+	return 0, &failure{code: "pieza", permanent: true, msg: "Esta migración traía «" + piece + "», que ya no se trae. Empieza otra migración hacia el proyecto."}
 }
 
 // progress lleva la cuenta de una pieza y la guarda en la base cada poco.
@@ -508,7 +463,6 @@ type progress struct {
 	unlinked int
 	failed   int
 	detail   string
-	opened   string // la sección que la pieza dejó encendida (secciones.go)
 	n        int
 	last     time.Time
 }

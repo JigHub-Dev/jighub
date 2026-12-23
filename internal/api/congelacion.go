@@ -26,6 +26,10 @@ type freezeJSON struct {
 	EndsAt   time.Time `json:"ends_at"`
 	Reason   string    `json:"reason"`
 	Active   bool      `json:"active"`
+	// Weekly: al acabar se pone la siguiente, una semana después. Quitarla acaba la serie.
+	Weekly bool `json:"weekly,omitempty"`
+	// FromOrg: la puso la organización y solo se quita allí.
+	FromOrg bool `json:"from_org,omitempty"`
 	// BlocksJig dice si además de la web y la API frena a `jig` desde otra máquina.
 	BlocksJig bool `json:"blocks_jig"`
 	// ProposalsOpen: es de todo el proyecto y se pueden seguir subiendo versiones de propuestas (no unirlas), porque el jig de la
@@ -34,7 +38,8 @@ type freezeJSON struct {
 	// JigPending: jig aplica las ventanas en esta instalación y aún no tiene esta tal cual; se reintenta solo.
 	JigPending bool `json:"jig_pending,omitempty"`
 	// Removing: ya se quitó, pero jig aún no lo confirmó y puede seguir frenando.
-	Removing bool `json:"removing,omitempty"`
+	Removing bool   `json:"removing,omitempty"`
+	URL      string `json:"url,omitempty"` // la página web; va al ponerla
 	// CreatedBy, Exempt y Passes solo van a quien puede meter cambios en el proyecto.
 	CreatedBy string           `json:"created_by,omitempty"`
 	Exempt    []string         `json:"exempt,omitempty"`
@@ -53,6 +58,7 @@ type freezeIn struct {
 	EndsAt   time.Time  `json:"ends_at"`
 	Reason   string     `json:"reason"`
 	Exempt   []string   `json:"exempt,omitempty"`
+	Weekly   bool       `json:"weekly,omitempty"` // repetirla cada semana
 }
 
 // SetFreeze engancha las ventanas de congelación.
@@ -62,6 +68,10 @@ func (a *API) registerFreeze() {
 	a.handle("GET /api/v1/projects/{org}/{project}/freezes", a.need(a.freezeList))
 	a.handle("POST /api/v1/projects/{org}/{project}/freezes", a.need(a.freezeCreate))
 	a.handle("DELETE /api/v1/projects/{org}/{project}/freezes/{id}", a.need(a.freezeDelete))
+	a.handle("GET /api/v1/orgs/{org}/freezes", a.need(a.orgFreezeList)) // congelacion_org.go
+	a.registerPassRequests()                                            // pases.go
+	a.handle("POST /api/v1/orgs/{org}/freezes", a.need(a.orgFreezeCreate))
+	a.handle("DELETE /api/v1/orgs/{org}/freezes/{id}", a.need(a.orgFreezeDelete))
 }
 
 func (a *API) freezeReady(w http.ResponseWriter) bool {
@@ -74,7 +84,7 @@ func (a *API) freezeReady(w http.ResponseWriter) bool {
 
 func (a *API) freezeOut(ctx context.Context, w congelacion.Window, member bool) freezeJSON {
 	j := freezeJSON{ID: w.ID.String(), Trunk: w.Trunk, StartsAt: w.Starts.UTC(), EndsAt: w.Ends.UTC(), Reason: w.Reason,
-		Active: w.Active(a.freeze.Now()), BlocksJig: w.Jig || a.freeze.BlocksJig(ctx, w.Trunk), JigPending: w.Pending,
+		Active: w.Active(a.freeze.Now()), Weekly: w.Weekly, FromOrg: w.FromOrg, BlocksJig: w.Jig || a.freeze.BlocksJig(ctx, w.Trunk), JigPending: w.Pending,
 		ProposalsOpen: w.Trunk == "" && a.freeze.ProposalsOpen(ctx)}
 	if !member {
 		return j
@@ -142,13 +152,15 @@ func (a *API) freezeCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		starts = *in.StartsAt
 	}
 	win, err := a.freeze.Create(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, p,
-		congelacion.Input{Trunk: in.Trunk, Starts: starts, Ends: in.EndsAt, Reason: in.Reason, Exempt: in.Exempt})
+		congelacion.Input{Trunk: in.Trunk, Starts: starts, Ends: in.EndsAt, Reason: in.Reason, Exempt: in.Exempt, Weekly: in.Weekly})
 	if err != nil {
 		a.failAccounts(w, err)
 		return
 	}
+	view := a.freezeOut(r.Context(), win, true)
+	view.URL = a.projectBase(r.PathValue("org"), p.Slug) + "/congelacion"
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(a.freezeOut(r.Context(), win, true))
+	_ = json.NewEncoder(w).Encode(view)
 }
 
 func (a *API) freezeDelete(w http.ResponseWriter, r *http.Request, c caller) {

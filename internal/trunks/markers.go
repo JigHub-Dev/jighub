@@ -98,6 +98,9 @@ func jigError(err error) error {
 type Error struct {
 	Msg  string
 	Code string
+	// En TrunkLimit, qué tope se pasó, su cifra y cuántos hay (Resource vacío: no se sabe).
+	Resource    string
+	Limit, Used int
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -111,7 +114,7 @@ func IsUserError(err error) bool {
 // needReason rechaza un motivo vacío: jig lo exige y lo guarda en la historia del marcador.
 func needReason(reason string) error {
 	if strings.TrimSpace(reason) == "" {
-		return &Error{Msg: "di por qué: el motivo queda en la historia del marcador"}
+		return bad(badMarkerReason, "di por qué: el motivo queda en la historia del marcador")
 	}
 	return nil
 }
@@ -120,13 +123,13 @@ func needReason(reason string) error {
 func (s *Service) CreateMarker(ctx context.Context, p store.Project, who Actor, name, kind string, tx uint64, reason string) error {
 	ctx = signedBy(ctx, who)
 	if err := ValidMarkerName(name); err != nil {
-		return &Error{Msg: err.Error()}
+		return bad(badMarkerName, err.Error())
 	}
 	if kind != "fixed" && kind != "moving" {
-		return &Error{Msg: "el marcador es fijo (no se mueve, sirve de versión) o móvil"}
+		return bad(badMarkerKind, "el marcador es fijo (no se mueve, sirve de versión) o móvil")
 	}
 	if tx < 1 {
-		return &Error{Msg: "falta el @N al que apunta"}
+		return bad(badMarkerTx, "falta el @N al que apunta")
 	}
 	if err := needReason(reason); err != nil {
 		return err
@@ -134,7 +137,7 @@ func (s *Service) CreateMarker(ctx context.Context, p store.Project, who Actor, 
 	if err := s.GuardName(ctx, p, who, name); err != nil {
 		return err
 	}
-	return markerError(s.jig.MarkCreate(ctx, p.JigdProject, name, kind, tx, reason, who.Name), name)
+	return taken(markerError(s.jig.MarkCreate(ctx, p.JigdProject, name, kind, tx, reason, who.Name), name), badMarkerTaken)
 }
 
 // markerError es jigError para un marcador. Sus `Conflict` se dicen aquí: el texto de jig habla de su CLI y el general de
@@ -160,7 +163,7 @@ func markerError(err error, name string) error {
 func (s *Service) MoveMarker(ctx context.Context, p store.Project, who Actor, name string, tx uint64, reason string) error {
 	ctx = signedBy(ctx, who)
 	if tx < 1 {
-		return &Error{Msg: "falta el @N al que se mueve"}
+		return bad(badMarkerTx, "falta el @N al que se mueve")
 	}
 	if err := needReason(reason); err != nil {
 		return err
@@ -171,7 +174,8 @@ func (s *Service) MoveMarker(ctx context.Context, p store.Project, who Actor, na
 	return markerError(s.jig.MarkMove(ctx, p.JigdProject, name, tx, reason, who.Name), name)
 }
 
-// DeleteMarker borra un marcador. La historia queda en jig y el nombre no se reutiliza.
+// DeleteMarker borra un marcador. La historia queda en jig y el nombre no se reutiliza: no vuelve ni con una papelera, así que
+// un agente no borra ninguno. La regla vale para todas las rutas.
 func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, name, reason string) error {
 	ctx = signedBy(ctx, who)
 	if Reservados[name] {
@@ -179,6 +183,13 @@ func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, 
 	}
 	if err := needReason(reason); err != nil {
 		return err
+	}
+	actor, err := s.account(ctx, who)
+	if err != nil {
+		return err
+	}
+	if actor.Kind == "agent" {
+		return &Error{Code: "Forbidden", Msg: fmt.Sprintf("Un marcador borrado no vuelve y su nombre no se puede usar nunca más: @%s lo borra una persona. Pídeselo; si es móvil, puedes moverlo a otro @N. No se borró nada.", name)}
 	}
 	if err := s.GuardName(ctx, p, who, name); err != nil {
 		return err

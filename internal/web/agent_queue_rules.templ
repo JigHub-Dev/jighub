@@ -1,0 +1,52 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// agentQueueRulesSection es la línea de la página del agente.
+templ agentQueueRulesSection(base, status string) {
+	<section class="seccion" aria-labelledby="reglas-cola-t">
+		<h2 id="reglas-cola-t">Cola de agentes</h2>
+		<p>{ status }</p>
+		<p><a href={ templ.SafeURL(base + "/cola") }>Cambiar las reglas de la cola</a></p>
+	</section>
+}
+
+templ agentQueueRulesPage(vm AgentQueueRulesVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Qué puede tomar { vm.Handle }</h1>
+					<p>Qué issues de las colas le tocan, en todos sus proyectos.</p>
+				</div>
+			</header>
+			if vm.Error != "" {
+				@ui.Flash("peligro", vm.Error)
+			}
+			<p><b>{ vm.Status }</b></p>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/cola") } novalidate>
+				@ui.TextArea(ui.FieldProps{ID: "etiquetas", Name: "etiquetas", Label: "Solo issues con alguna de estas etiquetas", Value: vm.Labels, Hint: "Una por línea, con el nombre que tienen en el proyecto. Vacío: cualquiera. Hasta 20."})
+				@ui.TextArea(ui.FieldProps{ID: "carpetas", Name: "carpetas", Label: "Solo issues de estas carpetas", Value: vm.Folders, Hint: "Una por línea, por ejemplo docs o internal/web. Vacío: cualquiera. Hasta 20."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar reglas", Type: "submit"})
+				</div>
+			</form>
+			if vm.Set {
+				<form method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
+					<input type="hidden" name="quitar" value="si"/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar las reglas", Type: "submit"})
+				</form>
+			}
+			<section class="seccion" aria-labelledby="alcanza-t">
+				<h2 id="alcanza-t">Hasta dónde llega</h2>
+				<ul>
+					<li>Obliga al tomar de la cola: lo que el agente declare al pedir no lo cambia.</li>
+					<li>Con carpetas, un issue que no dice qué carpetas toca no le llega. Las carpetas las pone quien ordena la cola.</li>
+					<li>Las etiquetas las pone quien clasifica issues en el proyecto: si el token del agente puede clasificar, puede ponérselas a un issue.</li>
+					<li>No limita en qué archivos escribe: para eso están las zonas protegidas y los troncos del agente.</li>
+					<li>Si el agente trabaja con el token de una persona y dice un nombre sin cuenta, no hay reglas que aplicar.</li>
+				</ul>
+			</section>
+		</div>
+	}
+}

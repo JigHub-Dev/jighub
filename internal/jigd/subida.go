@@ -40,7 +40,25 @@ const (
 	uploadBytes     = 90 << 20
 	UploadFiles     = 5000     // el tope de archivos de una subida desde la web
 	UploadFileBytes = 10 << 20 // `[land] max_file_bytes` de jig por defecto
+	UploadCommits   = 10_000   // `[intake] push_commits` de jig por defecto
 )
+
+// UploadLimits son los topes de «jig git upload» que jigd anuncia en `ping` (`limits`, jig @354). FilesPerProject 0: sin tope.
+type UploadLimits struct {
+	LandMaxBytes    int64 `json:"land_max_bytes"`
+	MaxFileBytes    int64 `json:"max_file_bytes"`
+	PushCommits     int64 `json:"push_commits"`
+	FilesPerProject int64 `json:"files_per_project"`
+}
+
+// UploadLimits pregunta a jigd los topes de «jig git upload». nil sin error: este jigd no los anuncia.
+func (c *Client) UploadLimits(ctx context.Context) (*UploadLimits, error) {
+	var ping struct {
+		Limits *UploadLimits `json:"limits"`
+	}
+	err := c.Call(WithTrunk(ctx, ""), "ping", nil, &ping)
+	return ping.Limits, err
+}
 
 // LandLimits dice cuánto admite un cambio con archivos según lo que anuncia jigd.
 type LandLimits struct {

@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,18 +11,18 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/config"
 	"jighub/internal/jigd"
-	"jighub/internal/motivo"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
-// Crear, importar desde git, primeros pasos, archivar y borrar (docs/PROYECTOS.md). El trabajo está en internal/onboarding; aquí solo
+// Crear, primeros pasos, archivar y borrar (docs/PROYECTOS.md). El trabajo está en internal/onboarding; aquí solo
 // están las pantallas y los formularios.
 
 // removeProjectFiles borra del disco lo de un proyecto ya borrado.
@@ -53,19 +52,15 @@ func (s *Server) SetOnboarding(o *onboarding.Service) {
 }
 
 func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
+	g.HandleFunc("POST /ajustes/espacio-personal", s.acct(s.ownSpaceCreate))
 	g.HandleFunc("GET /nuevo", s.acct(s.opening(s.newProjectForm)))
 	g.HandleFunc("POST /nuevo", s.acct(s.opening(s.newProjectPost)))
 	g.HandleFunc("GET /nuevo/nombre", s.acct(s.nameCheck))
 	g.HandleFunc("GET /nuevo/visibilidad", s.acct(s.opening(s.visibilityField)))
 	g.HandleFunc("GET /nuevo/plantilla", s.acct(s.opening(s.fromTemplateForm)))
 	g.HandleFunc("POST /nuevo/plantilla", s.acct(s.opening(s.fromTemplatePost)))
-	g.HandleFunc("GET /importar", s.acct(s.opening(s.importForm)))
-	g.HandleFunc("POST /importar", s.acct(s.opening(s.importPost)))
-	g.HandleFunc("GET /importaciones/{id}", s.acct(s.importPage))
-	g.HandleFunc("GET /importaciones/{id}/estado", s.acct(s.importStatus))
-	g.HandleFunc("POST /importaciones/{id}/lanzar", s.acct(s.opening(s.importLaunch)))
-	g.HandleFunc("POST /importaciones/{id}/reanudar", s.acct(s.opening(s.importResume)))
-	g.HandleFunc("POST /importaciones/{id}/cancelar", s.acct(s.importCancel))
+	g.HandleFunc("GET /importar", s.acct(s.importRedirect))
+	g.HandleFunc("POST /importar", s.acct(s.importRedirect))
 	p.HandleFunc("GET /{org}/{proj}/primeros-pasos", s.project(s.firstSteps))
 	p.HandleFunc("GET /{org}/{proj}/ajustes/avanzado", s.project(s.advancedSettings))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/archivar", s.project(s.archivePost))
@@ -94,20 +89,6 @@ type NewProjectVM struct {
 	Lic       []onboarding.License
 	Error     string
 	CanUpload bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
-	// AskAddress: además el servidor no importa, así que se puede pegar la dirección para el «git clone» (subir_repo.go).
-	AskAddress bool
-}
-
-// ImportFormVM es el formulario «Importar desde git».
-type ImportFormVM struct {
-	Page
-	Orgs    []OrgChoice
-	Val     map[string]string
-	Vis     []VisOpt
-	History bool
-	Error   string
-	GitOK   bool
-	Soon    bool // importar desde una dirección está apagado
 }
 
 func visOptions(selected string) []VisOpt {
@@ -187,6 +168,39 @@ func (s *Server) ensureSpace(ctx context.Context, u store.User) {
 	}
 }
 
+// lacksSpace dice si u puede tener espacio personal en esta instalación y no lo tiene: las altas por SSO o SCIM no pasan por
+// newAccount.
+func (s *Server) lacksSpace(ctx context.Context, u store.User) bool {
+	if !s.cfg.OpenOrgs || u.Kind != "person" {
+		return false
+	}
+	_, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "saber si la cuenta tiene espacio propio"), u.ID)
+	return errors.Is(err, pgx.ErrNoRows)
+}
+
+// ownSpaceCreate crea el espacio personal de quien lo pide desde su sesión: con las mismas condiciones y topes que el alta.
+func (s *Server) ownSpaceCreate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	if !s.formOrFail(w, r) {
+		return
+	}
+	ctx := r.Context()
+	to := local(r.PostFormValue("volver"), "/orgs")
+	if !s.lacksSpace(ctx, u) {
+		s.finish(w, r, to, nil, "")
+		return
+	}
+	if s.termsOn() {
+		if err := s.recordTerms(r, u, viaOwnSpace); err != nil {
+			slog.ErrorContext(ctx, "no se pudo registrar la aceptación de las condiciones", "usuario", u.Handle, "error", err)
+		}
+	}
+	err := s.accounts.EnsurePersonalSpace(ctx, u, c.IP)
+	if errors.Is(err, accounts.ErrSpaceNameTaken) {
+		err = errString("No se pudo crear: ya hay una organización con tu nombre de usuario. Cambia el nombre en Ajustes y vuelve.")
+	}
+	s.finish(w, r, to, err, "Tu espacio personal está creado.")
+}
+
 func (s *Server) onbReady(w http.ResponseWriter, r *http.Request) bool {
 	if s.onb == nil {
 		s.fail(w, r, http.StatusServiceUnavailable, "Crear proyectos no está disponible", "Esta instalación arrancó sin el servicio de proyectos. Reiníciala con la configuración normal.")
@@ -203,7 +217,7 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 	remote := s.cfg.JigdRemoteURL() != ""
 	vm := NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
 		Checked: map[string]bool{"subir_repo": remote, "readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
-		CanUpload: remote, AskAddress: s.uploadOnly()}
+		CanUpload: remote}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
 	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
 	s.render(w, r, http.StatusOK, newProjectPage(vm))
@@ -270,15 +284,12 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	val["url"] = address
 	redo := func(msg string, status int) {
-		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != "", AskAddress: s.uploadOnly()}
+		vm := NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != ""}
 		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Nuevo"})
 		s.render(w, r, status, newProjectPage(vm))
 	}
 	if badAddress {
 		redo(badCloneAddress, http.StatusUnprocessableEntity)
-		return
-	}
-	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
 		return
 	}
 	if err != nil {
@@ -327,315 +338,14 @@ func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User,
 	s.render(w, r, http.StatusOK, nameStatus("ok", "Ese nombre está libre."))
 }
 
-func (s *Server) importForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if !s.onbReady(w, r) {
-		return
+// /importar era traer un repositorio por su dirección: ahora es «Nuevo proyecto», que enseña cómo subirlo (subir_repo.go). No
+// se lee nada de lo enviado: ni se guarda ni se repite.
+func (s *Server) importRedirect(w http.ResponseWriter, r *http.Request, _ store.User, _ accounts.Caller) {
+	to := "/nuevo"
+	if org := r.URL.Query().Get("org"); org != "" {
+		to += "?org=" + url.QueryEscape(org)
 	}
-	if s.uploadOnly() { // sin importar, traer el código es «Nuevo proyecto» (subir_repo.go)
-		to := "/nuevo"
-		if org := r.URL.Query().Get("org"); org != "" {
-			to += "?org=" + url.QueryEscape(org)
-		}
-		http.Redirect(w, r, to, http.StatusSeeOther)
-		return
-	}
-	if s.sentToCreateOrg(w, r, u) {
-		return
-	}
-	vm := ImportFormVM{Orgs: s.orgChoices(r.Context(), u, r.URL.Query().Get("org")), Val: map[string]string{"visibilidad": authz.VisPrivate}, History: true, GitOK: onboarding.GitAvailable(), Soon: s.onb.GitImportOff}
-	vm.Vis = visOptions(authz.VisPrivate)
-	vm.Page = s.pageFor(w, r, u, "Importar desde git", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Importar desde git"})
-	s.render(w, r, http.StatusOK, importFormPage(vm))
-}
-
-func (s *Server) importPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if !s.onbReady(w, r) {
-		return
-	}
-	if s.uploadOnly() { // no se lee nada de lo enviado: ni se guarda ni se repite
-		http.Redirect(w, r, "/nuevo", http.StatusSeeOther)
-		return
-	}
-	if !s.formOrFail(w, r) {
-		return
-	}
-	ctx := r.Context()
-	val := map[string]string{"org": formVal(r, "org"), "url": formVal(r, "url"), "nombre": formVal(r, "nombre"), "descripcion": formVal(r, "descripcion"),
-		"visibilidad": formVal(r, "visibilidad"), "rama": formVal(r, "rama")}
-	history := r.PostFormValue("historia") != ""
-	rawURL := val["url"]                                              // se valida tal cual llegó; la copia que vuelve al formulario va sin credenciales
-	if u, err := url.Parse(val["url"]); err == nil && u.User != nil { // una contraseña pegada en la dirección tampoco vuelve a la página
-		if u.Scheme == "ssh" { // el usuario de ssh es parte de la dirección; solo sobra la contraseña
-			u.User = url.User(u.User.Username())
-		} else {
-			u.User = nil
-		}
-		val["url"] = u.String()
-	}
-	redo := func(msg string, status int) { // el token nunca vuelve a la página
-		vm := ImportFormVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Vis: visOptions(val["visibilidad"]), History: history, Error: msg, GitOK: onboarding.GitAvailable(), Soon: s.onb.GitImportOff}
-		vm.Page = s.pageFor(w, r, u, "Importar desde git", "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Importar desde git"})
-		s.render(w, r, status, importFormPage(vm))
-	}
-	org, err := s.q.GetOrgBySlug(ctx, val["org"])
-	if err != nil {
-		redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
-		return
-	}
-	if val["visibilidad"] == authz.VisPublic {
-		// Una dirección con credenciales no se copia a la pantalla de confirmación: se rechaza antes, como haría el importador.
-		if pu, err := url.Parse(rawURL); err == nil && !onboarding.IsSSH(rawURL) && (pu.User != nil || pu.RawQuery != "") {
-			redo("La dirección del repositorio no lleva usuario, contraseña ni «?»: el token va en su campo.", http.StatusUnprocessableEntity)
-			return
-		}
-		if !s.confirmedPublic(w, r, u) {
-			return
-		}
-	}
-	noStore(w)
-	imp, err := s.onb.StartImport(ctx, c, onboarding.ImportRequest{Org: org, URL: rawURL, Name: val["nombre"], Description: val["descripcion"], Visibility: val["visibilidad"],
-		Branch: val["rama"], History: history, Token: r.PostFormValue("token")})
-	if err != nil {
-		msg, status := s.userMessage(err)
-		redo(msg, limitStatus(w, r, err, status))
-		return
-	}
-	http.Redirect(w, r, "/importaciones/"+imp.ID.String(), http.StatusSeeOther)
-}
-
-// ---------- progreso de una importación ----------
-
-// ImportStep es un paso de la importación con su estado.
-type ImportStep struct {
-	Title  string
-	State  string // hecho, curso, pendiente, fallo
-	Detail string
-}
-
-// ImportLine es una línea de la bitácora.
-type ImportLine struct {
-	At   time.Time
-	Text string
-}
-
-// ImportAuthorRow es un autor de la historia importada.
-type ImportAuthorRow struct {
-	Name, Email string
-	Commits     int
-	Handle      string // la cuenta que lo reclama por un correo verificado; vacío si ninguna
-	ProfileHref string
-}
-
-// ImportVM es la página (y el panel que se actualiza solo) de una importación.
-type ImportVM struct {
-	Page
-	Imp         store.ProjectImport
-	OrgSlug     string
-	Source      string
-	Live        bool
-	Steps       []ImportStep
-	Log         []ImportLine
-	Authors     []ImportAuthorRow
-	Matched     int
-	ProjectHref string
-	StepsHref   string
-	CanCancel   bool
-	CanResume   bool
-	NeedToken   bool
-	// Por ssh: la clave pública que hay que pegar en el servidor de git, mientras la importación la pueda usar.
-	PublicKey   string
-	KeyPlace    string
-	KeyHref     string
-	AwaitingKey bool
-	Closed      bool   // JIGHUB_GIT_IMPORT=off: ni se reanuda ni se lanza
-	Href        string // /importaciones/<id>
-	PollHref    string
-	Panel       bool // solo el panel (el fragmento del sondeo)
-}
-
-func (s *Server) loadImport(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.ProjectImport, bool) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err == nil {
-		var imp store.ProjectImport
-		if imp, err = s.q.GetImport(r.Context(), id); err == nil && s.onb != nil && s.onb.CanSeeImport(r.Context(), c.Actor, imp) {
-			return imp, true
-		}
-	}
-	s.notFound(w, r)
-	return store.ProjectImport{}, false
-}
-
-// ImportRow es una importación pendiente o fallida en la lista de proyectos.
-type ImportRow struct {
-	ID      uuid.UUID
-	Name    string
-	State   string
-	Detail  string
-	Updated time.Time
-}
-
-// pendingImports son las importaciones de esta persona que siguen en marcha o fallaron hace poco: el camino de vuelta a su página.
-func (s *Server) pendingImports(ctx context.Context, u store.User) []ImportRow {
-	rows, err := s.q.ListImportsRequestedBy(ctx, store.ListImportsRequestedByParams{RequestedBy: &u.ID, Limit: 20})
-	if err != nil {
-		return nil
-	}
-	var out []ImportRow
-	for _, r := range rows {
-		recent := time.Since(r.UpdatedAt.Time) < 7*24*time.Hour
-		if onboarding.Live(r.State) || r.State == onboarding.StAwaitingKey || (r.State == onboarding.StFailed && recent) {
-			out = append(out, ImportRow{ID: r.ID, Name: r.Name, State: r.State, Detail: motivo.Limpio(r.Detail), Updated: r.UpdatedAt.Time})
-		}
-	}
-	return out
-}
-
-func importSteps(imp store.ProjectImport) []ImportStep {
-	steps := []ImportStep{{Title: "Traer el repositorio"}, {Title: "Escribir el proyecto en jig"}, {Title: "Registrarlo en jighub"}}
-	at := map[string]int{onboarding.StAwaitingKey: -1, onboarding.StQueued: -1, onboarding.StCloning: 0, onboarding.StImporting: 1, onboarding.StRegistering: 2}
-	cur, live := at[imp.State]
-	if imp.State == onboarding.StDone {
-		cur = 3
-	}
-	if imp.State == onboarding.StFailed || imp.State == onboarding.StCanceled {
-		switch {
-		case imp.JigdDoneAt.Valid:
-			cur = 2
-		case imp.CommitsTotal != nil:
-			cur = 1
-		default:
-			cur = 0
-		}
-	}
-	for i := range steps {
-		switch {
-		case i < cur:
-			steps[i].State = "hecho"
-		case i == cur && (live || imp.State == onboarding.StQueued):
-			steps[i].State = "curso"
-		case i == cur && imp.State == onboarding.StFailed:
-			steps[i].State, steps[i].Detail = "fallo", "Se detuvo aquí"
-		case i == cur && imp.State == onboarding.StCanceled:
-			steps[i].State, steps[i].Detail = "fallo", "Cancelada"
-		default:
-			steps[i].State = "pendiente"
-		}
-	}
-	switch imp.State {
-	case onboarding.StQueued:
-		steps[0].State, steps[0].Detail = "pendiente", "En cola"
-	case onboarding.StAwaitingKey:
-		steps[0].State, steps[0].Detail = "pendiente", "Falta añadir la clave pública"
-	}
-	if imp.CommitsTotal != nil {
-		if steps[0].State == "hecho" {
-			steps[0].Detail = "Rama «" + imp.DefaultBranch + "»: " + itoaC(int(*imp.CommitsTotal)) + " confirmaciones"
-		}
-	}
-	if imp.State == onboarding.StDone {
-		steps[2].Detail = "Proyecto listo"
-	}
-	return steps
-}
-
-func (s *Server) importVM(ctx context.Context, w http.ResponseWriter, r *http.Request, u store.User, imp store.ProjectImport, panel bool) ImportVM {
-	org, _ := s.q.GetOrg(ctx, imp.OrgID)
-	imp.Detail, imp.Error = motivo.Limpio(imp.Detail), motivo.Limpio(imp.Error) // lo guardado antes tampoco sale crudo
-	vm := ImportVM{Imp: imp, OrgSlug: org.Slug, Source: imp.SourceUrl, Live: onboarding.Live(imp.State), Steps: importSteps(imp), Panel: panel,
-		Href: "/importaciones/" + imp.ID.String(), PollHref: "/importaciones/" + imp.ID.String() + "/estado"}
-	if parsed, err := url.Parse(imp.SourceUrl); err == nil {
-		vm.Source = parsed.Host + parsed.Path
-	}
-	var lines []struct {
-		T time.Time `json:"t"`
-		X string    `json:"x"`
-	}
-	_ = json.Unmarshal(imp.Log, &lines)
-	for i := len(lines) - 1; i >= 0; i-- {
-		vm.Log = append(vm.Log, ImportLine{At: lines[i].T, Text: motivo.Limpio(lines[i].X)})
-	}
-	vm.CanCancel = imp.State == onboarding.StQueued || imp.State == onboarding.StCloning
-	vm.AwaitingKey = imp.State == onboarding.StAwaitingKey
-	vm.Closed = s.onb.GitImportOff
-	bySSH := imp.SshPublicKey != ""
-	vm.CanResume = imp.State == onboarding.StFailed && (!bySSH || imp.SshKeySealed != nil)
-	vm.NeedToken = vm.CanResume && !bySSH && imp.ErrorCode == onboarding.CodeAuth
-	if vm.AwaitingKey || (bySSH && vm.CanResume) {
-		vm.PublicKey = imp.SshPublicKey
-		vm.KeyPlace, vm.KeyHref = onboarding.DeployKeyPlace(imp.SourceUrl)
-	}
-	if imp.State == onboarding.StDone && imp.ProjectID != nil {
-		if p, err := s.q.GetProjectByID(ctx, *imp.ProjectID); err == nil {
-			vm.ProjectHref = "/" + org.Slug + "/" + p.Slug
-			vm.StepsHref = vm.ProjectHref + "/primeros-pasos"
-		}
-	}
-	if as, err := s.onb.ImportAuthors(ctx, imp.ID); err == nil {
-		vm.Matched = as.Matched
-		for _, a := range as.Rows {
-			row := ImportAuthorRow{Name: a.Name, Email: a.Email, Commits: int(a.Commits)}
-			if a.UserHandle != nil {
-				row.Handle, row.ProfileHref = *a.UserHandle, "/u/"+*a.UserHandle
-			}
-			vm.Authors = append(vm.Authors, row)
-		}
-	}
-	if !panel {
-		vm.Page = s.pageFor(w, r, u, "Importación de "+imp.Name, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Importación de " + imp.Name})
-	}
-	return vm
-}
-
-func (s *Server) importPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	imp, ok := s.loadImport(w, r, c)
-	if !ok {
-		return
-	}
-	noStore(w)
-	s.render(w, r, http.StatusOK, importPageView(s.importVM(r.Context(), w, r, u, imp, false)))
-}
-
-// importStatus es el panel que la página pide cada segundo mientras la importación sigue viva.
-func (s *Server) importStatus(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	imp, ok := s.loadImport(w, r, c)
-	if !ok {
-		return
-	}
-	noStore(w)
-	s.render(w, r, http.StatusOK, importPanel(s.importVM(r.Context(), w, r, u, imp, true)))
-}
-
-func (s *Server) importResume(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	imp, ok := s.loadImport(w, r, c)
-	if !ok || !s.formOrFail(w, r) {
-		return
-	}
-	noStore(w)
-	_, err := s.onb.Resume(r.Context(), c, imp.ID, r.PostFormValue("token"))
-	s.finish(w, r, "/importaciones/"+imp.ID.String(), err, "La importación sigue donde se quedó.")
-}
-
-// importLaunch arranca una importación por ssh cuando la clave ya está pegada en el servidor de git.
-func (s *Server) importLaunch(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	imp, ok := s.loadImport(w, r, c)
-	if !ok || !s.formOrFail(w, r) {
-		return
-	}
-	err := s.onb.LaunchImport(r.Context(), c, imp.ID)
-	s.finish(w, r, "/importaciones/"+imp.ID.String(), err, "Importando.")
-}
-
-func (s *Server) importCancel(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	imp, ok := s.loadImport(w, r, c)
-	if !ok {
-		return
-	}
-	err := s.onb.Cancel(r.Context(), c, imp.ID)
-	msg := "Importación cancelada."
-	if imp.State == onboarding.StAwaitingKey || imp.State == onboarding.StFailed {
-		msg = "Importación descartada y su llave borrada."
-	}
-	s.finish(w, r, "/importaciones/"+imp.ID.String(), err, msg)
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // ---------- primeros pasos ----------
@@ -646,9 +356,6 @@ type FirstStepsVM struct {
 	Ref     ProjectRef
 	Fresh   bool
 	Guide   onboarding.Guide
-	Import  *store.ProjectImport
-	Authors []ImportAuthorRow
-	Matched int
 	Empty   bool
 	Talk    []HomeTalk // como en el inicio, solo si el proyecto no tiene archivos (inicio_discusiones.go)
 	WebOnly bool       // nube: no hay carpetas de jig para quien lee, así que van los pasos desde la web
@@ -666,20 +373,6 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref ProjectR
 		vm.CanLand, vm.CanAccess = s.can(ctx, u, authz.ProjectLand, ref), s.can(ctx, u, authz.ProjectAccess, ref)
 	}
 	vm.Fresh = vm.CanAccess && r.URL.Query().Get("nuevo") == "1" // solo a quien es dueño se le dice que lo es
-	if imp, err := s.q.LatestImportOfProject(ctx, &ref.Project.ID); err == nil && u != nil && s.onb != nil && s.onb.CanSeeImport(ctx, authz.ActorOf(*u), imp) {
-		vm.Import = &imp
-		lang = onboarding.ParseLang(imp.DetectedLang)
-		if as, err := s.onb.ImportAuthors(ctx, imp.ID); err == nil {
-			vm.Matched = as.Matched
-			for _, a := range as.Rows {
-				row := ImportAuthorRow{Name: a.Name, Email: a.Email, Commits: int(a.Commits)}
-				if a.UserHandle != nil {
-					row.Handle, row.ProfileHref = *a.UserHandle, "/u/"+*a.UserHandle
-				}
-				vm.Authors = append(vm.Authors, row)
-			}
-		}
-	}
 	// ¿Tiene jig.toml en la punta? Si jigd no responde, no se sugiere nada: mejor callar que decir algo falso.
 	st, err := s.loadStatus(ctx, ref.Project)
 	vm.Prueba = st.Prueba
@@ -772,6 +465,15 @@ func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref ProjectR
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
+	// La organización puede pedir que aquí todo borrado deje margen (margen_borrado.go).
+	if must, err := s.onb.RequiresGrace(r.Context(), ref.Org); err != nil {
+		s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "")
+		return
+	} else if must {
+		s.avisoSet(w, "aviso", "En esta organización los proyectos solo se borran con margen: prográmalo aquí.")
+		http.Redirect(w, r, ref.Base()+deletionPath, http.StatusSeeOther)
+		return
+	}
 	res, err := s.onb.Delete(r.Context(), c, ref.Project, formVal(r, "confirmar"), formVal(r, "jig_id"))
 	s.cache.drop("") // lo guardado por nombre de jig (diffs, árboles…) no puede salir en un proyecto nuevo con el mismo nombre
 	if err != nil {
@@ -836,8 +538,10 @@ func deletedNotice(name string, res jigd.Deleted, after ...string) string {
 // archivedWrites es la lista cerrada de lo que se puede escribir en un proyecto archivado: reabrirlo, borrarlo y lo que no lo cambia.
 // Son patrones tal como se registran: una ruta nueva queda bloqueada mientras nadie la añada aquí.
 var archivedWrites = []string{
+	"POST /{org}/{proj}/comunidad/gente/quitar", // quitarse de los reconocimientos; lo de otra cuenta lo rechaza el manejador
 	"POST /{org}/{proj}/ajustes/archivar",
 	"POST /{org}/{proj}/ajustes/borrar",
+	"POST /{org}/{proj}/ajustes/borrado-programado", // programar o cancelar el borrado
 	// Apagar el sitio web deja de publicar: no cambia el proyecto.
 	"POST /{org}/{proj}/ajustes/sitio/apagar",
 	"POST /{org}/{proj}/issues/exportar",
@@ -847,9 +551,14 @@ var archivedWrites = []string{
 	"POST /{org}/{proj}/estrella",
 	"POST /{org}/{proj}/observar",
 	"POST /{org}/{proj}/dejar",
+	"POST /{org}/{proj}/discusiones-leidas",
+	// Retirar lo que una misma ofreció.
+	"POST /{org}/{proj}/ofrecimientos/retirar",
 	// Cortar una ejecución que quedó viva, o borrar lo que dejó escrito, tampoco reabre nada.
 	"POST /{org}/{proj}/tareas/ejecuciones/{id}/cancelar",
 	"POST /{org}/{proj}/tareas/ejecuciones/{id}/borrar",
+	"POST /{org}/{proj}/preguntas/{id}/borrar",
+	"POST /{org}/{proj}/ajustes/espacio/liberar", // lo mismo, lo antiguo de golpe
 }
 
 // archivedRefuses dice si un proyecto archivado rechaza esta petición: todo lo que escribe, salvo archivedWrites. Decide la ruta que

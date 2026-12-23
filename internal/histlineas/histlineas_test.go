@@ -34,6 +34,9 @@ func (f falso) DiffPath(_ context.Context, _ string, tx any, _ string) (jigd.Dif
 	return jigd.Diff{Files: []jigd.FileDiff{f.diffs[tx.(uint64)]}}, nil
 }
 
+// DiffStat no tiene nada que ofrecer: con un solo archivo no hay de dónde mover.
+func (f falso) DiffStat(context.Context, string, uint64) (jigd.Diff, error) { return jigd.Diff{}, nil }
+
 func mod(diff string) jigd.FileDiff {
 	return jigd.FileDiff{Path: "a", Op: "modify", Added: 1, Diff: diff}
 }
@@ -179,5 +182,64 @@ func TestContraJigd(t *testing.T) {
 	}
 	if last := r.Steps[2]; last.Path != "a.txt" || last.From != 2 || last.To != 3 {
 		t.Errorf("antes del renombre: %+v", last)
+	}
+}
+
+// movido es un jig con una función que @2 sacó de `b` a un archivo nuevo `a` sin tocarla.
+type movido struct{}
+
+var funcion = []string{"func sumaDeImportes(lineas []Linea) int {", "\ttotal := 0", "\tfor _, linea := range lineas { total += linea.Importe }", "\treturn total", "}"}
+
+func diffDe(cabecera string, signo string) string {
+	d := cabecera
+	for _, l := range funcion {
+		d += signo + l + "\n"
+	}
+	return d
+}
+
+func (movido) LogQuery(_ context.Context, _ string, q jigd.LogQuery) (jigd.LogPage, error) {
+	txs := map[string][]uint64{"a": {2}, "b": {2, 1}}[q.Path]
+	var out jigd.LogPage
+	for _, tx := range txs {
+		if tx <= q.To {
+			out.Records = append(out.Records, jigd.Record{Tx: tx, Agent: "ana"})
+		}
+	}
+	return out, nil
+}
+
+func (movido) DiffStat(context.Context, string, uint64) (jigd.Diff, error) {
+	return jigd.Diff{Files: []jigd.FileDiff{{Path: "a", Op: "add", Added: 5}, {Path: "b", Op: "modify", Removed: 5}}}, nil
+}
+
+func (movido) DiffPath(_ context.Context, _ string, tx any, path string) (jigd.Diff, error) {
+	f := jigd.FileDiff{Path: path, Op: "modify"}
+	switch {
+	case path == "a":
+		f.Op, f.Diff = "add", diffDe("--- /dev/null\n+++ b/a\n@@ -0,0 +1,5 @@\n", "+")
+	case tx.(uint64) == 2:
+		f.Diff = diffDe("--- a/b\n+++ b/b\n@@ -1,6 +1,1 @@\n package b\n", "-")
+	default:
+		f.Op, f.Diff = "add", diffDe("--- /dev/null\n+++ b/b\n@@ -0,0 +1,6 @@\n+package b\n", "+")
+	}
+	return jigd.Diff{Files: []jigd.FileDiff{f}}, nil
+}
+
+func TestElCodigoMovidoSeSigueHastaQuienLoEscribio(t *testing.T) {
+	r := walk(t, movido{}, 2, 1, 5)
+	if got := txs(r); !slices.Equal(got, []uint64{2, 1}) || r.Stop != histlineas.StopBorn {
+		t.Fatalf("recorrido: %v %s", got, r.Stop)
+	}
+	m := r.Steps[0].Moved
+	if m == nil || *m != (histlineas.Moved{Path: "b", From: 2, To: 6}) || r.Steps[0].Born {
+		t.Fatalf("paso del movimiento: %+v %+v", m, r.Steps[0])
+	}
+	if s := r.Steps[1]; s.Path != "b" || s.From != 2 || s.To != 6 || !s.Born || s.Moved != nil {
+		t.Errorf("donde se escribió: %+v", s)
+	}
+	// Dos líneas cortas coinciden por azar: no se buscan.
+	if r := walk(t, movido{}, 2, 4, 5); len(r.Steps) != 1 || r.Steps[0].Moved != nil || !r.Steps[0].Born {
+		t.Errorf("tramo corto: %+v", r.Steps)
 	}
 }

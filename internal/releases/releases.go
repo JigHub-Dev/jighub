@@ -24,10 +24,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -69,7 +72,11 @@ type Service struct {
 	labels *labels.Service
 	dir    string // carpeta de datos de jighub (JIGHUB_DATA_DIR): aquí viven los archivos de las versiones
 
+	// Pool es para la papelera (papelera.go): copiar y borrar van en una transacción.
+	Pool *pgxpool.Pool
+
 	tags   [64]sync.Mutex // ver lockTag
+	latest sync.Mutex     // poner y quitar la marca de «la última»
 	mu     sync.Mutex
 	active map[uuid.UUID]bool // archivos en construcción en este proceso
 	builds sync.WaitGroup
@@ -79,6 +86,11 @@ type Service struct {
 	Storage Storage
 	// OnPublish se llama con cada versión que se publica (también al crearla ya publicada). Nil no hace nada; los webhooks se enganchan aquí.
 	OnPublish func(ctx context.Context, p store.Project, rel Release)
+	// OnWithdraw se llama cuando una versión publicada se retira (restored false) o se vuelve a ofrecer; by es quien lo hizo.
+	OnWithdraw func(ctx context.Context, p store.Project, rel Release, by string, restored bool)
+	// OnEdit se llama cuando cambia el título, las notas, la marca de preliminar, los adjuntos o la marca de «la última» de una
+	// versión ya publicada; changed dice cuáles («title», «notes», «prerelease», «assets», «latest»).
+	OnEdit func(ctx context.Context, p store.Project, rel Release, by string, changed []string)
 }
 
 // New crea el servicio. dir es la carpeta de datos donde se guardan los archivos descargables.
@@ -108,6 +120,14 @@ func (e *Error) Error() string { return e.Msg }
 
 func fail(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format, a...)} }
 
+// bad es fail de un dato que no vale: d dice cuál y qué se admite (`error.details` en la API).
+func bad(d campoerr.Dato, format string, a ...any) error { return campoerr.Con(fail(format, a...), d) }
+
+var (
+	badTag   = campoerr.Dato{Field: "tag", Expected: "una etiqueta libre, válida como nombre de marcador"}
+	badTitle = campoerr.Dato{Field: "title", Min: 1, Max: 200}
+)
+
 // IsUserError dice si el fallo es de los que se muestran tal cual.
 func IsUserError(err error) bool {
 	var e *Error
@@ -130,12 +150,17 @@ func tagError(err error) error {
 
 // Item es un cambio incluido en la versión.
 type Item struct {
-	Tx       uint64   `json:"tx"`
+	Tx uint64 `json:"tx"`
+	// Trunk es el tronco de Tx cuando el cambio solo existe allí; vacío: Tx es un @N de principal.
+	Trunk    string   `json:"trunk,omitempty"`
 	Motive   string   `json:"motive"`
 	Agent    string   `json:"agent"`
 	Human    string   `json:"human,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
 	Reverted bool     `json:"reverted,omitempty"`
+	// UndoneBy es el @N que lo dejó sin efecto dentro del rango (solo en Summary.Undone); UndoneByTrunk, su tronco si no es principal.
+	UndoneBy      uint64 `json:"undone_by,omitempty"`
+	UndoneByTrunk string `json:"undone_by_trunk,omitempty"`
 }
 
 // TaskGroup son los cambios de una misma tarea.
@@ -168,35 +193,70 @@ type Summary struct {
 	Labels    []LabelCount  `json:"labels"`
 	Agents    []Contributor `json:"agents"`
 	People    []Contributor `json:"people"`
+	// Undone son los cambios del rango deshechos dentro de él: no están en la versión y no cuentan en Total.
+	Undone []Item `json:"undone,omitempty"`
 }
 
-// Summarize arma el resumen de los cambios (from, to]. Excluye las reversiones (se cuentan en `Reverted` los cambios que sí fueron
-// revertidos) y los imports. Los cambios sin tarea van al final.
+// Summarize arma el resumen de los cambios (from, to] de principal. Excluye las reversiones, las propuestas de deshacer y los
+// imports. Lo deshecho dentro del rango va en `Undone`; en `Reverted` se cuenta lo revertido después del corte. Los cambios sin
+// tarea van al final.
 func (s *Service) Summarize(ctx context.Context, p store.Project, cp conv.Project, from, to uint64) (Summary, error) {
+	return s.summarize(ctx, p, cp, span{segments: []segment{{trunk: trunks.Principal, from: from, to: to}}}, from, to)
+}
+
+// summarize es Summarize de cualquier línea; from y to son los que se apuntan en el resumen.
+func (s *Service) summarize(ctx context.Context, p store.Project, cp conv.Project, sp span, from, to uint64) (Summary, error) {
 	sum := Summary{FromTx: from, ToTx: to, Tasks: []TaskGroup{}, Labels: []LabelCount{}, Agents: []Contributor{}, People: []Contributor{}}
-	if to <= from {
-		return sum, nil
-	}
-	rows, err := s.q.ListTrunkRange(ctx, store.ListTrunkRangeParams{ProjectID: p.ID, Tx: int64(from + 1), Tx_2: int64(to)})
+	c, err := s.gather(ctx, p, sp)
 	if err != nil {
 		return sum, err
 	}
-	f, t := int64(from), int64(to)
-	rev, err := s.q.RevertedInRange(ctx, store.RevertedInRangeParams{ProjectID: p.ID, OfTx: &f, OfTx_2: &t})
+	sum.Truncated = c.truncated
+	undo, err := s.undoingOf(ctx, p, c)
 	if err != nil {
 		return sum, err
 	}
 	reverted := map[int64]bool{}
-	for _, r := range rev {
-		if r != nil {
-			reverted[*r] = true
+	if len(sp.segments) == 1 && sp.segments[0].trunk == trunks.Principal {
+		// En principal cuenta también lo revertido después del corte.
+		if seg := sp.segments[0]; seg.to > seg.from {
+			f, t := int64(seg.from), int64(seg.to)
+			rev, err := s.q.RevertedInRange(ctx, store.RevertedInRangeParams{ProjectID: p.ID, OfTx: &f, OfTx_2: &t})
+			if err != nil {
+				return sum, err
+			}
+			for _, r := range rev {
+				if r != nil && len(undo.killers[*r]) == 0 { // lo de dentro del rango lo dice undo
+					reverted[*r] = true
+				}
+			}
 		}
 	}
 	var keys []string
 	var lands []store.TrunkIndex
-	for i := len(rows) - 1; i >= 0; i-- { // del más viejo al más nuevo
-		r := rows[i]
+	for i := len(c.rows) - 1; i >= 0; i-- { // del más viejo al más nuevo
+		r := c.rows[i]
 		if r.Kind != "land" {
+			continue
+		}
+		// Deshacer algo del mismo rango no es una novedad; deshacer algo que ya había salido, sí.
+		if of, is := undo.of[r.Tx]; is && !c.shipped[of] {
+			continue
+		}
+		if by, dead := undo.deadBy(r.Tx); dead {
+			if len(sum.Undone) < MaxItems {
+				it := Item{Tx: uint64(r.Tx), Motive: r.Motive, Agent: r.Agent, UndoneBy: uint64(by)}
+				if ref, mine := c.own[r.Tx]; mine {
+					it.Tx, it.Trunk = ref.tx, ref.trunk
+				}
+				if ref, mine := c.own[by]; mine {
+					it.UndoneBy, it.UndoneByTrunk = ref.tx, ref.trunk
+				}
+				if r.Human != nil {
+					it.Human = *r.Human
+				}
+				sum.Undone = append(sum.Undone, it)
+			}
 			continue
 		}
 		sum.Total++
@@ -222,6 +282,9 @@ func (s *Service) Summarize(ctx context.Context, p store.Project, cp conv.Projec
 	labelN := map[string]*LabelCount{}
 	for _, r := range lands {
 		it := Item{Tx: uint64(r.Tx), Motive: r.Motive, Agent: r.Agent, Reverted: reverted[r.Tx]}
+		if ref, mine := c.own[r.Tx]; mine {
+			it.Tx, it.Trunk = ref.tx, ref.trunk
+		}
 		if r.Human != nil {
 			it.Human = *r.Human
 		}
@@ -290,12 +353,15 @@ var reservedTags = map[string]bool{"nueva": true, "ultima": true, "latest": true
 
 // Release es una versión.
 type Release struct {
-	ID         uuid.UUID
-	Tag        string
-	Tx         uint64
-	Trunk      string
+	ID    uuid.UUID
+	Tag   string
+	Tx    uint64 // @N de su tronco
+	Trunk string
+	// BaseTx es el @N de principal del que nace la línea de un tronco de versión; 0 en las de principal.
+	BaseTx     uint64
 	PrevTag    string
 	PrevTx     uint64
+	PrevTrunk  string // el tronco del @N de PrevTx
 	Title      string
 	NotesMD    string
 	Summary    Summary
@@ -304,6 +370,17 @@ type Release struct {
 	CreatedBy  string
 	CreatedAt  time.Time
 	Published  time.Time
+	// MarkedLatest: alguien la marcó como «la última» (solo al leer una entera).
+	MarkedLatest bool
+	// PublishAt es cuándo se publica sola este borrador (cero: sin programar) y PublishError, por qué no salió la última vez
+	// (programar.go). Solo al leer una entera.
+	PublishAt    time.Time
+	PublishError string
+	// CloseMilestone: al publicarse sola cierra el hito que se llama como la etiqueta.
+	CloseMilestone bool
+	// Withdrawn es cuándo se retiró (cero: no lo está) y WithdrawnReason, por qué (retirar.go).
+	Withdrawn       time.Time
+	WithdrawnReason string
 }
 
 // Asset es un archivo descargable.
@@ -322,10 +399,15 @@ type Asset struct {
 
 func fromRow(r store.Release) Release {
 	rel := Release{
-		ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), Title: r.Title, NotesMD: r.NotesMd,
+		ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, BaseTx: uint64(r.BaseTx), PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), PrevTrunk: r.PrevTrunk, Title: r.Title, NotesMD: r.NotesMd,
 		Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
+		MarkedLatest: r.LatestMarkedAt.Valid, Withdrawn: r.WithdrawnAt.Time, WithdrawnReason: r.WithdrawnReason,
 	}
 	_ = json.Unmarshal(r.Summary, &rel.Summary)
+	if rel.Draft {
+		rel.PublishAt, rel.PublishError = r.PublishAt.Time, r.PublishError
+		rel.CloseMilestone = r.PublishAt.Valid && r.PublishCloseMilestone
+	}
 	return rel
 }
 
@@ -353,12 +435,38 @@ func (s *Service) Heads(ctx context.Context, projectID uuid.UUID, drafts bool) (
 	}
 	out := make([]Release, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Release{
-			ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), Title: r.Title,
-			Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
-		})
+		out = append(out, fromHead(r))
 	}
 	return out, nil
+}
+
+// HeadsAfter son hasta n de Heads, las que siguen a after (nil: las primeras), leídas solo esas de la base.
+func (s *Service) HeadsAfter(ctx context.Context, projectID uuid.UUID, drafts bool, after *Release, n int) ([]Release, error) {
+	arg := store.ListReleaseHeadsAfterParams{ProjectID: projectID, Drafts: drafts, N: int32(n)}
+	if after != nil {
+		at := after.Published
+		if at.IsZero() { // un borrador se ordena por cuándo se creó
+			at = after.CreatedAt
+		}
+		arg.AfterID, arg.AfterTx, arg.AfterAt = after.ID, int64(after.Tx), pgtype.Timestamptz{Time: at, Valid: true}
+	}
+	rows, err := s.q.ListReleaseHeadsAfter(ctx, arg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Release, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, fromHead(store.ListReleaseHeadsRow(r)))
+	}
+	return out, nil
+}
+
+func fromHead(r store.ListReleaseHeadsRow) Release {
+	return Release{
+		ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, BaseTx: uint64(r.BaseTx), PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), PrevTrunk: r.PrevTrunk, Title: r.Title,
+		Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
+		Withdrawn: r.WithdrawnAt.Time, WithdrawnReason: r.WithdrawnReason,
+	}
 }
 
 // Listed es una fila de la lista por páginas: como en Heads, sin las notas ni el resumen, y de este solo las cuentas.
@@ -376,8 +484,9 @@ func (s *Service) Page(ctx context.Context, projectID uuid.UUID, drafts, oldest 
 	out := make([]Listed, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Listed{Changes: int(r.Changes), Tasks: int(r.Tasks), Release: Release{
-			ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), Title: r.Title,
+			ID: r.ID, Tag: r.Tag, Tx: uint64(r.Tx), Trunk: r.Trunk, BaseTx: uint64(r.BaseTx), PrevTag: r.PrevTag, PrevTx: uint64(r.PrevTx), PrevTrunk: r.PrevTrunk, Title: r.Title,
 			Draft: r.State == "draft", Prerelease: r.Prerelease, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, Published: r.PublishedAt.Time,
+			Withdrawn: r.WithdrawnAt.Time, WithdrawnReason: r.WithdrawnReason,
 		}})
 	}
 	return out, nil
@@ -394,19 +503,6 @@ func (s *Service) Newest(ctx context.Context, projectID uuid.UUID, n int) ([]Rel
 		out = append(out, fromRow(r))
 	}
 	return out, nil
-}
-
-// Latest es la última versión publicada que no es preliminar (nil si no hay).
-func (s *Service) Latest(ctx context.Context, projectID uuid.UUID) (*Release, error) {
-	r, err := s.q.LatestRelease(ctx, projectID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	rel := fromRow(r)
-	return &rel, nil
 }
 
 // Get lee una versión por su etiqueta.
@@ -441,8 +537,11 @@ type Input struct {
 	Title      string
 	Notes      string
 	Tx         uint64 // 0 = la punta
+	Trunk      string // el tronco de Tx; vacío: principal
 	Prerelease bool
 	Publish    bool
+	// Latest la deja marcada como «la última» aunque haya una con un número mayor (latest.go). Pide Publish.
+	Latest bool
 	// Imported marca una versión que ya existía en otro sistema (internal/migrate): se guarda con sus fechas de origen
 	// (CreatedAt, PublishedAt; cero = ahora) y no dispara los webhooks de «versión publicada», porque no es una versión nueva.
 	Imported    bool
@@ -450,51 +549,63 @@ type Input struct {
 	PublishedAt time.Time
 }
 
-// Create crea una versión (borrador o publicada) apuntando a @tx de `principal`. Al publicar crea su marcador fijo.
+// Create crea una versión (borrador o publicada) apuntando a @tx de principal o de un tronco de versión. Al publicar crea su
+// marcador fijo en ese tronco. tip es la punta de principal.
 func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, tip uint64, in Input) (Release, error) {
 	tag := strings.TrimSpace(in.Tag)
 	if err := trunks.ValidMarkerName(tag); err != nil {
-		return Release{}, fail("%v", err)
+		return Release{}, bad(badTag, "%v", err)
 	}
 	if reservedTags[tag] {
-		return Release{}, fail("«%s» no se puede usar como etiqueta: es una dirección de jighub.", tag)
+		return Release{}, bad(badTag, "«%s» no se puede usar como etiqueta: es una dirección de jighub.", tag)
 	}
 	if ReservedTags[tag] {
-		return Release{}, fail("«%s» no se puede usar como etiqueta de versión: es una página de Versiones.", tag)
+		return Release{}, bad(badTag, "«%s» no se puede usar como etiqueta de versión: es una página de Versiones.", tag)
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
 		title = tag
 	}
 	if len([]rune(title)) > 200 {
-		return Release{}, fail("El título admite hasta 200 caracteres.")
+		return Release{}, bad(badTitle, "El título admite hasta 200 caracteres.")
 	}
 	if len(in.Notes) > MaxNotes {
-		return Release{}, fail("Las notas admiten hasta 100 000 caracteres.")
+		return Release{}, bad(campoerr.Dato{Field: "notes", Max: MaxNotes}, "Las notas admiten hasta 100 000 caracteres.")
 	}
-	tx := in.Tx
-	if tx == 0 {
-		tx = tip
+	if in.Latest && (!in.Publish || in.Prerelease) {
+		return Release{}, bad(campoerr.Dato{Field: "latest", Expected: "solo con publish y sin prerelease"}, "Solo una versión publicada que no sea preliminar se marca como la última.")
 	}
-	if tx < 1 || tx > tip {
-		return Release{}, fail("El @N de la versión debe existir en el tronco (el último es @%d).", tip)
+	l, err := s.lineOf(ctx, p, in.Trunk, in.Tx, tip, true)
+	if err != nil {
+		return Release{}, err
 	}
+	trunk, tx := l[0].trunk, l[0].upper
 	// Sin esto, dos altas de la misma etiqueta a la vez dejan el marcador fijo en el @N de una y la versión con el de la otra.
 	defer s.lockTag(p.ID, tag)()
 	if _, err := s.q.GetRelease(ctx, store.GetReleaseParams{ProjectID: p.ID, Lower: tag}); err == nil {
-		return Release{}, fail("Ya hay una versión «%s».", tag)
+		return Release{}, bad(badTag, "Ya hay una versión «%s».", tag)
 	}
 	if n, err := s.q.CountReleases(ctx, p.ID); err != nil {
 		return Release{}, err
 	} else if n >= MaxPerProject {
 		return Release{}, fail("Un proyecto admite hasta %d versiones, contando borradores.", MaxPerProject)
 	}
+	prev, err := s.previous(ctx, p, l)
+	if err != nil {
+		return Release{}, err
+	}
+	sp, ok := spanFrom(l, prev)
+	if !ok { // la anterior no está en esta línea: se cuenta entera
+		prev = nil
+		sp, _ = spanFrom(l, nil)
+	}
 	var prevTag string
 	var prevTx uint64
-	if prev, err := s.q.PreviousRelease(ctx, store.PreviousReleaseParams{ProjectID: p.ID, Trunk: trunks.Principal, Tx: int64(tx)}); err == nil {
-		prevTag, prevTx = prev.Tag, uint64(prev.Tx)
+	prevTrunk := trunks.Principal
+	if prev != nil {
+		prevTag, prevTx, prevTrunk = prev.Tag, prev.Tx, TrunkName(prev.Trunk)
 	}
-	sum, err := s.Summarize(ctx, p, cp, prevTx, tx)
+	sum, err := s.summarize(ctx, p, cp, sp, prevTx, tx)
 	if err != nil {
 		return Release{}, err
 	}
@@ -506,12 +617,15 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 		var cancel context.CancelFunc
 		ctx, cancel = jigd.Uncut(ctx)
 		defer cancel()
-		if err := s.fixTag(ctx, p, who, tag, tx); err != nil {
+		if err := s.guardWithdrawn(ctx, p, who, trunk, tx); err != nil {
+			return Release{}, err
+		}
+		if err := s.fixTag(ctx, p, who, trunk, tag, tx); err != nil {
 			return Release{}, err
 		}
 	}
 	row, err := s.q.InsertRelease(ctx, store.InsertReleaseParams{
-		ProjectID: p.ID, Trunk: trunks.Principal, Tag: tag, Tx: int64(tx), PrevTag: prevTag, PrevTx: int64(prevTx), Title: title, NotesMd: in.Notes, Summary: raw,
+		ProjectID: p.ID, Trunk: trunk, Tag: tag, Tx: int64(tx), BaseTx: int64(l.base()), PrevTag: prevTag, PrevTx: int64(prevTx), PrevTrunk: prevTrunk, Title: title, NotesMd: in.Notes, Summary: raw,
 		State: state, Prerelease: in.Prerelease, CreatedBy: who.Name, CreatedByID: who.ID,
 	})
 	if err != nil {
@@ -528,8 +642,14 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 		}
 	}
 	rel := fromRow(row)
-	if state == "published" && s.OnPublish != nil && !in.Imported {
-		s.OnPublish(ctx, p, rel)
+	if state == "published" && !in.Imported {
+		if err := s.settleLatest(ctx, p, rel, in.Latest); err != nil {
+			return Release{}, err
+		}
+		rel.MarkedLatest = in.Latest
+		if s.OnPublish != nil {
+			s.OnPublish(ctx, p, rel)
+		}
 	}
 	return rel, nil
 }
@@ -544,13 +664,54 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 	if !rel.Draft {
 		return Release{}, fail("«%s» ya está publicada.", tag)
 	}
-	sum, err := s.Summarize(ctx, p, cp, rel.PrevTx, rel.Tx)
+	return s.publish(ctx, p, cp, who, rel)
+}
+
+// guardWithdrawn niega a un agente publicar otra versión en un @N que tiene una retirada: sería volver a ofrecerla.
+func (s *Service) guardWithdrawn(ctx context.Context, p store.Project, who trunks.Actor, trunk string, tx uint64) error {
+	if who.Kind != "agent" {
+		return nil
+	}
+	tag, err := s.q.WithdrawnReleaseAt(ctx, store.WithdrawnReleaseAtParams{ProjectID: p.ID, Trunk: trunk, Tx: int64(tx)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
+		return err
+	}
+	return &Error{Msg: fmt.Sprintf("@%d es la versión «%s», que está retirada: un agente no la vuelve a ofrecer con otra etiqueta. Si el fallo está arreglado, publica desde el @N del arreglo; si no, pídeselo a una persona. No se publicó nada.", tx, tag), Forbidden: true}
+}
+
+// publish publica el borrador rel, con el candado de su etiqueta puesto.
+func (s *Service) publish(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, rel Release) (Release, error) {
+	l, err := s.lineOf(ctx, p, rel.Trunk, rel.Tx, rel.Tx, false)
+	if err != nil {
+		return Release{}, err
+	}
+	var prev *Release
+	if rel.PrevTag != "" {
+		x, err := s.Get(ctx, p.ID, rel.PrevTag)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Release{}, err
+		}
+		if err == nil {
+			prev = &x
+		}
+	}
+	sp, ok := spanFrom(l, prev)
+	if !ok {
+		sp, _ = spanFrom(l, nil)
+	}
+	sum, err := s.summarize(ctx, p, cp, sp, rel.PrevTx, rel.Tx)
+	if err != nil {
+		return Release{}, err
+	}
+	if err := s.guardWithdrawn(ctx, p, who, rel.Trunk, rel.Tx); err != nil {
 		return Release{}, err
 	}
 	ctx, cancel := jigd.Uncut(ctx) // como al crearla ya publicada
 	defer cancel()
-	if err := s.fixTag(ctx, p, who, rel.Tag, rel.Tx); err != nil {
+	if err := s.fixTag(ctx, p, who, rel.Trunk, rel.Tag, rel.Tx); err != nil {
 		return Release{}, err
 	}
 	raw, _ := json.Marshal(sum)
@@ -559,6 +720,9 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 		return Release{}, err
 	}
 	out := fromRow(row)
+	if err := s.settleLatest(ctx, p, out, false); err != nil {
+		return Release{}, err
+	}
 	if s.OnPublish != nil {
 		s.OnPublish(ctx, p, out)
 	}
@@ -569,15 +733,33 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 // publicado ni se borra un borrador. Es un montaje incompleto, no algo que la persona pueda arreglar.
 var ErrNoTrunks = errors.New("versiones: falta el servicio de troncos")
 
-// fixTag pone el marcador fijo de una versión que se publica.
-func (s *Service) fixTag(ctx context.Context, p store.Project, who trunks.Actor, tag string, tx uint64) error {
+// fixTag pone el marcador fijo de una versión que se publica, en el tronco del que sale.
+func (s *Service) fixTag(ctx context.Context, p store.Project, who trunks.Actor, trunk, tag string, tx uint64) error {
 	if s.trunks == nil {
 		return ErrNoTrunks
 	}
-	if err := s.trunks.EnsureFixedTag(ctx, p, who, tag, tx, "Versión "+tag); err != nil {
+	trunk = TrunkName(trunk)
+	if trunk != trunks.Principal {
+		// Cada tronco tiene sus marcadores: sin esto la etiqueta nombraría dos cosas distintas.
+		ms, err := s.trunks.Markers(jigd.WithTrunk(ctx, ""), p, trunks.PrincipalState{})
+		if err != nil {
+			return err
+		}
+		for _, m := range ms {
+			if strings.EqualFold(m.Name, tag) {
+				if err := s.guardName(ctx, p, who, tag); err != nil {
+					return err
+				}
+				return bad(badTag, "«%s» ya es un marcador de principal (@%d): elige otra etiqueta.", m.Name, m.Tx)
+			}
+		}
+	}
+	err := s.trunks.EnsureFixedTag(jigd.WithTrunk(ctx, trunk), p, who, tag, tx, "Versión "+tag)
+	// Solo lo que el marcador rechaza es de la persona: un fallo al leerlo o al ponerlo no quita una publicación programada.
+	if trunks.IsUserError(err) {
 		return tagError(err)
 	}
-	return nil
+	return err
 }
 
 // guardName es trunks.GuardName con el rechazo dicho como lo dice este paquete.
@@ -602,6 +784,14 @@ func (s *Service) guardPublished(ctx context.Context, p store.Project, who trunk
 	return s.guardName(ctx, p, who, rel.Tag)
 }
 
+type seenKey struct{}
+
+// WithSeen ata a Update el título y las notas que tenía delante quien edita: si ya son otros, devuelve conv.ErrStale y no
+// escribe nada.
+func WithSeen(ctx context.Context, title, notes string) context.Context {
+	return context.WithValue(ctx, seenKey{}, [2]string{title, notes})
+}
+
 // Update cambia el título, las notas y si es preliminar; lo que venga en nil se queda como está. La etiqueta y el @N no cambian
 // nunca: un marcador fijo no se mueve.
 func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor, tag string, title, notes *string, pre *bool) (Release, error) {
@@ -613,15 +803,29 @@ func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor,
 	if err := s.guardPublished(ctx, p, who, rel); err != nil {
 		return Release{}, err
 	}
+	// Con el candado de la etiqueta puesto: otra edición no se cuela entre mirar y escribir.
+	if seen, ok := ctx.Value(seenKey{}).([2]string); ok && seen != [2]string{rel.Title, rel.NotesMD} {
+		return Release{}, conv.ErrStale
+	}
 	if title != nil {
 		t := strings.TrimSpace(*title)
 		if t == "" || len([]rune(t)) > 200 {
-			return Release{}, fail("El título es obligatorio y admite hasta 200 caracteres.")
+			return Release{}, bad(badTitle, "El título es obligatorio y admite hasta 200 caracteres.")
 		}
 		title = &t
 	}
 	if notes != nil && len(*notes) > MaxNotes {
-		return Release{}, fail("Las notas admiten hasta 100 000 caracteres.")
+		return Release{}, bad(campoerr.Dato{Field: "notes", Max: MaxNotes}, "Las notas admiten hasta 100 000 caracteres.")
+	}
+	var changed []string
+	if title != nil && *title != rel.Title {
+		changed = append(changed, "title")
+	}
+	if notes != nil && *notes != rel.NotesMD {
+		changed = append(changed, "notes")
+	}
+	if pre != nil && *pre != rel.Prerelease {
+		changed = append(changed, "prerelease")
 	}
 	row, err := s.q.UpdateRelease(ctx, store.UpdateReleaseParams{ID: rel.ID, Title: title, NotesMd: notes, Prerelease: pre})
 	if errors.Is(err, pgx.ErrNoRows) { // el borrador se borró entretanto
@@ -630,7 +834,23 @@ func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor,
 	if err != nil {
 		return Release{}, err
 	}
+	if pre != nil && *pre && rel.MarkedLatest { // una preliminar no es «la última»
+		if err := s.q.ClearLatestMarks(ctx, p.ID); err != nil {
+			return Release{}, err
+		}
+		row.LatestMarkedAt = pgtype.Timestamptz{}
+	}
+	if !rel.Draft { // lo que era al leerla: publicar lleva el mismo candado
+		s.edited(ctx, p, fromRow(row), who, changed...)
+	}
 	return fromRow(row), nil
+}
+
+// edited avisa (OnEdit) de un cambio en una versión publicada; de un borrador no se avisa.
+func (s *Service) edited(ctx context.Context, p store.Project, rel Release, who trunks.Actor, changed ...string) {
+	if !rel.Draft && len(changed) > 0 && s.OnEdit != nil {
+		s.OnEdit(ctx, p, rel, who.Name, changed)
+	}
 }
 
 // DeleteDraft borra un borrador (una versión publicada no se borra: su marcador es para siempre).
@@ -643,6 +863,20 @@ func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.A
 	// El borrador de un nombre protegido lo borra quien podría publicarlo.
 	if err := s.guardName(ctx, p, who, rel.Tag); err != nil {
 		return err
+	}
+	if who.Kind == "agent" && rel.Draft { // a la papelera, con sus adjuntos; los archivos se quedan
+		use, err := s.q.ReleaseAttachmentsUsage(ctx, rel.ID)
+		if err != nil {
+			return err
+		}
+		what := papelera.What{Kind: papelera.ReleaseDraft, ID: rel.ID, Org: p.OrgID, Project: p.ID, Bytes: use.Used}
+		return s.trash(ctx, who, what, func(ctx context.Context, q *store.Queries) error {
+			n, err := q.DeleteDraftRelease(ctx, rel.ID)
+			if err == nil && n == 0 {
+				return fail("Una versión publicada no se borra: su marcador fijo no se reutiliza.")
+			}
+			return err
+		})
 	}
 	n, err := s.q.DeleteDraftRelease(ctx, rel.ID)
 	if err != nil {

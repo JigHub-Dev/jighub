@@ -36,16 +36,18 @@ func OrgDiscussionsProject(ctx context.Context, q store.Querier, az *authz.Autho
 	return p, true
 }
 
-// SetOrgDiscussions elige de qué proyecto salen las discusiones de la organización; con nil deja de haberlas. Solo dueños.
+// SetOrgDiscussions elige de qué proyecto salen las discusiones de la organización; con nil deja de haberlas. Solo dueños con
+// su sesión o con org.defaults (ajustes_org_credencial.go).
 func (s *Service) SetOrgDiscussions(ctx context.Context, c Caller, org store.Organization, project *uuid.UUID) error {
 	res := authz.OrgRes(org.ID)
-	if err := s.must(ctx, c, authz.OrgSettings, res, &org.ID, "org", org.Slug); err != nil {
+	act, err := orgDefaultsAct(c, org.ID)
+	if err != nil {
 		return err
 	}
-	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Esto se elige con tu sesión en la web, no con un token.")
+	if err := s.must(ctx, c, act, res, &org.ID, "org", org.Slug); err != nil {
+		return err
 	}
-	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
+	can := s.allowed(c, act, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
 		var current uuid.UUID
 		before := ""
@@ -75,18 +77,18 @@ func (s *Service) SetOrgDiscussions(ctx context.Context, c Caller, org store.Org
 			}
 			p, err := q.GetProjectByID(ctx, *project)
 			if errors.Is(err, pgx.ErrNoRows) || err == nil && p.OrgID != org.ID {
-				return invalid("Ese proyecto no es de la organización.")
+				return atField(invalid("Ese proyecto no es de la organización."), badOrgTalks)
 			}
 			if err != nil {
 				return err
 			}
 			switch {
 			case p.ArchivedAt.Valid:
-				return invalid("Ese proyecto está archivado: reábrelo o elige otro.")
+				return atField(invalid("Ese proyecto está archivado: reábrelo o elige otro."), badOrgTalks)
 			case p.JigdDoubtMs != nil:
 				return errInDoubt
 			case !p.DiscussionsOn:
-				return invalid("Ese proyecto tiene las discusiones apagadas: enciéndelas en sus ajustes, en Secciones.")
+				return atField(invalid("Ese proyecto tiene las discusiones apagadas: enciéndelas en sus ajustes, en Secciones."), badOrgTalks)
 			}
 			by := c.Actor.ID
 			if err := q.UpsertOrgDiscussions(ctx, store.UpsertOrgDiscussionsParams{OrgID: org.ID, ProjectID: p.ID, UpdatedBy: &by}); err != nil {

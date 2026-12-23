@@ -15,7 +15,7 @@ import (
 
 func TestNombreDeProyectoConMayusculas(t *testing.T) {
 	e := newDeviceEnvAt(t, "https://jigd.ejemplo.com")
-	svc, _ := e.withOnboarding(t)
+	svc := e.withOnboarding(t)
 	svc.Cloud = true
 	crear := func(org, name string) (int, string, string) {
 		w := e.cpost(t, "/nuevo", url.Values{"org": {org}, "nombre": {name}, "visibilidad": {"private"}, "plantilla": {"vacio"}})

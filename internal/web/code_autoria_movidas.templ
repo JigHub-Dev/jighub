@@ -1,0 +1,27 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ movidasNote(vm FileVM) {
+	if vm.Movidas.Note != "" {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			{ vm.Movidas.Note }
+		</p>
+	}
+	if len(vm.Movidas.Txs) > 0 {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>
+				{ txList(vm.Movidas.Txs) } movieron código: las líneas con «↷» siguen a nombre de quien las escribió.
+				<a href={ templ.SafeURL(vm.movidasHref(true)) }>Ver sin seguirlas</a>
+			</span>
+		</p>
+	}
+	if vm.Movidas.Off && vm.BState == BlameReady {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>Sin seguir el código movido: cada línea es de quien la puso aquí. <a href={ templ.SafeURL(vm.movidasHref(false)) }>Seguirlo</a></span>
+		</p>
+	}
+}

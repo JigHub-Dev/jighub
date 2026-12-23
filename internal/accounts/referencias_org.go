@@ -27,16 +27,18 @@ func (s *Service) OrgAutolinks(ctx context.Context, c Caller, org store.Organiza
 	return s.q.ListOrgAutolinks(ctx, org.ID)
 }
 
-// writeOrgAutolinks corre un cambio de las referencias de org: solo un dueño con su sesión, y de uno en uno.
+// writeOrgAutolinks corre un cambio de las referencias de org: solo un dueño con su sesión o con org.defaults
+// (ajustes_org_credencial.go), y de uno en uno.
 func (s *Service) writeOrgAutolinks(ctx context.Context, c Caller, org store.Organization, fn func(ctx context.Context, q *store.Queries) error) error {
 	res := authz.OrgRes(org.ID)
-	if err := s.must(ctx, c, authz.OrgSettings, res, &org.ID, "org", org.Slug); err != nil {
+	act, err := orgDefaultsAct(c, org.ID)
+	if err != nil {
 		return err
 	}
-	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Las referencias de la organización se cambian con tu sesión en la web, no con un token.")
+	if err := s.must(ctx, c, act, res, &org.ID, "org", org.Slug); err != nil {
+		return err
 	}
-	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
+	can := s.allowed(c, act, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
 		if _, err := q.LockOrgForQuota(ctx, org.ID); err != nil { // dos cambios a la vez no pasan del tope ni repiten prefijo
 			return err

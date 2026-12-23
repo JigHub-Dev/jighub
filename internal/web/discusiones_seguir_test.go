@@ -50,8 +50,8 @@ func TestDiscusionSeguirYSilenciar(t *testing.T) {
 	if code := follow("suscribir"); code != http.StatusSeeOther {
 		t.Fatalf("seguir: %d", code)
 	}
-	if html := body(e.get(t, base)); !strings.Contains(html, `id="avisos"`) || !strings.Contains(html, "Sigues esta discusión") {
-		t.Fatal("la ficha no dice que la sigue")
+	if html := body(e.get(t, base)); !strings.Contains(html, `id="avisos"`) || !strings.Contains(html, "Sigues esta discusión") || !strings.Contains(html, "porque pediste seguirla") {
+		t.Fatal("la ficha no dice que la sigue y por qué")
 	}
 	// Dos comentarios sin leer son un solo aviso.
 	comment("Segunda.")
@@ -104,5 +104,31 @@ func TestDiscusionSeguirYSilenciar(t *testing.T) {
 	}
 	if code := follow("silenciar"); code != http.StatusNotFound {
 		t.Fatalf("silenciar sin acceso: %d", code)
+	}
+}
+
+// «Mis suscripciones» enseña las categorías y etiquetas seguidas y deja quitarlas.
+func TestMisSuscripcionesCategoriasYEtiquetas(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	p := proyectoJig(t, e)
+	if w := e.post(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Para crear las categorías"}, "texto": {"texto"}}, nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("abrir: %d %s", w.Code, body(w))
+	}
+	e.sql(t, `INSERT INTO discussion_follows (project_id, user_id, category_id)
+		SELECT c.project_id, u.id, c.id FROM discussion_categories c, users u WHERE c.project_id = $1 AND c.slug = 'general' AND u.handle = 'ana'`, p)
+	if html := body(e.get(t, "/avisos/suscripciones")); !strings.Contains(html, "Categorías y etiquetas de discusión que sigues") ||
+		!strings.Contains(html, "/equipo/jig/discusiones?categoria=general") {
+		t.Fatal("no sale la categoría que sigue")
+	}
+	var value string
+	if err := e.pl.QueryRow(t.Context(), `SELECT project_id::text || '|category|' || category_id::text FROM discussion_follows`).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.post(t, "/avisos/suscripciones", url.Values{"accion": {"dejar-temas"}, "t": {value}}, nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("dejar: %d %s", w.Code, body(w))
+	}
+	if n := e.cuenta(t, `SELECT count(*) FROM discussion_follows`); n != 0 {
+		t.Fatalf("la categoría sigue seguida: %d", n)
 	}
 }

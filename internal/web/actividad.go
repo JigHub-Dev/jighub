@@ -29,7 +29,8 @@ type activityScope struct {
 	accounts []community.FeedAccount
 	projects map[uuid.UUID]store.Project
 	orgs     map[uuid.UUID]store.Organization
-	nFollow  int // cuentas y organizaciones que sigue
+	users    map[string]store.User // cuentas de los hechos ya leídas
+	nFollow  int                   // cuentas y organizaciones que sigue
 }
 
 func (s *Server) orgName(ctx context.Context, sc *activityScope, id uuid.UUID) store.Organization {
@@ -43,66 +44,23 @@ func (s *Server) orgName(ctx context.Context, sc *activityScope, id uuid.UUID) s
 
 // activityScopeOf resuelve a quién sigue, qué observa y qué puede ver una persona.
 func (s *Server) activityScopeOf(ctx context.Context, u store.User) (activityScope, error) {
-	sc := activityScope{projects: map[uuid.UUID]store.Project{}, orgs: map[uuid.UUID]store.Organization{}}
-	projects, ids := s.visibleProjects(ctx, &u)
+	sc := activityScope{projects: map[uuid.UUID]store.Project{}, orgs: map[uuid.UUID]store.Organization{}, users: map[string]store.User{}}
+	projects, _ := s.visibleProjects(ctx, &u)
 	for _, p := range projects {
 		sc.projects[p.ID] = p
 	}
-	sc.in = community.FeedInput{Viewer: u.ID, Visible: ids, Days: activityWindow}
-
-	users, err := s.q.ListFollowedUsers(ctx, store.ListFollowedUsersParams{FollowerID: u.ID, Limit: 200})
+	fs, err := s.com.FollowScope(ctx, actorOf(&u), u.ID, projects, func(p store.Project) bool { return s.isMember(ctx, p, &u) }, activityWindow)
 	if err != nil {
 		return sc, err
 	}
-	for _, f := range users {
-		who, err := s.q.GetUser(ctx, f.ID)
-		if err != nil || !s.canSeeProfile(ctx, &u, who) {
-			continue // un perfil que ya no se puede ver no deja ver su actividad
-		}
-		fam := []store.User{who}
-		if who.Kind != "agent" {
-			if fam, err = s.com.Family(ctx, who.ID); err != nil {
-				return sc, err
-			}
-		}
-		sc.accounts = append(sc.accounts, community.FeedAccount{UserID: who.ID, Handle: who.Handle, Name: who.DisplayName, Kind: who.Kind, Handles: s.com.JigNames(ctx, fam)})
-	}
-	sc.in.Accounts = sc.accounts
-	orgs, err := s.q.ListFollowedOrgs(ctx, store.ListFollowedOrgsParams{FollowerID: u.ID, Limit: 200})
-	if err != nil {
-		return sc, err
-	}
-	followedOrg := map[uuid.UUID]bool{}
-	for _, o := range orgs {
-		followedOrg[o.ID] = true
-		sc.in.OrgIDs = append(sc.in.OrgIDs, o.ID)
-	}
-	for _, p := range projects {
-		if followedOrg[p.OrgID] {
-			sc.in.OrgProjects = append(sc.in.OrgProjects, p.ID)
-		}
-	}
-	topics, err := s.com.FollowedTopics(ctx, u.ID)
-	if err != nil {
-		return sc, err
-	}
-	sc.nFollow = len(sc.accounts) + len(orgs) + len(topics)
-
-	watched, err := s.q.ListWatchedProjectIDs(ctx, u.ID)
-	if err != nil {
-		return sc, err
-	}
-	for _, id := range watched {
-		if _, ok := sc.projects[id]; ok {
-			sc.in.Watched = append(sc.in.Watched, id)
-		}
-	}
+	sc.in, sc.accounts, sc.nFollow = fs.In, fs.Accounts, fs.Follows
 	return sc, nil
 }
 
 // ActivityItemVM es un renglón de Actividad.
 type ActivityItemVM struct {
-	Kind     string // trabajo | proyecto | destacó | estrellas
+	Kind     string // trabajo | proyecto | destacó | estrellas | hecho | anuncio
+	Fact     FactVM // lo hecho fuera del código (Kind «hecho»)
 	Project  string
 	Href     string
 	Task     string
@@ -119,6 +77,7 @@ type ActivityItemVM struct {
 	WhoName  string
 	Desc     string
 	Topic    string // proyecto nuevo de un tema seguido
+	Title    string // título del anuncio de una organización seguida
 }
 
 // ActivityAccountVM es una cuenta seguida, para el filtro.
@@ -208,6 +167,12 @@ func (s *Server) activityItemVM(ctx context.Context, sc *activityScope, it commu
 	if it.Kind == community.ItemWork {
 		v.Task, v.Motive, v.Lands, v.Kept, v.Reverted, v.Agents = it.Task, it.Motive, it.Lands, it.Kept, it.Reverted, it.Agents
 		v.TxHref = base + "/cambio/" + strconv.FormatInt(it.LastTx, 10)
+	}
+	if it.Kind == community.ItemAnnounce {
+		v.Title, v.Href = it.Title, base+"/discusiones/"+strconv.Itoa(it.Number)
+	}
+	if it.Kind == community.ItemFact {
+		v.Fact = s.factVM(ctx, sc.users, it.Title, it.ActorID, it.ResponsibleID, it.At)
 	}
 	return v
 }

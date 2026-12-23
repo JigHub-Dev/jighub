@@ -46,15 +46,10 @@ func Limited(err error) (time.Duration, bool) {
 	return min(e.RetryAfter, maxRetryWait), true
 }
 
-// porPartes son las escrituras cuyo `Busy` del socket puede llegar con parte ya dentro: `git_push` entra un `land` por
-// confirmación, y repetirlo con el mismo `base` después de que entraran algunas parece que el tronco avanzó por otro lado.
-var porPartes = map[string]bool{"git_push": true}
-
-// notApplied dice si consta que jig no hizo nada: su `TooBusy`, o el `Busy` del socket (salvo en porPartes). Un 429 sin eso es
-// de un proxy.
+// notApplied dice si consta que jig no hizo nada: su `TooBusy`, o el `Busy` del socket. Un 429 sin eso es de un proxy.
 func notApplied(err error) bool {
 	var e *Error
-	return errors.As(err, &e) && (e.NotApplied || e.Code == "Busy" && !e.Limited && !porPartes[e.Op])
+	return errors.As(err, &e) && (e.NotApplied || e.Code == "Busy" && !e.Limited)
 }
 
 // Jitter suma hasta un cuarto de d, para que quien espera lo mismo no vuelva a la vez.

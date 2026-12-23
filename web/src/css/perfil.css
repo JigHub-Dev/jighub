@@ -92,12 +92,6 @@
 .foto-elegir label { cursor: pointer }
 .foto-elegir input:focus-visible + label { outline: 2px solid var(--foco); outline-offset: 2px }
 .foto-nombre { min-width: 0; font-size: var(--t-pequeno); color: var(--texto-2); overflow-wrap: anywhere }
-.recorte-panel { display: grid; gap: var(--e2); max-width: 17.5rem }
-.recorte-panel[hidden] { display: none }
-.recorte-lienzo { display: block; width: 100%; aspect-ratio: 1; height: auto; border-radius: 50%; border: 1px solid var(--borde-fuerte); cursor: grab; touch-action: none }
-.recorte-lienzo:active { cursor: grabbing }
-.recorte-zoom { display: flex; align-items: center; gap: var(--e3); font-size: var(--t-pequeno) }
-.recorte-zoom input { flex: 1; min-width: 0; accent-color: var(--accion) }
 
 @media (max-width: 900px) {
   .perfil { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "quien" "principal" "extra" }

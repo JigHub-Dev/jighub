@@ -29,3 +29,17 @@ func CanRead(ctx context.Context, own, target uuid.UUID) bool {
 	f, _ := ctx.Value(readableKey{}).(ReadFunc)
 	return f != nil && f(ctx, target)
 }
+
+type memberKey struct{}
+
+// WithMember devuelve un contexto que sabe de qué proyectos es miembro quien mira: lo que solo ven los miembros (la cola de
+// agentes) no se puede filtrar en los demás.
+func WithMember(ctx context.Context, f ReadFunc) context.Context {
+	return context.WithValue(ctx, memberKey{}, f)
+}
+
+// IsMember dice si quien mira es miembro del proyecto. Sin función en el contexto, no lo es de ninguno.
+func IsMember(ctx context.Context, project uuid.UUID) bool {
+	f, _ := ctx.Value(memberKey{}).(ReadFunc)
+	return f != nil && f(ctx, project)
+}

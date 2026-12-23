@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,6 +12,10 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
+
+// memberKinds son las clases del Hub que el flujo en vivo solo anuncia a los miembros.
+var memberKinds = []notify.Kind{notify.KindApproval, notify.KindDecision, notify.KindDeployment, notify.KindTaskHold, notify.KindTaskFailed,
+	notify.KindStall, notify.KindStallOver}
 
 // eventsSSE es la capa de eventos hacia el navegador: Server-Sent Events con cursor. Hoy las señales las produce el Watcher
 // (sondeo de jigd); el día que jig entregue eventos con cursor (P4.1) cambia el origen y este endpoint no se toca.
@@ -63,14 +68,14 @@ func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		// Lo que solo anota el feed es para quien sondea la API: la web en vivo no lo anuncia. El aviso de un filtro guardado es
 		// de una sola persona, y los de fallos de dependencias, de quien puede entrar cambios: este flujo lo lee quien puede
 		// leer el código, así que no se cuentan aquí.
-		skip := append(webhooks.FeedOnlyKinds(), string(notify.KindFilter), string(notify.KindLeak), string(notify.KindDependency))
+		skip := append(webhooks.FeedOnlyKinds(), string(notify.KindFilter), string(notify.KindLeak), string(notify.KindDependency), string(notify.KindDue))
 		evs, err := s.q.ListEventsAfter(ctx, store.ListEventsAfterParams{ProjectID: &p.ID, AfterID: last, SkipKinds: skip, MaxRows: 200})
 		if err != nil {
 			return
 		}
 		for _, ev := range evs {
-			if !view.member && (ev.Kind == string(notify.KindApproval) || ev.Kind == string(notify.KindDeployment)) {
-				last = ev.ID // a quien no es miembro no se le anuncia que hay una aprobación pendiente ni un despliegue
+			if !view.member && slices.Contains(memberKinds, notify.Kind(ev.Kind)) {
+				last = ev.ID // a quien no es miembro no se le anuncia que hay una aprobación, un despliegue ni un atasco
 				continue
 			}
 			var tx uint64

@@ -81,6 +81,18 @@ fn no_crea_carpetas_ni_ejecuta_nada_del_proyecto() {
         ]}),
     );
     assert_eq!(creado["ok"], true, "{creado}");
+    // Ni creado por el socket nace con la ejecución encendida: importa si después se vuelve a un `jigd`.
+    let copiado = call(
+        &server,
+        2,
+        "project_copy",
+        json!({"project": "demo", "as": "copia"}),
+    );
+    assert_eq!(copiado["ok"], true, "{copiado}");
+    for (n, proyecto) in ["demo", "copia"].into_iter().enumerate() {
+        let info = call(&server, 3 + n, "project_info", json!({"project": proyecto}));
+        assert_eq!(info["result"]["server_exec"], false, "{proyecto}: {info}");
+    }
     let entrado = call(
         &server,
         1,

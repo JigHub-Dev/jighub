@@ -12,6 +12,7 @@ templ reportPage(vm ReportFormVM) {
 				<div>
 					<h1>Reportar</h1>
 					<p>Vas a reportar <b>{ vm.What }</b>. { vm.Notice } Un reporte falso o repetido le resta a quien lo hace.</p>
+					@screenHelp("moderacion")
 				</div>
 			</header>
 			<form class="form" method="post" action={ templ.SafeURL(vm.Action) }>
@@ -63,6 +64,13 @@ templ reportCard(vm ModerationVM, r ReportRow) {
 					}
 					if r.Kind == "org" && r.Href != "" && vm.Scope == "instalacion" {
 						<span><a href={ templ.SafeURL("/moderacion?vaciarorg=" + r.Href[1:] + "#acciones") }>Retirar su diseño</a></span>
+						<span><a href={ templ.SafeURL("/moderacion?vaciarpagina=" + r.Href[1:] + "#acciones") }>Retirar imagen y textos</a></span>
+					}
+					if r.Kind == "project" && len(r.Href) > 1 && vm.Scope == "instalacion" {
+						<span><a href={ templ.SafeURL("/moderacion?textos=" + r.Href[1:] + "#acciones") }>Retirar descripción y temas</a></span>
+					}
+					if (r.Kind == "list" || r.Kind == "collection") && r.Href != "" && vm.Scope == "instalacion" {
+						<span><a href={ templ.SafeURL("/moderacion?lista=" + r.Href + "#acciones") }>Retirar su nombre y descripción</a></span>
 					}
 					if r.Project != "" {
 						<span>{ "en " + r.Project }</span>
@@ -168,6 +176,7 @@ templ moderationPage(vm ModerationVM) {
 					}
 				</p>
 			}
+			@takedownAppeals(vm)
 			<section class="seccion" aria-labelledby="ab-t">
 				<h2 id="ab-t">Abiertos <span class="mut">{ itoaC(len(vm.Open)) }</span></h2>
 				if len(vm.Open) == 0 {

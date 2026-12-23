@@ -68,8 +68,25 @@ type textHistoryJSON struct {
 	Next       *textNextJSON    `json:"next"`
 }
 
+// dayParam lee una fecha AAAA-MM-DD (UTC) y le suma days; vacía es el cero. ok es false si no es una fecha.
+func dayParam(v string, days int) (t time.Time, ok bool) {
+	if v == "" {
+		return t, true
+	}
+	t, err := time.Parse(time.DateOnly, v)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.AddDate(0, 0, days), true
+}
+
 func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	r = readTrunk(r)
+	r, good = a.markerRefs(w, r, p, "ref") // marcadores_ref.go
 	if !good {
 		return
 	}
@@ -79,13 +96,20 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	path, good2 := cleanPath(r.URL.Query().Get("path"))
 	if !good2 {
-		fail(w, http.StatusBadRequest, "invalid_request", "path no es una ruta válida.")
+		fail(w, http.StatusBadRequest, "invalid_request", msgBadPath)
 		return
 	}
 	text := r.URL.Query().Get("q")
 	regex := r.URL.Query().Get("regex") == "true"
 	if histtexto.Check(text) != nil {
-		fail(w, http.StatusBadRequest, "invalid_request", "Falta q: de 3 caracteres a "+strconv.Itoa(histtexto.MaxBytes)+" bytes, en una sola línea.")
+		fail(w, http.StatusBadRequest, "invalid_request", "Falta q: de 3 caracteres a "+strconv.Itoa(histtexto.MaxBytes)+" bytes en una línea, o un bloque de hasta "+
+			strconv.Itoa(histtexto.MaxBlockLines)+" líneas y "+strconv.Itoa(histtexto.MaxBlockBytes)+" bytes.")
+		return
+	}
+	since, okSince := dayParam(r.URL.Query().Get("since"), 0)
+	until, okUntil := dayParam(r.URL.Query().Get("until"), 1)
+	if !okSince || !okUntil {
+		fail(w, http.StatusBadRequest, "invalid_request", "since y until son fechas AAAA-MM-DD.")
 		return
 	}
 	var re *regexp.Regexp
@@ -96,6 +120,8 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 			switch {
 			case errors.As(err, &bad):
 				fail(w, http.StatusBadRequest, "invalid_request", strings.TrimSpace(bad.Reason+" "+bad.Hint))
+			case errors.Is(err, histtexto.ErrRegexLines):
+				fail(w, http.StatusBadRequest, "invalid_request", "La expresión regular se busca línea a línea: escríbela en una sola.")
 			case errors.Is(err, histtexto.ErrEmptyMatch):
 				fail(w, http.StatusBadRequest, "invalid_request", "La expresión no puede coincidir con el texto vacío.")
 			default:
@@ -115,6 +141,14 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	defer release()
+	if tx == 0 && jigd.TrunkOf(r.Context()) != "" { // la punta de ese tronco, no la del proyecto
+		last, err := a.t.JD.Log(r.Context(), p.JigdProject, 0, 0, 1)
+		if err != nil {
+			a.failJD(w, err)
+			return
+		}
+		tx = last.Tip
+	}
 	if tx == 0 {
 		st, err := a.t.JD.Folders(r.Context(), p.JigdProject)
 		if err != nil {
@@ -123,7 +157,7 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		tx = st.Tip
 	}
-	q := histtexto.Query{Text: text, Path: path, Tx: tx, Re: re}
+	q := histtexto.Query{Text: text, Path: path, Tx: tx, Re: re, Agent: strings.TrimSpace(r.URL.Query().Get("agent")), Since: since, Until: until}
 	if path != "" {
 		info, err := a.t.JD.Cat(r.Context(), p.JigdProject, tx, path)
 		switch {

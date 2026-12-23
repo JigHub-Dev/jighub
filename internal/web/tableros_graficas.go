@@ -33,6 +33,7 @@ type BoardChartsVM struct {
 	Iters      []boards.IterationProgress
 	Omitted    int
 	IterMax    int
+	IterPoints bool // alguna iteración suma puntos: se enseña la columna
 	Burn       boards.Burnup
 	Archived   bool // el avance cuenta los archivados (solo sin filtro)
 }
@@ -73,9 +74,10 @@ func (s *Server) boardCharts(w http.ResponseWriter, r *http.Request, c *boardCtx
 		}
 	}
 	if vm.IterField = pickField(vm.IterFields, q.Get("it"), boards.KindIteration); vm.IterField != nil {
-		tallies := boards.Tallies(*vm.IterField, items)
+		tallies := d.EffortTallies(*vm.IterField, items)
 		if vm.Q == "" {
-			old, err := s.boards.svc.ArchivedTallies(ctx, c.Board, vm.IterField.ID, readable)
+			effort, _ := d.EffortField()
+			old, err := s.boards.svc.ArchivedTallies(ctx, c.Board, vm.IterField.ID, readable, effort.ID)
 			if err != nil {
 				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", "Es un fallo nuestro; inténtalo de nuevo.")
 				return
@@ -86,6 +88,7 @@ func (s *Server) boardCharts(w http.ResponseWriter, r *http.Request, c *boardCtx
 		vm.Iters, vm.Omitted = boards.IterationsProgress(*vm.IterField, tallies, now)
 		for _, it := range vm.Iters {
 			vm.IterMax = max(vm.IterMax, it.Total)
+			vm.IterPoints = vm.IterPoints || it.Points > 0
 		}
 		if it, found := boards.PickIteration(*vm.IterField, q.Get("iteracion"), now); found {
 			vm.Burn = boards.BurnupOf(it, tallies, now)
@@ -115,6 +118,13 @@ func chartIterHref(vm BoardChartsVM, iteration string) string {
 	}
 	return vm.Base + "/graficas?" + v.Encode() + "#dia-a-dia"
 }
+
+// boardPoints son «hechos de total» en puntos.
+func boardPoints(done, total float64) string {
+	return boardNum(done) + " de " + boardNum(total)
+}
+
+func boardNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // Geometría de las barras: 1000 unidades de ancho y 4 de hueco entre cerrado y abierto.
 func chartWidth(n, most int) int {

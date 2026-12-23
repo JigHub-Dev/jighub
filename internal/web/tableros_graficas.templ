@@ -77,6 +77,9 @@ templ chartSplit(vm BoardChartsVM) {
 							<th scope="col" class="num">Abiertos</th>
 							<th scope="col" class="num">Cerrados</th>
 							<th scope="col" class="num">Total</th>
+							if vm.Split.Effort != "" {
+								<th scope="col" class="num">{ vm.Split.Effort + " hechos" }</th>
+							}
 						</tr>
 					</thead>
 					<tbody>
@@ -89,6 +92,9 @@ templ chartSplit(vm BoardChartsVM) {
 								<td class="num">{ strconv.Itoa(b.Open) }</td>
 								<td class="num">{ strconv.Itoa(b.Closed) }</td>
 								<td class="num">{ strconv.Itoa(b.Total()) }</td>
+								if vm.Split.Effort != "" {
+									<td class="num">{ boardPoints(b.PointsDone, b.Points) }</td>
+								}
 							</tr>
 						}
 					</tbody>
@@ -121,6 +127,9 @@ templ chartIterations(vm BoardChartsVM) {
 							<th scope="col" class="gr-col-barra"><span class="sr">Proporción</span></th>
 							<th scope="col" class="num">Hechos</th>
 							<th scope="col" class="num">Total</th>
+							if vm.IterPoints {
+								<th scope="col" class="num">Puntos hechos</th>
+							}
 							<th scope="col"><span class="sr">Día a día</span></th>
 						</tr>
 					</thead>
@@ -139,6 +148,9 @@ templ chartIterations(vm BoardChartsVM) {
 								</td>
 								<td class="num">{ strconv.Itoa(it.Closed) }</td>
 								<td class="num">{ strconv.Itoa(it.Total) }</td>
+								if vm.IterPoints {
+									<td class="num">{ boardPoints(it.PointsDone, it.Points) }</td>
+								}
 								<td>
 									if it.ID == vm.Burn.Iteration.ID {
 										<span class="mut" aria-current="true">abajo</span>

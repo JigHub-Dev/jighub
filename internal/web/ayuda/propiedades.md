@@ -20,9 +20,9 @@ La clase no se cambia después. Quitar un valor de una lista o borrar una propie
 
 ## Valor por omisión y obligatorias
 
-- **Valor por omisión:** con él nacen los proyectos nuevos, se creen como se creen (también al importar o al traer una
-  cuenta). No cambia los que ya hay ni los que llegan traspasados. En una lista tiene que ser uno de sus valores.
-- **Obligatoria:** al editar un proyecto no se puede dejar vacía. No impide crear ni importar proyectos: los que aún no la
+- **Valor por omisión:** con él nacen los proyectos nuevos, se creen como se creen (también desde una plantilla o al
+  derivar). No cambia los que ya hay ni los que llegan traspasados. En una lista tiene que ser uno de sus valores.
+- **Obligatoria:** al editar un proyecto no se puede dejar vacía. No impide crear proyectos: los que aún no la
   tienen salen en la lista con «Falta:» y el nombre de la propiedad.
 
 ## Ponerlas y filtrar

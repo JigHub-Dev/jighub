@@ -24,7 +24,7 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjects))
-		g.HandleFunc("POST /orgs/{org}/proyectos-nuevos", s.acct(s.fresh(s.orgNewProjectsSave)))
+		g.HandleFunc("POST /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjectsSave))
 	})
 	auditLabels[audit.OrgNewProjectsChanged] = "Cambió los ajustes de los proyectos nuevos"
 }

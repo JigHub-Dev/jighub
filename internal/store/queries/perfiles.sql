@@ -16,10 +16,10 @@ ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, content_type = EXCLUDE
 DELETE FROM avatars WHERE user_id = $1;
 
 -- name: GetAvatar :one
-SELECT a.content_type, a.large, a.small FROM avatars a JOIN users u ON u.id = a.user_id WHERE a.hash = $1 AND u.disabled_at IS NULL LIMIT 1;
+SELECT a.content_type, a.large, a.small FROM avatars a JOIN users u ON u.id = a.user_id WHERE a.hash = $1 AND u.disabled_at IS NULL AND u.quarantined_at IS NULL LIMIT 1;
 
 -- name: GetUserAvatarHash :one
 SELECT hash FROM avatars WHERE user_id = $1;
 
 -- name: ListAvatarRefs :many
-SELECT u.handle, u.kind, a.hash FROM avatars a JOIN users u ON u.id = a.user_id WHERE u.disabled_at IS NULL;
+SELECT u.handle, u.kind, a.hash FROM avatars a JOIN users u ON u.id = a.user_id WHERE u.disabled_at IS NULL AND u.quarantined_at IS NULL;

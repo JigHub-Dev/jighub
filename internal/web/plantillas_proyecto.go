@@ -94,9 +94,6 @@ func (s *Server) fromTemplatePost(w http.ResponseWriter, r *http.Request, u stor
 	if val["visibilidad"] == "" {
 		val["visibilidad"] = s.underTemplate(ctx, u, c.Actor, val["desde"], s.proposedFor(ctx, s.orgChoices(ctx, u, val["org"])))
 	}
-	if val["visibilidad"] == authz.VisPublic && !s.requireConfirmed(w, r, u) {
-		return
-	}
 	org, err := s.q.GetOrgBySlug(ctx, val["org"])
 	if err != nil {
 		s.renderFromTemplate(w, r, u, c, val, "Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)

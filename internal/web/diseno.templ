@@ -214,6 +214,7 @@ templ designedProfilePage(vm PublicProfileVM) {
 				</div>
 			</div>
 			<iframe class="diseno-marco" sandbox={ designSandbox } src={ "/u/" + vm.Who.Handle + "/diseno-doc" } title={ "Perfil de " + vm.Who.DisplayName + ", con su diseño" } referrerpolicy="no-referrer"></iframe>
+			@screenHelp("perfil")
 		</div>
 	}
 }

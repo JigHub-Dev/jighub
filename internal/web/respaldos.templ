@@ -42,6 +42,18 @@ templ adminBackupsPage(vm AdminBackupsVM) {
 					if !vm.RestoreOK.IsZero() {
 						<div><dt>Última restauración de prueba buena</dt><dd>{ fechaHora(vm.RestoreOK) }</dd></div>
 					}
+					if !vm.VerifiedAt.IsZero() {
+						<div>
+							<dt>Última verificación</dt>
+							<dd>
+								if vm.VerifiedOK {
+									{ fechaHora(vm.VerifiedAt) }: salió bien
+								} else {
+									{ fechaHora(vm.VerifiedAt) }: no salió bien ({ vm.VerifyReason })
+								}
+							</dd>
+						</div>
+					}
 				</dl>
 				if vm.CanAsk {
 					<form method="post" action="/admin/respaldos">

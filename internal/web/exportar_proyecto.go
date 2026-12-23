@@ -40,7 +40,7 @@ func init() {
 func (s *Server) ProjectExports() *projectexport.Service {
 	return &projectexport.Service{
 		Pool: s.pool, Q: s.q, Authz: s.authz, Audit: s.audit, Space: s.space, Wiki: s.wiki, Releases: s.rels, Issues: s.IssueExports(), Boards: s.boards.svc,
-		Code: s.exportCode, History: s.exportHistory, Dir: s.cfg.DataDir,
+		Code: s.exportCode, History: s.exportHistory, Markers: s.exportMarkers, Dir: s.cfg.DataDir, Remote: s.cfg.JigdRemoteURL(),
 		Enqueue: func(ctx context.Context, id uuid.UUID) error {
 			if s.jobs == nil {
 				return errors.New("sin cola de trabajos")
@@ -83,6 +83,25 @@ func (s *Server) exportCode(ctx context.Context, p store.Project, prefix string,
 }
 
 var _ escritorDescarga = salidaExportada{}
+
+// exportMarkers lee de jig los marcadores vivos del proyecto.
+func (s *Server) exportMarkers(ctx context.Context, p store.Project) ([]projectexport.Marker, error) {
+	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil || accounts.Replaced(p.JigdProject) {
+		return nil, &projectexport.Skipped{Why: "jighub no puede asegurar cuáles son los de este registro."}
+	}
+	res, err := s.jd.Markers(ctx, p.JigdProject)
+	if jigd.IsNotFound(err) {
+		return nil, &projectexport.Skipped{Why: "el proyecto no está en jig."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]projectexport.Marker, len(res.Markers))
+	for i, m := range res.Markers {
+		out[i] = projectexport.Marker{Name: m.Name, Kind: m.Kind, Tx: m.Tx, Reason: m.Reason, CreatedBy: m.CreatedBy, CreatedAt: time.UnixMilli(m.CreatedMs).UTC()}
+	}
+	return out, nil
+}
 
 // exportHistory trae la historia de principal como `git bundle` (jig la niega si no puede salir).
 func (s *Server) exportHistory(ctx context.Context, p store.Project, path string, max int64) (uint64, error) {
@@ -176,7 +195,7 @@ func (s *Server) projectExportRows(ctx context.Context, p store.Project, u store
 }
 
 func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
-	if !s.projectExportGate(w, r, ref, u) || !s.confirmedFor(w, r, *u, ref.Base()+"/ajustes/exportar") {
+	if !s.projectExportGate(w, r, ref, u) {
 		return
 	}
 	base, _, ok := s.settingsBase(w, r, ref, u, "avanzado", "Exportar el proyecto")
@@ -194,24 +213,7 @@ func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref P
 }
 
 func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
-	back := ref.Base() + "/ajustes/exportar"
 	if !s.projectExportGate(w, r, ref, u) {
-		return
-	}
-	// Como la página: sin la identidad confirmada no se enseña qué hay preparado. El sondeo de htmx no puede pintar la
-	// pantalla de confirmar dentro de la lista: se le manda a la página, que la pide.
-	if r.Header.Get("HX-Request") != "" {
-		ok, err := s.auth.Confirmed(r.Context(), u.ID, sessionToken(r))
-		if err != nil {
-			http.Error(w, "No pudimos comprobar tu sesión.", http.StatusInternalServerError)
-			return
-		}
-		if !ok {
-			w.Header().Set("HX-Redirect", back)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-	} else if !s.confirmedFor(w, r, *u, back) {
 		return
 	}
 	runs, err := s.projectExportRows(r.Context(), ref.Project, *u)
@@ -224,7 +226,7 @@ func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref
 
 func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	back := ref.Base() + "/ajustes/exportar"
-	if !s.projectExportGate(w, r, ref, u) || !s.confirmedFor(w, r, *u, back) {
+	if !s.projectExportGate(w, r, ref, u) {
 		return
 	}
 	if s.refuseFull(w, r, u) || !s.formOrFail(w, r) {
@@ -244,7 +246,7 @@ func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, re
 
 func (s *Server) projectExportDownload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	back := ref.Base() + "/ajustes/exportar"
-	if !s.projectExportGate(w, r, ref, u) || !s.confirmedFor(w, r, *u, back) {
+	if !s.projectExportGate(w, r, ref, u) {
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))

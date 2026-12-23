@@ -226,6 +226,10 @@ func (s *Service) syncLocked(ctx context.Context, p store.Project, actor store.U
 	if err != nil || pr.State != StateOpen || pr.Draft || pr.PendingApproval != "" {
 		return store.ProposalTrunk{}, "", false
 	}
+	// Encadenada con lo de abajo sin entrar: probarla sobre principal no diría nada de cómo va a quedar (cadena.go).
+	if s.inOrder(ctx, pr) != nil {
+		return store.ProposalTrunk{}, "", false
+	}
 	// Con el código cerrado (authz/codigo.go), lo que propuso alguien de fuera no llega a jig ni empujado por la administración:
 	// llevarlo es una decisión suya, al unir (force).
 	if !force {
@@ -387,7 +391,7 @@ func (s *Service) revisionOps(ctx context.Context, p store.Project, pr Proposal,
 			ops = append(ops, fileOp{path: c.Path, content: c.content, exec: c.Executable})
 		}
 	}
-	if len(row.Paths) > 4*MaxFiles { // dos versiones enteras, con sus renombres
+	if len(row.Paths) > 4*CurrentLimits().Files { // dos versiones enteras, con sus renombres
 		return nil, nil, errTrunkHeavy
 	}
 	restored := 0
@@ -399,7 +403,7 @@ func (s *Service) revisionOps(ctx context.Context, p store.Project, pr Proposal,
 		if err != nil {
 			return nil, nil, err
 		}
-		if restored += len(cur); restored > MaxTotal {
+		if restored += len(cur); restored > CurrentLimits().Total {
 			return nil, nil, errTrunkHeavy
 		}
 		if exists {
@@ -500,7 +504,9 @@ func (s *Service) landRevision(ctx context.Context, p store.Project, actor store
 			case "Forbidden":
 				return row, s.failSync(ctx, pr, forbidden(je).Error(), false), false
 			case "CheckFailed":
-				return row, s.failSync(ctx, pr, "La versión no entró en la copia de prueba. "+jigd.Plain(err), false), false
+				why := s.failSync(ctx, pr, "La versión no entró en la copia de prueba. "+jigd.Plain(err), false)
+				s.tellBroken(ctx, p, pr, []Check{{Name: "verde", State: "fail", Title: titleVerifyFailed, Detail: why}})
+				return row, why, false
 			}
 		}
 		return row, s.failSync(ctx, pr, "La versión no entró en la copia de prueba. "+jigd.Plain(err), errors.Is(err, jigd.ErrUnavailable)), false
@@ -671,7 +677,7 @@ func (s *Service) trunkChecks(ctx context.Context, p store.Project, pr Proposal,
 		}
 		out = append(out, Check{Name: "verde", State: state, Title: "Verificación previa", Detail: detail})
 	case det.HasIncident():
-		out = append(out, Check{Name: "verde", State: "fail", Title: "Verificación previa: falló", Detail: fmt.Sprintf("El verificador abrió un incidente en %s (va en @%d). Se ve en ese tronco, en Troncos.", row.Name, det.Tip)})
+		out = append(out, Check{Name: "verde", State: "fail", Title: titleVerifyFailed, Detail: fmt.Sprintf("El verificador abrió un incidente en %s (va en @%d). Se ve en ese tronco, en Troncos.", row.Name, det.Tip)})
 	case verified(det, row):
 		out = append(out, Check{Name: "verde", State: "ok", Title: "Verificación previa: verde", Detail: fmt.Sprintf("%s@%d pasó la verificación antes de unirla.", row.Name, row.Tip)})
 	default:

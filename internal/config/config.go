@@ -44,7 +44,7 @@ type Config struct {
 	SpoolDir string
 	Dev      bool // cookies sin Secure y plantillas con avisos
 	// IssueImages (JIGHUB_ISSUE_IMAGES, apagado) deja pegar, arrastrar o elegir imágenes en la descripción y los comentarios de
-	// issues (docs/diseno/IMAGENES-EN-ISSUES.md).
+	// issues (docs/diseno/IMAGENES-EN-ISSUES.md). Apagado, lo ya guardado se sigue leyendo por la web, la API y MCP.
 	IssueImages bool
 	// PhotoUpload (JIGHUB_FOTO_SUBIDA, apagado) deja subir foto de perfil. Sin él salen las iniciales y solo se puede quitar.
 	PhotoUpload bool
@@ -67,9 +67,11 @@ type Config struct {
 	SyncAll   bool // registrar como proyectos todos los que jigd conoce
 
 	// Cuentas y tokens (ver docs/CUENTAS-Y-PERMISOS.md).
-	SecretKey     string   // JIGHUB_SECRET_KEY: 32 bytes en base64 que cifran las claves de firma; vacío = archivo en DataDir
-	JigdAudiences []string // JIGHUB_JIGD_AUDIENCE: los `aud` que jighub emite hacia jigd (separados por comas)
-	RequireDPoP   bool     // JIGHUB_REQUIRE_DPOP: exige DPoP en el intercambio de tokens
+	SecretKey string // JIGHUB_SECRET_KEY: 32 bytes en base64 que cifran las claves de firma; vacío = archivo en DataDir
+	// JIGHUB_SECRET_KEY_ANTERIOR: la clave que se está cambiando; sigue abriendo y verificando hasta quitarla.
+	SecretKeyAnterior string
+	JigdAudiences     []string // JIGHUB_JIGD_AUDIENCE: los `aud` que jighub emite hacia jigd (separados por comas)
+	RequireDPoP       bool     // JIGHUB_REQUIRE_DPOP: exige DPoP en el intercambio de tokens
 	// OAuthDynamic (JIGHUB_OAUTH_DYNAMIC_REGISTRATION) abre o cierra el registro dinámico de clientes OAuth. nil (sin la
 	// variable) deja la decisión al interruptor de /admin, que empieza cerrado.
 	OAuthDynamic *bool
@@ -163,22 +165,20 @@ type Config struct {
 	// http o en una red privada (un Keycloak interno; en modo dev ya vale). Sin él solo se admiten proveedores públicos con https.
 	SSOAllowPrivate bool
 
-	// Importar proyectos desde git (docs/PROYECTOS.md). ImportDir lo tiene que poder leer jigd con la misma ruta.
-	ImportDir          string // JIGHUB_IMPORT_DIR: dónde se arman los proyectos nuevos y se clonan los repositorios (por defecto <data>/importaciones)
-	ImportMaxMB        int64  // JIGHUB_IMPORT_MAX_MB: tope de un repositorio clonado, en MB (0, sin tope)
+	// Carpeta de trabajo de jighub y la red a la que puede salir su git (envíos a repositorios externos, docs/ESPEJO-SALIENTE.md).
+	ImportDir          string // JIGHUB_IMPORT_DIR: carpeta de trabajo (por defecto <data>/importaciones)
+	ImportMaxMB        int64  // JIGHUB_IMPORT_MAX_MB: tope de la historia que se envía a un repositorio externo, en MB (0, el del envío)
 	LandMaxMB          int64  // JIGHUB_LAND_MAX_MB: el [intake] land_max_mb que el despliegue pone en jigd.toml (0, no se sabe)
 	MaxFiles           int64  // JIGHUB_MAX_FILES: el [quota] files_per_project que el despliegue pone en jigd.toml (0, no se sabe)
 	ImportAllowHTTP    bool   // JIGHUB_IMPORT_ALLOW_HTTP: admite direcciones http:// (sin cifrar)
-	ImportAllowPrivate bool   // JIGHUB_IMPORT_ALLOW_PRIVATE: admite repositorios en la red interna (un GitLab de la empresa)
-	GitSocket          string // JIGHUB_GIT_SOCKET: servicio que corre git como otro usuario; en cloud, sin él no se importa ni se espeja
+	ImportAllowPrivate bool   // JIGHUB_IMPORT_ALLOW_PRIVATE: admite orígenes y destinos en la red interna (un GitLab de la empresa)
+	GitSocket          string // JIGHUB_GIT_SOCKET: servicio que corre git como otro usuario; en cloud, sin él no salen los envíos
 	// Topes de lo pesado, por proceso (docs/ACTUALIZAR.md «Topes»): un servidor pequeño no puede hacerlo todo a la vez.
-	// Un interruptor por función (on | off), cada uno cierra solo lo suyo. Los de git, sin valor, van on en una empresa y off en la
-	// nube; el de migrar va on en las dos.
-	GitImport     bool // JIGHUB_GIT_IMPORT: importar desde una dirección de git
-	GitMirror     bool // JIGHUB_GIT_MIRROR: espejos entrantes
+	// Un interruptor por función (on | off), cada uno cierra solo lo suyo. El de envío a git, sin valor, va on en una empresa y off
+	// en la nube; el de migrar va on en las dos.
 	GitPushMirror bool // JIGHUB_GIT_PUSH_MIRROR: envío del tronco a un repositorio externo
 	Migrate       bool // JIGHUB_MIGRATE: migrar desde GitHub o GitLab
-	MaxImports    int  // JIGHUB_MAX_IMPORTS: importaciones, migraciones y espejos a la vez, de cada tipo (3)
+	MaxImports    int  // JIGHUB_MAX_IMPORTS: migraciones a la vez (3)
 	MaxIndexing   int  // JIGHUB_MAX_INDEXING: proyectos indexándose a la vez para la búsqueda (1)
 	// Fallos conocidos en dependencias (internal/deps/osv): se descarga entera la base pública de OSV; no se envía nada.
 	OSV      bool   // JIGHUB_OSV: on (por defecto) u off; con off no se descarga nada
@@ -187,6 +187,12 @@ type Config struct {
 	OSVMaxMB int64  // JIGHUB_OSV_MAX_MB: tope de cada descarga y de lo que ocupan sus tablas, en MB (1024)
 	// UpdateCheckURL (JIGHUB_UPDATE_CHECK_URL) es de dónde se pregunta una vez al día si hay versión nueva; vacía, apagado.
 	UpdateCheckURL string
+	// AlertWebhookURL (JIGHUB_ALERT_WEBHOOK_URL) recibe los avisos de la instalación (internal/salud). Suele llevar un token:
+	// no se escribe en registros ni en mensajes.
+	AlertWebhookURL string
+	// HeartbeatURL (JIGHUB_HEARTBEAT_URL) se pide cada minuto para que un vigilante externo note que jighub dejó de latir.
+	// También es un secreto.
+	HeartbeatURL string
 	// SearchIndexMB (JIGHUB_SEARCH_INDEX_MB) es el texto que guarda el índice de búsqueda de cada proyecto, en MB (256).
 	SearchIndexMB int64
 	// OSVDBMaxMB (JIGHUB_OSV_DB_MAX_MB) es cuánto pueden ocupar las tablas de OSV en la base de datos, en MB (2048).
@@ -201,11 +207,18 @@ type Config struct {
 	// hace cola antes de un 503 (5; como mucho 60) y cuántas pueden esperar turno (64).
 	SearchVisitorSeconds, SearchVisitorWaitSeconds, SearchVisitorQueue int
 
-	HeavyMemory      int64 // JIGHUB_HEAVY_MEMORY_MB: memoria que se reparten los trabajos pesados, en bytes (0: calculada del límite del proceso)
-	MaxReleaseBuilds int   // JIGHUB_MAX_RELEASE_BUILDS: versiones empaquetándose a la vez (1)
-	MaxDownloads     int   // JIGHUB_MAX_DOWNLOADS: descargas de código a la vez en toda la instalación (4; además 3 por proyecto y la cuarta parte por persona)
-	DownloadMaxMB    int64 // JIGHUB_DOWNLOAD_MAX_MB: tope de lo que pesa una descarga de código, en MB (512)
-	MailDailyLimit   int   // JIGHUB_MAIL_DAILY_LIMIT: correos al día, contando los dos procesos (60 en cloud; 0 en single: sin tope)
+	// Los topes de una propuesta (docs/ACTUALIZAR.md «Topes»), solo para subirlos: 0 deja el de fábrica (200 archivos, 1024 KiB
+	// por archivo, 8 MiB en total). El máximo duro y lo que cabe en memoria los pone proposals.SetLimits.
+	ProposalMaxFiles                 int
+	ProposalMaxFileKB, ProposalMaxMB int64
+	HeavyMemory                      int64 // JIGHUB_HEAVY_MEMORY_MB: memoria que se reparten los trabajos pesados, en bytes (0: calculada del límite del proceso)
+	MaxReleaseBuilds                 int   // JIGHUB_MAX_RELEASE_BUILDS: versiones empaquetándose a la vez (1)
+	MaxDownloads                     int   // JIGHUB_MAX_DOWNLOADS: descargas de código a la vez en toda la instalación (4; además 3 por proyecto y la cuarta parte por persona)
+	DownloadMaxMB                    int64 // JIGHUB_DOWNLOAD_MAX_MB: tope de lo que pesa una descarga de código, en MB (512)
+	// El freno de lo caro de Código (internal/sobrecarga); 0 deja lo calculado. JIGHUB_CODE_JOBS a la vez en toda la
+	// instalación, JIGHUB_CODE_JOBS_PER_ACCOUNT por cuenta y JIGHUB_CODE_JOB_SECONDS de plazo cada una.
+	CodeJobs, CodeJobsPerAccount, CodeJobSeconds int
+	MailDailyLimit                               int // JIGHUB_MAIL_DAILY_LIMIT: correos al día, contando los dos procesos (60 en cloud; 0 en single: sin tope)
 	// MailReserve (JIGHUB_MAIL_RESERVE) son los envíos del día que los avisos no pueden gastar, para altas, recuperación y
 	// seguridad (dos quintos del tope). MailGroupMinutes (JIGHUB_MAIL_GROUP_MINUTES, 10) es la ventana que junta avisos en un
 	// correo; 0, sin espera.
@@ -242,6 +255,14 @@ type OAuthApp struct {
 // Enabled dice si hay credenciales.
 func (a OAuthApp) Enabled() bool { return a.ClientID != "" && a.ClientSecret != "" }
 
+// ExigeJigd falla si la configuración no dice dónde está jigd.
+func (c Config) ExigeJigd() error {
+	if c.JigdSocket == "" && c.JigdURL == "" {
+		return errors.New("falta la dirección de jigd: pon JIGHUB_JIGD_SOCKET o JIGHUB_JIGD_URL (solo con JIGHUB_DEV=true se usa ~/.jig/jigd.sock)")
+	}
+	return nil
+}
+
 // FromEnv construye la configuración. Cada variable lleva el prefijo JIGHUB_.
 func FromEnv() (Config, error) {
 	envMu.Lock()
@@ -256,7 +277,7 @@ func FromEnv() (Config, error) {
 		Addr:          get("JIGHUB_ADDR", "127.0.0.1:8080"),
 		BaseURL:       get("JIGHUB_BASE_URL", "http://localhost:8080"),
 		DatabaseURL:   get("JIGHUB_DATABASE_URL", devDatabaseURL),
-		JigdSocket:    get("JIGHUB_JIGD_SOCKET", filepath.Join(home, ".jig", "jigd.sock")),
+		JigdSocket:    get("JIGHUB_JIGD_SOCKET", ""),
 		JigdURL:       strings.TrimRight(get("JIGHUB_JIGD_URL", ""), "/"),
 		JigdPublicURL: strings.TrimRight(get("JIGHUB_JIGD_PUBLIC_URL", ""), "/"),
 		JigdCAFile:    expandHome(get("JIGHUB_JIGD_CA_FILE", ""), home),
@@ -273,6 +294,7 @@ func FromEnv() (Config, error) {
 		SyncAll:       getBool("JIGHUB_SYNC_ALL_PROJECTS", mode != ModeCloud),
 
 		SecretKey:            get("JIGHUB_SECRET_KEY", ""),
+		SecretKeyAnterior:    get("JIGHUB_SECRET_KEY_ANTERIOR", ""),
 		JigdAudiences:        splitList(get("JIGHUB_JIGD_AUDIENCE", "jigd")),
 		RequireDPoP:          getBool("JIGHUB_REQUIRE_DPOP", false),
 		LandingJig:           getBool("JIGHUB_LANDING_JIG", false),
@@ -302,7 +324,9 @@ func FromEnv() (Config, error) {
 		OSVMaxMB:   atLeastOne("JIGHUB_OSV_MAX_MB", 1024),
 		OSVDBMaxMB: atLeastOne("JIGHUB_OSV_DB_MAX_MB", 2048),
 
-		UpdateCheckURL: get("JIGHUB_UPDATE_CHECK_URL", ""),
+		UpdateCheckURL:  get("JIGHUB_UPDATE_CHECK_URL", ""),
+		AlertWebhookURL: get("JIGHUB_ALERT_WEBHOOK_URL", ""),
+		HeartbeatURL:    get("JIGHUB_HEARTBEAT_URL", ""),
 
 		SearchIndexMB:      atLeastOne("JIGHUB_SEARCH_INDEX_MB", 256),
 		SymbolsMaxMB:       atLeastOne("JIGHUB_SYMBOLS_MAX_MB", 256),
@@ -312,10 +336,18 @@ func FromEnv() (Config, error) {
 		SearchVisitorWaitSeconds: int(min(atLeastOne("JIGHUB_SEARCH_VISITOR_WAIT_SECONDS", 5), 60)),
 		SearchVisitorQueue:       int(min(atLeastOne("JIGHUB_SEARCH_VISITOR_QUEUE", 64), 1000)),
 
+		ProposalMaxFiles:  int(min(atLeastOne("JIGHUB_PROPOSAL_MAX_FILES", 0), 1<<20)),
+		ProposalMaxFileKB: min(atLeastOne("JIGHUB_PROPOSAL_MAX_FILE_KB", 0), 1<<20),
+		ProposalMaxMB:     min(atLeastOne("JIGHUB_PROPOSAL_MAX_MB", 0), 1<<20),
+
 		HeavyMemory:      atLeastOne("JIGHUB_HEAVY_MEMORY_MB", 0) << 20,
 		MaxReleaseBuilds: int(atLeastOne("JIGHUB_MAX_RELEASE_BUILDS", 1)),
 		MaxDownloads:     int(atLeastOne("JIGHUB_MAX_DOWNLOADS", 4)),
 		DownloadMaxMB:    atLeastOne("JIGHUB_DOWNLOAD_MAX_MB", 512),
+
+		CodeJobs:           int(min(atLeastOne("JIGHUB_CODE_JOBS", 0), 1<<10)),
+		CodeJobsPerAccount: int(min(atLeastOne("JIGHUB_CODE_JOBS_PER_ACCOUNT", 0), 1<<10)),
+		CodeJobSeconds:     int(min(atLeastOne("JIGHUB_CODE_JOB_SECONDS", 0), 3600)),
 
 		MailDailyLimit:   int(getInt("JIGHUB_MAIL_DAILY_LIMIT", dailyMail(mode))),
 		MailReserve:      int(getInt("JIGHUB_MAIL_RESERVE", getInt("JIGHUB_MAIL_DAILY_LIMIT", dailyMail(mode))*2/5)),
@@ -357,8 +389,6 @@ func FromEnv() (Config, error) {
 		on  *bool
 		def bool
 	}{
-		{"JIGHUB_GIT_IMPORT", &c.GitImport, mode != ModeCloud},
-		{"JIGHUB_GIT_MIRROR", &c.GitMirror, mode != ModeCloud},
 		{"JIGHUB_GIT_PUSH_MIRROR", &c.GitPushMirror, mode != ModeCloud},
 		{"JIGHUB_MIGRATE", &c.Migrate, true},
 		{"JIGHUB_OSV", &c.OSV, true},
@@ -389,6 +419,10 @@ func FromEnv() (Config, error) {
 		return c, err
 	}
 	c.TrustedProxies = proxies
+	// Fuera del desarrollo no se adivina ~/.jig: puede ser el jigd de otra instalación. serve lo exige (ExigeJigd).
+	if c.JigdSocket == "" && c.JigdURL == "" && c.Dev {
+		c.JigdSocket = filepath.Join(home, ".jig", "jigd.sock")
+	}
 	c.JigdSocket = expandHome(c.JigdSocket, home)
 	c.DataDir = expandHome(c.DataDir, home)
 	if c.SpoolDir == "" { // en el volumen de datos: /tmp puede ser tmpfs, que cuenta como memoria
@@ -471,6 +505,14 @@ func (c Config) validate() error {
 		u, err := url.Parse(c.UpdateCheckURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return fmt.Errorf("JIGHUB_UPDATE_CHECK_URL debe ser una dirección http:// o https:// sin usuario, parámetros ni fragmento")
+		}
+	}
+	for _, secret := range [][2]string{{"JIGHUB_ALERT_WEBHOOK_URL", c.AlertWebhookURL}, {"JIGHUB_HEARTBEAT_URL", c.HeartbeatURL}} {
+		if secret[1] == "" {
+			continue
+		}
+		if u, err := url.Parse(secret[1]); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%s debe ser una dirección http:// o https://", secret[0])
 		}
 	}
 	if c.Billing != "sim" {

@@ -44,11 +44,12 @@ func (a *API) mySubscriptions(w http.ResponseWriter, r *http.Request, c caller) 
 	q := r.URL.Query()
 	f := conv.MySubscriptionsFilter{State: q.Get("state"), Reason: q.Get("reason")}
 	if f.State != "" && f.State != conv.SubSubscribed && f.State != conv.SubMuted {
-		fail(w, http.StatusBadRequest, "invalid_request", "state es «subscribed» o «muted».")
+		failChoice(w, http.StatusBadRequest, "invalid_request", "state", []string{conv.SubSubscribed, conv.SubMuted})
 		return
 	}
-	if f.Reason != "" && !slices.Contains([]string{conv.ReasonManual, conv.ReasonAuthor, conv.ReasonComment, conv.ReasonAssigned, conv.ReasonMention}, f.Reason) {
-		fail(w, http.StatusBadRequest, "invalid_request", "reason es manual, author, comment, assigned o mention.")
+	reasons := []string{conv.ReasonManual, conv.ReasonAuthor, conv.ReasonComment, conv.ReasonAssigned, conv.ReasonMention}
+	if f.Reason != "" && !slices.Contains(reasons, f.Reason) {
+		failChoice(w, http.StatusBadRequest, "invalid_request", "reason", reasons)
 		return
 	}
 	failRead := func() {
@@ -138,7 +139,7 @@ func (a *API) myWatchedProjects(w http.ResponseWriter, r *http.Request, c caller
 	}
 	level := r.URL.Query().Get("level")
 	if level != "" && level != community.WatchAll && level != community.WatchExceptions && level != community.WatchNone {
-		fail(w, http.StatusBadRequest, "invalid_request", "level es todo, excepciones o silencio.")
+		failChoice(w, http.StatusBadRequest, "invalid_request", "level", []string{community.WatchAll, community.WatchExceptions, community.WatchNone})
 		return
 	}
 	failRead := func() {

@@ -275,7 +275,8 @@ func TestEmisorDelServicio(t *testing.T) {
 	}
 }
 
-// Retirar lo propio: el alcance de la sola operación `reject`, a quien actúa con su sesión. No sirve para aprobar ni se le da a un token.
+// Retirar lo propio: el alcance de la sola operación `reject`, a una persona con su sesión o a un agente con su token. No sirve para
+// aprobar ni se le da al token de una persona.
 func TestTokenParaRetirarNoApruebaNada(t *testing.T) {
 	e := newIssuerEnv(t)
 	person := authz.ActorOf(e.ana)
@@ -294,7 +295,7 @@ func TestTokenParaRetirarNoApruebaNada(t *testing.T) {
 		"sin la marca de retirada": {person, jigd.TokenRequest{Handle: "ana", Scope: "project:mio:reject"}},
 		"aprobar con la marca":     {person, jigd.TokenRequest{Handle: "ana", Scope: "project:mio:approve", Withdraw: true}},
 		"con un token de API":      {person.WithToken(authz.TokenScope{}), ok},
-		"un agente":                {authz.ActorOf(e.bot), jigd.TokenRequest{Handle: "bot", Scope: "project:mio:reject", Withdraw: true}},
+		"un agente sin token":      {authz.ActorOf(e.bot), jigd.TokenRequest{Handle: "bot", Scope: "project:mio:reject", Withdraw: true}},
 		"a nombre de otra persona": {person, jigd.TokenRequest{Handle: "mara", Scope: "project:mio:reject", Withdraw: true}},
 		"sin persona":              {person, jigd.TokenRequest{Scope: "project:mio:reject", Withdraw: true}},
 		"cuenta desactivada":       {authz.ActorOf(e.fuera), jigd.TokenRequest{Handle: "fuera", Scope: "project:mio:reject", Withdraw: true}},

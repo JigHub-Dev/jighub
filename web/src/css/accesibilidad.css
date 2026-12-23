@@ -22,7 +22,7 @@
 
   /* Foco que se pintaba con box-shadow. */
   .paleta-campo:focus-within { outline: 2px solid Highlight; outline-offset: -2px }
-  .dl-lista:focus-visible .dl-item[aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -2px }
+  .dl-lista:focus-visible .dl-item[aria-selected='true'], .dl-lista:focus-visible .dl-carpeta[data-cursor] { outline: 2px solid Highlight; outline-offset: -2px }
 
   /* Botones cuyo borde era transparente (la forma la daba el fondo). */
   .btn-primario, .btn-peligro { border-color: ButtonText }

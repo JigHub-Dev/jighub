@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/salud"
 	"jighub/internal/web/ui"
 )
 
@@ -12,7 +13,9 @@ func adminTabs(active string) []ui.TabItem {
 		{Key: "panel", Label: "Panel", Href: "/admin"},
 		{Key: "primeros", Label: "Primeros pasos", Href: "/admin/primeros-pasos"},
 		{Key: "cuentas", Label: "Cuentas", Href: "/admin/cuentas"},
+		{Key: "accesos", Label: "Accesos", Href: accessAdminPath},
 		{Key: "organizaciones", Label: "Organizaciones", Href: "/admin/organizaciones"},
+		{Key: "altas", Label: "Altas", Href: signupAdminPath},
 		{Key: "aplicaciones", Label: "Aplicaciones", Href: "/admin/aplicaciones"},
 		{Key: "importaciones", Label: "Importaciones", Href: "/admin/importaciones"},
 		{Key: "auditoria", Label: "Auditoría", Href: "/admin/auditoria"},
@@ -109,6 +112,20 @@ templ adminHomePage(vm AdminHomeVM) {
 					}
 				</dl>
 			</section>
+			@adminHealth(vm.Health, vm.Channels)
+			<section class="seccion" aria-labelledby="ad-soporte-t">
+				<h2 id="ad-soporte-t">Informe de soporte</h2>
+				<p class="mut">Versión, ajustes, comprobaciones con su arreglo y colas, sin secretos ni datos personales. Sirve para diagnosticar la instalación o pedir ayuda.</p>
+				<p><a href="/admin/diagnostico">Ver el informe</a> · <a href="/admin/diagnostico?descargar=1" download>Descargarlo</a></p>
+				<p><a href="/admin/integridad">Comprobar que están los repositorios y los archivos que dice la base</a></p>
+				<form method="post" action="/admin/correo/probar">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mandarme un correo de prueba", Type: "submit"})
+				</form>
+				<p><a href="/admin/trabajos">Trabajos de fondo</a></p>
+				<form method="post" action="/admin/trabajos/reintentar">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reintentar los trabajos descartados", Type: "submit"})
+				</form>
+			</section>
 			<section class="seccion" aria-labelledby="ad-altas-t">
 				<h2 id="ad-altas-t">Altas y reportes</h2>
 				<dl class="datos">
@@ -164,7 +181,7 @@ templ adminHomePage(vm AdminHomeVM) {
 			@adminOAuthRegistration(vm.OAuthReg)
 			<section class="seccion" aria-labelledby="ad-claves-t">
 				<h2 id="ad-claves-t">Clave de firma</h2>
-				<p class="mut">Con ella jighub firma los tokens de 5 minutos que jigd valida. Se rota sola a los { vm.KeyMax }; rotarla a mano deja la anterior publicada 24 horas.</p>
+				<p class="mut">Con ella jighub firma los tokens de 5 minutos que jigd valida. Se rota sola a los { vm.KeyMax }. Una clave nueva se publica y empieza a firmar 10 minutos después; la anterior sigue publicada 24 horas.</p>
 				<div class="fila-datos admin-clave">
 					if vm.HasKey {
 						<span>Tiene { vm.KeyAge }</span>
@@ -181,6 +198,43 @@ templ adminHomePage(vm AdminHomeVM) {
 				</div>
 			</section>
 		</div>
+	}
+}
+
+// adminHealth son las comprobaciones de internal/salud. La base y jigd ya salen en «Estado».
+templ adminHealth(checks []salud.Senal, channels []string) {
+	if len(checks) > 0 {
+		<section class="seccion" aria-labelledby="ad-salud-t">
+			<h2 id="ad-salud-t">Comprobaciones</h2>
+			<p class="mut">{ adminChannels(channels) }</p>
+			<p><a href="/admin/avisos">Elegir qué avisa y a quién</a></p>
+			<dl class="datos">
+				for _, c := range checks {
+					if c.Clave != salud.Base && c.Clave != salud.Jigd {
+						<div>
+							<dt>{ c.Nombre }</dt>
+							<dd>
+								switch c.Estado {
+									case salud.Bien:
+										@ui.Pill("ok", "Bien")
+									case salud.Mal:
+										@ui.Pill("peligro", "Mal")
+									default:
+										@ui.Pill("neutro", "Sin dato")
+								}
+								<span>{ " " + c.Detalle }</span>
+								if c.Remedio != "" {
+									<span class="mut">{ " " + c.Remedio }</span>
+								}
+								if c.Silenciada != nil {
+									<span class="mut">{ " Silenciada hasta el " + c.Silenciada.UTC().Format("2006-01-02 15:04") + " UTC." }</span>
+								}
+							</dd>
+						</div>
+					}
+				}
+			</dl>
+		</section>
 	}
 }
 
@@ -224,6 +278,7 @@ templ adminAccountsPage(vm AdminAccountsVM) {
 					if vm.Active {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: "/admin/cuentas"})
 					}
+					<a href="/admin/cuentas.csv" download>Lista de accesos (CSV)</a>
 				</div>
 			</form>
 			if len(vm.Rows) == 0 {
@@ -335,10 +390,11 @@ templ adminOrgsPage(vm AdminOrgsVM) {
 			<form class="filtros" method="get" action="/admin/organizaciones" role="search" aria-label="Buscar organizaciones">
 				<div class="filtros-fila">
 					@ui.TextInput(ui.FieldProps{ID: "ao-q", Name: "q", Type: "search", Label: "Buscar", Value: vm.Q, Placeholder: "nombre o nombre corto"})
+					<label><input type="checkbox" name="sin-dueno" value="1" checked?={ vm.Ownerless }/> Sin dueño activo</label>
 				</div>
 				<div class="filtros-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Buscar", Type: "submit"})
-					if vm.Q != "" {
+					if vm.Q != "" || vm.Ownerless {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: "/admin/organizaciones"})
 					}
 				</div>
@@ -383,6 +439,17 @@ templ adminOrgPage(vm AdminOrgVM) {
 			<p class="aviso-bloque admin-abrir">
 				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Abrir la organización", Href: "/orgs/" + vm.Org.Slug})
 			</p>
+			<section class="seccion" aria-labelledby="ad-espacio-t">
+				<h2 id="ad-espacio-t">Espacio</h2>
+				if vm.Space.Error {
+					<p class="mut">Ahora mismo no se pudo medir.</p>
+				} else {
+					<p>Ocupa { vm.Space.Used } de { vm.Space.Limit }.</p>
+					if vm.Space.Person != "" {
+						<p class="campo-ayuda">Cuenta en el espacio de <a href={ templ.SafeURL("/admin/cuentas/" + vm.Space.Person + "/espacio") }>{ "@" + vm.Space.Person }</a>, que la creó: la cifra incluye lo demás que tiene, y el tope se sube allí.</p>
+					}
+				}
+			</section>
 			if len(vm.Plans) > 0 {
 				<section class="seccion" aria-labelledby="ad-plan-t">
 					<h2 id="ad-plan-t">Plan</h2>

@@ -137,6 +137,7 @@ type Package struct {
 	Requires  []string // «nombre@versión»
 	UsedBy    []string // quién lo requiere en el mismo archivo
 	SinceTx   uint64
+	License   string // la que escribe el archivo de bloqueo; vacía si no la dice
 }
 
 // Ref es «nombre@versión», como aparece en Requires y UsedBy.
@@ -191,7 +192,7 @@ func (s *Service) Packages(ctx context.Context, p store.Project) ([]Package, err
 	for i, r := range rows {
 		f := declares[r.Path]
 		out[i] = Package{Ecosystem: r.Ecosystem, Name: r.Name, Version: r.Version, Path: r.Path, Direct: known(r.Direct, f.KnowsDirect),
-			Dev: known(r.Dev, f.KnowsDev), Requires: r.Requires, SinceTx: uint64(r.SinceTx)}
+			Dev: known(r.Dev, f.KnowsDev), Requires: r.Requires, SinceTx: uint64(r.SinceTx), License: r.License}
 		ref := out[i].Ref() // una sola cadena para todas las relaciones de este paquete
 		for _, req := range r.Requires {
 			k := r.Path + "\x00" + req
@@ -492,12 +493,15 @@ func (s *Service) doc(ctx context.Context, p store.Project, name string) (sbom.D
 		if key != last {
 			last = key
 			doc.Packages = append(doc.Packages, lockfile.Package{Ecosystem: r.Ecosystem, Name: r.Name, Version: r.Version,
-				Direct: r.Direct, Dev: r.Dev, Requires: slices.Clone(r.Requires)})
+				Direct: r.Direct, Dev: r.Dev, Requires: slices.Clone(r.Requires), License: r.License})
 			continue
 		}
 		k := &doc.Packages[len(doc.Packages)-1]
 		k.Direct, k.Dev = k.Direct || r.Direct, k.Dev && r.Dev
 		k.Requires = union(k.Requires, r.Requires)
+		if k.License == "" {
+			k.License = r.License
+		}
 	}
 	return doc, nil
 }

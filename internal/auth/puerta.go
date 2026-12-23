@@ -16,6 +16,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -338,8 +339,14 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 	if err != nil {
 		return uuid.Nil, nil, err
 	}
-	if r.Purpose == CodeSignup && DisposableEmail(email, r.BlockedDomains) {
-		return uuid.Nil, nil, ErrDisposable
+	if r.Purpose == CodeSignup {
+		rules, err := accounts.ReadSignupRules(ctx, s.q)
+		if err != nil {
+			return uuid.Nil, nil, err
+		}
+		if DisposableEmail(email, slices.Concat(r.BlockedDomains, rules.Blocked)) {
+			return uuid.Nil, nil, ErrDisposable
+		}
 	}
 	if r.Purpose == CodeSignup { // antes de mirar la dirección: la respuesta es la misma para todas
 		if err := s.roomFor(ctx, s.q, nil); err != nil {
@@ -641,8 +648,11 @@ func (s *Service) BeginEmailAccount(ctx context.Context, code uuid.UUID, handle,
 	if err != nil || !verified {
 		return uuid.Nil, nil, errStartAgain
 	}
-	if !s.signupDomainOK(proven, true) { // antes de crear la passkey en su aparato
-		return uuid.Nil, nil, ErrDomainNotAllowed
+	if s.policyNow(ctx, s.q, SignupOpen) != SignupOpen { // la administración cerró las altas por cuenta propia
+		return uuid.Nil, nil, ErrSignupClosed
+	}
+	if err := s.admitted(ctx, s.q, proven, true); err != nil { // antes de crear la passkey en su aparato
+		return uuid.Nil, nil, err
 	}
 	if open, err := s.SetupOpen(ctx); err != nil || open {
 		return uuid.Nil, nil, errors.Join(err, ErrNeedOwner)
@@ -707,8 +717,11 @@ func (s *Service) FinishEmailAccount(ctx context.Context, ceremony uuid.UUID, r 
 		if err != nil {
 			return err
 		}
-		if !s.signupDomainOK(email, true) {
-			return ErrDomainNotAllowed
+		if s.policyNow(ctx, q, SignupOpen) != SignupOpen {
+			return ErrSignupClosed
+		}
+		if err := s.admitted(ctx, q, email, true); err != nil {
+			return err
 		}
 		if err := accounts.CheckNewHandle(ctx, q, d.Handle); err != nil {
 			return err

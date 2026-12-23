@@ -174,7 +174,7 @@ func Disco(ruta string) Resultado {
 func espacioLibre(libre uint64) Resultado {
 	r := Resultado{Nombre: "Disco", Detalle: fmt.Sprintf("%.1f GB libres", float64(libre)/(1<<30))}
 	if libre < discoMinimo {
-		r.Estado, r.Remedio = Aviso, "libera espacio o amplía el disco antes de que se llene"
+		r.Estado, r.Remedio = Aviso, "libera espacio o amplía el disco antes de que se llene; «jighub admin diagnostico» dice qué lo ocupa"
 	}
 	return r
 }
@@ -237,6 +237,16 @@ func Jigd(donde string, err error) Resultado {
 			"mira que esté en marcha y que jighub llegue a él (JIGHUB_JIGD_SOCKET o JIGHUB_JIGD_URL)"}
 	}
 	return Resultado{Bien, "jigd", "contesta en " + donde, ""}
+}
+
+// JigDesdeFuera avisa de una instalación publicada en la que nadie puede usar jig desde su máquina: se instala igual y no se
+// nota hasta que alguien quiere subir su código. remota es config.JigdRemoteURL.
+func JigDesdeFuera(remota string) Resultado {
+	if remota == "" {
+		return Resultado{Aviso, "jig desde otras máquinas", "no está abierto: nadie puede usar jig ni subir su código desde su máquina",
+			"publica jigd por https con un nombre público (no una dirección interna) y ponlo en JIGD_PUBLIC_URL del .env (JIGHUB_JIGD_PUBLIC_URL); docs/DESPLIEGUE.md"}
+	}
+	return Resultado{Bien, "jig desde otras máquinas", "abierto en " + remota, ""}
 }
 
 // JigdRed pide /v1/health a un jigd por red, que contesta sin credenciales. caFile es el certificado propio, si lo hay.
@@ -379,7 +389,7 @@ func Correo(cfg notify.MailConfig, destino string) []Resultado {
 		envio.Estado, envio.Detalle = Mal, "«"+destino+"» no es una dirección de correo"
 		return append(rs, envio)
 	}
-	cuerpo := "Este mensaje lo pidió quien administra " + cfg.BaseURL + " con «jighub admin comprobar».\nSi lo lees, el correo de jighub funciona."
+	cuerpo := "Este mensaje lo pidió quien administra " + cfg.BaseURL + " para probar el correo.\nSi lo lees, el correo de jighub funciona."
 	if err := cfg.SMTPSender()(a.Address, "Prueba de correo de jighub", cuerpo, "", ""); err != nil {
 		envio.Estado, envio.Detalle = Mal, "no salió: "+err.Error()
 		envio.Remedio = "revisa que JIGHUB_SMTP_FROM sea un remitente que tu proveedor permita"

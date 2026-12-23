@@ -61,10 +61,10 @@ DELETE FROM deps_package WHERE project_id = @project_id AND path = @path;
 
 -- name: InsertDepsPackages :exec
 -- Los paquetes de un archivo, de una vez (rows es un arreglo json). No es COPY: la tabla tiene seguridad por filas.
-INSERT INTO deps_package (project_id, path, ecosystem, name, version, direct, dev, requires, since_tx)
+INSERT INTO deps_package (project_id, path, ecosystem, name, version, direct, dev, requires, since_tx, license)
 SELECT @project_id::uuid, @path::text, r.ecosystem, r.name, r.version, r.direct, r.dev,
-       ARRAY(SELECT jsonb_array_elements_text(r.requires)), r.since_tx
-FROM jsonb_to_recordset(@rows::jsonb) AS r(ecosystem text, name text, version text, direct boolean, dev boolean, requires jsonb, since_tx bigint);
+       ARRAY(SELECT jsonb_array_elements_text(r.requires)), r.since_tx, r.license
+FROM jsonb_to_recordset(@rows::jsonb) AS r(ecosystem text, name text, version text, direct boolean, dev boolean, requires jsonb, since_tx bigint, license text);
 
 -- name: ListDepsUsed :many
 -- Cada versión usada una sola vez, con el primer @N en que se vio.

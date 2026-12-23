@@ -125,6 +125,25 @@ func TestPropuestasEntreProyectos(t *testing.T) {
 		t.Error("quien fue pedido no pudo quitarse")
 	}
 
+	// Responsables: asigna quien puede, con el permiso de los issues; quien solo lee no.
+	asignados := func() (n int) {
+		t.Helper()
+		if err := e.pool(t).QueryRow(ctx, `SELECT count(*) FROM proposal_assignees`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	e.postForm(t, "/equipo/jig/propuestas/1/asignados", url.Values{"asignado": {"beto"}})
+	if asignados() != 1 {
+		t.Error("el dueño no pudo asignar")
+	}
+	cuenta("gus", "reader")
+	e.postForm(t, "/equipo/jig/propuestas/1/asignados", url.Values{"quitar": {"beto"}})
+	if asignados() != 1 {
+		t.Error("alguien de solo lectura quitó al responsable")
+	}
+	e.cookie = beto
+
 	// Quien no puede leer el proyecto no la ve en ninguna pestaña.
 	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility = 'private'`); err != nil {
 		t.Fatal(err)

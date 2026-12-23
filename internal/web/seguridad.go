@@ -15,8 +15,11 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/config"
 	"jighub/internal/diseno"
+	"jighub/internal/migrate"
 	"jighub/internal/obs"
+	"jighub/internal/packages"
 	"jighub/internal/releases"
+	"jighub/internal/ritmo"
 	"jighub/internal/tasks"
 )
 
@@ -25,7 +28,7 @@ import (
 
 const (
 	// globalRatePerMinute es el tope de peticiones dinámicas por IP y minuto: generoso, solo frena abuso evidente.
-	globalRatePerMinute = 600
+	globalRatePerMinute = ritmo.DefaultWeb
 
 	bodyLimitWeb        = 256 << 10 // formularios y JSON de la web
 	bodyLimitTaskOutbox = 26 << 20  // el buzón de las tareas (ejecuciones.go pone el tope de cada petición)
@@ -58,6 +61,16 @@ type windowLimiter struct {
 	window time.Duration
 	now    func() time.Time
 	m      map[string]*window
+	// limit, si está, es el máximo que rige ahora (la administración lo cambia en marcha); si no, max.
+	limit func() int
+}
+
+// top es el máximo que rige en esta petición.
+func (l *windowLimiter) top() int {
+	if l.limit != nil {
+		return l.limit()
+	}
+	return l.max
 }
 
 type window struct {
@@ -72,6 +85,7 @@ func newWindowLimiter(max int, w time.Duration) *windowLimiter {
 // allow cuenta una petición. Si ya no cabe, dice cuánto falta para la ventana siguiente.
 func (l *windowLimiter) allow(key string) (ok bool, retry time.Duration) {
 	key = tope.OriginKey(key)
+	top := l.top() // antes del candado: puede tener que leer la base
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -90,7 +104,7 @@ func (l *windowLimiter) allow(key string) (ok bool, retry time.Duration) {
 		l.m[key] = &window{start: now, n: 1}
 		return true, 0
 	}
-	if w.n >= l.max {
+	if w.n >= top {
 		return false, w.start.Add(l.window).Sub(now)
 	}
 	w.n++
@@ -110,12 +124,18 @@ func bodyLimit(path string) int64 {
 		return issueLoadBodyLimit
 	case api.IsReleaseAssetUpload(path): // un adjunto de una versión
 		return releases.MaxAttachmentSize + 1
+	case strings.HasPrefix(path, "/api/") && strings.Contains(path, "/proposals"): // crece con los topes subidos
+		return max(bodyLimitAPI, api.MaxProposalBody())
 	case strings.HasPrefix(path, "/api/"):
 		return bodyLimitAPI
+	case isWikiImport(path): // el zip de una wiki (wiki_importar.go), con lo que añade el formulario
+		return migrate.WikiZipMax + 64<<10
+	case isWikiImages(path):
+		return coverBodyLimit
+	case isWikiPath(path) && !reserved[strings.SplitN(path, "/", 3)[1]]: // una página de 256 KiB codificada en un formulario
+		return wikiBodyLimit
 	case path == "/mcp": // lleva los mismos archivos que la API (mcpsrv los recibe con ritmo, plazo y tope)
 		return mcpsrv.MaxBody
-	case strings.HasPrefix(path, mirrorHookPrefix):
-		return bodyLimitHook
 	case strings.HasPrefix(path, tasks.OutboxPrefix): // un archivo de una ejecución, de hasta 25 MiB
 		return bodyLimitTaskOutbox
 	case isFilesUpload(path): // archivos y carpetas (code_subir.go)
@@ -159,10 +179,10 @@ func isFilesReview(path string) bool {
 	return len(p) == 5 && p[3] == "subir" && p[4] == "revisar"
 }
 
-// isFileEditor: «/organización/proyecto/editar» o su vista previa (code_edicion.go).
+// isFileEditor: «/organización/proyecto/editar», su vista previa y su color (code_edicion.go) o «…/varios» (code_varios.go).
 func isFileEditor(path string) bool {
 	p := strings.Split(path, "/")
-	return len(p) == 4 && (p[3] == "editar" || p[3] == "vista-previa-readme")
+	return len(p) == 4 && (p[3] == "editar" || p[3] == "vista-previa-archivo" || p[3] == "color-archivo" || p[3] == "varios")
 }
 
 // bearsToken dice si es una petición a la API o a /mcp que trae un token.
@@ -187,21 +207,31 @@ func routePath(u *url.URL) string {
 // guard aplica el límite de uso por IP (la que dejó clientAddr, ip_cliente.go) y pone un tope al cuerpo de las
 // escrituras.
 func (s *Server) guard(next http.Handler) http.Handler {
-	return s.guardWith(next, newWindowLimiter(globalRatePerMinute, time.Minute))
+	lim := newWindowLimiter(globalRatePerMinute, time.Minute)
+	lim.limit = func() int { return s.limits.Value(ritmo.Web, globalRatePerMinute) }
+	return s.guardWith(next, lim)
 }
 
 func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 	// En una instalación de empresa el enjambre de una organización suele salir por una sola dirección: a la API y a /mcp
 	// con token se les deja llegar hasta su cupo (un token que no vale sigue contando como anónimo, en la API).
+	// El cupo mayor de los dos que comparten quienes llevan token; 0 en la nube, donde no hay excepción.
+	tokenTop := func() int {
+		if s.cfg.Mode != config.ModeSingle {
+			return 0
+		}
+		return max(s.limits.Value(ritmo.OrgAgents, s.cfg.OrgAgentsPerMinute), s.limits.Value(ritmo.Token, ritmo.DefaultToken))
+	}
 	var withToken *windowLimiter
-	if s.cfg.Mode == config.ModeSingle && s.cfg.OrgAgentsPerMinute > globalRatePerMinute {
+	if s.cfg.Mode == config.ModeSingle {
 		withToken = newWindowLimiter(s.cfg.OrgAgentsPerMinute, time.Minute)
+		withToken.limit = tokenTop
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := routePath(r.URL)
 		if !unlimited(path) {
 			l := lim
-			if withToken != nil && bearsToken(r) {
+			if withToken != nil && bearsToken(r) && withToken.top() > s.limits.Value(ritmo.Web, globalRatePerMinute) {
 				l = withToken
 			}
 			if ok, retry := l.allow(clientIP(r)); !ok {
@@ -209,7 +239,7 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 				secs := int(retry/time.Second) + 1
 				w.Header().Set("Retry-After", strconv.Itoa(secs))
 				wait := strconv.Itoa(secs) + " s"
-				limit := fmt.Sprintf(" (el máximo es %d por minuto)", l.max)
+				limit := fmt.Sprintf(" (el máximo es %d por minuto)", l.top())
 				refuseEarly(w, r, http.StatusTooManyRequests, "Demasiadas peticiones seguidas", "Llegaste al máximo de peticiones desde tu dirección"+limit+". Espera "+wait+", vuelve atrás y envía de nuevo.",
 					"Demasiadas peticiones desde tu dirección"+limit+". Espera "+wait+" y vuelve a intentar.")
 				return
@@ -228,8 +258,11 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 				if isIssueCSVUpload(r.URL.Path) {
 					detail = "El CSV puede pesar hasta 5 MiB. Pártelo en varios: lo ya importado no se duplica."
 				}
-				refuseEarly(w, r, http.StatusRequestEntityTooLarge, "Es demasiado grande para enviarlo", detail,
-					"El cuerpo de la petición es demasiado grande.")
+				plain := "El cuerpo de la petición es demasiado grande."
+				if strings.HasPrefix(path, registryPrefix) {
+					plain = packages.TooLargeMsg()
+				}
+				refuseEarly(w, r, http.StatusRequestEntityTooLarge, "Es demasiado grande para enviarlo", detail, plain)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, max)
@@ -243,6 +276,10 @@ func refuseEarly(w http.ResponseWriter, r *http.Request, status int, head, detai
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	setNotice(w, r, head+". "+detail)
+	if strings.HasPrefix(r.URL.Path, registryPrefix) { // npm y curl: la forma del registro, no la página ni texto suelto
+		regRefuse(w, status, plain)
+		return
+	}
 	var body bytes.Buffer
 	browser := r.Header.Get("HX-Request") != "" || strings.Contains(r.Header.Get("Accept"), "text/html")
 	if !browser || errorPage(unreadSessionError(r, status, head, detail)).Render(r.Context(), &body) != nil {

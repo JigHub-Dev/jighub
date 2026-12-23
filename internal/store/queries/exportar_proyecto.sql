@@ -73,16 +73,17 @@ SELECT count(*) FROM releases
 WHERE project_id = sqlc.arg(project_id) AND state = 'draft' AND created_by_id IS DISTINCT FROM sqlc.arg(viewer)::uuid;
 
 -- name: ExportProjectReviewEvents :many
--- Las revisiones enviadas de una propuesta (el resto de su línea de tiempo no sale).
-SELECT id, actor_kind, actor_name, data, created_at FROM conv_events
+-- Las revisiones enviadas y los vistos buenos de una propuesta, como historia (el resto de su línea de tiempo no sale).
+SELECT id, kind, actor_kind, actor_name, data, created_at FROM conv_events
 WHERE project_id = sqlc.arg(project_id) AND subject_kind = 'proposal' AND subject_key = sqlc.arg(subject_key)
-  AND kind = 'review_submitted' AND id > sqlc.arg(after_id)
+  AND kind IN ('review_submitted', 'proposal_verdict', 'proposal_verdict_withdrawn', 'proposal_verdict_dismissed')
+  AND id > sqlc.arg(after_id)
 ORDER BY id LIMIT sqlc.arg(max_rows);
 
 -- name: ExportProjectDiscussions :many
 -- Sin las ocultas (por quien modera o por la suspensión de su cuenta), tampoco para quien modera.
 SELECT d.id, d.number, d.title, d.author_name, d.state, d.close_reason, d.duplicate_of, d.locked, d.pinned, d.answer_comment_id,
-       d.converted_issue, d.poll, d.poll_closed, d.created_at, d.last_activity_at, c.slug AS category_slug,
+       d.converted_issue, d.poll, d.poll_closed, d.poll_closes_at, d.poll_multiple, d.created_at, d.last_activity_at, c.slug AS category_slug,
        (SELECT count(*) FROM discussion_votes v WHERE v.target_id = d.id)::int AS votes
 FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 WHERE d.project_id = sqlc.arg(project_id) AND NOT d.hidden AND d.number > sqlc.arg(after_number)

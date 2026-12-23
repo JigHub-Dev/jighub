@@ -15,9 +15,32 @@ templ questionsView(vm QuestionsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Preguntas</h1>
-					<p>Lo que los agentes preguntan a una persona. Responde quien responde por el agente o quien gestiona issues. Sin respuesta, cada pregunta caduca a las 72 horas. <a href="/preguntas">Las de todos tus proyectos</a>.</p>
+					<p>Lo que los agentes preguntan a una persona. Responde quien responde por el agente o quien gestiona issues. Sin respuesta, una pregunta nueva caduca a las { nstr(vm.Hours) } horas. <a href="/preguntas">Las de todos tus proyectos</a>. <a href={ templ.SafeURL(vm.Base + "/notas-agentes") }>Notas para agentes</a>.
+						if vm.CanLimits {
+							<a href={ templ.SafeURL(vm.Base + "/ajustes/preguntas") }>Plazo y topes</a>.
+						}
+					</p>
 				</div>
 			</header>
+			if len(vm.Proceeded) > 0 {
+				<h2>Siguieron sin tu respuesta</h2>
+				for _, q := range vm.Proceeded {
+					<section class="caja" id={ "p-" + q.ID.String() }>
+						<header class="caja-cab">
+							<h3>
+								@ui.Agent(q.Agent)
+								{ " siguió con lo anunciado" }
+							</h3>
+						</header>
+						<div class="caja-cuerpo">
+							@questionProceeded(vm.Base, vm.Base+"/preguntas", q)
+							if vm.CanLimits {
+								@questionEraseForm(vm.Base, q)
+							}
+						</div>
+					</section>
+				}
+			}
 			if len(vm.Waiting) == 0 {
 				@ui.EmptyState("Nadie espera respuesta", "Cuando un agente necesite una decisión, aparecerá aquí y en «Para mirar» de quien responde por él.", nil)
 			}
@@ -35,6 +58,9 @@ templ questionsView(vm QuestionsVM) {
 					</header>
 					<div class="caja-cuerpo">
 						@questionWaiting(vm.Base, vm.Base+"/preguntas", q)
+						if vm.CanLimits {
+							@questionEraseForm(vm.Base, q)
+						}
 					</div>
 				</section>
 			}
@@ -48,7 +74,11 @@ templ questionsView(vm QuestionsVM) {
 							</h3>
 						</header>
 						<div class="caja-cuerpo">
-							@questionBody(vm.Base, q)
+							if q.Proceeded() {
+								@questionProceeded(vm.Base, vm.Base+"/preguntas", q)
+							} else {
+								@questionBody(vm.Base, q)
+							}
 							switch q.State {
 								case issues.QuestionAnswered:
 									<p>
@@ -66,11 +96,16 @@ templ questionsView(vm QuestionsVM) {
 								case issues.QuestionWithdrawn:
 									<p class="mut">El agente la retiró.</p>
 								default:
-									<p class="mut">Caducó sin respuesta.</p>
+									if !q.Proceeded() {
+										<p class="mut">Caducó sin respuesta.</p>
+									}
 							}
 							<p class="mut">
 								@ui.TimeEl(q.ClosedAt)
 							</p>
+							if vm.CanLimits {
+								@questionEraseForm(vm.Base, q)
+							}
 						</div>
 					</section>
 				}
@@ -88,27 +123,12 @@ templ questionWaiting(base, back string, q QuestionRow) {
 		@ui.TimeEl(q.CreatedAt)
 		{ " · caduca " + ui.FechaHora(q.ExpiresAt.Local()) }
 	</p>
+	if q.IfNoAnswer != "" {
+		<p><strong>Si nadie contesta antes, dice que hará esto:</strong></p>
+		@questionLinesOf(q.IfNoAnswer)
+	}
 	if q.CanAnswer {
-		<form method="post" action={ templ.SafeURL(base + "/preguntas/" + q.ID.String()) }>
-			<input type="hidden" name="volver" value={ back }/>
-			if len(q.Options) > 0 {
-				<fieldset>
-					<legend>Opciones</legend>
-					for k, o := range q.Options {
-						<p><label><input type="radio" name="opcion" value={ nstr(k + 1) }/> { o }</label></p>
-					}
-				</fieldset>
-			}
-			<label for={ "r-" + q.ID.String() }>
-				if len(q.Options) > 0 {
-					Comentario u otra respuesta
-				} else {
-					Tu respuesta
-				}
-			</label>
-			<textarea class="entrada" id={ "r-" + q.ID.String() } name="respuesta" rows="3" maxlength="2000" required?={ len(q.Options) == 0 }></textarea>
-			<p><button class="btn btn-primario btn-pequeno" type="submit">Responder</button></p>
-		</form>
+		@questionForm(base, back, q)
 	} else {
 		if len(q.Options) > 0 {
 			<ul>
@@ -118,6 +138,82 @@ templ questionWaiting(base, back string, q QuestionRow) {
 			</ul>
 		}
 		<p class="mut">Responde quien responde por este agente o quien gestiona issues.</p>
+	}
+}
+
+// questionProceeded pinta una que venció con algo anunciado: nadie la contestó a tiempo y el agente siguió. Lo que se conteste
+// ahora es una corrección.
+templ questionProceeded(base, back string, q QuestionRow) {
+	@questionBody(base, q)
+	<p><strong>Sin respuesta, siguió con lo anunciado:</strong></p>
+	@questionLinesOf(q.IfNoAnswer)
+	<p class="mut">
+		Venció
+		@ui.TimeEl(q.ClosedAt)
+	</p>
+	<p class="mut">Nadie lo aprobó: lo que pida a una persona la sigue pidiendo.</p>
+	if q.Answer != "" {
+		<p>
+			<strong>
+				if q.AnsweredBy != "" {
+					{ "Corregido después por " + ui.NombreVisible(q.AnsweredBy) + ":" }
+				} else {
+					Corrección:
+				}
+			</strong>
+		</p>
+		@questionLinesOf(q.Answer)
+	} else if q.CanAnswer {
+		if q.ReviewedAt.IsZero() {
+			<form method="post" action={ templ.SafeURL(base + "/preguntas/" + q.ID.String()) }>
+				<input type="hidden" name="volver" value={ back }/>
+				<input type="hidden" name="visto" value="si"/>
+				<p><button class="btn btn-pequeno" type="submit">Está bien así</button></p>
+			</form>
+		}
+		<p>Corregirlo:</p>
+		@questionForm(base, back, q)
+	}
+}
+
+templ questionLinesOf(text string) {
+	for _, line := range strings.Split(text, "\n") {
+		<p>{ line }</p>
+	}
+}
+
+// questionForm contesta de un toque: cada opción es un botón que envía, con el comentario si lo hay. Lo envía solo una persona
+// con sesión desde la web (questionAnswer).
+templ questionForm(base, back string, q QuestionRow) {
+	<form method="post" action={ templ.SafeURL(base + "/preguntas/" + q.ID.String()) } data-responder>
+		<input type="hidden" name="volver" value={ back }/>
+		<label for={ "r-" + q.ID.String() }>
+			if len(q.Options) > 0 {
+				Comentario u otra respuesta
+			} else {
+				Tu respuesta
+			}
+		</label>
+		<textarea class="entrada" id={ "r-" + q.ID.String() } name="respuesta" rows="3" maxlength="2000" placeholder=" " required?={ len(q.Options) == 0 }></textarea>
+		if len(q.Options) > 0 {
+			if q.Chosen > 0 {
+				<p role="status">{ "Elegiste «" + q.Options[q.Chosen-1] + "» desde el correo. Toca ese botón para enviarlo." }</p>
+			}
+			<p class="opciones-un-toque">
+				for k, o := range q.Options {
+					<button class={ "btn", "btn-pequeno", "btn-opcion", templ.KV("btn-primario", q.Chosen == k+1) } type="submit" name="opcion" value={ nstr(k + 1) }>{ o }</button>
+				}
+			</p>
+			<p><button class="btn btn-fantasma btn-pequeno" type="submit">Responder solo con el texto</button></p>
+		} else {
+			<p><button class="btn btn-primario btn-pequeno" type="submit">Responder</button></p>
+		}
+	</form>
+}
+
+templ questionEraseForm(base string, q QuestionRow) {
+	@purgeForm(base+"/preguntas/"+q.ID.String()+"/borrar", "Borrar la pregunta", "Borrar definitivamente") {
+		<p class="mod-nota">Borra la pregunta, su respuesta y sus avisos. El agente que la hizo deja de encontrarla.</p>
 	}
 }
 

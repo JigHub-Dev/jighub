@@ -20,8 +20,9 @@ templ recurringSettingsPage(vm RecurringVM) {
 			<section class="seccion" aria-labelledby="re-lista-t">
 				<h2 id="re-lista-t">Issues que se repiten</h2>
 				<p class="mut">
-					jighub crea el issue cada semana o cada mes, a nombre de quien lo pidió. Las horas son UTC.
+					jighub crea el issue cada día, cada semana o cada mes, a nombre de quien lo pidió. Las horas son UTC.
 					<a href="/ayuda/issues-repetidos">Cómo funciona</a>.
+					<a href={ templ.SafeURL(vm.PS.Ref.Base() + "/programado") }>Última y próxima vez, y lanzar ahora</a>.
 				</p>
 				if len(vm.List) == 0 {
 					@ui.EmptyState("Todavía no se repite ninguno", "Escribe abajo el que quieras ver aparecer solo.", nil)
@@ -34,8 +35,14 @@ templ recurringSettingsPage(vm RecurringVM) {
 				}
 			</section>
 			<section class="seccion" aria-labelledby="re-nuevo-t">
-				<h2 id="re-nuevo-t">Nuevo</h2>
-				if recurringFull(vm) {
+				<h2 id="re-nuevo-t">
+					if vm.Form.ID != "" {
+						Editar
+					} else {
+						Nuevo
+					}
+				</h2>
+				if vm.Form.ID == "" && recurringFull(vm) {
 					<p class="mut">Ya hay { fmt.Sprint(automations.MaxRecurring) }, que es el máximo. Borra alguno para crear otro.</p>
 				} else {
 					@recurringNew(vm)
@@ -56,6 +63,18 @@ templ recurringRow(vm RecurringVM, x automations.Recurring) {
 						Plantilla «{ x.Template }».
 					}
 				</small>
+				if x.Work() {
+					<small>{ scheduledWhat(x) }.</small>
+				}
+				if x.SkipIfOpen {
+					<small>No abre otro mientras el anterior siga abierto.</small>
+				}
+				if x.Hold != "" {
+					<small>Esperando: { automations.HoldText(x.Hold) }</small>
+				}
+				if note := x.SkipNote(); note != "" {
+					<small>{ note }</small>
+				}
 				if x.Enabled {
 					<small>Próximo: { recurringDate(x) }.</small>
 				} else if x.Reason != "" {
@@ -89,8 +108,13 @@ templ recurringRow(vm RecurringVM, x automations.Recurring) {
 			}
 		</div>
 		<div class="fila-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Editar", Href: vm.Base + "/" + x.ID.String() + "/editar", Small: true, Attrs: templ.Attributes{"aria-label": "Editar: " + x.Title + ", " + x.Schedule()}})
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/" + recurringToggle(x)) }>
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: capitalize(recurringToggle(x)), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": capitalize(recurringToggle(x)) + ": " + x.Title + ", " + x.Schedule()}})
+			</form>
+			{{ skipAction, skipLabel := recurringSkipToggle(x) }}
+			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/" + skipAction) }>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: skipLabel, Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": skipLabel + ": " + x.Title + ", " + x.Schedule()}})
 			</form>
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/borrar") }>
 				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Borrar: " + x.Title + ", " + x.Schedule(), "hx-confirm": "Deja de crearse. Los issues ya creados se quedan. ¿Continuar?"}})
@@ -100,7 +124,10 @@ templ recurringRow(vm RecurringVM, x automations.Recurring) {
 }
 
 templ recurringNew(vm RecurringVM) {
-	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) }>
+	<form class="form form-ancho" method="post" action={ templ.SafeURL(recurringFormAction(vm)) }>
+		if n := recurringPlanTasks(vm); n > 0 {
+			<p class="mut">Es un plan de { fmt.Sprint(n) } tareas: se quedan como están. Para cambiarlas, usa la API o jh.</p>
+		}
 		if vm.Error != "" {
 			<p class="campo-error" role="alert">
 				@ui.Icon("circle-x")
@@ -120,6 +147,9 @@ templ recurringNew(vm RecurringVM) {
 				for _, t := range vm.Templates {
 					<option value={ t.Slug } selected?={ vm.Form.Template == t.Slug }>{ t.Name }</option>
 				}
+				if recurringLostTemplate(vm) {
+					<option value={ vm.Form.Template } selected>{ vm.Form.Template } (ya no existe)</option>
+				}
 			</select>
 			<p class="campo-ayuda" id="re-plantilla-ayuda">Se lee cada vez. Con plantilla, deja el texto vacío.</p>
 		</div>
@@ -130,18 +160,18 @@ templ recurringNew(vm RecurringVM) {
 		<div class="campo">
 			<label for="re-cada">Cada cuánto</label>
 			<select class="entrada" id="re-cada" name="cada">
+				<option value="dia" selected?={ vm.Form.Every == "dia" }>Cada día</option>
 				<option value="semana" selected?={ vm.Form.Every == "semana" }>Cada semana</option>
+				<option value="quincena" selected?={ vm.Form.Every == "quincena" }>Cada dos semanas</option>
 				<option value="mes" selected?={ vm.Form.Every == "mes" }>Cada mes</option>
 			</select>
 		</div>
-		<div class="campo">
-			<label for="re-dia-semana">Día de la semana (si es cada semana)</label>
-			<select class="entrada" id="re-dia-semana" name="dia_semana">
-				for _, d := range []int{1, 2, 3, 4, 5, 6, 0} {
-					<option value={ fmt.Sprint(d) } selected?={ vm.Form.Weekday == fmt.Sprint(d) }>{ capitalize(automations.Weekdays[d]) }</option>
-				}
-			</select>
-		</div>
+		<fieldset class="campo">
+			<legend>Días de la semana (si es cada semana o cada dos)</legend>
+			for _, d := range []int{1, 2, 3, 4, 5, 6, 0} {
+				<label class="iss-etq"><input type="checkbox" name="dia_semana" value={ fmt.Sprint(d) } checked?={ recurringDay(vm, d) }/> <span>{ capitalize(automations.Weekdays[d]) }</span></label>
+			}
+		</fieldset>
 		<div class="campo">
 			<label for="re-dia-mes">Día del mes (si es cada mes)</label>
 			<input class="entrada" id="re-dia-mes" name="dia_mes" type="number" min="1" max="31" value={ vm.Form.Day } aria-describedby="re-dia-mes-ayuda"/>
@@ -184,8 +214,43 @@ templ recurringNew(vm RecurringVM) {
 				</select>
 			</div>
 		}
+		<label class="iss-etq"><input type="checkbox" name="siempre" value="1" checked?={ vm.Form.Always }/> <span>Abrir otro aunque el anterior siga abierto</span></label>
+		<label class="iss-etq"><input type="checkbox" name="cola" value="1" checked?={ vm.Form.Queue }/> <span>Ponerlo en la cola de agentes (pide poder gestionar issues)</span></label>
+		<div class="campo">
+			<label for="re-prioridad">Prioridad en la cola</label>
+			<select class="entrada" id="re-prioridad" name="prioridad">
+				for _, p := range []string{"normal", "alta", "baja"} {
+					<option value={ p } selected?={ vm.Form.Priority == p }>{ capitalize(p) }</option>
+				}
+			</select>
+		</div>
+		<div class="campo">
+			<label for="re-carpetas">Carpetas que toca (opcional)</label>
+			<input class="entrada" id="re-carpetas" name="carpetas" type="text" maxlength="2000" value={ vm.Form.Folders } placeholder="internal/web, docs"/>
+		</div>
+		<div class="campo">
+			<label for="re-talla">Talla</label>
+			<select class="entrada" id="re-talla" name="talla">
+				<option value="">Sin talla</option>
+				for _, t := range []string{"pequeña", "mediana", "grande"} {
+					<option value={ t } selected?={ vm.Form.Size == t }>{ capitalize(t) }</option>
+				}
+			</select>
+		</div>
+		<div class="campo">
+			<label for="re-nivel">Nivel mínimo</label>
+			<select class="entrada" id="re-nivel" name="nivel">
+				<option value="">Cualquier nivel</option>
+				for _, n := range []string{"bajo", "medio", "alto"} {
+					<option value={ n } selected?={ vm.Form.Level == n }>{ capitalize(n) }</option>
+				}
+			</select>
+		</div>
 		<div class="form-acciones">
 			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+			if vm.Form.ID != "" {
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar", Href: vm.Base})
+			}
 		</div>
 	</form>
 }

@@ -71,3 +71,19 @@ test('lo que se oye dice la línea, el @N, quién y por qué', () => {
   assert.equal(dice({ tx: 8, agent: 'ana', motive: 'arregla el tope' }, 'del', 12), 'Línea 12, eliminada: escrita en @8 por ana: arregla el tope')
   assert.equal(dice({ tx: 3, agent: '', motive: '' }, 'add', 1), 'Línea 1, añadida: escrita en @3 por un agente')
 })
+
+test('una ruta hostil no se cuela en la dirección ni en lo que se oye', () => {
+  const path = 'a&lado=viejo#{line}{side}$&?<img src=x>.go'
+  const c = consulta(tpl, { path }, { tipo: 'add', viejo: 0, nuevo: 7 })
+  const u = new URL(c.url, 'https://jighub.test')
+  assert.deepEqual([...u.searchParams], [['archivo', path], ['linea', '7'], ['lado', 'nuevo']])
+  assert.equal(u.hash, '')
+})
+
+test('una respuesta que no es un motivo no se enseña ni se recuerda', async () => {
+  let veces = 0
+  const motivo = recuerdaMotivos(async () => [null, '<html>', { tx: '1' }, { propuesta: {} }, { tx: 5 }][veces++])
+  const c = consulta(tpl, { path: 'a.go' }, { tipo: 'add', viejo: 0, nuevo: 1 })
+  for (let i = 0; i < 4; i++) assert.equal(await motivo(c), null)
+  assert.deepEqual(await motivo(c), { tx: 5 })
+})

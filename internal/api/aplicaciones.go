@@ -91,6 +91,10 @@ func (a *API) apps(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !a.appsReady(w) {
 		return
 	}
+	if category := r.URL.Query().Get("category"); category != "" && oauthsrv.CategoryLabel(category) == "" {
+		failChoice(w, http.StatusUnprocessableEntity, "invalid", "category", appCategoryKeys())
+		return
+	}
 	out := []appJSON{}
 	for page := 0; page < 10; page++ {
 		cards, more, err := a.d.Apps.Search(r.Context(), r.URL.Query().Get("q"), r.URL.Query().Get("category"), page*oauthsrv.DirectoryPage)

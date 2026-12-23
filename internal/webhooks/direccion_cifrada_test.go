@@ -62,7 +62,7 @@ func enClaro(t *testing.T, e env, n int) []uuid.UUID {
 	var ids []uuid.UUID
 	for i := range n {
 		w, err := e.q.InsertWebhook(e.ctx, store.InsertWebhookParams{OrgID: e.org.ID, Name: "w", Url: direccion(i),
-			Format: "json", Events: []string{"*"}, SecretSealed: secreto, Labels: []string{}})
+			Format: "json", Events: []string{"*"}, SecretSealed: secreto, Labels: []string{}, Paths: []string{}})
 		if err != nil {
 			t.Fatal(err)
 		}

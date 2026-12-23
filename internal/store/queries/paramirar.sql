@@ -53,9 +53,8 @@ WHERE project_id = $1 AND kind = $2 AND state <> 'hecha' AND NOT (subject = ANY(
 
 -- name: ListSavedInbox :many
 SELECT n.id, n.user_id, n.project_id, n.event_id, n.kind, n.urgency, n.group_key, n.subject, n.title,
-       (CASE WHEN EXISTS (SELECT 1 FROM conv_comments c
-                          WHERE c.id = (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END)
-                            AND (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+       (CASE WHEN EXISTS (SELECT 1 FROM (SELECT (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END) AS cid OFFSET 0) k JOIN conv_comments c ON c.id = k.cid
+                          WHERE (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
                                  OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)))
              THEN '' ELSE n.body END)::text AS body,
        n.href, n.tx, n.count, n.detail, n.state, n.created_at, n.updated_at, n.seen_at, n.done_at, n.emailed_at, n.snoozed_until, n.saved_at, p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug FROM notifications n

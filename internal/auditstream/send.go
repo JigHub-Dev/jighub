@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -466,7 +467,7 @@ func (s *Service) deliver(ctx context.Context, r store.AuditStream, out outgoing
 		}
 		req.Header.Set("Content-Type", out.contentType)
 		req.Header.Set("Jighub-Batch-Id", out.batchID)
-		req.Header.Set(webhooks.HeaderSignature, webhooks.Sign(key, s.Now(), out.body))
+		req.Header.Set(webhooks.HeaderSignature, s.signature(r, key, out.body))
 		if len(r.TokenSealed) > 0 {
 			token, err := s.open(r.ID, "token", r.TokenSealed)
 			if err != nil {
@@ -541,4 +542,19 @@ func (s *Service) Test(ctx context.Context, sc Scope, id uuid.UUID, actor authz.
 	}
 	s.record(ctx, r, ActionTested, audit.OK, actor, ip)
 	return res.status, nil
+}
+
+// signature es la cabecera de un envío. Recién cambiada la clave lleva dos firmas v1, la de la nueva y la de la anterior.
+func (s *Service) signature(r store.AuditStream, key string, body []byte) string {
+	at := s.Now()
+	header := webhooks.Sign(key, at, body)
+	if len(r.PreviousSecretSealed) == 0 || !r.PreviousSecretUntil.Valid || !at.Before(r.PreviousSecretUntil.Time) {
+		return header
+	}
+	previous, err := s.open(r.ID, "secret", r.PreviousSecretSealed)
+	if err != nil {
+		return header
+	}
+	_, v1, _ := strings.Cut(webhooks.Sign(previous, at, body), ",")
+	return header + "," + v1
 }

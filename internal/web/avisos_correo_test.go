@@ -24,6 +24,7 @@ func flushMail(t *testing.T, e *env) []sentMail {
 		out = append(out, sentMail{to, subject, body})
 		return nil
 	}}
+	m.Resummarize = e.srv.RebuildSummary
 	if _, err := m.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}

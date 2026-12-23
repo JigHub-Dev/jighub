@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
@@ -82,7 +84,13 @@ type MarkerRow struct {
 	Guard     string // patrón que lo protege en jighub ("" ninguno)
 	Href      string
 	MovedFrom uint64 // @N donde estaba antes del último movimiento (0 = no se ha movido)
+	// History son los últimos movimientos de un móvil que ya se movió, del más nuevo al más viejo; la entera, por `jh marcador
+	// historia`, la API y MCP.
+	History []jigd.MarkEvent
 }
+
+// markerHistoryShown son los movimientos que caben en la fila.
+const markerHistoryShown = 20
 
 // markerRow arma la fila: a dónde lleva el @N (la ficha en principal, el código en otro tronco) y, de un móvil, su último movimiento.
 func (s *Server) markerRow(ctx context.Context, ref ProjectRef, sel string, m trunks.Marker) MarkerRow {
@@ -99,6 +107,8 @@ func (s *Server) markerRow(ctx context.Context, ref ProjectRef, sel string, m tr
 	}
 	if last := h[len(h)-1]; last.Op == "move" {
 		row.MovedFrom, row.By, row.Reason, row.At = last.From, last.By, last.Reason, time.UnixMilli(last.TimeMs)
+		row.History = slices.Clone(h[max(0, len(h)-markerHistoryShown):])
+		slices.Reverse(row.History)
 	}
 	return row
 }
@@ -113,6 +123,9 @@ type TrunksVM struct {
 	Sel      string // el tronco cuyos marcadores se enseñan ("principal" si no se pidió otro)
 	SelOpen  bool   // el tronco de los marcadores admite cambios (no está cerrado)
 	Markers  []MarkerRow
+	// CanFollow: una persona mirando los de `principal` puede seguirlos (avisos_version.go); Following, los que sigue.
+	CanFollow bool
+	Following map[string]bool
 	// Protected son los patrones de nombres protegidos, uno por línea.
 	Protected string
 	Grafts    []trunks.Graft // injertos que entraron a `principal`, los más recientes primero
@@ -174,6 +187,13 @@ func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref Projec
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los ajustes", err.Error())
 		return
+	}
+	if u != nil && u.Kind != "agent" && vm.Sel == trunks.Principal && s.pool != nil {
+		if _, vm.Following, err = s.relWatches().Get(ctx, ref.Project.ID, u.ID); err != nil {
+			s.logErr(r, err) // sin saber qué sigue, la página sale sin los botones
+		} else {
+			vm.CanFollow = true
+		}
 	}
 	vm.Protected = strings.Join(patterns, "\n")
 	for _, m := range ms {
@@ -275,6 +295,7 @@ func (s *Server) trunkSettings(w http.ResponseWriter, r *http.Request, ref Proje
 		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, nil)
 		return
 	}
+	s.audit.Log(r.Context(), audit.TrunkSettings(ref.Project.OrgID, ref.Project.ID, clientIP(r), st.PerOwner).By(authz.ActorOf(u)))
 	s.setFlash(w, "tronco-ajustes")
 	http.Redirect(w, r, ref.Base()+"/troncos", http.StatusSeeOther)
 }

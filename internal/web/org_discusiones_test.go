@@ -110,3 +110,34 @@ func TestDiscusionesDeLaOrganizacionPermisosYVisibilidad(t *testing.T) {
 	}
 	expect(t, anon.get(t, orgDiscGo), http.StatusNotFound)
 }
+
+// La lista de todos los proyectos de la organización solo trae los que quien mira puede leer, también en la cuenta.
+func TestDiscusionesDeTodosLosProyectosDeLaOrganizacion(t *testing.T) {
+	e, beto, p := discEnv(t)
+	anon := &env{h: e.h, q: e.q}
+	const todas = "/orgs/equipo/todas-las-discusiones"
+	for _, d := range []url.Values{
+		{"categoria": {"anuncios"}, "titulo": {"Version estrenada"}, "texto": {"texto"}},
+		{"categoria": {"preguntas"}, "titulo": {"Como se instala"}, "texto": {"texto"}},
+	} {
+		expect(t, e.cpost(t, "/equipo/jig/discusiones", d), 303)
+	}
+	expect(t, anon.get(t, "/equipo"), http.StatusOK, `href="`+todas+`"`)
+	expect(t, anon.get(t, todas), http.StatusOK, "Version estrenada", "Como se instala", "2 discusiones.")
+	b := expect(t, anon.get(t, todas+"?ver=anuncios"), http.StatusOK, "Version estrenada")
+	if strings.Contains(b, "Como se instala") {
+		t.Error("en Anuncios sale una pregunta")
+	}
+	b = expect(t, beto.get(t, todas+"?ver=sin-responder"), http.StatusOK, "Como se instala")
+	if strings.Contains(b, "Version estrenada") {
+		t.Error("en Sin responder sale un anuncio")
+	}
+
+	e.sql(t, `UPDATE projects SET visibility = 'private' WHERE id = $1`, p.ID)
+	b = beto.get(t, todas).Body.String()
+	if strings.Contains(b, "Version estrenada") || strings.Contains(b, "Como se instala") || strings.Contains(b, "2 discusiones") {
+		t.Error("quien no lee el proyecto ve sus discusiones o su cuenta")
+	}
+	expect(t, e.get(t, todas), http.StatusOK, "Version estrenada")
+	expect(t, anon.get(t, "/orgs/nadie/todas-las-discusiones"), http.StatusNotFound)
+}

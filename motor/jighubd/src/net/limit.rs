@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/limit.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/limit.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! Rate limit of anonymous reads (P11): a token bucket per address and per address block, spent in

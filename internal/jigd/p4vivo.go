@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 // Operaciones de P4.3 (cola de land), P4.5 (corridas y pruebas) y P4.6 (zonas y aprobaciones). Formas de docs/PROTOCOLO.md de jig.
@@ -252,6 +253,57 @@ type Queue struct {
 	Recent  []QueueBatch   `json:"recent"`
 }
 
+// Clean dice si el lote entró sin que ningún miembro chocara, no compilara o fuera rechazado. «Ya estaba» cuenta como limpio:
+// no hubo nada que unir.
+func (b QueueBatch) Clean() bool {
+	if b.Outcome != "entered" && b.Outcome != "empty" {
+		return false
+	}
+	for _, m := range b.Members {
+		if m.Outcome != "entered" && m.Outcome != "empty" {
+			return false
+		}
+	}
+	return true
+}
+
+// Clashed dice si algún miembro chocó (o el lote entero lo hizo).
+func (b QueueBatch) Clashed() bool {
+	return b.Outcome == "conflict" || slices.ContainsFunc(b.Members, func(m BatchMember) bool { return m.Outcome == "conflict" })
+}
+
+// MedianTookMs es la duración mediana de los lotes; 0 sin lotes.
+func MedianTookMs(batches []QueueBatch) int64 {
+	if len(batches) == 0 {
+		return 0
+	}
+	took := make([]int64, 0, len(batches))
+	for _, b := range batches {
+		took = append(took, b.TookMs)
+	}
+	slices.Sort(took)
+	mid := len(took) / 2
+	if len(took)%2 == 0 {
+		return (took[mid-1] + took[mid]) / 2
+	}
+	return took[mid]
+}
+
+// LandOutcomeWhy dice en una frase por qué un miembro de un lote no entró, y qué hacer; "" si entró.
+func LandOutcomeWhy(outcome string) string {
+	switch outcome {
+	case "conflict":
+		return "Tocó lo mismo que otro cambio y el servidor no pudo unirlos. Que el agente haga jig sync, resuelva y vuelva a entrar."
+	case "check_failed":
+		return "No compiló al unirlo con el resto del lote, así que no entró."
+	case "refused":
+		return "El servidor lo rechazó."
+	case "empty":
+		return "Su cambio ya estaba en el tronco: no había nada que sumar."
+	}
+	return ""
+}
+
 // Queue lee la cola de land del proyecto.
 func (c *Client) Queue(ctx context.Context, project string) (Queue, error) {
 	var out Queue
@@ -286,6 +338,8 @@ type Run struct {
 	Covers     RunCovers `json:"covers"`
 	Receipt    *string   `json:"receipt"` // archivo del comprobante; nil si la corrida no dejó uno (`unchanged`)
 	Counts     RunCounts `json:"counts"`
+	// Output es el final de lo que imprimió una corrida fallida; solo lo trae RunsWithOutput.
+	Output *string `json:"output,omitempty"`
 }
 
 // Runs es el historial de corridas, la más nueva primero.
@@ -305,6 +359,20 @@ func (c *Client) Runs(ctx context.Context, project string, limit int, before uin
 	}
 	var out Runs
 	err := c.Call(ctx, "runs", args, &out)
+	return out, err
+}
+
+// RunsWithOutput son las últimas corridas con lo que imprimieron las que fallaron (hasta 64 KiB cada una).
+func (c *Client) RunsWithOutput(ctx context.Context, project string, limit int) (Runs, error) {
+	var out Runs
+	err := c.Call(ctx, "runs", map[string]any{"project": project, "limit": limit, "output": true}, &out)
+	return out, err
+}
+
+// RunsOutputFrom son hasta limit corridas anteriores a before (run_id), con lo que imprimieron las que fallaron.
+func (c *Client) RunsOutputFrom(ctx context.Context, project string, limit int, before uint64) (Runs, error) {
+	var out Runs
+	err := c.Call(ctx, "runs", map[string]any{"project": project, "limit": limit, "before": before, "output": true}, &out)
 	return out, err
 }
 

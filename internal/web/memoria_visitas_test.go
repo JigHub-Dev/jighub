@@ -140,3 +140,35 @@ func TestLecturasPesadasSinSesionPorDireccion(t *testing.T) {
 		t.Fatal("con un turno libre debía atender")
 	}
 }
+
+// Las búsquedas en conversaciones y wikis hacen la misma cola sin sesión; sin texto se atienden sin turno.
+func TestBusquedaDeTextoSinSesionHaceCola(t *testing.T) {
+	defer func(d time.Duration) { codesearch.VisitorWait = d }(codesearch.VisitorWait)
+	codesearch.VisitorWait = 20 * time.Millisecond
+	taken := 0
+	for n := 1; ; n++ {
+		c := codesearch.EnterWithin(visitor(n), time.Millisecond)
+		defer codesearch.Leave(c)
+		if codesearch.Refused(c) != nil {
+			break
+		}
+		taken++
+	}
+	if taken == 0 {
+		t.Fatal("no cabe ninguna visita")
+	}
+	ran := false
+	h := (&Server{}).textGate(func(http.ResponseWriter, *http.Request) { ran = true })
+	ask := func(query string) *httptest.ResponseRecorder {
+		ran = false
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequestWithContext(visitor(210), http.MethodGet, "/buscar?"+query, nil))
+		return w
+	}
+	if w := ask("q=hola"); ran || w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("sin turno: %d %v %.300s", w.Code, ran, w.Body.String())
+	}
+	if w := ask("q=+"); !ran || w.Code != http.StatusOK {
+		t.Fatalf("sin texto no hace cola: %d %v", w.Code, ran)
+	}
+}

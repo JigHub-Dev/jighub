@@ -2,10 +2,10 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,6 +52,8 @@ type checkJSON struct {
 	ReportedBy assigneeJSON `json:"reported_by"`
 	CreatedAt  time.Time    `json:"created_at"`
 	UpdatedAt  time.Time    `json:"updated_at"`
+	// WebURL es la ficha del cambio, donde se ven sus checks (url es la que mandó quien reporta); va al reportar.
+	WebURL string `json:"web_url,omitempty"`
 }
 
 // checkEntryJSON es un reporte del historial de un check.
@@ -81,13 +83,13 @@ func (a *API) failCheck(w http.ResponseWriter, err error) {
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &full):
-		fail(w, http.StatusPaymentRequired, "quota_exceeded", full.Error())
+		failQuota(w, full, full.Error())
 	case errors.Is(err, checks.ErrNoLand):
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
 	case errors.Is(err, checks.ErrLimit):
-		fail(w, http.StatusConflict, "limit", err.Error())
+		failConflict(w, "limit", err)
 	case checks.IsUserError(err):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
 	}
@@ -196,14 +198,8 @@ func (a *API) checkReport(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	var in checkIn
-	r.Body = http.MaxBytesReader(w, r.Body, maxCheckBody)
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		var big *http.MaxBytesError
-		if errors.As(err, &big) {
-			fail(w, http.StatusRequestEntityTooLarge, "too_large", "El reporte pasa de 16 KiB: acorta el resumen y no mandes la salida de la CI (enlázala en `url`).")
-			return
-		}
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido.")
+	if !readBody(w, r, &in, bodyRules{max: maxCheckBody,
+		tooBig: "El reporte pasa de 16 KiB: acorta el resumen y no mandes la salida de la CI (enlázala en `url`)."}) {
 		return
 	}
 	if !a.landExists(r.Context(), p, tx) {
@@ -211,10 +207,15 @@ func (a *API) checkReport(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	who := c.convActor()
-	ck, _, err := a.checks.Checks.Report(r.Context(), p, tx, checks.Actor{Kind: who.Kind, ID: who.UserID, Name: who.Name}, checks.Input{Name: in.Name, State: in.State, Summary: in.Summary, URL: in.URL})
+	ck, changed, err := a.checks.Checks.Report(r.Context(), p, tx, checks.Actor{Kind: who.Kind, ID: who.UserID, Name: who.Name}, checks.Input{Name: in.Name, State: in.State, Summary: in.Summary, URL: in.URL})
 	if err != nil {
 		a.failCheck(w, err)
 		return
 	}
-	ok(w, checkView(ck))
+	if changed {
+		a.checkAudit(r.Context(), c, p, tx, ck)
+	}
+	out := checkView(ck)
+	out.WebURL = a.projectBase(r.PathValue("org"), p.Slug) + "/cambio/" + strconv.FormatUint(tx, 10)
+	ok(w, out)
 }

@@ -278,6 +278,30 @@ func TestVerificationShowsIncidentChainAndClaim(t *testing.T) {
 	}
 }
 
+// La historia de una prueba: se llega desde Verificación y junta corridas, cuentas y el incidente abierto.
+func TestPaginaDeUnaPrueba(t *testing.T) {
+	e := newVivoEnv(t)
+	e.login(t)
+	mustContain(t, "enlace", body(e.get(t, "/equipo/jig/verificacion")), "/equipo/jig/verificacion/prueba?nombre=pkg%3A%3ATestRaro")
+	b := body(e.get(t, "/equipo/jig/verificacion/prueba?nombre=pkg%3A%3ATestRaro"))
+	mustContain(t, "historia", b, "pkg::TestRaro", "falla ahora", "pkg/raro_test.go:42", "1 de 1 la vieron", "Incidente #2", "Tomar el incidente", "Lo que jig no deja saber")
+	mustContain(t, "sin datos", body(e.get(t, "/equipo/jig/verificacion/prueba?nombre=TestNada")), "sin datos")
+	if w := e.get(t, "/equipo/jig/verificacion/prueba"); w.Code != http.StatusNotFound {
+		t.Errorf("sin nombre: %d", w.Code)
+	}
+}
+
+// Las roturas por archivo: el formulario sin ruta y, con una, las pruebas de los cambios que la tocaron.
+func TestPaginaDePruebasRotasPorArchivo(t *testing.T) {
+	e := newVivoEnv(t)
+	e.login(t)
+	mustContain(t, "formulario", body(e.get(t, "/equipo/jig/verificacion/ruta")), "Archivo o carpeta", "jig no dice qué pruebas cubren un archivo")
+	mustContain(t, "sin roturas de la ruta", body(e.get(t, "/equipo/jig/verificacion/ruta?ruta=nada")), "Ninguna de las 1 roturas atribuidas")
+	if w := e.get(t, "/equipo/jig/verificacion/ruta?ruta=../x"); w.Code != http.StatusNotFound {
+		t.Errorf("ruta inválida: %d", w.Code)
+	}
+}
+
 func post(t *testing.T, e *env, path, form string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "http://localhost:8080"+path, strings.NewReader(form))

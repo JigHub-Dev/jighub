@@ -61,6 +61,9 @@ func TestProyectoArchivadoEsDeSoloLectura(t *testing.T) {
 	if code, obj, _ := f.send("DELETE", base+"/watch", tok, ""); errCode(obj) == "project_archived" {
 		t.Errorf("dejar de observar: %d %v", code, obj)
 	}
+	if code, obj, _ := f.send("DELETE", base+"/help-offers", tok, ""); errCode(obj) == "project_archived" {
+		t.Errorf("retirar el ofrecimiento propio: %d %v", code, obj)
+	}
 	// Quien no puede leer el proyecto no se entera de que está archivado.
 	ajeno := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.ProjectComment)
 	if code, obj, _ := f.send("POST", "/api/v1/projects/acme/cerrado/issues", ajeno, `{"title":"x"}`); code != 404 {

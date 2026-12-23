@@ -4,9 +4,6 @@ package api
 // para quien no modera, no existe.
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -20,7 +17,7 @@ func init() {
 	// Es de quien llama y no cambia el proyecto: vale también archivado.
 	personalWrites = append(personalWrites, "/discussions/{number}/subscription")
 	docs["PUT "+projectGroup+"/discussions/{number}/subscription"] = opDoc{Tag: tDiscs, Summary: "Seguir o silenciar una discusión", Perm: authz.ProjectRead, Body: subscriptionIn{}, Resp: subscriptionOut{},
-		Desc: "`state`: `subscribed` (por defecto, también con cuerpo vacío) o `muted`. Quien abre, comenta o es mencionado queda suscrito solo; quien la sigue recibe en la web los comentarios nuevos y quien la silencia solo las menciones que le nombran. La ficha dice el estado de quien llama en `subscription`."}
+		Desc: "`state`: `subscribed` (por defecto, también con cuerpo vacío) o `muted`. Quien abre, comenta o es mencionado queda suscrito solo; quien la sigue recibe en la web los comentarios nuevos y quien la silencia solo las menciones que le nombran. La ficha dice el estado de quien llama en `subscription` y, en `why_notified`, por qué le llegan avisos."}
 	docs["DELETE "+projectGroup+"/discussions/{number}/subscription"] = opDoc{Tag: tDiscs, Summary: "Quitar la suscripción o el silencio de una discusión", Perm: authz.ProjectRead, NoContent: true,
 		Desc: "Vuelve a lo automático: sin suscripción hasta que quien llama comente o la mencionen. Es idempotente."}
 }
@@ -45,9 +42,7 @@ func (a *API) discussionSubscribe(w http.ResponseWriter, r *http.Request, c call
 		return
 	}
 	var in subscriptionIn
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido.")
+	if !readBody(w, r, &in, bodyRules{max: 4 << 10, optional: true}) {
 		return
 	}
 	if in.State == "" {

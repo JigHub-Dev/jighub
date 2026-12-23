@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -25,6 +26,8 @@ type archivoVersion struct {
 	State  string `json:"state"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// sinHuella: el servidor no publica SHA-256 de este archivo y solo se comprueba el tamaño.
+	sinHuella bool
 }
 
 // nombreSuelto dice si el servidor puede poner ese nombre a un archivo de la carpeta: sin rutas, sin ocultos y sin nada que la
@@ -63,13 +66,16 @@ func (p *peticion) versionBajar() error {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return uso("--en tiene que ser una carpeta que ya exista.")
 	}
-	solo, bajados := p.valores["archivo"], 0
+	solo, bajados, sinPreparar := p.valores["archivo"], 0, 0
+	archivos := []archivoGuardado{}
 	for _, a := range v.Assets {
-		if solo != "" && a.Name != solo {
+		if solo != "" && !casaNombre(solo, a.Name) {
 			continue
 		}
 		if a.State != "ready" || len(a.SHA256) != 2*sha256.Size {
-			p.di("%s: todavía no está listo; no se baja.", linea(a.Name))
+			p.diSinJSON("%s: todavía no está listo; no se baja.", linea(a.Name))
+			archivos = append(archivos, archivoGuardado{Name: a.Name, Error: "todavía no está listo"})
+			sinPreparar++
 			continue
 		}
 		if !nombreSuelto(a.Name) || a.Size < 0 {
@@ -83,11 +89,18 @@ func (p *peticion) versionBajar() error {
 		if err := p.bajarUno(de, destino, a); err != nil {
 			return err
 		}
-		p.di("%s  %s", strings.ToLower(a.SHA256), linea(destino))
+		p.diSinJSON("%s  %s", strings.ToLower(a.SHA256), linea(destino))
+		archivos = append(archivos, archivoGuardado{Name: a.Name, Path: destino, SHA256: strings.ToLower(a.SHA256)})
 		bajados++
 	}
 	if bajados == 0 {
 		return fallo(salidaNoExiste, "Esa versión no tiene ningún archivo que bajar con eso.")
+	}
+	if err := p.soltarJSON(map[string]any{"tag": v.Tag, "files": archivos}); err != nil {
+		return err
+	}
+	if sinPreparar > 0 {
+		return fallo(salidaOtro, fmt.Sprintf("Faltan %d archivos que aún no están listos: se bajaron los demás.", sinPreparar))
 	}
 	return nil
 }
@@ -104,7 +117,7 @@ func (p *peticion) bajarUno(ruta, destino string, a archivoVersion) error {
 		return fallo(salidaOtro, "No se pudo armar la petición a ese servidor.")
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Token)
-	req.Header.Set("User-Agent", "jighub-terminal")
+	req.Header.Set("User-Agent", agenteHTTP())
 	cliente := clienteHTTP(s.Servidor, p.e.Transporte)
 	cliente.Timeout = 0 // manda el plazo del contexto: un archivo grande tarda más que una petición
 	res, err := cliente.Do(req)
@@ -125,8 +138,11 @@ func (p *peticion) bajarUno(ruta, destino string, a archivoVersion) error {
 	if err != nil {
 		return fallo(salidaServidor, "La descarga de "+linea(a.Name)+" se cortó.")
 	}
-	if n != a.Size || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), a.SHA256) {
-		return fallo(salidaServidor, linea(a.Name)+" no coincide con su SHA-256: no se guardó.")
+	if n != a.Size {
+		return fallo(salidaServidor, fmt.Sprintf("%s no coincide con lo publicado: se esperaban %d bytes y llegaron otros. No se guardó.", linea(a.Name), a.Size))
+	}
+	if suma := hex.EncodeToString(h.Sum(nil)); !a.sinHuella && !strings.EqualFold(suma, a.SHA256) {
+		return fallo(salidaServidor, fmt.Sprintf("%s no coincide con su SHA-256: se publicó %s y se bajó %s. No se guardó.", linea(a.Name), linea(strings.ToLower(a.SHA256)), suma))
 	}
 	if err := tmp.Chmod(0o644); err != nil {
 		return fallo(salidaOtro, "No se pudo guardar "+linea(a.Name)+".")

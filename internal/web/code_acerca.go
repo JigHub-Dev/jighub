@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,12 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"jighub/internal/jigd"
 	"jighub/internal/lenguajes"
 	"jighub/internal/licencia"
 	"jighub/internal/obs"
@@ -31,8 +34,14 @@ import (
 // AcercaVM es el dato del panel.
 type AcercaVM struct {
 	Base        string
+	Trunk       string // "" es principal
+	TroncoHref  string // la lista de cambios del tronco que se mira
+	HrefPrimero string
+	HrefUltimo  string
+	Contados    int64 // si no es 0, «Quién más aportó» solo cuenta estos últimos cambios
 	Descripcion string
 	Licencia    LicenciaVM
+	Guias       []GuiaAgentes // guías para agentes de la raíz (AGENTS.md, CLAUDE.md…)
 	Cambios     int64
 	Primero     uint64
 	Ultimo      uint64
@@ -52,6 +61,24 @@ type LicenciaVM struct {
 	Nombre   string // nombre completo de la licencia más cercana, si hay
 	Parecido int    // 0 a 100
 	Nivel    licencia.Nivel
+}
+
+// GuiaAgentes es un archivo de la raíz escrito para los agentes.
+type GuiaAgentes struct{ Nombre, Href string }
+
+// guiasDeAgentes son las de la raíz, en el orden en que se listan.
+func guiasDeAgentes(entries []Entry, l codeLinks) []GuiaAgentes {
+	var out []GuiaAgentes
+	for _, e := range entries {
+		if e.Dir || e.Symlink {
+			continue
+		}
+		switch strings.ToLower(e.Name) {
+		case "agents.md", "claude.md", "gemini.md":
+			out = append(out, GuiaAgentes{Nombre: e.Name, Href: l.File(e.Path)})
+		}
+	}
+	return out
 }
 
 // AgenteAporte es un agente de la lista de quienes más cambios entraron.
@@ -113,9 +140,17 @@ type calculoLenguajes struct {
 func (s *Server) acercaFor(ctx context.Context, ref ProjectRef, rf RefInfo, entries []Entry) *AcercaVM {
 	p := ref.Project
 	a := &AcercaVM{Base: ref.Base(), Descripcion: strings.TrimSpace(p.Description)}
-	a.Licencia = s.licenciaDe(ctx, p, rf.Tx, entries, codeLinks{Base: ref.Base(), Tx: rf.Tx, AtTip: rf.AtTip})
-	s.actividadDe(ctx, p, rf, a)
-	a.Lenguajes = s.lenguajesPanel(ref, rf.Tx, entries, 1)
+	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
+	a.Trunk, a.TroncoHref = ref.Trunk, ref.TroncoHref(0)
+	a.Licencia = s.licenciaDe(ctx, p, rf.Tx, entries, l)
+	a.Guias = guiasDeAgentes(entries, l)
+	if ref.Trunk == "" {
+		s.actividadDe(ctx, p, rf, a)
+		a.HrefPrimero, a.HrefUltimo = ref.TxHref(a.Primero), ref.TxHref(a.Ultimo)
+	} else {
+		s.actividadTronco(ctx, ref, rf, a)
+	}
+	a.Lenguajes = s.lenguajesPanel(ctx, ref, rf.Tx, entries, 1)
 	return a
 }
 
@@ -140,7 +175,7 @@ func (s *Server) licenciaDe(ctx context.Context, p store.Project, tx uint64, ent
 	if marca == 0 {
 		marca = tx
 	}
-	r, err := memo(s.cache, fmt.Sprintf("licencia:%s:%s:%d", jigKey(p), e.Path, marca), forever, func() (licencia.Resultado, error) {
+	r, err := memo(s.cache, fmt.Sprintf("licencia:%s:%s:%d", scopeKey(ctx, p), e.Path, marca), forever, func() (licencia.Resultado, error) {
 		b, _, err := s.jd.ReadFile(ctx, p.JigdProject, tx, e.Path, 256<<10)
 		if err != nil {
 			return licencia.Resultado{}, err
@@ -202,11 +237,86 @@ func (s *Server) actividadDe(ctx context.Context, p store.Project, rf RefInfo, a
 	a.MasAgentes = max(0, v.total-int64(len(v.agentes)))
 }
 
+// acercaTroncoCambios son los cambios de otro tronco que se miran para saber quién aportó: el índice es de principal y a jig se le
+// piden en una sola lectura.
+const acercaTroncoCambios = 1000
+
+// actividadTronco es actividadDe en otro tronco, leída de jig. El tronco es lineal: hasta @tx hay tx cambios.
+func (s *Server) actividadTronco(ctx context.Context, ref ProjectRef, rf RefInfo, a *AcercaVM) {
+	p := ref.Project
+	type act struct {
+		primero, ultimo jigd.Record
+		recientes       []jigd.Record
+	}
+	v, err := memo(s.cache, fmt.Sprintf("acerca-act:%s:%d", scopeKey(ctx, p), rf.Tx), forever, func() (act, error) {
+		var o act
+		from := uint64(1)
+		if rf.Tx > acercaTroncoCambios {
+			from = rf.Tx - acercaTroncoCambios + 1
+		}
+		lr, err := s.jd.Log(ctx, p.JigdProject, from, rf.Tx, acercaTroncoCambios)
+		if err != nil {
+			return o, err
+		}
+		o.recientes = lr.Records
+		for _, rec := range lr.Records {
+			if rec.Tx > o.ultimo.Tx {
+				o.ultimo = rec
+			}
+			if rec.Tx == 1 {
+				o.primero = rec
+			}
+		}
+		if o.primero.Tx == 0 {
+			first, err := s.jd.Log(ctx, p.JigdProject, 1, 1, 1)
+			if err != nil {
+				return o, err
+			}
+			if len(first.Records) > 0 {
+				o.primero = first.Records[0]
+			}
+		}
+		return o, nil
+	})
+	if err != nil || v.ultimo.Tx == 0 {
+		return
+	}
+	a.Cambios, a.Primero, a.Ultimo = int64(rf.Tx), v.primero.Tx, v.ultimo.Tx
+	a.Desde, a.Hasta = v.primero.Time(), v.ultimo.Time()
+	a.HrefPrimero, a.HrefUltimo = ref.TxHref(a.Primero), ref.TxHref(a.Ultimo)
+	if rf.Tx > acercaTroncoCambios {
+		a.Contados = acercaTroncoCambios
+	}
+	by := map[string]*AgenteAporte{}
+	for _, rec := range v.recientes {
+		if rec.Agent == "jighub" {
+			continue
+		}
+		g := by[rec.Agent]
+		if g == nil {
+			g = &AgenteAporte{Agent: rec.Agent, Href: a.TroncoHref + "&agente=" + url.QueryEscape(rec.Agent)}
+			by[rec.Agent] = g
+		}
+		g.Cambios++
+		g.Ultimo = max(g.Ultimo, rec.Tx)
+	}
+	for _, g := range by {
+		g.HrefTx = ref.TxHref(g.Ultimo)
+		a.Agentes = append(a.Agentes, *g)
+	}
+	slices.SortFunc(a.Agentes, func(x, y AgenteAporte) int {
+		return cmp.Or(cmp.Compare(y.Cambios, x.Cambios), cmp.Compare(x.Agent, y.Agent))
+	})
+	if len(a.Agentes) > maxAgentesAcerca {
+		a.MasAgentes, a.Agentes = int64(len(a.Agentes)-maxAgentesAcerca), a.Agentes[:maxAgentesAcerca]
+	}
+}
+
 // ---------- lenguajes ----------
 
 // lenguajesPanel devuelve los lenguajes si ya están calculados; si no, arranca el cálculo y devuelve el estado «calculando».
-func (s *Server) lenguajesPanel(ref ProjectRef, tx uint64, root []Entry, intento int) LenguajesVM {
-	c := s.calcularLenguajes(ref.Project, tx, root)
+func (s *Server) lenguajesPanel(ctx context.Context, ref ProjectRef, tx uint64, root []Entry, intento int) LenguajesVM {
+	c := s.calcularLenguajes(ctx, ref.Project, tx, root)
 	select {
 	case <-c.hecho:
 		return lenguajesVM(c, tx)
@@ -223,6 +333,9 @@ func lenguajesEnEspera(ref ProjectRef, tx uint64, intento int) LenguajesVM {
 		return v
 	}
 	v.Poll = base + "/acerca/lenguajes?tx=" + strconv.FormatUint(tx, 10) + "&intento=" + strconv.Itoa(intento+1)
+	if ref.Trunk != "" {
+		v.Poll += "&tronco=" + url.QueryEscape(ref.Trunk)
+	}
 	return v
 }
 
@@ -266,8 +379,9 @@ func porcentajeTexto(p float64) string {
 }
 
 // calcularLenguajes devuelve el cálculo de @tx, arrancándolo en segundo plano si no existe (o si falló hace rato).
-func (s *Server) calcularLenguajes(p store.Project, tx uint64, root []Entry) *calculoLenguajes {
-	key := fmt.Sprintf("%s\x00%d", jigKey(p), tx)
+func (s *Server) calcularLenguajes(ctx context.Context, p store.Project, tx uint64, root []Entry) *calculoLenguajes {
+	key := fmt.Sprintf("%s\x00%d", scopeKey(ctx, p), tx) // el mismo @N de otro tronco es otro árbol
+	trunk := jigd.TrunkOf(ctx)
 	st := &s.acerca
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -296,7 +410,11 @@ func (s *Server) calcularLenguajes(p store.Project, tx uint64, root []Entry) *ca
 	c := &calculoLenguajes{hecho: make(chan struct{})}
 	st.calculo[key] = c
 	go func() {
-		ctx, cancel := context.WithTimeout(rls.WithOrg(context.Background(), p.OrgID), tiempoCalculo)
+		bg := rls.WithOrg(context.Background(), p.OrgID)
+		if trunk != "" {
+			bg = jigd.WithTrunk(bg, trunk)
+		}
+		ctx, cancel := context.WithTimeout(bg, tiempoCalculo)
 		defer cancel()
 		defer func() {
 			c.fin = time.Now()
@@ -314,12 +432,29 @@ type caminante struct {
 	p       store.Project
 	tx      uint64
 	sem     chan struct{}
+	attrs   lenguajes.Atributos // el .gitattributes de la raíz
+	marca   string              // cuándo cambió: el reparto de una carpeta depende de él
 	vistas  atomic.Int64
 	parcial atomic.Bool
 }
 
 func (s *Server) recorrerLenguajes(ctx context.Context, p store.Project, tx uint64, root []Entry) (lenguajes.Desglose, bool, error) {
 	c := &caminante{s: s, p: p, tx: tx, sem: make(chan struct{}, paralelismoCalc)}
+	for _, e := range root {
+		if e.Path != lenguajes.ArchivoAtributos || e.Dir || e.Symlink {
+			continue
+		}
+		b, _, err := s.jd.ReadHead(ctx, p.JigdProject, tx, e.Path, lenguajes.MaxAtributos)
+		if err != nil {
+			return lenguajes.Desglose{}, false, err
+		}
+		c.attrs = lenguajes.LeerAtributos(b)
+		last := e.LastTx
+		if last == 0 {
+			last = tx
+		}
+		c.marca = strconv.FormatUint(last, 10)
+	}
 	d, err := c.entradas(ctx, root)
 	return d, c.parcial.Load(), err
 }
@@ -336,7 +471,7 @@ func (c *caminante) entradas(ctx context.Context, es []Entry) (lenguajes.Desglos
 				dirs = append(dirs, e)
 			}
 		default:
-			if l, ok := lenguajes.Clasificar(e.Path, e.Size); ok {
+			if l, ok := c.attrs.Clasificar(e.Path, e.Path, e.Size); ok {
 				d.Sumar(l, e.Size)
 			}
 		}
@@ -368,7 +503,7 @@ func (c *caminante) carpeta(ctx context.Context, e Entry) (lenguajes.Desglose, e
 	if marca == 0 {
 		marca = c.tx // jigd no dijo cuándo cambió: solo vale para este @N
 	}
-	key := jigKey(c.p) + "\x00" + e.Path + "\x00" + strconv.FormatUint(marca, 10)
+	key := scopeKey(ctx, c.p) + "\x00" + e.Path + "\x00" + strconv.FormatUint(marca, 10) + "\x00" + c.marca
 	st := &c.s.acerca
 	st.mu.Lock()
 	d, ok := st.carpeta[key]
@@ -419,12 +554,24 @@ func (s *Server) acercaLenguajes(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	intento, _ := strconv.Atoi(r.URL.Query().Get("intento"))
-	st, err := s.loadStatus(ctx, ref.Project)
-	if err != nil {
-		s.jigdFail(w, r, err)
-		return
+	var tip uint64
+	if trunk := s.otroTronco(r, ref.Project); trunk != "" {
+		info, _, err := s.trunkInfo(ctx, ref.Project, trunk)
+		if err != nil {
+			s.jigdFail(w, r, err)
+			return
+		}
+		tip = info.Tip
+		ctx, ref = inTrunk(ctx, ref, trunk)
+	} else {
+		st, err := s.loadStatus(ctx, ref.Project)
+		if err != nil {
+			s.jigdFail(w, r, err)
+			return
+		}
+		tip = st.Tip
 	}
-	if tx > st.Tip {
+	if tx > tip {
 		s.notFound(w, r)
 		return
 	}
@@ -438,7 +585,7 @@ func (s *Server) acercaLenguajes(w http.ResponseWriter, r *http.Request, ref Pro
 		s.jigdFail(w, r, err)
 		return
 	}
-	c := s.calcularLenguajes(p, tx, root)
+	c := s.calcularLenguajes(ctx, p, tx, root)
 	espera := time.NewTimer(2500 * time.Millisecond)
 	defer espera.Stop()
 	select {
@@ -460,6 +607,9 @@ func (s *Server) acercaLenguajes(w http.ResponseWriter, r *http.Request, ref Pro
 // copiable dice si la vista ofrece «Copiar contenido»: texto (se pinte como código o con un visor) de hasta maxViewBytes, que es lo
 // que el navegador va a pedir a /crudo y poner en el portapapeles.
 func (vm FileVM) copiable() bool {
+	if vm.Encoding != "" { // lo que se copiaría son los bytes originales leídos como UTF-8
+		return false
+	}
 	switch vm.Kind {
 	case KindText, KindHuge, KindMarkdown, KindTable, KindNotebook, KindSVG, KindJSON, KindGeo:
 		return vm.Size <= maxViewBytes

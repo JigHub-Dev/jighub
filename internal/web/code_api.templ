@@ -1,0 +1,106 @@
+package web
+
+import "strings"
+
+// apiView es la descripción de una API: cada operación se despliega sin JavaScript. Todo el texto va escapado.
+templ apiView(vm FileVM) {
+	{{ d := vm.V.API }}
+	<div id={ vm.viewID() } class="vista-codigo vista-api" hx-disable>
+		@ocultosNote(vm.Ocultos, "")
+		<div class="api">
+			<p class="api-titulo">
+				<b>{ d.Title }</b>
+				<span class="mut">{ d.Version } · OpenAPI { d.Spec }</span>
+			</p>
+			if d.Description != "" {
+				<p class="api-texto">{ d.Description }</p>
+			}
+			if len(d.Servers) > 0 {
+				<p class="mut">Servidores: { strings.Join(d.Servers, " · ") }</p>
+			}
+			if d.Cut {
+				<p class="mut">No sale todo: la descripción es demasiado grande. El resto está en Código.</p>
+			}
+			for _, g := range d.Groups {
+				<section aria-label={ g.Name }>
+					<h2>{ g.Name }</h2>
+					for _, op := range g.Ops {
+						<details class="api-op">
+							<summary>
+								<span class="api-metodo" data-metodo={ op.Method }>{ op.Method }</span>
+								<code>{ op.Path }</code>
+								<span class="mut">
+									{ op.Summary }
+									if op.Deprecated {
+										(obsoleta)
+									}
+								</span>
+							</summary>
+							if op.Description != "" {
+								<p class="api-texto">{ op.Description }</p>
+							}
+							if len(op.Params) > 0 {
+								@apiFields("Parámetro", op.Params)
+							}
+							if op.Body != "" {
+								<p>Cuerpo de la petición: <code>{ op.Body }</code></p>
+							}
+							if len(op.Responses) > 0 {
+								<div class="api-tabla">
+									<table>
+										<tr><th scope="col">Respuesta</th><th scope="col">Tipo</th><th scope="col">Qué es</th></tr>
+										for _, res := range op.Responses {
+											<tr><td><code>{ res.Code }</code></td><td><code>{ res.Type }</code></td><td>{ res.Description }</td></tr>
+										}
+									</table>
+								</div>
+							}
+						</details>
+					}
+				</section>
+			}
+			if len(d.Schemas) > 0 {
+				<section aria-label="Esquemas">
+					<h2>Esquemas</h2>
+					for _, s := range d.Schemas {
+						<details class="api-op">
+							<summary>
+								<code>{ s.Name }</code>
+								<span class="mut">{ s.Type }</span>
+							</summary>
+							if s.Description != "" {
+								<p class="api-texto">{ s.Description }</p>
+							}
+							if len(s.Fields) > 0 {
+								@apiFields("Campo", s.Fields)
+							}
+						</details>
+					}
+				</section>
+			}
+		</div>
+	</div>
+}
+
+templ apiFields(label string, fields []openapiField) {
+	<div class="api-tabla">
+		<table>
+			<tr><th scope="col">{ label }</th><th scope="col">Tipo</th><th scope="col">Qué es</th></tr>
+			for _, f := range fields {
+				<tr>
+					<td>
+						<code>{ f.Name }</code>
+						if f.In != "" {
+							<span class="mut">en { f.In }</span>
+						}
+						if f.Required {
+							<span class="mut">obligatorio</span>
+						}
+					</td>
+					<td><code>{ f.Type }</code></td>
+					<td>{ f.Description }</td>
+				</tr>
+			}
+		</table>
+	</div>
+}

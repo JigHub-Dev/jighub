@@ -44,6 +44,7 @@ const (
 // Store es lo que el contador necesita de la base (store.Querier lo cumple).
 type Store interface {
 	AddApiUsage(ctx context.Context, rows []byte) error
+	RecordClientVersions(ctx context.Context, rows []byte) error
 }
 
 type subject struct {
@@ -77,6 +78,7 @@ type Recorder struct {
 
 	mu      sync.Mutex
 	pending map[key]*counts
+	clients map[clientKey]clientSeen // clientes.go
 	day     string
 	routes  map[subject]map[string]bool // las distintas de hoy, para el tope
 	armed   bool                        // hay un volcado programado
@@ -88,7 +90,8 @@ type Recorder struct {
 
 // NewRecorder crea el contador sobre la base.
 func NewRecorder(db Store) *Recorder {
-	return &Recorder{db: db, now: time.Now, pending: map[key]*counts{}, routes: map[subject]map[string]bool{}}
+	return &Recorder{db: db, now: time.Now, pending: map[key]*counts{}, clients: map[clientKey]clientSeen{},
+		routes: map[subject]map[string]bool{}}
 }
 
 // SetClock cambia el reloj; para las pruebas.
@@ -99,7 +102,10 @@ func (r *Recorder) SetClock(now func() time.Time) { r.now = now }
 type markKey struct{}
 
 // Mark recoge de quién es la petición en curso.
-type Mark struct{ s atomic.Pointer[subject] }
+type Mark struct {
+	s       atomic.Pointer[subject]
+	renewal atomic.Pointer[uuid.UUID] // clientes.go
+}
 
 // Marked deja en el contexto dónde anotar de quién es la petición; lo rellena Identify al autenticar el token.
 func Marked(ctx context.Context) (context.Context, *Mark) {
@@ -182,7 +188,7 @@ func (r *Recorder) tick() {
 	r.flushLogged()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.pending) == 0 {
+	if len(r.pending) == 0 && len(r.clients) == 0 {
 		r.armed = false
 		return
 	}
@@ -210,6 +216,7 @@ func (r *Recorder) Flush(ctx context.Context) error {
 	}
 	r.flushing.Lock()
 	defer r.flushing.Unlock()
+	clientsErr := r.flushClients(ctx)
 	r.mu.Lock()
 	batch, dropped := r.pending, r.dropped
 	r.pending, r.dropped = map[key]*counts{}, 0
@@ -241,7 +248,7 @@ func (r *Recorder) Flush(ctx context.Context) error {
 	r.mu.Lock()
 	r.urgent = false
 	r.mu.Unlock()
-	return nil
+	return clientsErr
 }
 
 func (r *Recorder) restore(rows []row) {
@@ -280,6 +287,7 @@ func (r *Recorder) Count(route string, next http.Handler) http.Handler {
 				sw.status = http.StatusInternalServerError
 			}
 			r.Done(mark, route, sw.status)
+			r.SeeClient(mark, req.UserAgent())
 		}()
 		next.ServeHTTP(sw, req.WithContext(ctx))
 		finished = true

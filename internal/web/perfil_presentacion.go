@@ -137,8 +137,11 @@ type ProfileEditVM struct {
 	StatusUntil time.Time // cero: no vence
 	Links       [community.MaxProfileLinks]LinkSlot
 
+	About       *OrgAboutVM      // solo en organizaciones: descripción y enlaces (org_pagina.go)
 	Visibility  *OrgVisibilityVM // solo en organizaciones (organizaciones_privadas.go)
 	Discussions *OrgDiscChoiceVM // solo en organizaciones, para sus dueños (org_discusiones.go)
+	Image       *OrgImageVM      // solo en organizaciones (org_imagen.go)
+	Notice      *OrgNoticeVM     // solo en organizaciones, para sus dueños (aviso_org.go)
 }
 
 type presTarget struct {
@@ -283,6 +286,9 @@ func (s *Server) presentationVM(r *http.Request, t *presTarget) ProfileEditVM {
 	if t.kind == "org" && t.home != nil {
 		vm.Visibility = s.orgVisibilityOf(r, t.home.ID, t.blocked)
 		vm.Discussions = s.orgDiscussionsChoice(r, *t.home)
+		vm.Notice = s.orgNoticeForm(r, *t.home)
+		vm.About = s.orgAboutForm(ctx, t.home.ID)
+		vm.Image = &OrgImageVM{Action: "/orgs/" + t.home.Slug + "/imagen", Name: t.home.Name, URL: s.orgImageURL(ctx, *t.home)}
 	}
 	return vm
 }
@@ -328,6 +334,7 @@ func keepPresentation(vm *ProfileEditVM, r *http.Request) {
 			vm.Slots[i] = f.Get(k)
 		}
 	}
+	keepOrgAbout(vm.About, f)
 	if f.Has("estado") {
 		vm.StatusMsg = f.Get("estado")
 	}
@@ -392,7 +399,17 @@ func (s *Server) presentationParse(r *http.Request, t *presTarget) (func(context
 			return nil, comErr(err)
 		}
 	}
+	about := func(context.Context) error { return nil }
+	if t.kind == "org" && t.home != nil {
+		var err error
+		if about, err = s.orgAboutParse(r, *t.home); err != nil {
+			return nil, err
+		}
+	}
 	return func(ctx context.Context) error {
+		if err := about(ctx); err != nil {
+			return err
+		}
 		if !fromProject {
 			if err := t.set(ctx, readme); err != nil {
 				return err

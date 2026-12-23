@@ -3,6 +3,7 @@ package webhooks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,7 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/hechos"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -22,31 +25,51 @@ import (
 // eliminar un texto no tiene que buscar otra copia.
 
 // feedTypes son los tipos que el Bridge anota; su clase en `events` es el propio nombre del tipo.
-var feedTypes = []string{VerifyGreen, VerifyRed, IssueOpened, IssueClosed, IssueReopened, CommentCreated,
-	ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened, ReleasePublished, CheckReported, Deployment}
+var feedTypes = []string{VerifyGreen, VerifyRed, IssueOpened, IssueClosed, IssueReopened, CommentCreated, CommentEdited, CommentDeleted,
+	DiscussionCreated, DiscussionAnswered, DiscussionClosed, DiscussionReopened,
+	ConversationLocked, ConversationUnlocked, InteractionLimited, InteractionLifted,
+	ContributorNew,
+	ReviewRequested, ReviewRequestRemoved, ReviewSubmitted, ReviewDismissed, ConcernResolved,
+	AssigneeAdded, AssigneeRemoved, LabelAdded, LabelRemoved,
+	PackagePublished, PackageRetracted,
+	FreezeCreated, FreezeEnded, FreezePassRequested, FreezePassDecided, ReleaseWithdrawn, ReleaseRestored, ReleaseEdited,
+	IssueTransferred, MilestoneClosed, MilestoneReopened, PlanCreated, PlanCompleted,
+	ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened, ProposalAutoMergeCanceled, ReleasePublished, CheckReported, Deployment, EnvironmentLocked, EnvironmentUnlocked}
+
+// swarmFeed es lo del enjambre que anota el Bridge: solo lo recogen los miembros. Un orquestador que no puede recibir un webhook
+// lo aguarda con ?wait= en vez de mirar la cola una y otra vez.
+var swarmFeed = []string{QueueAdded, QueueExhausted, QueueTaken, QueueReleased, QueueRelayed, QueueFailed, QueueRemoved, QueueUnmatched, QueueCapped,
+	QueueDrained, AgentStopped, AgentResumed, AgentContained, AgentStuck, QuestionAsked, QuestionAnswered, TaskFinished, TaskHeld}
 
 // hubKinds son las clases del Hub que tienen un tipo público (TypeOfHubKind).
-var hubKinds = []notify.Kind{notify.KindLand, notify.KindIncident, notify.KindIncidentClosed, notify.KindRevert, notify.KindConcern, notify.KindApproval, notify.KindHistory}
+var hubKinds = []notify.Kind{notify.KindLand, notify.KindIncident, notify.KindIncidentClosed, notify.KindRevert, notify.KindConcern, notify.KindApproval, notify.KindDecision, notify.KindHistory,
+	notify.KindStall, notify.KindStallOver}
 
 // OnlyInFeed dice si una clase de `events` la anotó el Bridge (no es del Hub).
-func OnlyInFeed(kind string) bool { return slices.Contains(feedTypes, kind) }
+func OnlyInFeed(kind string) bool {
+	return slices.Contains(feedTypes, kind) || slices.Contains(swarmFeed, kind) || hechos.Is(kind)
+}
 
 // FeedOnlyKinds son las clases que solo anota el Bridge.
-func FeedOnlyKinds() []string { return slices.Clone(feedTypes) }
+func FeedOnlyKinds() []string { return slices.Concat(feedTypes, swarmFeed, hechos.Kinds, hechos.Quiet) }
 
-// FeedKinds son las clases de `events` que se le pueden contar a quien pregunta. Una aprobación pendiente y los despliegues
-// son de los miembros.
+// FeedKinds son las clases de `events` que se le pueden contar a quien pregunta. Una aprobación pendiente o decidida, los despliegues,
+// lo del enjambre (cola, agentes, preguntas y atascos) y lo que se hizo con el proyecto (internal/hechos) son de los miembros.
 func FeedKinds(member bool) []string {
 	var out []string
 	for _, k := range feedTypes {
-		if k != Deployment || member {
+		membersOnly := k == Deployment || k == EnvironmentLocked || k == EnvironmentUnlocked || k == FreezePassRequested || k == FreezePassDecided
+		if !membersOnly || member {
 			out = append(out, k)
 		}
 	}
 	for _, k := range hubKinds {
-		if k != notify.KindApproval || member {
+		if member || k != notify.KindApproval && k != notify.KindDecision && k != notify.KindStall && k != notify.KindStallOver {
 			out = append(out, string(k))
 		}
+	}
+	if member {
+		out = append(append(append(out, swarmFeed...), hechos.Kinds...), hechos.Quiet...)
 	}
 	return out
 }
@@ -63,7 +86,7 @@ func TypeOfEventKind(kind string) (string, bool) {
 // issue, donde es un valor fijo (el de una propuesta es de los miembros).
 func feedData(typ string, d map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, k := range []string{"number", "comment_id", "tx", "name", "state", "prerelease", "tip", "scope", "duration_ms", "kind"} {
+	for _, k := range []string{"number", "comment_id", "tx", "trunk", "name", "state", "prerelease", "tip", "scope", "duration_ms", "kind", "limit", "until", "release", "discussion", "verdict", "version", "who", "who_id", "who_kind", "label", "format", "changed", "tasks", "total"} {
 		if v, ok := d[k]; ok {
 			out[k] = v
 		}
@@ -75,7 +98,39 @@ func feedData(typ string, d map[string]any) map[string]any {
 			}
 		}
 	}
-	if typ == IssueClosed {
+	if typ == FreezeCreated || typ == FreezeEnded { // el motivo es texto: se pide por GET …/freezes
+		for _, k := range []string{"id", "trunk", "starts_at", "ends_at"} {
+			if v, ok := d[k]; ok {
+				out[k] = v
+			}
+		}
+	}
+	if typ == FreezePassRequested || typ == FreezePassDecided {
+		for _, k := range []string{"id", "freeze_id", "expires_at"} {
+			if v, ok := d[k]; ok {
+				out[k] = v
+			}
+		}
+	}
+	if typ == EnvironmentLocked || typ == EnvironmentUnlocked { // el motivo es texto: se pide por la ficha del entorno
+		if v, ok := d["environment"]; ok {
+			out["environment"] = v
+		}
+	}
+	if slices.Contains(swarmFeed, typ) { // identificadores, cifras y valores de listas fijas: nada de lo escrito
+		for _, k := range []string{"id", "agent", "answered_by", "blocked", "issue", "reason", "outcome", "priority", "needs", "tries", "max_tries", "task"} {
+			if v, ok := d[k]; ok {
+				out[k] = v
+			}
+		}
+	}
+	if typ == MilestoneClosed || typ == MilestoneReopened {
+		if v, ok := d["id"]; ok {
+			out["id"] = v
+		}
+	}
+	// Los motivos de cierre y de bloqueo son de una lista fija, no texto de nadie.
+	if typ == IssueClosed || typ == DiscussionClosed || typ == ConversationLocked {
 		if v, ok := d["reason"]; ok {
 			out["reason"] = v
 		}
@@ -84,6 +139,76 @@ func feedData(typ string, d map[string]any) map[string]any {
 		out["subject"] = map[string]any{"kind": sub["kind"], "key": sub["key"]}
 	}
 	return out
+}
+
+// CompleteHubData añade a los datos de un evento del Hub lo que su webhook trae y allí no está con ese nombre: sin eso, quien
+// recoge eventos no sabe de qué incidente, aprobación o reversión se habla ni dónde mirarlo. subject es el asunto del evento y
+// base, la dirección del proyecto. No quita nada de lo que había.
+func CompleteHubData(kind, subject string, tx *int64, data map[string]any, base string) (tell bool) {
+	change := ""
+	if tx != nil {
+		change = fmt.Sprintf("/cambio/%d", *tx)
+	}
+	put := func(k string, v any) {
+		if _, has := data[k]; !has {
+			data[k] = v
+		}
+	}
+	switch notify.Kind(kind) {
+	case notify.KindLand, notify.KindConcern:
+		if tx != nil {
+			put("tx", *tx)
+			put("url", base+change)
+		}
+	case notify.KindHistory:
+		put("url", base)
+	case notify.KindStall, notify.KindStallOver:
+		put("url", base+"/enjambre")
+	case notify.KindIncident, notify.KindIncidentClosed:
+		put("id", subject)
+		put("url", base+"/verificacion")
+	case notify.KindRevert:
+		if reverted, has := data["revierte"]; has {
+			data["tx"] = reverted // como en el webhook: el revertido; el que revierte es revert_tx
+		}
+		if tx != nil {
+			put("revert_tx", *tx)
+			put("url", base+change)
+		}
+	case notify.KindApproval:
+		id := subject
+		if trunk, _ := data["tronco"].(string); trunk != "" { // cada tronco numera las suyas
+			id, _ = data["aprobacion"].(string)
+			put("trunk", trunk)
+		}
+		put("id", id)
+		put("url", base+"/aprobaciones")
+	case notify.KindDecision:
+		// Con esta clase van también avisos que no son de una aprobación (sin `estado`): esos no se cuentan.
+		state, _ := data["estado"].(string)
+		if state == "" {
+			return false
+		}
+		if data["retirada"] == true {
+			state = "withdrawn"
+		}
+		trunk, id, other := strings.Cut(subject, ":") // approvals.Subject
+		if other {
+			put("trunk", trunk)
+		} else {
+			id = subject
+		}
+		put("id", id)
+		put("state", state)
+		if by, _ := data["decidio"].(string); by != "" {
+			put("by", by)
+		}
+		if tx != nil {
+			put("tx", *tx)
+		}
+		put("url", base+"/aprobaciones")
+	}
+	return true
 }
 
 // record anota un evento para recogerlo. De quien lo hizo se guarda la cuenta, no el nombre (se resuelve al leer: una cuenta
@@ -100,6 +225,7 @@ func (b Bridge) record(ctx context.Context, ev Event, actor *uuid.UUID, tx uint6
 		}
 	}
 	data := feedData(ev.Type, ev.Data)
+	b.accountsForFeed(ctx, data)
 	if actor != nil {
 		data["actor_id"] = actor.String()
 	}
@@ -128,9 +254,30 @@ func (b Bridge) record(ctx context.Context, ev Event, actor *uuid.UUID, tx uint6
 		title += fmt.Sprintf(" @%d", tx)
 	}
 	pid := ev.Project.ID
+	dedupe := "feed:" + uuid.NewString()
+	if ev.ID != uuid.Nil { // el que trae identidad propia se anota una sola vez
+		dedupe = "feed:" + ev.ID.String()
+	}
 	if _, err := b.S.q.InsertHubEvent(ctx, store.InsertHubEventParams{ProjectID: &pid, Kind: ev.Type, Tx: at, Title: title, Data: raw,
-		DedupeKey: "feed:" + uuid.NewString()}); err != nil {
+		DedupeKey: dedupe}); err != nil && !(ev.ID != uuid.Nil && errors.Is(err, pgx.ErrNoRows)) {
 		slog.Warn("eventos: no se pudo anotar", "tipo", ev.Type, "proyecto", ev.Project.Slug, "error", err)
+	}
+}
+
+// accountsForFeed cambia el nombre del agente, y de quien le respondió, por su cuenta (como forFeed con `who`). Un nombre sin
+// cuenta de ese tipo se queda como está.
+func (b Bridge) accountsForFeed(ctx context.Context, data map[string]any) {
+	for _, k := range []string{"agent", "answered_by"} {
+		name, ok := data[k].(string)
+		if !ok {
+			continue
+		}
+		u, err := b.S.q.GetUserByHandleLower(ctx, strings.ToLower(name))
+		if err != nil || k == "agent" && u.Kind != "agent" {
+			continue
+		}
+		delete(data, k)
+		data[k+"_id"] = u.ID.String()
 	}
 }
 

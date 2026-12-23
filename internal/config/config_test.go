@@ -26,6 +26,22 @@ func TestFromEnvDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestSinDireccionDeJigd(t *testing.T) {
+	t.Setenv("HOME", "/home/x")
+	t.Setenv("JIGHUB_JIGD_SOCKET", "")
+	t.Setenv("JIGHUB_JIGD_URL", "")
+	t.Setenv("JIGHUB_DEV", "false")
+	c, err := FromEnv()
+	if err != nil || c.JigdSocket != "" || c.ExigeJigd() == nil {
+		t.Fatalf("fuera del desarrollo no se adivina ~/.jig: %q %v", c.JigdSocket, err)
+	}
+	t.Setenv("JIGHUB_DEV", "true")
+	c, err = FromEnv()
+	if err != nil || c.JigdSocket != "/home/x/.jig/jigd.sock" || c.ExigeJigd() != nil {
+		t.Fatalf("en desarrollo se usa ~/.jig: %q %v", c.JigdSocket, err)
+	}
+}
+
 func TestTrustedProxies(t *testing.T) {
 	t.Setenv("HOME", "/home/x")
 	c, err := FromEnv()

@@ -3,6 +3,8 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -10,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/web/ui"
 )
 
 // Swatches son los colores que se ofrecen al crear una etiqueta (se puede escribir cualquier otro hexadecimal).
@@ -25,7 +28,8 @@ var nombresSwatch = map[string]string{
 type LabelsVM struct {
 	Page
 	Labels      []labels.Label
-	CanEdit     bool // mantenedor: etiquetas del proyecto
+	CanEdit     bool // mantenedor: renombrar, tapar heredadas, fusionar y añadir el juego
+	CanAdd      bool // quien colabora: crear, color y descripción, y borrar a la papelera
 	CanEditOrg  bool // dueño de la organización: el juego heredado
 	Prefill     labels.Input
 	PrefillOrg  bool // vuelve de un intento de crearla para toda la organización
@@ -52,10 +56,12 @@ func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	vm := LabelsVM{Page: pg, Labels: list, Swatches: Swatches, OrgName: ref.Org.Name,
 		CanEdit:    s.can(ctx, u, authz.ProjectSettings, ref),
+		CanAdd:     s.can(ctx, u, authz.ProjectSettings, ref) || s.can(ctx, u, authz.ProjectLand, ref),
 		CanEditOrg: s.authz.Can(ctx, actorOf(u), authz.OrgSettings, authz.OrgRes(ref.Org.ID)),
 		Prefill:    labels.Input{Name: strings.TrimSpace(r.URL.Query().Get("nombre")), Color: firstNonEmpty(r.URL.Query().Get("color"), Swatches[5]), Description: strings.TrimSpace(r.URL.Query().Get("descripcion"))},
 		PrefillOrg: r.URL.Query().Get("organizacion") == "1",
 	}
+	s.avisoDobles(r, ref, &vm)
 	for _, l := range list {
 		if !l.Inherited {
 			vm.ProjectOnly++
@@ -79,6 +85,17 @@ func labelInput(r *http.Request) labels.Input {
 	return labels.Input{Name: r.FormValue("nombre"), Color: color, Description: r.FormValue("descripcion")}
 }
 
+// labelWriter deja escribir etiquetas a quien colabora o mantiene; lo que es solo de mantenedor lo mira cada acción.
+func (s *Server) labelWriter(h writeFn) func(http.ResponseWriter, *http.Request, ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+		act := authz.ProjectLand
+		if u != nil && s.can(r.Context(), u, authz.ProjectSettings, ref) {
+			act = authz.ProjectSettings
+		}
+		s.writer(act, h)(w, r, ref, u)
+	}
+}
+
 func (s *Server) labelCreate(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
 	ctx := r.Context()
 	org := r.FormValue("organizacion") == "1"
@@ -88,6 +105,13 @@ func (s *Server) labelCreate(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	code, to := "etiq-ok", ref.Base()+"/etiquetas"
 	in := labelInput(r)
+	if !org && !s.can(ctx, &u, authz.ProjectSettings, ref) {
+		list, err := s.labels.Effective(ctx, convProject(ref))
+		if err != nil || labels.Shadows(list, in.Name) {
+			s.deny(w, r, ref)
+			return
+		}
+	}
 	if _, err := s.labels.Create(ctx, convProject(ref), org, in); err != nil {
 		code = flashFor(err)
 		back := url.Values{"nombre": {in.Name}, "color": {in.Color}, "descripcion": {in.Description}} // lo escrito vuelve al formulario
@@ -131,12 +155,56 @@ func (s *Server) labelEdit(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if !ok {
 		return
 	}
-	code := "etiq-ok"
-	if _, err := s.labels.Update(r.Context(), convProject(ref), id, labelInput(r)); err != nil {
+	code, to := "etiq-ok", ref.Base()+"/etiquetas"
+	in := labelInput(r)
+	if !s.can(r.Context(), &u, authz.ProjectSettings, ref) {
+		list, err := s.labels.Effective(r.Context(), convProject(ref))
+		if err != nil || !slices.ContainsFunc(list, func(l labels.Label) bool { return l.ID == id && l.Name == strings.TrimSpace(in.Name) }) {
+			s.deny(w, r, ref) // cambiar el nombre es de quien mantiene
+			return
+		}
+	}
+	l, err := s.labels.Update(r.Context(), convProject(ref), id, in)
+	if err != nil {
 		code = flashFor(err)
+	} else if l.Regrouped {
+		to += "?dobles=" + l.ID.String()
 	}
 	s.setFlash(w, code)
-	http.Redirect(w, r, ref.Base()+"/etiquetas", http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// avisoDobles añade al aviso, tras renombrar o fusionar una etiqueta (`?dobles=`), cuántos issues quedaron con dos de su grupo y
+// el enlace a la búsqueda que los lista. Va en la dirección y no en la cookie del aviso: con nombres largos no cabría.
+func (s *Server) avisoDobles(r *http.Request, ref ProjectRef, vm *LabelsVM) {
+	id, err := uuid.Parse(r.URL.Query().Get("dobles"))
+	if err != nil || !vm.CanEdit && !vm.CanEditOrg {
+		return
+	}
+	// Al fusionar solo cambian las de este proyecto; al renombrar una de la organización, también las de los demás.
+	d, err := s.labels.Doubled(r.Context(), convProject(ref), id, vm.CanEditOrg && !r.URL.Query().Has("fusion"))
+	if err != nil {
+		s.logErr(r, err)
+		return
+	}
+	if d.Issues == 0 && d.Elsewhere == 0 {
+		return
+	}
+	var parts []string
+	if vm.Flash != "" {
+		parts = append(parts, strings.TrimSuffix(vm.Flash, ".")+".")
+	}
+	parts = append(parts, countLabel(d.Issues, "issue queda", "issues quedan")+" con dos etiquetas del mismo grupo; no se les quitó ninguna.")
+	if d.Elsewhere > 0 {
+		parts = append(parts, "En otros proyectos de la organización hay "+strconv.Itoa(d.Elsewhere)+" más.")
+	}
+	if d.Partial {
+		parts = append(parts, "La búsqueda lista los de los valores más usados.")
+	}
+	vm.Flash, vm.FlashKind = strings.Join(parts, " "), "aviso"
+	if d.Query != "" {
+		vm.Flash += ui.FlashLinkSep + issuesHref(ref.Base()+"/issues", d.Query)
+	}
 }
 
 func (s *Server) labelDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
@@ -145,7 +213,11 @@ func (s *Server) labelDelete(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	code := "etiq-borra"
-	if err := s.labels.Delete(r.Context(), convProject(ref), id); err != nil {
+	remove := s.labels.Trash
+	if s.can(r.Context(), &u, authz.ProjectSettings, ref) {
+		remove = s.labels.Delete
+	}
+	if err := remove(r.Context(), convProject(ref), authz.ActorOf(u), id); err != nil {
 		code = flashFor(err)
 	}
 	s.setFlash(w, code)

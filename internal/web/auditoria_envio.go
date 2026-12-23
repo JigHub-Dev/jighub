@@ -69,18 +69,17 @@ func init() {
 		type route struct {
 			method, path string
 			h            streamFn
-			change       bool // cambia a dónde o si se envía: pide confirmar
 		}
 		routes := []route{
-			{"GET", "", s.streamList, false},
-			{"POST", "", s.streamCreate, true},
-			{"GET", "/{id}", s.streamView, false},
-			{"POST", "/{id}", s.streamUpdate, true},
-			{"POST", "/{id}/estado", s.streamState, true},
-			{"POST", "/{id}/reanudar", s.streamResume, true},
-			{"POST", "/{id}/secreto", s.streamRotate, true},
-			{"POST", "/{id}/borrar", s.streamDelete, true},
-			{"POST", "/{id}/prueba", s.streamTest, false},
+			{"GET", "", s.streamList},
+			{"POST", "", s.streamCreate},
+			{"GET", "/{id}", s.streamView},
+			{"POST", "/{id}", s.streamUpdate},
+			{"POST", "/{id}/estado", s.streamState},
+			{"POST", "/{id}/reanudar", s.streamResume},
+			{"POST", "/{id}/secreto", s.streamRotate},
+			{"POST", "/{id}/borrar", s.streamDelete},
+			{"POST", "/{id}/prueba", s.streamTest},
 		}
 		for _, rt := range routes {
 			perm := authz.OrgAudit
@@ -88,9 +87,6 @@ func init() {
 				perm = authz.OrgSettings
 			}
 			org, adm := s.orgStreams(perm, rt.h), instanceStreams(rt.h)
-			if rt.change {
-				org, adm = s.fresh(org), s.fresh(adm)
-			}
 			g.HandleFunc(rt.method+" /orgs/{org}/auditoria/envio"+rt.path, s.acct(org))
 			g.HandleFunc(rt.method+" /admin/auditoria/envio"+rt.path, s.adminOnly(adm))
 		}

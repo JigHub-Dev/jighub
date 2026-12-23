@@ -45,12 +45,12 @@ var TemplateFields = []string{
 	"id", "type", "created_at", "org", "actor",
 	"project.slug", "project.name", "project.url",
 	"summary.title", "summary.detail", "summary.severity",
-	"data.action", "data.agent", "data.body", "data.by", "data.comment_id", "data.count", "data.critical", "data.duration_ms",
-	"data.environment", "data.format", "data.from", "data.high",
-	"data.hidden_text", "data.hook_id", "data.id", "data.kind", "data.message", "data.motive", "data.name", "data.number",
-	"data.prerelease", "data.reason", "data.revert_tx", "data.rollback", "data.scope", "data.state", "data.subject.key",
-	"data.subject.kind", "data.subject.title", "data.summary", "data.suspects", "data.task", "data.tests", "data.text", "data.tip",
-	"data.title", "data.to", "data.tool", "data.trunk", "data.tx", "data.url", "data.version",
+	"data.action", "data.after", "data.agent", "data.alert", "data.answered_by", "data.before", "data.blocked", "data.body", "data.by", "data.category", "data.changed", "data.comment_id", "data.count", "data.critical", "data.declared_tokens", "data.derived_project", "data.derived_url", "data.detail", "data.discussion", "data.done", "data.duration_ms", "data.ends_at",
+	"data.entries", "data.environment", "data.exhausted", "data.expires_at", "data.format", "data.freeze_id", "data.from", "data.high",
+	"data.hidden_text", "data.hook_id", "data.id", "data.issue", "data.key", "data.kind", "data.label", "data.limit", "data.max_minutes", "data.max_tokens", "data.max_tries", "data.message", "data.minutes", "data.motive", "data.moved_number", "data.moved_to", "data.name", "data.note_id", "data.number", "data.needs", "data.outcome", "data.page", "data.period",
+	"data.prerelease", "data.priority", "data.question", "data.reason", "data.release", "data.released", "data.responsible", "data.revert_tx", "data.rollback", "data.scope", "data.since", "data.slug", "data.source_key", "data.source_kind", "data.source_project", "data.source_url", "data.starts_at", "data.state", "data.subject.key",
+	"data.subject.kind", "data.subject.title", "data.summary", "data.suspects", "data.task", "data.tasks", "data.tests", "data.text", "data.tip",
+	"data.title", "data.to", "data.tool", "data.total", "data.total_tokens", "data.tries", "data.trunk", "data.tx", "data.until", "data.url", "data.used", "data.verdict", "data.version", "data.what", "data.who", "data.who_kind",
 }
 
 var templateFields = func() map[string]bool {
@@ -295,46 +295,178 @@ func normalizeTemplate(src string) string {
 
 // sampleKeys son los campos de `data` que trae la muestra de cada tipo.
 var sampleKeys = map[string]string{
-	Ping:             "hook_id message",
-	LandCreated:      "tx agent motive task url",
-	HistoryUploaded:  "from to url",
-	VerifyGreen:      "tip scope duration_ms url",
-	VerifyRed:        "tip scope duration_ms url",
-	IncidentOpened:   "id summary tests suspects url",
-	IncidentClosed:   "id url",
-	Revert:           "tx revert_tx agent motive summary url",
-	ReviewConcern:    "tx by text url",
-	ApprovalPending:  "id agent motive url",
-	IssueOpened:      "number title kind url",
-	IssueClosed:      "number title reason url",
-	IssueReopened:    "number title url",
-	CommentCreated:   "subject comment_id body url",
+	Ping:                 "hook_id message",
+	LandCreated:          "tx agent motive task url",
+	HistoryUploaded:      "from to url",
+	VerifyGreen:          "tip scope duration_ms url",
+	VerifyRed:            "tip scope duration_ms url",
+	IncidentOpened:       "id summary tests suspects url",
+	IncidentClosed:       "id url",
+	Revert:               "tx revert_tx agent motive summary url",
+	ReviewConcern:        "tx by text url",
+	ApprovalPending:      "id agent motive url",
+	ApprovalDecided:      "id state agent motive by tx url",
+	FreezeCreated:        "id trunk starts_at ends_at reason url",
+	FreezeEnded:          "id trunk starts_at ends_at reason url",
+	FreezePassRequested:  "id freeze_id who url",
+	FreezePassDecided:    "id freeze_id who state expires_at url",
+	ReviewRequested:      "number title who who_kind subject url",
+	ReviewRequestRemoved: "number title who who_kind subject url",
+	ReviewSubmitted:      "number title verdict version subject url",
+	ReviewDismissed:      "number title version subject url",
+	ConcernResolved:      "tx subject url",
+	AssigneeAdded:        "number title who who_kind subject url",
+	AssigneeRemoved:      "number title who subject url",
+	LabelAdded:           "number title label subject url",
+	LabelRemoved:         "number title label subject url",
+	IssueOpened:          "number title kind url",
+	IssueClosed:          "number title reason url",
+	IssueReopened:        "number title url",
+	IssueTransferred:     "number title moved_to moved_number url",
+	MilestoneClosed:      "id title url",
+	MilestoneReopened:    "id title url",
+	CommentCreated:       "subject comment_id body url",
+	CommentEdited:        "subject comment_id url",
+	CommentDeleted:       "subject comment_id url",
+
+	DiscussionCreated:  "number title category question release url",
+	DiscussionAnswered: "number title comment_id url",
+	DiscussionClosed:   "number title reason subject url",
+	DiscussionReopened: "number title subject url",
+
+	ConversationLocked:   "subject reason url",
+	ConversationUnlocked: "subject url",
+	InteractionLimited:   "limit until scope url",
+	InteractionLifted:    "scope url",
+
+	ContributorNew: "subject url",
+
 	ProposalOpened:   "number title url",
 	ProposalUpdated:  "number title url",
 	ProposalMerged:   "number title tx url",
 	ProposalClosed:   "number title reason url",
 	ProposalReopened: "number title url",
-	ReleasePublished: "name title tx prerelease url",
-	CheckReported:    "tx name state summary url",
-	PackagePublished: "name format version tx url",
-	PackageRetracted: "name format version url",
-	Deployment:       "id environment action state tx rollback url",
-	AnalysisSecurity: "tx count critical high tool url",
+
+	ProposalAutoMergeCanceled: "number title reason url",
+	ReleasePublished:          "name title tx prerelease discussion url",
+	ReleaseWithdrawn:          "name tx trunk reason url",
+	ReleaseRestored:           "name tx trunk url",
+	ReleaseEdited:             "name title tx prerelease changed url",
+	CheckReported:             "tx name state summary url",
+	PackagePublished:          "name format version tx url",
+	PackageRetracted:          "name format version url",
+	Deployment:                "id environment action state tx rollback url",
+	EnvironmentLocked:         "environment reason url",
+	EnvironmentUnlocked:       "environment url",
+	AnalysisSecurity:          "tx count critical high tool url",
+	AnalysisRegression:        "tx what count tool before after url",
+
+	QuestionAsked:    "id agent blocked issue state url",
+	QuestionAnswered: "id agent blocked issue state answered_by url",
+
+	QueueAdded:      "number priority needs url",
+	QueueExhausted:  "number agent tries max_tries url",
+	QueueDrained:    "done exhausted url",
+	AgentStopped:    "agent reason tx url",
+	AgentErrandRead: "id agent by url",
+	AgentStuck:      "agent url",
+	SwarmStalled:    "alert title detail since url",
+	SwarmRecovered:  "alert title since url",
+
+	ProjectVisibility: "from to agent responsible url",
+	ProjectArchived:   "agent responsible url",
+	ProjectReopened:   "agent responsible url",
+	ProjectRenamed:    "from to agent responsible url",
+	ProjectForked:     "agent responsible url",
+	SiteEnabled:       "agent responsible url",
+	SiteDisabled:      "agent responsible url",
+	BoardPublished:    "number agent responsible url",
+	BoardUnpublished:  "number agent responsible url",
+
+	ProjectCited:       "kind key source_project source_kind source_key source_url agent responsible url",
+	TokenUsageReported: "entries total_tokens agent responsible url",
+	TokenUsageDeleted:  "count agent responsible url",
+
+	ProjectDerived: "derived_project derived_url agent responsible url",
+	WikiCreated:    "page slug title agent responsible url",
+	WikiEdited:     "page slug title agent responsible url",
+	WikiDeleted:    "page agent responsible url",
+	WikiRestored:   "page slug title agent responsible url",
+
+	IncidentNoteAdded:   "id note_id trunk agent responsible url",
+	IncidentNoteDeleted: "id note_id trunk agent responsible url",
+
+	PlanCreated:    "number tasks url",
+	PlanCompleted:  "number total url",
+	TaskFinished:   "id task tx state url",
+	TaskHeld:       "task tx url",
+	QueueTaken:     "number agent until url",
+	QueueReleased:  "number agent outcome tries max_tries url",
+	QueueRelayed:   "number agent tries max_tries url",
+	QueueFailed:    "number agent outcome tx tries max_tries url",
+	QueueRemoved:   "number agent url",
+	QueueUnmatched: "number reason url",
+	QueueCapped:    "number agent declared_tokens max_tokens minutes max_minutes released url",
+	AgentResumed:   "agent reason url",
+	AgentContained: "agent url",
 }
 
 // sample arma el evento de muestra de un tipo.
 func (s *Service) sample(event string) Envelope {
 	url := s.baseURL + "/tu-org/muestra"
 	values := map[string]any{
-		"action": "requested", "agent": "agente-de-muestra", "body": "Comentario de muestra con \"comillas\"\ny dos líneas.",
+		"alert": "no_land", "detail": "Mira en Enjambre lo atascado.", "since": "2026-01-02T03:00:00Z",
+		"action": "requested", "agent": "agente-de-muestra", "answered_by": "persona-de-muestra", "blocked": true, "issue": 7, "body": "Comentario de muestra con \"comillas\"\ny dos líneas.",
 		"by": "revisora-de-muestra", "comment_id": "00000000-0000-0000-0000-000000000002", "duration_ms": 5300, "environment": "produccion",
 		"format": "npm", "from": 2, "to": 142, "hook_id": "00000000-0000-0000-0000-000000000001", "id": "muestra-1", "kind": "bug", "message": "Prueba de jighub",
 		"motive": "Arregla el cálculo del total", "name": "muestra", "number": 7, "prerelease": false, "reason": "completed",
 		"revert_tx": 143, "rollback": false, "scope": "affected", "state": "success",
 		"subject": map[string]any{"kind": "issue", "key": "7", "title": "El total no cuadra"},
+		"needs":   []string{"go"}, "priority": "normal", "tries": 3, "max_tries": 3,
 		"summary": "Falló una prueba del total", "suspects": []int{141, 142}, "task": "Total del pedido", "tests": []string{"TestTotal"},
+		"responsible": "persona-de-muestra", "entries": 3, "total_tokens": 12000, "key": "7",
+		"source_project": "tu-org/otro", "source_kind": "issue", "source_key": "4", "source_url": url,
 		"text": "Falta una prueba para el redondeo.", "tip": 142, "title": "El total no cuadra", "tx": 142,
-		"url": url, "version": "1.2.0", "count": 2, "critical": 1, "high": 1, "tool": "herramienta de muestra",
+		"url": url, "version": "1.2.0", "count": 2, "page": 3, "slug": "muestra", "derived_project": "otra-org/copia", "derived_url": url, "critical": 1, "high": 1, "tool": "herramienta de muestra",
+	}
+	values["who"], values["who_kind"], values["verdict"], values["label"] = "revisora-de-muestra", "user", "approve", "urgente"
+	values["changed"] = []string{"title", "notes"}
+	values["note_id"] = 5
+	values["tasks"], values["total"], values["outcome"], values["until"] = 4, 4, "soltado", "2026-01-02T15:00:00Z"
+	values["moved_to"], values["moved_number"] = "tu-org/destino", 12
+	values["done"], values["exhausted"] = 12, 1
+	values["declared_tokens"], values["max_tokens"], values["minutes"], values["max_minutes"], values["released"] = 52000, 50000, 34, 60, false
+	values["starts_at"], values["ends_at"] = "2026-01-02T18:00:00Z", "2026-01-05T08:00:00Z"
+	switch event {
+	case ApprovalDecided:
+		values["state"] = "landed"
+	case ReleaseWithdrawn:
+		values["reason"] = "Pierde datos al actualizar"
+	case FreezeCreated, FreezeEnded:
+		values["trunk"], values["reason"] = "", "Fin de semana largo"
+	case FreezePassRequested:
+		values["freeze_id"] = "00000000-0000-0000-0000-0000000000bb"
+	case FreezePassDecided:
+		values["freeze_id"], values["state"] = "00000000-0000-0000-0000-0000000000bb", "approved"
+		values["expires_at"] = "2026-01-02T19:00:00Z"
+	case DiscussionCreated:
+		values["release"] = "v1.2.0"
+	case ReleasePublished:
+		values["discussion"] = 8
+	case InteractionLimited:
+		values["limit"], values["until"], values["scope"] = "miembros", "2026-01-02T15:00:00Z", "organization"
+	case InteractionLifted:
+		values["scope"] = "organization"
+	case ProjectVisibility:
+		values["from"], values["to"] = "private", "public"
+	case ProjectRenamed:
+		values["from"], values["to"] = "antes", "muestra"
+	case AgentStopped:
+		values["reason"] = StopBudget
+	case QuestionAsked:
+		values["state"] = "waiting"
+	case QuestionAnswered:
+		values["state"] = "answered"
 	}
 	data := map[string]any{}
 	for _, k := range strings.Fields(sampleKeys[event]) {

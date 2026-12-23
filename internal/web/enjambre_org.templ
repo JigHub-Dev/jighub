@@ -1,0 +1,53 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/panorama"
+	"jighub/internal/web/ui"
+)
+
+templ orgSwarmView(vm OrgSwarmVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Enjambre de " + vm.Org.Name }</h1>
+					<p>{ orgSwarmSummary(vm.R) }</p>
+					<p><a href="/ayuda/enjambre-de-la-organizacion">Qué muestra esta pantalla</a></p>
+				</div>
+			</header>
+			if len(vm.R.Projects) > 0 {
+				<ul class="filas" role="list">
+					for _, p := range vm.R.Projects {
+						@orgSwarmRow(p)
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ orgSwarmRow(p panorama.Project) {
+	<li class="fila">
+		<div class="fila-id">
+			<div>
+				<b><a href={ templ.SafeURL("/" + p.Path() + "/enjambre") }>{ p.Slug }</a></b>
+				if p.Trunk == panorama.Red {
+					if p.Incident != 0 {
+						<small><a href={ templ.SafeURL("/" + p.Path() + "/incidentes/" + strconv.FormatInt(p.Incident, 10)) }>{ orgSwarmOwner(p) }</a></small>
+					} else {
+						<small>{ orgSwarmOwner(p) }</small>
+					}
+				}
+				if orgSwarmWaiting(p) != "" {
+					<small>{ orgSwarmWaiting(p) }</small>
+				}
+				<small>{ orgSwarmWorking(p) }</small>
+			</div>
+		</div>
+		<div class="fila-datos">
+			@ui.Pill(orgSwarmTrunkKind(p), orgSwarmTrunkText(p))
+		</div>
+	</li>
+}

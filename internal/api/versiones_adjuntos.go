@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/espacio"
 	"jighub/internal/quota"
 	"jighub/internal/releases"
@@ -26,9 +27,9 @@ func IsReleaseAssetUpload(path string) bool {
 	return len(p) == 10 && p[1] == "api" && p[2] == "v1" && p[3] == "projects" && p[6] == "releases" && p[8] == "assets"
 }
 
-func attachmentView(base, tag string, at releases.Attachment) assetJSON {
-	d := base + "/versiones/" + url.PathEscape(tag) + "/descargar/" + url.PathEscape(at.Name)
-	return assetJSON{Name: at.Name, Format: "upload", State: "ready", Size: at.Size, SHA256: at.SHA256, DownloadURL: d, SHA256URL: d + ".sha256", BuiltAt: at.UploadedAt}
+func attachmentView(base string, rel releases.Release, at releases.Attachment) assetJSON {
+	d := base + "/versiones/" + url.PathEscape(rel.Tag) + "/descargar/" + url.PathEscape(at.Name)
+	return assetJSON{Name: at.Name, Format: "upload", State: "ready", Size: at.Size, SHA256: at.SHA256, DownloadURL: d, SHA256URL: d + ".sha256", BuiltAt: at.UploadedAt, Downloads: at.Downloads, Tx: rel.Tx, Trunk: rel.Trunk, UploadedBy: at.UploadedBy}
 }
 
 // errAnswered corta una subida cuando la respuesta ya salió (quien subía dejó de poder mientras llegaba el archivo).
@@ -79,7 +80,8 @@ func (a *API) assetUpload(w http.ResponseWriter, r *http.Request, c caller) {
 		replace = true
 	case "false":
 	default:
-		fail(w, http.StatusBadRequest, "invalid_request", "`replace` es true o false.")
+		failDetails(w, http.StatusBadRequest, "invalid_request", "`replace` es true o false.",
+			campoerr.Dato{Field: "replace", Allowed: []string{"true", "false"}})
 		return
 	}
 	if !subidas.OnlyType(r, "application/octet-stream") {
@@ -103,8 +105,7 @@ func (a *API) assetUpload(w http.ResponseWriter, r *http.Request, c caller) {
 	defer done()
 	free, good := a.rel.Slot(*who.ID, org.ID, c.ip)
 	if !good {
-		w.Header().Set("Retry-After", "10")
-		fail(w, http.StatusTooManyRequests, "too_many_uploads", subidas.Full)
+		failUploads(w)
 		return
 	}
 	defer free()
@@ -128,10 +129,10 @@ func (a *API) assetUpload(w http.ResponseWriter, r *http.Request, c caller) {
 	case err == nil:
 		stored = true
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(attachmentView(a.base(org, p), rel.Tag, att))
+		_ = json.NewEncoder(w).Encode(attachmentView(a.base(org, p), rel, att))
 	case errors.Is(err, errAnswered):
 	case errors.As(err, &tooBig):
-		fail(w, http.StatusRequestEntityTooLarge, "too_large", "El archivo pasa el tope de "+releases.HumanBytes(releases.MaxAttachmentSize)+".")
+		failTooBig(w, "El archivo pasa el tope de "+releases.HumanBytes(releases.MaxAttachmentSize)+" por archivo: divídelo o enlázalo en las notas.", "release_asset", releases.MaxAttachmentSize)
 	case body.err != nil:
 		fail(w, http.StatusRequestTimeout, "too_slow", "El archivo no llegó entero o llegaba demasiado despacio. Vuelve a enviarlo.")
 	case errors.Is(err, authz.ErrDiskFull):
@@ -139,7 +140,7 @@ func (a *API) assetUpload(w http.ResponseWriter, r *http.Request, c caller) {
 	case errors.Is(err, espacio.ErrUnmeasured):
 		fail(w, http.StatusServiceUnavailable, "server_error", "No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento.")
 	case errors.As(err, &full):
-		fail(w, http.StatusPaymentRequired, "quota_exceeded", full.Error())
+		failQuota(w, full, full.Error())
 	default:
 		a.failRel(w, err)
 	}

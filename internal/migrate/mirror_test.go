@@ -97,10 +97,7 @@ func TestNormalizeTag(t *testing.T) {
 }
 
 func TestPiezasEnOrdenYValidas(t *testing.T) {
-	if migrate.Pieces[0] != migrate.PieceCode {
-		t.Error("el código va primero: lo demás se enlaza con los @N que su historia crea")
-	}
-	if got := strings.Join(migrate.Pieces, ","); got != "code,labels,milestones,issues,releases,pulls,wiki,discussions" {
+	if got := strings.Join(migrate.Pieces, ","); got != "labels,milestones,issues,releases,pulls,wiki,discussions" {
 		t.Errorf("orden de piezas = %s", got)
 	}
 	for _, p := range migrate.Pieces {

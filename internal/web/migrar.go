@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 	"github.com/google/uuid"
@@ -12,12 +13,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/migrate"
 	"jighub/internal/motivo"
-	"jighub/internal/onboarding"
 	"jighub/internal/store"
 )
 
-// «Migrar desde GitHub» (docs/MIGRACION.md): una sola pantalla que trae código con historia, etiquetas, hitos, issues, versiones y pull
-// requests cerrados. El trabajo está en internal/migrate; aquí solo están el formulario y el progreso en vivo. Las rutas son genéricas
+// «Migrar desde GitHub» (docs/MIGRACION.md): una sola pantalla que trae a un proyecto que ya está en jighub sus etiquetas, hitos,
+// issues, versiones y pull requests cerrados. El código se sube aparte (subir_repo.go). El trabajo está en internal/migrate; aquí solo están el formulario y el progreso en vivo. Las rutas son genéricas
 // por origen (`/migrar/{origen}`): un origen nuevo que se registre en internal/migrate ya tiene su pantalla.
 
 // SetMigrations conecta el servicio de migraciones.
@@ -25,17 +25,13 @@ func (s *Server) SetMigrations(m *migrate.Service) { s.mig = m }
 
 // NewMigrations arma el servicio de migraciones con los servicios que ya tiene el servidor. Enqueue lo conecta quien crea la cola.
 func (s *Server) NewMigrations(q *store.Queries, master []byte) *migrate.Service {
-	m := &migrate.Service{Pool: s.pool, Q: q, Authz: s.authz, Code: s.onb, Labels: s.labels, Issues: s.issues, Releases: s.rels,
-		IssueMgr: s.importManager(), Mirror: s.jd, MasterKey: master, Policy: s.onboardingPolicy(), Wiki: s.wiki}
-	if s.onb != nil {
-		m.WikiSource, m.Space = s.onb, s.onb.Space
-	}
-	return m
+	return &migrate.Service{Pool: s.pool, Q: q, Authz: s.authz, Labels: s.labels, Issues: s.issues, Releases: s.rels, Wiki: s.wiki,
+		IssueMgr: s.importManager(), Mirror: s.jd, MasterKey: master, Policy: s.onboardingPolicy(), BaseURL: s.cfg.BaseURL}
 }
 
 func (s *Server) registerMigrar(g *http.ServeMux) {
 	g.HandleFunc("GET /migrar", s.acct(func(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-		http.Redirect(w, r, "/migrar/github", http.StatusSeeOther)
+		http.Redirect(w, r, "/nuevo", http.StatusSeeOther)
 	}))
 	g.HandleFunc("GET /migrar/{origen}", s.acct(s.opening(s.migrateForm)))
 	g.HandleFunc("POST /migrar/{origen}", s.acct(s.opening(s.migratePost)))
@@ -82,31 +78,25 @@ func originLabel(name string) string {
 // PieceOpt es una pieza que se puede elegir en el formulario.
 type PieceOpt struct {
 	Key, Title, Hint string
-	Checked, Locked  bool
+	Checked          bool
 }
 
-func pieceOptions(origin string, checked map[string]bool, target string) []PieceOpt {
+func pieceOptions(origin string, checked map[string]bool) []PieceOpt {
 	hints := map[string]string{
-		migrate.PieceCode:        "Un @N por confirmación, con su autor y su motivo. Solo en un proyecto nuevo: el resto se enlaza con esos @N.",
 		migrate.PieceLabels:      "Nombre, color y descripción. Se pintan con un punto de color y el nombre: el color nunca va solo.",
 		migrate.PieceMilestones:  "Título, descripción, fecha y estado.",
-		migrate.PieceIssues:      "Con sus comentarios, etiquetas, hito y responsables que ya tengan cuenta aquí.",
+		migrate.PieceIssues:      "Con sus comentarios, etiquetas, hito, responsables que ya tengan cuenta aquí y relaciones entre ellos (sub-issues y bloqueos).",
 		migrate.PieceReleases:    "Cada release con su etiqueta como marcador fijo del @N de su commit y sus notas. Si el commit no aparece en el tronco, la versión queda anotada sin marcador y se dice por qué.",
 		migrate.PiecePulls:       pullHint(origin),
-		migrate.PieceWiki:        "Sus páginas en Markdown y las imágenes propias que muestran; las que ya existan aquí no se tocan. Si el repositorio no tiene wiki, no pasa nada.",
+		migrate.PieceWiki:        "Las páginas en Markdown, con sus enlaces entre ellas. Los archivos subidos a la wiki no se traen.",
 		migrate.PieceDiscussions: "Categorías, respuestas, la marcada y el estado. Pide un token (en uno de permisos finos, Discussions: read). No entran votos ni reacciones.",
 	}
 	var out []PieceOpt
 	for _, p := range migrate.Pieces {
-		if (p == migrate.PieceCode || p == migrate.PieceWiki) && !onboarding.GitImportOpen() || !migrate.PieceOffered(origin, p) {
+		if !migrate.PieceOffered(origin, p) {
 			continue
 		}
-		o := PieceOpt{Key: p, Title: migrate.PieceTitleFor(origin, p), Hint: hints[p], Checked: checked[p]}
-		if p == migrate.PieceCode {
-			o.Locked = true
-			o.Checked = target != migrate.TargetExisting
-		}
-		out = append(out, o)
+		out = append(out, PieceOpt{Key: p, Title: migrate.PieceTitleFor(origin, p), Hint: hints[p], Checked: checked[p]})
 	}
 	return out
 }
@@ -118,14 +108,10 @@ type MigrateFormVM struct {
 	Label  string
 	Terms  migrateTerms
 	Server bool // el origen admite una instalación propia: el formulario pide su dirección
-	Orgs   []OrgChoice
 	Val    map[string]string
-	Target string
 	Pieces []PieceOpt
-	Vis    []VisOpt
 	Closed bool
 	Error  string
-	Upload bool // sin importar y con jig abierto por red: el código se sube desde la computadora, por /importar
 }
 
 func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -138,18 +124,12 @@ func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.Use
 		s.notFound(w, r)
 		return
 	}
-	q := r.URL.Query()
-	target := migrate.TargetNew
-	if !onboarding.GitImportOpen() { // un proyecto nuevo trae el código: sin importar solo se migra a uno que ya existe
-		target = migrate.TargetExisting
+	val := map[string]string{}
+	if ex := strings.TrimSpace(r.URL.Query().Get("proyecto")); ex != "" {
+		val["existente"] = ex
 	}
-	val := map[string]string{"visibilidad": authz.VisPrivate}
-	if ex := strings.TrimSpace(q.Get("proyecto")); ex != "" {
-		target, val["existente"] = migrate.TargetExisting, ex
-	}
-	vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(r.Context(), u, q.Get("org")), Val: val, Target: target, Closed: true, Upload: s.cfg.JigdRemoteURL() != "",
-		Pieces: pieceOptions(origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true, migrate.PieceWiki: true, migrate.PieceDiscussions: true}, target)}
-	vm.Vis = visOptions(authz.VisPrivate)
+	vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Val: val, Closed: true,
+		Pieces: pieceOptions(origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true, migrate.PieceWiki: true, migrate.PieceDiscussions: true})}
 	vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Migrar desde " + label})
 	s.render(w, r, http.StatusOK, migrateFormPage(vm))
 }
@@ -164,14 +144,8 @@ func (s *Server) migratePost(w http.ResponseWriter, r *http.Request, u store.Use
 		s.notFound(w, r)
 		return
 	}
-	// A un proyecto que ya existe no le cambia la visibilidad.
-	if formVal(r, "destino") == migrate.TargetNew && !s.confirmedPublic(w, r, u) {
-		return
-	}
 	ctx := r.Context()
-	val := map[string]string{"org": formVal(r, "org"), "repo": formVal(r, "repo"), "nombre": formVal(r, "nombre"), "descripcion": formVal(r, "descripcion"),
-		"visibilidad": formVal(r, "visibilidad"), "rama": formVal(r, "rama"), "existente": formVal(r, "existente"), "servidor": formVal(r, "servidor")}
-	target := formVal(r, "destino")
+	val := map[string]string{"repo": formVal(r, "repo"), "existente": formVal(r, "existente"), "servidor": formVal(r, "servidor")}
 	checked := map[string]bool{}
 	var pieces []string
 	for _, p := range migrate.Pieces {
@@ -182,42 +156,28 @@ func (s *Server) migratePost(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	closed := r.PostFormValue("cerrados") != ""
 	redo := func(msg string, status int) { // el token nunca vuelve a la página
-		vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Target: target, Upload: s.cfg.JigdRemoteURL() != "", Pieces: pieceOptions(origin, checked, target),
-			Vis: visOptions(val["visibilidad"]), Closed: closed, Error: msg}
+		vm := MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Val: val, Pieces: pieceOptions(origin, checked),
+			Closed: closed, Error: msg}
 		vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", Crumb{Label: "Proyectos", Href: "/proyectos"}, Crumb{Label: "Migrar desde " + label})
 		s.render(w, r, status, migrateFormPage(vm))
 	}
-	req := migrate.StartRequest{Provider: origin, Repo: val["repo"], Server: val["servidor"], Token: r.PostFormValue("token"), Target: target, Name: val["nombre"], Description: val["descripcion"],
-		Visibility: val["visibilidad"], Branch: val["rama"], Pieces: pieces, IncludeClosed: closed}
-	switch target {
-	case migrate.TargetExisting:
-		orgSlug, projSlug, ok := strings.Cut(strings.Trim(val["existente"], "/"), "/")
-		if !ok {
-			redo("Escribe el proyecto como organización/proyecto.", http.StatusUnprocessableEntity)
-			return
-		}
-		org, err := s.q.GetOrgBySlug(ctx, orgSlug)
-		if err != nil {
-			redo("No hay una organización llamada «"+orgSlug+"».", http.StatusUnprocessableEntity)
-			return
-		}
-		p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: projSlug})
-		if err != nil {
-			redo("No hay un proyecto llamado «"+orgSlug+"/"+projSlug+"».", http.StatusUnprocessableEntity)
-			return
-		}
-		req.Org, req.Project = org, &p
-	case migrate.TargetNew:
-		org, err := s.q.GetOrgBySlug(ctx, val["org"])
-		if err != nil {
-			redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
-			return
-		}
-		req.Org = org
-	default:
-		redo("Elige si migras a un proyecto nuevo o a uno que ya existe.", http.StatusUnprocessableEntity)
+	orgSlug, projSlug, ok := strings.Cut(strings.Trim(val["existente"], "/"), "/")
+	if !ok {
+		redo("Escribe el proyecto como organización/proyecto.", http.StatusUnprocessableEntity)
 		return
 	}
+	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
+	if err != nil {
+		redo("No hay una organización llamada «"+orgSlug+"».", http.StatusUnprocessableEntity)
+		return
+	}
+	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: projSlug})
+	if err != nil {
+		redo("No hay un proyecto llamado «"+orgSlug+"/"+projSlug+"».", http.StatusUnprocessableEntity)
+		return
+	}
+	req := migrate.StartRequest{Provider: origin, Repo: val["repo"], Server: val["servidor"], Token: r.PostFormValue("token"), Org: org, Project: &p,
+		Pieces: pieces, IncludeClosed: closed}
 	noStore(w)
 	m, err := s.mig.Start(ctx, c, req)
 	if err != nil {
@@ -240,12 +200,18 @@ type MigStep struct {
 	Error    string
 	Notes    int
 	Percent  int  // 0 si no se sabe
-	Progress bool // la pieza tiene barra propia (el código)
+	Progress bool // se sabe cuánto lleva: la pieza tiene barra propia
 }
 
 // MigNote es algo que quedó sin enlazar o sin traer.
 type MigNote struct {
 	Piece, PieceTitle, Ref, Message, Body, URL string
+}
+
+// MigLine es una línea de la bitácora.
+type MigLine struct {
+	At   time.Time
+	Text string
 }
 
 // MigrationVM es la página (y el panel que se actualiza solo) de una migración.
@@ -258,8 +224,8 @@ type MigrationVM struct {
 	Steps       []MigStep
 	Percent     int
 	Notes       []MigNote
-	Log         []ImportLine
-	ImportHref  string
+	Pending     *migrate.Pending // lo que sigue apuntando al origen; nil mientras corre o para quien no ajusta el proyecto
+	Log         []MigLine
 	ProjectHref string
 	CanCancel   bool
 	CanResume   bool
@@ -316,12 +282,6 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 				ms.Counts = "" // el detalle de una pieza terminada ya trae su cuenta
 			}
 		}
-		if st.Piece == migrate.PieceCode && v.Import != nil && ms.State == "curso" {
-			ms.Percent, ms.Progress = int(v.Import.Progress), true
-			if v.Import.Detail != "" {
-				ms.Detail = v.Import.Detail
-			}
-		}
 		if ms.State == "curso" && st.Total > 0 && !ms.Progress {
 			ms.Percent = int(min(100, (st.Created+st.Existing+st.Failed+st.Unlinked)*100/st.Total))
 			ms.Progress = true
@@ -338,17 +298,17 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 		vm.Notes = append(vm.Notes, MigNote{Piece: n.Piece, PieceTitle: migrate.PieceTitleFor(m.Provider, n.Piece), Ref: n.Ref, Message: n.Message, Body: n.Body, URL: n.Url})
 	}
 	for _, l := range v.Log {
-		vm.Log = append(vm.Log, ImportLine{At: l.At, Text: motivo.Limpio(l.Text)})
+		vm.Log = append(vm.Log, MigLine{At: l.At, Text: motivo.Limpio(l.Text)})
 	}
-	if m.ImportID != nil {
-		vm.ImportHref = "/importaciones/" + m.ImportID.String()
+	pending, ok, err := s.mig.StillAtOrigin(ctx, authz.ActorOf(u), m)
+	if err != nil {
+		return MigrationVM{}, err
+	}
+	if ok {
+		vm.Pending = &pending
 	}
 	vm.CanCancel = vm.Live
 	vm.CanResume = m.State == migrate.StFailed && !s.mig.Off
-	// Con el código sin traer: una importación cancelada volvería a fallar y, con importar cerrado, reanudar la fallida responde 403.
-	if imp := v.Import; imp != nil && (imp.State == onboarding.StCanceled || imp.State == onboarding.StFailed && !onboarding.GitImportOpen()) {
-		vm.CanResume = false
-	}
 	if m.ProjectID != nil {
 		if p, err := s.q.GetProjectByID(ctx, *m.ProjectID); err == nil {
 			if org, err := s.q.GetOrg(ctx, p.OrgID); err == nil {

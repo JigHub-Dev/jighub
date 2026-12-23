@@ -76,6 +76,9 @@ templ socialOrigin(o *OriginVM) {
 				<b>un proyecto que no está a la vista</b>
 			}
 			<span>{ originTail(o) }</span>
+			if o.CompareHref != "" {
+				<a href={ templ.SafeURL(o.CompareHref) }>Comparar con el original</a>
+			}
 		</span>
 	</p>
 }
@@ -126,9 +129,12 @@ templ socialActions(v SocialVM) {
 				}
 			</div>
 		</details>
+		if v.CanAsk {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Pedir acceso", Small: true, Href: v.Ref.Base() + "/pedir-acceso"})
+		}
 		if v.CanLeave {
 			<form method="post" action={ templ.SafeURL(v.Ref.Base() + "/dejar") }>
-				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Dejar el proyecto", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Dejar este proyecto? Pierdes el acceso que te dieron a tu nombre."}})
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Dejar el proyecto", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Dejar este proyecto? Pierdes el acceso que te dieron a tu nombre. Lo que hiciste se queda; para volver te lo tienen que dar otra vez."}})
 			</form>
 		}
 	} else {
@@ -184,18 +190,40 @@ templ codeBar(vm CodeVM) {
 				</summary>
 				<div class="menu-mas-cuerpo">
 					<a href={ templ.SafeURL(vm.L.History(vm.Path)) }>Historia</a>
+					if vm.Path != "" && vm.Proj.Trunk == "" {
+						<a href={ templ.SafeURL(folderSearchHref(vm.Proj.Base(), vm.Path, vm.Ref)) }>Buscar en esta carpeta</a>
+						<a href={ templ.SafeURL(pathProposalsHref(vm.Proj.Base(), vm.Path)) }>Propuestas que la tocan</a>
+					}
+					if vm.Proj.Trunk == "" {
+						<a href={ templ.SafeURL(hotHref(vm.Proj.Base(), vm.Path)) }>Lo que más cambia</a>
+						<a href={ templ.SafeURL(weightHref(vm.Proj.Base(), vm.Path)) }>Peso y archivos grandes</a>
+						<a href={ templ.SafeURL(deletedHref(vm.Proj.Base(), vm.Path)) }>Archivos borrados</a>
+					}
 					<button type="button" class="opcion-menu" data-copiar={ vm.Perma } data-copiado="Enlace permanente copiado">Enlace permanente</button>
+					<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Markdown } data-copiado="Enlace en Markdown copiado">Enlace en Markdown</button>
+					if vm.Path != "" {
+						<button type="button" class="opcion-menu" data-copiar={ vm.Path } data-copiado="Ruta copiada">Ruta de la carpeta</button>
+					}
+					if vm.Copias.Ver != "" {
+						<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Ver } data-copiado="Orden copiada">Orden jh para listarla</button>
+					}
+					if vm.Copias.Bajar != "" {
+						<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Bajar } data-copiado="Orden copiada">Orden jh para bajarla</button>
+					}
 					if vm.Path == "" {
 						<a href={ templ.SafeURL(vm.Proj.Base() + "/contribuir") }>Cómo contribuir</a>
 					}
 				</div>
 			</details>
+			if vm.Proj.Trunk != "" && (vm.Path != "" || len(vm.Rows) > 0) {
+				@descargaMenu(vm.Proj.Base(), vm.Proj.Trunk, vm.Ref, vm.Path)
+			}
 			if vm.Proj.Trunk == "" && (vm.Path != "" || len(vm.Rows) > 0) {
 				<button type="button" class="btn" data-ir-archivo aria-haspopup="dialog" aria-keyshortcuts="t" title="Buscar un archivo por su nombre o su ruta ( t )">
 					@ui.Icon("search")
 					<span>Ir a un archivo</span>
 				</button>
-				@descargaMenu(vm.Proj.Base(), vm.Ref, vm.Path)
+				@descargaMenu(vm.Proj.Base(), "", vm.Ref, vm.Path)
 			}
 		</div>
 	</div>

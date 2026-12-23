@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/authz"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -50,17 +53,17 @@ const (
 	ColColumn    = "columna"
 )
 
-// Builtins son las columnas integradas con su nombre en la interfaz.
-var Builtins = []struct{ Key, Label string }{
-	{ColTitle, "Título"},
-	{ColStatus, "Abierto o cerrado"},
-	{ColAssignees, "Asignados"},
-	{ColLabels, "Etiquetas"},
-	{ColMilestone, "Hito"},
-	{ColProject, "Proyecto"},
-	{ColType, "Tipo"},
-	{ColKind, "Clase"},
-	{ColColumn, "Columna del issue"},
+// Builtins son las columnas integradas: la clave que se guarda, su nombre en la API, MCP y `jh`, y el de la interfaz.
+var Builtins = []struct{ Key, Name, Label string }{
+	{ColTitle, "title", "Título"},
+	{ColStatus, "state", "Abierto o cerrado"},
+	{ColAssignees, "assignees", "Asignados"},
+	{ColLabels, "labels", "Etiquetas"},
+	{ColMilestone, "milestone", "Hito"},
+	{ColProject, "project", "Proyecto"},
+	{ColType, "type", "Tipo"},
+	{ColKind, "kind", "Clase"},
+	{ColColumn, "column", "Columna del issue"},
 }
 
 // ViewConfig es lo que guarda una vista. Las claves de campo son las integradas o el id de un campo propio.
@@ -174,8 +177,8 @@ func (s *Service) UpdateView(ctx context.Context, b Board, id uuid.UUID, name, l
 	return viewOf(r), err
 }
 
-// DeleteView borra una vista. Siempre queda al menos una.
-func (s *Service) DeleteView(ctx context.Context, b Board, id uuid.UUID) error {
+// DeleteView borra una vista. Siempre queda al menos una. La que borra un agente queda en la papelera.
+func (s *Service) DeleteView(ctx context.Context, b Board, by authz.Actor, id uuid.UUID) error {
 	if err := s.open(b); err != nil {
 		return err
 	}
@@ -186,7 +189,12 @@ func (s *Service) DeleteView(ctx context.Context, b Board, id uuid.UUID) error {
 	if len(vs) <= 1 {
 		return errors.New("el tablero necesita al menos una vista")
 	}
-	return s.q.DeleteBoardView(ctx, store.DeleteBoardViewParams{BoardID: b.ID, ID: id})
+	if !slices.ContainsFunc(vs, func(v store.BoardView) bool { return v.ID == id }) {
+		return nil // no es de este tablero o ya no está: borrar no cambia nada
+	}
+	return s.discard(ctx, b, by, papelera.BoardView, id, func(ctx context.Context, q *store.Queries) error {
+		return q.DeleteBoardView(ctx, store.DeleteBoardViewParams{BoardID: b.ID, ID: id})
+	})
 }
 
 // ---------- automatización ----------
@@ -197,10 +205,11 @@ const (
 	TriggerClosed   = "closed"
 	TriggerReopened = "reopened"
 	TriggerAssigned = "assigned"
+	TriggerProposed = "proposed" // se abre una propuesta que lo cerraría
 )
 
 // Triggers son los eventos en el orden en que se ofrecen.
-var Triggers = []string{TriggerAdded, TriggerClosed, TriggerReopened, TriggerAssigned}
+var Triggers = []string{TriggerAdded, TriggerAssigned, TriggerProposed, TriggerClosed, TriggerReopened}
 
 // TriggerLabel dice el evento en palabras.
 func TriggerLabel(t string) string {
@@ -213,6 +222,8 @@ func TriggerLabel(t string) string {
 		return "Cuando se reabre un issue"
 	case TriggerAssigned:
 		return "Cuando se asigna un issue abierto"
+	case TriggerProposed:
+		return "Cuando se abre una propuesta que lo cerraría («fixes #N»)"
 	}
 	return t
 }
@@ -276,8 +287,19 @@ func has(list []string, v string) bool {
 	return false
 }
 
+type noRulesKey struct{}
+
+// WithoutRules marca lo que hace una regla automática (internal/automations): a eso no se le aplican las reglas del tablero,
+// para que una regla no dispare otra.
+func WithoutRules(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noRulesKey{}, true)
+}
+
 // applyRule pone el valor que dice la regla del evento, si hay.
 func (s *Service) applyRule(ctx context.Context, q store.Querier, boardID, itemID uuid.UUID, trigger, by string) error {
+	if off, _ := ctx.Value(noRulesKey{}).(bool); off {
+		return nil
+	}
 	rules, err := q.ListBoardRules(ctx, boardID)
 	if err != nil {
 		return err
@@ -314,12 +336,22 @@ func ptrInt(n int) *int32 { v := int32(n); return &v }
 // OnIssueAssigned aplica la regla «al asignar» a los ítems del issue en tableros abiertos. Las reglas de un tablero solo
 // cambian valores del tablero, nunca el issue: no se encadenan.
 func (s *Service) OnIssueAssigned(ctx context.Context, projectID uuid.UUID, number int) error {
+	return s.onIssue(ctx, projectID, number, TriggerAssigned)
+}
+
+// OnIssueProposed aplica la regla «al proponer»: se abrió una propuesta que cerraría el issue. Quién puede moverlo así lo
+// decide quien llama.
+func (s *Service) OnIssueProposed(ctx context.Context, projectID uuid.UUID, number int) error {
+	return s.onIssue(ctx, projectID, number, TriggerProposed)
+}
+
+func (s *Service) onIssue(ctx context.Context, projectID uuid.UUID, number int, trigger string) error {
 	rows, err := s.q.ItemsOfIssue(ctx, store.ItemsOfIssueParams{ProjectID: &projectID, IssueNumber: ptrInt(number)})
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		if err := s.applyRule(ctx, s.q, r.BoardID, r.ID, TriggerAssigned, automation); err != nil {
+		if err := s.applyRule(ctx, s.q, r.BoardID, r.ID, trigger, automation); err != nil {
 			return err
 		}
 	}
@@ -359,7 +391,7 @@ func (s *Service) Reconcile(ctx context.Context, b Board) error {
 			return err
 		}
 	}
-	return nil
+	return s.archiveOld(ctx, b) // después de las reglas: lo recién cerrado primero cambia de columna
 }
 
 // ---------- fecha de hoy ----------

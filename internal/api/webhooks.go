@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
@@ -45,6 +46,7 @@ type webhookJSON struct {
 	Format       string     `json:"format"`            // json | slack | discord | teams | telegram
 	Events       []string   `json:"events"`
 	Labels       []string   `json:"labels"` // filtro por etiqueta; vacío: sin filtro
+	Paths        []string   `json:"paths"`  // filtro por ruta de los avisos de cambios del tronco; vacío: sin filtro
 	Active       bool       `json:"active"`
 	Paused       bool       `json:"paused"`
 	PausedAt     *time.Time `json:"paused_at,omitempty"`
@@ -56,10 +58,31 @@ type webhookJSON struct {
 	BodyTemplate string `json:"body_template"`
 	// Secret solo viene al crearlo o rotarlo.
 	Secret string `json:"secret,omitempty"`
+	// WebURL es la página del webhook (url es el destino); va al crearlo.
+	WebURL string `json:"web_url,omitempty"`
+	// DailyReport es el parte diario al chat; falta si está apagado.
+	DailyReport *webhookDailyJSON `json:"daily_report,omitempty"`
+}
+
+type webhookDailyJSON struct {
+	Hour     int    `json:"hour"`
+	Timezone string `json:"timezone"`
+}
+
+// webhookDailyIn enciende el parte diario (hour) o lo apaga (off). Sin timezone se conserva la que había, o UTC. Encenderlo
+// es de personas.
+type webhookDailyIn struct {
+	Off      bool   `json:"off,omitempty"`
+	Hour     *int   `json:"hour,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
 }
 
 func webhookView(h webhooks.Hook) webhookJSON {
-	return webhookJSON{ID: h.ID.String(), Name: h.Name, URL: h.URL, ChatID: h.Chat, Format: h.Format, Events: h.Events, Labels: h.Labels, Active: h.Active, Paused: h.Paused(), PausedAt: h.PausedAt,
+	var daily *webhookDailyJSON
+	if h.Daily != nil {
+		daily = &webhookDailyJSON{Hour: h.Daily.Hour, Timezone: h.Daily.Zone}
+	}
+	return webhookJSON{DailyReport: daily, ID: h.ID.String(), Name: h.Name, URL: h.URL, ChatID: h.Chat, Format: h.Format, Events: h.Events, Labels: h.Labels, Paths: h.Paths, Active: h.Active, Paused: h.Paused(), PausedAt: h.PausedAt,
 		PausedReason: h.PausedReason, Failures: h.Failures, SecretHint: h.SecretHint, CreatedAt: h.CreatedAt, BodyTemplate: h.Template}
 }
 
@@ -140,10 +163,10 @@ func (a *API) hookGate(w http.ResponseWriter, r *http.Request, c caller, withID 
 	return at, false
 }
 
-// hookEvents exige project.land para un webhook que recibe algo que solo ve quien puede entrar cambios (webhooks.Explicit): un
+// hookEvents exige project.land para un webhook que recibe algo que solo ve quien puede entrar cambios (webhooks.NeedsLand): un
 // token con project.settings (u org.webhooks) no basta para ponerlo, cambiarlo ni leer sus entregas.
 func (a *API) hookEvents(w http.ResponseWriter, r *http.Request, c caller, at hookAt, events []string) bool {
-	if !slices.ContainsFunc(events, func(e string) bool { return webhooks.Explicit(strings.TrimSpace(e)) }) {
+	if !slices.ContainsFunc(events, func(e string) bool { return webhooks.NeedsLand(strings.TrimSpace(e)) }) {
 		return true
 	}
 	if at.proj != nil {
@@ -161,8 +184,10 @@ func (a *API) hookEvents(w http.ResponseWriter, r *http.Request, c caller, at ho
 	return false
 }
 
-// orgForHooks exige org.webhooks en un token personal (ni agente, ni aplicación, ni /mcp) sin recorte a proyectos. Se mira en
-// cada petición: al dejar de ser dueña, el token deja de servir en la siguiente. Quien no es de la organización recibe 404.
+// orgForHooks exige org.webhooks marcado en un token personal, en el de un agente o en la sesión de `jh` (ownToken; ninguna
+// otra aplicación), sin recorte a proyectos. Se mira en cada petición: al dejar de ser dueña (ella o quien responde por el
+// agente), el token deja de servir en la siguiente. La sesión de `jh` se renueva sola, así que aquí caduca como un token: a
+// los tokens.MaxTTL de aprobarla. Quien no es de la organización recibe 404.
 func (a *API) orgForHooks(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, bool) {
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -170,7 +195,7 @@ func (a *API) orgForHooks(w http.ResponseWriter, r *http.Request, c caller) (sto
 		return org, false
 	}
 	if err == nil {
-		if personalToken(r, c) && a.d.Authz.Can(r.Context(), c.actor, authz.OrgWebhooks, authz.OrgRes(org.ID)) && !c.actor.Token.ProjectBounded(org.ID) {
+		if a.ownToken(r, c) && !a.staleTerminal(c) && a.d.Authz.Can(r.Context(), c.actor, authz.OrgWebhooks, authz.OrgRes(org.ID)) && !c.actor.Token.ProjectBounded(org.ID) {
 			return org, true
 		}
 		if role, rerr := a.d.Authz.OrgRole(r.Context(), c.actor, org.ID); rerr == nil && role != authz.RoleNone {
@@ -186,19 +211,33 @@ func (a *API) failHook(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, webhooks.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, webhooks.ErrAgentSight), errors.Is(err, webhooks.ErrDailyDenied):
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, webhooks.ErrLimit):
-		fail(w, http.StatusConflict, "conflict", err.Error())
-	case errors.Is(err, webhooks.ErrTooMany), errors.Is(err, webhooks.ErrQueueFull):
-		w.Header().Set("Retry-After", "60")
-		fail(w, http.StatusTooManyRequests, "rate_limited", err.Error())
-	case errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels),
-		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failConflict(w, "conflict", err)
+	case errors.Is(err, webhooks.ErrTooMany):
+		failCap(w, http.StatusTooManyRequests, "rate_limited", err.Error(),
+			capDetails{Resource: "webhook_manual_deliveries", Limit: webhooks.MaxManualPerMinute, Window: 60, RetryAfter: 60})
+	case errors.Is(err, webhooks.ErrQueueFull):
+		failCap(w, http.StatusTooManyRequests, "rate_limited", err.Error(),
+			capDetails{Resource: "webhook_pending_deliveries", Limit: webhooks.MaxPendingPerHook, RetryAfter: 60})
+	case errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths),
+		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram),
+		errors.Is(err, webhooks.ErrDailyScope), errors.Is(err, webhooks.ErrDailyHour), errors.Is(err, webhooks.ErrDailyZone):
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	default:
 		var ue *webhooks.UnknownEventError
 		var te *webhooks.TemplateError
 		if errors.As(err, &ue) || errors.As(err, &te) || errors.Is(err, webhooks.ErrTemplateFormat) || errors.Is(err, webhooks.ErrTemplateBodySize) {
-			fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+			if _, set := campoerr.De(err); !set {
+				switch {
+				case ue != nil:
+					err = campoerr.Con(err, campoerr.Dato{Field: "events", Allowed: webhookEvents()})
+				case te != nil:
+					err = campoerr.Con(err, campoerr.Dato{Field: "body_template", Expected: "una plantilla que se entienda", Max: webhooks.MaxTemplateBytes})
+				}
+			}
+			failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 			return
 		}
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
@@ -239,12 +278,16 @@ type webhookIn struct {
 	Format *string   `json:"format,omitempty"`
 	Events *[]string `json:"events,omitempty"`
 	Labels *[]string `json:"labels,omitempty"`
+	// Paths: archivos, carpetas/ o patrones; [] quita el filtro.
+	Paths  *[]string `json:"paths,omitempty"`
 	Active *bool     `json:"active,omitempty"`
 	// BodyTemplate: plantilla del cuerpo, solo con format json; "" la quita.
 	BodyTemplate *string `json:"body_template,omitempty"`
 	// ChatID y Token son de Telegram, que no lleva url. Token solo se escribe.
 	ChatID *string `json:"chat_id,omitempty"`
 	Token  *string `json:"token,omitempty"`
+	// DailyReport: parte diario con cifras y enlaces; solo al cambiar un webhook de proyecto en formato de chat.
+	DailyReport *webhookDailyIn `json:"daily_report,omitempty"`
 }
 
 func (a *API) webhookCreate(w http.ResponseWriter, r *http.Request, c caller) {
@@ -254,6 +297,11 @@ func (a *API) webhookCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var in webhookIn
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.DailyReport != nil {
+		failField(w, http.StatusUnprocessableEntity, "invalid", "El parte diario se enciende después de crear el webhook, al cambiarlo.",
+			campoerr.Con(webhooks.ErrDailyScope, campoerr.Dato{Field: "daily_report"}))
 		return
 	}
 	input := webhooks.Input{Name: deref(in.Name), URL: deref(in.URL), Format: deref(in.Format), Chat: deref(in.ChatID), Token: deref(in.Token), Template: deref(in.BodyTemplate)}
@@ -267,6 +315,9 @@ func (a *API) webhookCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	if in.Labels != nil {
 		input.Labels = *in.Labels
 	}
+	if in.Paths != nil {
+		input.Paths = *in.Paths
+	}
 	if !a.hookEvents(w, r, c, at, input.Events) {
 		return
 	}
@@ -279,6 +330,11 @@ func (a *API) webhookCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	a.hookChanged(r, c, at, audit.WebhookCreated, h)
 	j := webhookView(h)
 	j.Secret = secret
+	if at.proj != nil {
+		j.WebURL = a.base(at.org, *at.proj) + "/ajustes/webhooks/" + j.ID
+	} else {
+		j.WebURL = strings.TrimRight(a.d.BaseURL, "/") + "/orgs/" + at.org.Slug + "/webhooks/" + j.ID
+	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(j)
 }
@@ -309,6 +365,10 @@ func (a *API) webhookTemplatePreview(w http.ResponseWriter, r *http.Request, c c
 	}
 	body, err := a.t.Webhooks.Preview(in.BodyTemplate, in.Event)
 	if err != nil {
+		var unknown *webhooks.UnknownEventError
+		if errors.As(err, &unknown) { // aquí el evento va en event
+			err = campoerr.Con(err, campoerr.Dato{Field: "event", Allowed: webhookEvents()[1:]})
+		}
 		a.failHook(w, err)
 		return
 	}
@@ -333,7 +393,11 @@ func (a *API) webhookPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	next := webhooks.Input{Name: h.Name, URL: h.URL, Format: h.Format, Events: h.Events, Labels: h.Labels, Chat: h.Chat, Token: deref(in.Token), Template: h.Template}
+	if d := in.DailyReport; d != nil && !d.Off && !c.actor.IsHuman() { // antes de cambiar nada
+		fail(w, http.StatusForbidden, "people_only", "El parte diario lleva cifras de los miembros a un chat: lo enciende una persona. Tú puedes apagarlo (`off: true`).")
+		return
+	}
+	next := webhooks.Input{Name: h.Name, URL: h.URL, Format: h.Format, Events: h.Events, Labels: h.Labels, Paths: h.Paths, Chat: h.Chat, Token: deref(in.Token), Template: h.Template}
 	if in.ChatID != nil {
 		next.Chat = *in.ChatID
 	}
@@ -358,6 +422,25 @@ func (a *API) webhookPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	if in.Labels != nil {
 		next.Labels = *in.Labels
 	}
+	if in.Paths != nil {
+		next.Paths = *in.Paths
+	}
+	// El parte se valida antes de cambiar nada: con el formato con el que va a quedar.
+	var daily *webhooks.Daily
+	if d := in.DailyReport; d != nil && !d.Off {
+		want := webhooks.Daily{Hour: -1, Zone: d.Timezone}
+		if d.Hour != nil {
+			want.Hour = *d.Hour
+		}
+		if want.Zone == "" && h.Daily != nil {
+			want.Zone = h.Daily.Zone
+		}
+		if _, _, err := webhooks.CheckDaily(at.proj != nil, next.Format, want); err != nil {
+			a.failHook(w, err)
+			return
+		}
+		daily = &want
+	}
 	cur, err := a.t.Webhooks.Update(r.Context(), h.ID, next)
 	if err != nil {
 		a.failHook(w, err)
@@ -373,6 +456,15 @@ func (a *API) webhookPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		cur = on
 	}
+	if in.DailyReport != nil {
+		set, err := a.t.Webhooks.SetDaily(r.Context(), h.ID, c.actor.ID, daily)
+		if err != nil {
+			a.hookChanged(r, c, at, audit.WebhookUpdated, cur) // lo demás ya cambió
+			a.failHook(w, err)
+			return
+		}
+		cur = set
+	}
 	a.hookChanged(r, c, at, audit.WebhookUpdated, cur)
 	ok(w, webhookView(cur))
 }
@@ -380,6 +472,10 @@ func (a *API) webhookPatch(w http.ResponseWriter, r *http.Request, c caller) {
 func (a *API) webhookDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	at, good := a.hookGate(w, r, c, true)
 	if !good {
+		return
+	}
+	if !c.actor.IsHuman() {
+		fail(w, http.StatusForbidden, "people_only", "Borrar un webhook se lleva su historial de entregas y no se deshace: lo hace una persona. Tú puedes apagarlo (`active: false`).")
 		return
 	}
 	h := at.hook
@@ -530,6 +626,9 @@ func (a *API) deliveryRedeliver(w http.ResponseWriter, r *http.Request, c caller
 	if err != nil {
 		a.failHook(w, err)
 		return
+	}
+	if at.proj == nil && c.actor.Kind == "agent" {
+		a.hookChanged(r, c, at, audit.WebhookRedelivered, at.hook)
 	}
 	fresh, _ := a.t.Webhooks.GetDelivery(r.Context(), nd.ID)
 	w.WriteHeader(http.StatusAccepted)

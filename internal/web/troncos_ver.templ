@@ -9,7 +9,7 @@ import (
 
 func trunkOriginText(t trunks.Trunk) string {
 	if t.OriginTrunk == "" {
-		return "—"
+		return "sin origen"
 	}
 	return t.OriginTrunk + "@" + strconv.FormatUint(t.OriginTx, 10)
 }
@@ -42,6 +42,7 @@ templ trunkViewPage(vm TrunkViewVM) {
 					if vm.T.Proposal > 0 {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Propuesta " + propN(vm.T.Proposal), Href: vm.Base + "/propuestas/" + strconv.Itoa(vm.T.Proposal), Icon: "git-pull-request"})
 					}
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Estadísticas", Href: vm.Base + "/estadisticas?tronco=" + qs(vm.T.Name), Icon: "chart-column"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los troncos", Href: vm.Base + "/troncos", Icon: "tronco"})
 				</div>
 			</header>
@@ -50,7 +51,7 @@ templ trunkViewPage(vm TrunkViewVM) {
 			}
 			<section class="caja" aria-labelledby="tv-resumen">
 				<header class="caja-cab"><h2 id="tv-resumen">Resumen</h2></header>
-				<div class="tabla-envoltura">
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Resumen del tronco">
 					<table class="tabla tabla-apilable tabla-ficha">
 						<tbody>
 							<tr>
@@ -144,7 +145,7 @@ templ trunkViewPage(vm TrunkViewVM) {
 				if len(vm.Changes) == 0 {
 					<div class="caja-cuerpo"><p class="mut">Este tronco todavía no tiene cambios propios: su primer registro es el de su nacimiento.</p></div>
 				} else {
-					<div class="tabla-envoltura">
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Cambios recientes">
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
@@ -179,6 +180,39 @@ templ trunkViewPage(vm TrunkViewVM) {
 					</div>
 				}
 			</section>
+			if vm.MissingTotal > 0 {
+				<section class="caja" aria-labelledby="tv-faltan">
+					<header class="caja-cab"><h2 id="tv-faltan">De principal que no tiene ({ strconv.Itoa(vm.MissingTotal) })</h2></header>
+					<div class="caja-cuerpo">
+						<p class="mut">Entraron en principal después de que naciera y no se le han llevado. En la página de cada uno está «Llevar a una versión».</p>
+					</div>
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Cambios de principal que no tiene">
+						<table class="tabla tabla-apilable">
+							<thead>
+								<tr>
+									<th scope="col">Cambio</th>
+									<th scope="col">Qué hizo</th>
+									<th scope="col">Quién</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, c := range vm.Missing {
+									<tr>
+										<th scope="row" class="mono">
+											<a href={ templ.SafeURL(vm.Base + "/cambio/" + strconv.FormatInt(c.Tx, 10)) }>{ "@" + strconv.FormatInt(c.Tx, 10) }</a>
+										</th>
+										<td data-label="Qué hizo">{ c.Motive }</td>
+										<td class="col-media" data-label="Quién">@ui.Agent(c.Agent)</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+					if vm.MissingTotal > len(vm.Missing) {
+						<div class="caja-cuerpo"><p class="mut">Se ven los { strconv.Itoa(len(vm.Missing)) } más nuevos. Todos: <code>jh cambios --sin-llevar { vm.T.Name }</code>.</p></div>
+					}
+				</section>
+			}
 			<section class="caja" aria-labelledby="tv-codigo">
 				<header class="caja-cab"><h2 id="tv-codigo">Código de este tronco</h2></header>
 				<div class="caja-cuerpo">

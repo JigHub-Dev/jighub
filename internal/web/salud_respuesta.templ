@@ -1,0 +1,38 @@
+package web
+
+import "jighub/internal/community"
+
+templ responseHealthSection(h community.ResponseHealth, path string, days int, since, until string) {
+	<section class="seccion" aria-labelledby="pe-sr">
+		<h2 id="pe-sr">Respuesta a la comunidad</h2>
+		<p class="mut">De lo abierto en el periodo, comparado con el anterior del mismo largo. Cada uno se mira hasta su final.</p>
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Respuesta a la comunidad">
+			<table class="tabla">
+				<thead>
+					<tr>
+						<th scope="col">Cifra</th>
+						<th scope="col">Este periodo</th>
+						<th scope="col">Anterior</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, f := range responseRows(h) {
+						<tr>
+							<th scope="row">{ f.Label }</th>
+							<td>{ f.Current }</td>
+							<td>{ f.Previous }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		if h.Current.Truncated || h.Previous.Truncated {
+			<p class="mut">Hubo demasiado para contarlo todo: las cifras son de lo más nuevo.</p>
+		}
+		<p class="mut">
+			<a href={ templ.SafeURL(responseHref(path, days, since, until, "csv")) } download hx-boost="false">Descargar CSV</a>
+			·
+			<a href={ templ.SafeURL(responseHref(path, days, since, until, "json")) } download hx-boost="false">Descargar JSON</a>
+		</p>
+	</section>
+}

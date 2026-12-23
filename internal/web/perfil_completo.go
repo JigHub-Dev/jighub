@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ type StatusVM struct {
 	Avail      string
 	AvailLabel string
 	Declared   bool
+	Until      string // «hasta el 5 ene 2027»; vacío si no vence
 }
 
 // Empty dice si no hay nada que mostrar.
@@ -61,7 +63,7 @@ func (v StatusVM) PillText() string {
 }
 
 func statusVM(st community.Status, agent bool) StatusVM {
-	return StatusVM{Message: st.Message, Avail: st.Availability, AvailLabel: community.AvailabilityLabel(st.Availability), Declared: agent && st.Availability != ""}
+	return StatusVM{Message: st.Message, Avail: st.Availability, AvailLabel: community.AvailabilityLabel(st.Availability), Declared: agent && st.Availability != "", Until: st.UntilShort()}
 }
 
 // LinkVM es un enlace propio del perfil. Host se muestra junto a la etiqueta para que se vea adónde lleva.
@@ -85,6 +87,7 @@ func linkVMs(ls []community.Link) []LinkVM {
 
 // loadProfileExtras llena el estado, los enlaces, el número de listas y el feed de un perfil que ya se sabe visible para quien mira.
 func (s *Server) loadProfileExtras(ctx context.Context, vm *PublicProfileVM, who store.User) {
+	vm.Credits = s.profileCredits(ctx, vm.User, who)
 	if st, err := s.com.StatusOf(ctx, who.ID); err == nil {
 		vm.Status = statusVM(st, vm.IsAgent)
 	}
@@ -95,7 +98,7 @@ func (s *Server) loadProfileExtras(ctx context.Context, vm *PublicProfileVM, who
 		pub, _ := s.visibleProjects(ctx, vm.User)
 		vm.Lists = s.listRows(ctx, listRef{owner: community.UserOwner(who.ID), base: "/u/" + who.Handle + "/listas"}, lists, visibleSet(pub))
 	}
-	if s.canSeeProfile(ctx, nil, who) {
+	if s.canSeeProfile(ctx, nil, who) && s.announceFeeds(ctx) {
 		vm.FeedHref = "/u/" + who.Handle + ".atom"
 	}
 }
@@ -166,7 +169,11 @@ func accountExtrasParse(r *http.Request) (community.Status, []community.Link, er
 	if err != nil {
 		return st, nil, err
 	}
-	if st.ExpiresAt, err = community.StatusExpiry(r.PostFormValue("vence"), time.Now()); err != nil {
+	until := r.PostFormValue("vence")
+	if day := r.PostFormValue("vence_dia"); day != "" { // el día elegido manda sobre la lista
+		until = day
+	}
+	if st.ExpiresAt, err = community.StatusExpiry(until, time.Now()); err != nil {
 		return st, nil, err
 	}
 	links, err := community.CleanLinks(r.PostForm["enlace_etiqueta"], r.PostForm["enlace_url"])
@@ -350,6 +357,8 @@ func visibleSet(ps []store.Project) map[uuid.UUID]store.Project {
 func (s *Server) listVisible(ctx context.Context, viewer *store.User, ref listRef) map[uuid.UUID]store.Project {
 	if ref.org != nil {
 		pub, _ := s.q.ListPublicProjectsOfOrg(ctx, ref.org.ID)
+		// Lo retirado, lo que está en duda y lo cerrado al restaurar no sale en la lista.
+		pub = slices.DeleteFunc(pub, authz.Hidden)
 		return visibleSet(pub)
 	}
 	projects, _ := s.visibleProjects(ctx, viewer)

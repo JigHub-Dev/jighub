@@ -154,6 +154,9 @@ func (s *Service) RetireExpiredAccess(ctx context.Context, limit int32) (int, er
 	n := 0
 	var failed []error
 	for _, r := range rows {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
 		if r.UserID == nil {
 			continue
 		}

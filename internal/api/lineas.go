@@ -6,15 +6,17 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"jighub/internal/blame"
 	"jighub/internal/histlineas"
+	"jighub/internal/jigd"
 )
 
 // GET …/line-history: por qué cambios pasó un tramo de un archivo (internal/histlineas; docs/diseno/HISTORIA-DE-LINEAS.md). Es lo
-// que la web enseña en /historia-lineas; aquí solo del tronco principal, como /blame.
+// que la web enseña en /historia-lineas. Con `trunk` se lee otro tronco (ref es entonces un @N suyo).
 
 // lineHistoryMemory: el archivo del que se parte y los diffs que se van mirando, de uno en uno.
 const lineHistoryMemory = 32 << 20
@@ -41,10 +43,18 @@ type lineChangeJSON struct {
 	Added     int        `json:"added"`
 	Removed   int        `json:"removed"`
 	Born      bool       `json:"born"`
+	// MovedFrom: el cambio trajo estas líneas tal cual de aquí; lo anterior es la historia de ese sitio.
+	MovedFrom *lineMovedJSON `json:"moved_from,omitempty"`
 	// FormatOnly: el proyecto lo lista como cambio de solo formato (.jighub/autoria-ignorar).
 	FormatOnly bool          `json:"format_only,omitempty"`
 	Rows       []lineRowJSON `json:"rows"`
 	MoreRows   int           `json:"more_rows,omitempty"`
+}
+
+type lineMovedJSON struct {
+	Path string `json:"path"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
 }
 
 type lineNextJSON struct {
@@ -68,6 +78,11 @@ var lineKinds = map[byte]string{' ': "context", '+': "add", '-': "del"}
 
 func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	r = r.WithContext(jigd.WithTrunk(r.Context(), strings.TrimSpace(r.URL.Query().Get("trunk"))))
+	r, good = a.markerRefs(w, r, p, "ref") // marcadores_ref.go
 	if !good {
 		return
 	}
@@ -97,7 +112,7 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 	defer release()
 	data, info, err := a.t.JD.ReadFile(r.Context(), p.JigdProject, tx, path, histlineas.MaxFile+1)
 	if err != nil {
-		a.failJD(w, err)
+		a.failNotFile(w, r, p, tx, path, err)
 		return
 	}
 	if info.Target != "" || info.Kind == "symlink" || len(data) > histlineas.MaxFile || !utf8.Valid(data) || bytes.IndexByte(data[:min(len(data), 8192)], 0) >= 0 {
@@ -134,6 +149,9 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		if rec.TimeUnixMs > 0 {
 			t := rec.Time().UTC()
 			j.CreatedAt = &t
+		}
+		if m := s.Moved; m != nil {
+			j.MovedFrom = &lineMovedJSON{Path: m.Path, From: m.From, To: m.To}
 		}
 		for _, row := range s.Rows {
 			j.Rows = append(j.Rows, lineRowJSON{Kind: lineKinds[row.Kind], Old: row.Old, New: row.New, Text: row.Text})

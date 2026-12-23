@@ -19,8 +19,10 @@ import (
 	"golang.org/x/sync/singleflight"
 	"gopkg.in/yaml.v3"
 
+	"jighub/internal/ajeno"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/yamlguard"
 )
 
 // Plantillas de issue. Viven en el proyecto, versionadas con el código (docs/diseno/COMUNIDAD.md): cada archivo
@@ -108,6 +110,7 @@ type Catalog struct {
 	BlankEnabled bool // false: no se ofrece «Issue en blanco» ni se acepta abrir uno sin plantilla
 	Links        []ContactLink
 	Warnings     []Warning
+	Unread       []string // plantillas que están y esta vez no se pudieron leer: que falten no es que no existan
 }
 
 // DefaultCatalog es el de un proyecto sin `.jighub/ISSUE_TEMPLATE/`.
@@ -119,6 +122,7 @@ const (
 	maxTemplateFiles = 50
 	maxTemplateBytes = 1 << 20
 	maxTemplateFile  = 64 << 10
+	maxYAMLKeys      = 1000 // claves de un diccionario de una plantilla o de config.yml
 
 	catalogTTL   = 20 * time.Second
 	catalogBytes = 16 << 20 // lo que pesan, como mucho, los archivos de los catálogos guardados
@@ -238,6 +242,8 @@ func readCatalog(ctx context.Context, jd *jigd.Client, jigdProject string) (Cata
 			if config(p) || ctx.Err() != nil {
 				return Catalog{}, 0, err
 			}
+			name := p[strings.LastIndex(p, "/")+1:]
+			build.cat.Unread = append(build.cat.Unread, strings.TrimSuffix(name, fileExt(name)))
 			continue
 		}
 		if total+len(b) > maxTemplateBytes {
@@ -290,6 +296,11 @@ func newCatalogBuilder() *catalogBuilder {
 }
 
 func (b *catalogBuilder) add(path string, src []byte) {
+	defer ajeno.Red("plantillas", nil)
+	b.addHere(path, src)
+}
+
+func (b *catalogBuilder) addHere(path string, src []byte) {
 	name := path[strings.LastIndex(path, "/")+1:]
 	if isConfigFile(name) {
 		if ext := fileExt(name); ext == ".yml" || ext == ".yaml" {
@@ -340,7 +351,11 @@ func (c *Catalog) applyConfig(path string, src []byte) {
 	var raw rawConfig
 	dec := yaml.NewDecoder(bytes.NewReader(src))
 	dec.KnownFields(true)
-	if err := dec.Decode(&raw); err != nil {
+	_, err := yamlguard.Parse(src, maxYAMLKeys)
+	if err == nil {
+		err = dec.Decode(&raw)
+	}
+	if err != nil {
 		if !errors.Is(err, io.EOF) {
 			c.Warnings = append(c.Warnings, Warning{Source: path, Problems: yamlProblems(err)})
 		}
@@ -372,7 +387,12 @@ func (c *Catalog) applyConfig(path string, src []byte) {
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // ParseTemplate lee un archivo de plantilla. Un archivo sin encabezado es solo el cuerpo.
-func ParseTemplate(slug, src string) Template {
+func ParseTemplate(slug, src string) (out Template) {
+	defer ajeno.Red("plantilla", func(error) { out = Template{Slug: slug, Name: slug, Kind: "issue"} })
+	return parseTemplateHere(slug, src)
+}
+
+func parseTemplateHere(slug, src string) Template {
 	t := Template{Slug: slug, Name: slug, Kind: "issue"}
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	if rest, ok := strings.CutPrefix(src, "---\n"); ok {

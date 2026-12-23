@@ -1,0 +1,152 @@
+package web
+
+import (
+	"net/url"
+
+	"jighub/internal/community"
+	"jighub/internal/store"
+	"jighub/internal/web/ui"
+)
+
+// orgPageLinks son el sitio y los enlaces de una organización, bajo su nombre.
+templ orgPageLinks(website string, links []community.Link) {
+	if website != "" || len(links) > 0 {
+		<ul class="perfil-datos" role="list">
+			if website != "" {
+				<li>
+					@ui.Icon("link")
+					<a href={ templ.SafeURL(website) } rel="ugc noopener noreferrer nofollow">{ website }</a>
+				</li>
+			}
+			for _, l := range links {
+				<li>
+					@ui.Icon("link")
+					<a href={ templ.SafeURL(l.URL) } rel="ugc noopener noreferrer nofollow">{ l.Label }</a>
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ orgContactLine(c community.OrgContact) {
+	if c != (community.OrgContact{}) {
+		<ul class="perfil-datos" role="list">
+			if c.Location != "" {
+				<li>
+					@ui.Icon("pin")
+					<span><span class="sr">Lugar: </span>{ c.Location }</span>
+				</li>
+			}
+			if c.Email != "" {
+				<li>
+					@ui.Icon("inbox")
+					<a href={ templ.SafeURL("mailto:" + c.Email) } aria-label={ "Correo de contacto: " + c.Email }>{ c.Email }</a>
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ orgAboutFields(vm OrgAboutVM) {
+	<section class="seccion" aria-labelledby="qh-t">
+		<h2 id="qh-t">Qué hace</h2>
+		@ui.TextInput(ui.FieldProps{ID: "nombre", Name: "nombre", Label: "Nombre visible", Value: vm.Name, Optional: true, Hint: "El de la dirección se cambia en «Nombre». Vacío es ese.", Autocomplete: "organization"})
+		@ui.TextInput(ui.FieldProps{ID: "descripcion", Name: "descripcion", Label: "Descripción", Value: vm.Description, Optional: true, Hint: "Hasta 280 caracteres, en una línea. Sale bajo el nombre.", Autocomplete: "off"})
+		@ui.TextInput(ui.FieldProps{ID: "sitio", Name: "sitio", Label: "Sitio", Type: "url", Value: vm.Website, Optional: true, Placeholder: "https://", Autocomplete: "off"})
+		@ui.TextInput(ui.FieldProps{ID: "lugar", Name: "lugar", Label: "Lugar", Value: vm.Location, Optional: true, Autocomplete: "off"})
+		@ui.TextInput(ui.FieldProps{ID: "correo_contacto", Name: "correo_contacto", Label: "Correo de contacto", Type: "email", Value: vm.Email, Optional: true, Hint: "Se publica en la página: usa uno que puedan ver todos los que la ven.", Autocomplete: "off"})
+		<p class="mut">Hasta 5 enlaces más, con una etiqueta y una dirección que empiece por https://.</p>
+		<div class="enlaces-campos">
+			for _, i := range linkNums() {
+				<div class="enlace-par">
+					@ui.TextInput(ui.FieldProps{ID: linkID("etiqueta", i), Name: "enlace_etiqueta", Label: linkLabelText(i), Value: vm.Links[i].Label, Optional: true, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: linkID("url", i), Name: "enlace_url", Label: linkURLText(i), Type: "url", Value: vm.Links[i].URL, Optional: true, Placeholder: "https://", Autocomplete: "off"})
+				</div>
+			}
+		</div>
+		@ui.TextArea(ui.FieldProps{ID: "readme_miembros", Name: "readme_miembros", Label: "Presentación solo para miembros", Value: vm.ForMembers, Optional: true, Rows: 8, Hint: "En markdown, hasta 10000 caracteres. Sale en la página solo a los miembros."})
+	</section>
+}
+
+templ orgProjectSearch(vm OrgProfileVM) {
+	<form class="filtros" method="get" action={ templ.SafeURL("/" + vm.Org.Slug) } role="search" aria-label="Buscar entre los proyectos">
+		<div class="filtros-fila">
+			@ui.TextInput(ui.FieldProps{ID: "op-buscar", Name: "buscar", Type: "search", Label: "Buscar", Value: vm.Search.Query, Placeholder: "nombre, descripción o tema"})
+			@ui.Field(ui.FieldProps{ID: "op-orden", Label: "Orden"}) {
+				@auditSelect("op-orden", "orden", vm.Search.Order, orgOrderOptions())
+			}
+			if vm.AgentFilter.On {
+				<input type="hidden" name={ agentsParam } value={ agentsHide }/>
+			}
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Icon: "search", Type: "submit"})
+		</div>
+	</form>
+}
+
+templ orgReleasesSection(rows []OrgReleaseVM, org store.Organization) {
+	<section class="seccion" aria-labelledby="ov-t">
+		<h2 id="ov-t">Últimas versiones</h2>
+		<ul class="filas" role="list">
+			for _, v := range rows {
+				<li class="fila">
+					<div class="fila-id">
+						<div>
+							<b><a href={ templ.SafeURL(v.Href) }>{ v.Project } { v.Tag }</a></b>
+							<small>{ v.Title }</small>
+						</div>
+					</div>
+					<div class="fila-datos">
+						@ui.TimeEl(v.At)
+					</div>
+				</li>
+			}
+		</ul>
+		if !org.Private {
+			<p><a href={ templ.SafeURL("/orgs/" + org.Slug + "/versiones.atom") } hx-boost="false">Versiones públicas por Atom</a></p>
+		}
+	</section>
+}
+
+templ orgMemberSection(html string) {
+	<section class="seccion perfil-readme" aria-labelledby="pm-t">
+		<h2 id="pm-t">Para los miembros</h2>
+		<p class="mut">Solo lo ven los miembros de la organización.</p>
+		@ui.Readme(html)
+	</section>
+}
+
+templ orgListingForm(vm OrgListingVM) {
+	<form method="post" action={ templ.SafeURL(vm.Action) }>
+		if vm.ProfileHidden {
+			<p class="mut">Tu perfil está oculto: no sales en esta lista.</p>
+		} else if vm.Listed {
+			<p class="mut">Sales en esta lista.</p>
+			<input type="hidden" name="mostrar" value="no"/>
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "No mostrarme aquí", Small: true, Type: "submit"})
+		} else {
+			<p class="mut">No sales en esta lista.</p>
+			<input type="hidden" name="mostrar" value="si"/>
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Mostrarme aquí", Small: true, Type: "submit"})
+		}
+	</form>
+}
+
+// orgTopicChips busca cada tema entre los proyectos de la organización, sin salir de su página.
+templ orgTopicChips(slug string, topics []string) {
+	if len(topics) > 0 {
+		<ul class="temas" role="list" aria-label="Temas de sus proyectos">
+			for _, t := range topics {
+				<li><a class="tema" href={ templ.SafeURL("/" + slug + "?buscar=" + url.QueryEscape(t)) }>{ t }</a></li>
+			}
+		</ul>
+	}
+}
+
+// orgPreviewLine ofrece a un miembro ver la página como la ve alguien de fuera, y volver.
+templ orgPreviewLine(vm OrgProfileVM) {
+	if vm.Preview {
+		<p class="mut" role="status">Así ve esta página alguien de fuera. <a href={ templ.SafeURL("/" + vm.Org.Slug) }>Volver a tu vista</a></p>
+	} else if vm.PreviewHref != "" {
+		<p class="mut"><a href={ templ.SafeURL(vm.PreviewHref) }>Ver como lo ve alguien de fuera</a></p>
+	}
+}

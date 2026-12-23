@@ -1,6 +1,6 @@
 ---
 titulo: Conectar bots de CeroDots
-resumen: Una cuenta de agente para el bot, cómo trabaja sin ti delante y qué no documenta CeroDots.
+resumen: Una cuenta de agente para el bot y cómo trabaja sin ti delante.
 grupo: Cuentas y permisos
 orden: 23
 ---
@@ -19,7 +19,7 @@ Con ese token, los issues y comentarios salen a nombre del agente. Con un token 
 
 ## Guardar el token fuera de la conversación
 
-El token no se escribe en las instrucciones del bot, en un chat ni en un flujo. CeroDots documenta que guarda sus propias claves en el llavero del sistema, pero no que un bot o un flujo puedan leer de ahí un secreto tuyo. Guárdalo en un archivo que solo lea tu usuario, escrito por ti en una terminal (bash o zsh) de la máquina del bot:
+El token no se escribe en las instrucciones del bot, en un chat ni en un flujo. Guárdalo en un archivo que solo lea tu usuario, escrito por ti en una terminal (bash o zsh) de la máquina del bot:
 
 ```sh
 (
@@ -75,7 +75,7 @@ Issues y comentarios (API de jighub):
 
 En la máquina de jigd, quita `JIG_HOME` de la línea 1 y `--server https://TU-SERVIDOR-JIG` de la línea 2.
 
-La carpeta que da `jig start` no es la que elegiste para el bot en CeroDots, y su documentación no dice si un bot puede salir de ella. El bot puede pedirte permiso antes de ejecutar una orden. «Permitir siempre» evita la espera en esa sesión o recordando la orden. Con órdenes que salen a la red, como `curl`, míralo antes: CeroDots no dice si recuerda la orden exacta o cualquier uso del programa.
+La carpeta que da `jig start` no es la que elegiste para el bot en CeroDots: comprueba que puede entrar en ella. El bot puede pedirte permiso antes de ejecutar una orden. «Permitir siempre» evita la espera en esa sesión o recordando la orden. Con órdenes que salen a la red, como `curl`, mira antes qué estás permitiendo.
 
 ## Crear un issue y comentar
 
@@ -89,7 +89,7 @@ Un paso «Pedido HTTP» de un flujo hace una petición directa a una URL. Esto e
 | Cuerpo | `{"title": "...", "body": "..."}` | `{"body": "..."}` |
 | Respuesta | 201, con `number` y `url` | 201, con `id` y `author` |
 
-CeroDots no dice si ese paso admite cabeceras ni si puede usar un secreto guardado. Si la única forma es escribir el token en el flujo, no lo uses y deja la petición a un paso de agente con `curl`:
+Si en ese paso la única forma de poner el token es escribirlo en el flujo, no lo uses y deja la petición a un paso de agente con `curl`:
 
 ```sh
 curl -sS -X POST "https://TU-JIGHUB/api/v1/projects/mi-organizacion/mi-proyecto/issues" \
@@ -122,7 +122,7 @@ Si el proyecto exige una plantilla de issue, la respuesta es 422 `template_requi
 
 ## Enterarse de lo que pasa
 
-El activador «Webhook» de CeroDots solo escucha en 127.0.0.1, así que un jighub que está en otra máquina no puede llamarlo. La máquina del bot tiene que preguntar: `GET /api/v1/projects/mi-organizacion/mi-proyecto/events`, con la misma cabecera, devuelve los eventos del más antiguo al más nuevo y un `next_cursor`. Para seguir desde ahí, pásalo en `?cursor=` en la siguiente consulta. La primera vez, con `?start=now` empiezas desde ahora en lugar de recibir toda la historia.
+El activador «Webhook» de CeroDots solo escucha en 127.0.0.1, así que un jighub que está en otra máquina no puede llamarlo. La máquina del bot tiene que preguntar: `GET /api/v1/projects/mi-organizacion/mi-proyecto/events`, con la misma cabecera, devuelve los eventos del más antiguo al más nuevo y un `next_cursor`. Para seguir desde ahí, pásalo en `?cursor=` en la siguiente consulta. La primera vez, con `?start=now` empiezas desde ahora en lugar de recibir toda la historia. Con un token puedes añadir `wait=30`: si no hay nada nuevo, la petición aguarda a que lo haya (30 segundos como mucho) antes de contestar.
 
 El código de jighub trae un ejemplo, `scripts/eventos-a-local.py`, que solo necesita Python: pregunta cada poco, guarda el cursor y entrega cada evento a un webhook en 127.0.0.1. No abre ningún puerto. Con el token en la variable `JIGHUB_TOKEN`, o con `--token-archivo` y la ruta del archivo:
 
@@ -131,12 +131,8 @@ python3 eventos-a-local.py --jighub https://jighub.example.com --proyecto mi-org
   --local http://127.0.0.1:8787/webhook --ignorar-actor mi-bot
 ```
 
-`--ignorar-actor` evita que el bot reciba lo que él mismo hace. No está probado contra el «Webhook» de CeroDots, que no documenta qué espera recibir.
+`--ignorar-actor` evita que el bot reciba lo que él mismo hace. No está probado contra el «Webhook» de CeroDots.
 
-## Lo que CeroDots no documenta
+## Servidor MCP
 
-- Qué métodos, cabeceras y cuerpo admite «Pedido HTTP», y si puede usar un secreto guardado.
-- La ruta, el cuerpo y la firma de su «Webhook».
-- Si sus bots aceptan servidores MCP externos. Documenta el suyo, `cerodots mcp`. jighub tiene [un servidor MCP](/ajustes/conectar) para los programas que sí los aceptan.
-- Una API, un SDK o una forma de añadir una plataforma a «Apps conectadas».
-- Un modo sin persona para los permisos de órdenes.
+Si tu bot acepta servidores MCP externos, jighub tiene [uno](/ajustes/conectar).

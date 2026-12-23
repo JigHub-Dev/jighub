@@ -14,6 +14,7 @@ type entry struct {
 	name, version string
 	direct, dev   bool
 	deps          []int
+	license       string
 }
 
 type pkgKey struct{ name, version string }
@@ -178,7 +179,7 @@ func (b *builder) file(ecosystem string) File {
 			requires = append(requires, labels[d])
 		}
 		slices.Sort(requires)
-		pkgs = append(pkgs, Package{Ecosystem: ecosystem, Name: e.name, Version: e.version, Direct: e.direct, Dev: e.dev, Requires: requires})
+		pkgs = append(pkgs, Package{Ecosystem: ecosystem, Name: e.name, Version: e.version, Direct: e.direct, Dev: e.dev, Requires: requires, License: e.license})
 	}
 	slices.SortFunc(pkgs, func(x, y Package) int {
 		return cmp.Or(strings.Compare(x.Name, y.Name), strings.Compare(x.Version, y.Version))

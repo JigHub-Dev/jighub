@@ -53,6 +53,65 @@ func (s *Service) DiscardPending(ctx context.Context, sub Subject, userID uuid.U
 	return n, err
 }
 
+// MaxReview es cuántos comentarios por línea caben en un veredicto mandado de una vez (AddReview).
+const MaxReview = 50
+
+// AddReview guarda como pendientes los comentarios por línea que llegan junto a un veredicto (API, MCP, `jh`): todos o ninguno.
+// A diferencia de «Empezar revisión», los puede mandar un agente, porque se publican en la misma petición (PublishPending).
+// Devuelve sus ids, para quitarlos si el veredicto no llega a guardarse.
+func (s *Service) AddReview(ctx context.Context, sub Subject, actor Actor, in []CommentInput) ([]uuid.UUID, error) {
+	if err := s.subjectOK(sub); err != nil {
+		return nil, err
+	}
+	if !actor.valid() || actor.UserID == nil || len(in) > MaxReview {
+		return nil, ErrBadPending
+	}
+	if err := s.Writable(ctx, sub); err != nil {
+		return nil, err
+	}
+	if held, err := s.Holds(ctx, sub.Project, actor); err != nil {
+		return nil, err
+	} else if held {
+		return nil, ErrHeldReview
+	}
+	rows := make([]store.InsertCommentParams, len(in))
+	for i, c := range in {
+		body, err := checkBody(c.Body)
+		if err != nil {
+			return nil, err
+		}
+		rows[i] = store.InsertCommentParams{
+			ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, Role: "comment",
+			AuthorKind: actor.Kind, AuthorID: actor.UserID, AuthorName: actor.Name, Body: s.pinLines(ctx, sub, body, ""), PendingBy: actor.UserID,
+		}
+		if c.Anchor == nil || c.ThreadID != nil {
+			return nil, ErrBadPending
+		}
+		if err := setAnchor(&rows[i], c.Anchor); err != nil {
+			return nil, err
+		}
+	}
+	var ids []uuid.UUID
+	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		ids = nil
+		for _, p := range rows {
+			if err := s.ChargeIn(ctx, q, actor, sub.Project.ID, WriteComment, len(p.Body)+len(p.AnchorCtx)); err != nil {
+				return err
+			}
+			c, err := q.InsertComment(ctx, p)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, c.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // Batch es lo que acompaña a los comentarios al enviarlos: el tipo de revisión (`comment`, `ok` o `concern`) y su resumen.
 type Batch struct {
 	State string
@@ -81,6 +140,14 @@ func (s *Service) PublishPending(ctx context.Context, sub Subject, actor Actor, 
 	refs, err := read(ctx, pending...)
 	if err != nil {
 		return 0, err
+	}
+	// Lo que se dejó pendiente antes de poner la retención no sale sin pasar por ella.
+	if len(pending) > 0 {
+		if held, err := s.Holds(ctx, sub.Project, actor); err != nil {
+			return 0, err
+		} else if held {
+			return 0, ErrHeldReview
+		}
 	}
 	var rows []store.ConvComment
 	err = func() error {

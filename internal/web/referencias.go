@@ -4,7 +4,9 @@ package web
 // de la organización (dueños) y lo que las pinta fuera del markdown de una conversación (motivos y títulos).
 
 import (
+	"context"
 	"net/http"
+	"strings"
 
 	"github.com/a-h/templ"
 	"github.com/google/uuid"
@@ -13,6 +15,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/md"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -24,9 +27,9 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/ajustes/referencias/{id}/quitar", s.project(s.autolinkRemove))
 		const b = "/orgs/{org}/referencias"
 		g.HandleFunc("GET "+b, s.acct(s.orgAutolinks))
-		g.HandleFunc("POST "+b, s.acct(s.fresh(s.orgAutolinkAdd)))
-		g.HandleFunc("POST "+b+"/{id}/editar", s.acct(s.fresh(s.orgAutolinkEdit)))
-		g.HandleFunc("POST "+b+"/{id}/quitar", s.acct(s.fresh(s.orgAutolinkRemove)))
+		g.HandleFunc("POST "+b, s.acct(s.orgAutolinkAdd))
+		g.HandleFunc("POST "+b+"/{id}/editar", s.acct(s.orgAutolinkEdit))
+		g.HandleFunc("POST "+b+"/{id}/quitar", s.acct(s.orgAutolinkRemove))
 	})
 	auditLabels[audit.ProjectAutolinkAdded] = "Añadió una referencia automática"
 	auditLabels[audit.ProjectAutolinkRemoved] = "Quitó una referencia automática"
@@ -63,6 +66,40 @@ type OrgAutolinksVM struct {
 // autolinked es un motivo o un título con sus referencias automáticas. No va dentro de un enlace.
 func autolinked(text string, rules []md.Autolink) templ.Component {
 	return templ.Raw(md.AutolinkText(text, rules))
+}
+
+// refsBeside son las referencias de un título o motivo que ya es un enlace, para ponerlas junto a él (nunca dentro); nil si no
+// tiene ninguna.
+func refsBeside(text string, rules []md.Autolink) templ.Component {
+	links := md.AutolinkRefs(text, rules)
+	if links == "" {
+		return nil
+	}
+	return templ.Raw(`<span class="refs">` + links + `</span>`)
+}
+
+// listRefs son las referencias de una lista que cruza proyectos: las reglas de cada uno se leen una vez, y solo si algún texto
+// suyo lleva un número.
+type listRefs struct {
+	s     *Server
+	ctx   context.Context
+	rules map[uuid.UUID][]md.Autolink
+}
+
+func (s *Server) listRefs(ctx context.Context) *listRefs {
+	return &listRefs{s: s, ctx: ctx, rules: map[uuid.UUID][]md.Autolink{}}
+}
+
+func (l *listRefs) beside(p store.Project, text string) templ.Component {
+	if !strings.ContainsAny(text, "0123456789") {
+		return nil
+	}
+	rules, known := l.rules[p.ID]
+	if !known {
+		rules = l.s.conv.Autolinks(rls.WithOrg(l.ctx, p.OrgID), p.ID)
+		l.rules[p.ID] = rules
+	}
+	return refsBeside(text, rules)
 }
 
 func (s *Server) autolinksPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {

@@ -25,6 +25,14 @@ func TestGestionRutas(t *testing.T) {
 	if !dentroDe("Docs/x", "docs") || dentroDe("docs2/x", "docs") || dentroDe("docs", "docs") {
 		t.Error("dentroDe")
 	}
+	for rel, want := range map[string]string{"docs/a.md": "docs/a-copia.md", ".env.example": ".env-copia.example", ".gitignore": ".gitignore-copia", "Makefile": "Makefile-copia"} {
+		if got := copyName(rel, false); got != want {
+			t.Errorf("copyName(%q): %q, quería %q", rel, got, want)
+		}
+	}
+	if got := copyName("v1.2", true); got != "v1.2-copia" {
+		t.Errorf("copyName de carpeta: %q", got)
+	}
 	if got := movedTo("docs/b/c.md", "docs", "guias"); got != "guias/b/c.md" {
 		t.Errorf("movedTo: %q", got)
 	}
@@ -44,23 +52,26 @@ func TestGestionTope(t *testing.T) {
 		g            gestionSnap
 		move, direct bool
 		want         string
+		copyIt       bool
 	}{
-		"borrar justo":           {snap(1000, 1), false, true, ""},
-		"borrar de más":          {snap(1001, 1), false, true, "hasta 1000"},
-		"mover justo":            {snap(500, 3<<20), true, true, ""},
-		"mover de más":           {snap(501, 1), true, true, "hasta 500"},
-		"mover pesado":           {snap(1, 3<<20+1), true, true, "3 MiB"},
-		"borrar pesado":          {snap(1, 3<<20+1), false, true, ""},
-		"proponer mover de más":  {snap(101, 1), true, false, "hasta 100"},
-		"proponer borrar de más": {snap(201, 1), false, false, "hasta 200"},
-		"proponer pesado":        {big, false, false, "1 MiB"},
-		"enlace":                 {gestionSnap{Exists: true, Count: 1, Link: "l"}, false, true, "enlace simbólico"},
+		"borrar justo":           {snap(1000, 1), false, true, "", false},
+		"duplicar justo":         {snap(1000, 1), true, true, "", true},
+		"duplicar de más":        {snap(1001, 1), true, true, "duplican hasta 1000", true},
+		"borrar de más":          {snap(1001, 1), false, true, "hasta 1000", false},
+		"mover justo":            {snap(500, 3<<20), true, true, "", false},
+		"mover de más":           {snap(501, 1), true, true, "hasta 500", false},
+		"mover pesado":           {snap(1, 3<<20+1), true, true, "3 MiB", false},
+		"borrar pesado":          {snap(1, 3<<20+1), false, true, "", false},
+		"proponer mover de más":  {snap(101, 1), true, false, "hasta 100", false},
+		"proponer borrar de más": {snap(201, 1), false, false, "hasta 200", false},
+		"proponer pesado":        {big, false, false, "1 MiB", false},
+		"enlace":                 {gestionSnap{Exists: true, Count: 1, Link: "l"}, false, true, "enlace simbólico", false},
 	} {
 		l := UploadLimits{Files: 1000, Bytes: 3 << 20, FileBytes: 3 << 20} // un jig sin `blob_put`
 		if !c.direct {
 			l = UploadLimits{Files: proposals.MaxFiles, Bytes: 3 << 20, FileBytes: proposals.MaxFileBytes}
 		}
-		got := gestionTope(c.g, "x", c.move, c.direct, l)
+		got := gestionTope(c.g, "x", c.move, c.copyIt, c.direct, l)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q, quería %q", name, got, c.want)
 		}

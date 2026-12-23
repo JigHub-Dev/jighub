@@ -1,8 +1,7 @@
 package onboarding
 
 // Varios trabajos de git corren a la vez (JIGHUB_MAX_IMPORTS), pero uno solo por quien paga (la organización) y por persona
-// responsable: quien apunte a un servidor mudo o a un repositorio enorme ocupa su plaza, no las de todos. Importaciones y espejos
-// piden el mismo turno.
+// responsable: quien apunte a un servidor mudo o a un repositorio enorme ocupa su plaza, no las de todos.
 
 import (
 	"context"
@@ -12,8 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrPersonBusy dice que la organización o la persona ya tiene otro trabajo de git corriendo, o que otro espejo tiene el turno de
-// las historias muy largas (longListing): la cola lo pospone.
+// ErrPersonBusy dice que la organización o la persona ya tiene otro trabajo de git corriendo: la cola lo pospone.
 var ErrPersonBusy = errors.New("ya hay un trabajo de git en marcha de esta organización o persona")
 
 // turns son las organizaciones y personas con un trabajo de git corriendo en este proceso.
@@ -43,8 +41,7 @@ func takeTurn(keys ...uuid.UUID) (release func(), ok bool) {
 	}, true
 }
 
-// spendDaily gasta una plaza del cupo diario por volver a poner a git sobre un origen ajeno (reanudar una importación, encender o
-// reanudar un espejo). back la devuelve si no se llegó a llamar a keep.
+// spendDaily gasta una plaza del cupo diario por volver a poner a git sobre un servidor ajeno (encender o reintentar un envío). back la devuelve si no se llegó a llamar a keep.
 func (s *Service) spendDaily(ctx context.Context, by uuid.UUID) (keep, back func(), err error) {
 	ref, kept := uuid.New(), false
 	if err := s.Daily.Spend(ctx, by, ref); err != nil {
@@ -55,22 +52,6 @@ func (s *Service) spendDaily(ctx context.Context, by uuid.UUID) (keep, back func
 			_ = s.Daily.Refund(ctx, ref)
 		}
 	}, nil
-}
-
-// listing deja leer de una en una las listas de confirmaciones de un clon, que jighub guarda en memoria mientras las recorre.
-var listing = make(chan struct{}, 1)
-
-// longListing es el turno de los espejos con más de bigChain confirmaciones de primer padre: esa lista sigue viva después de
-// leerla, así que se tiene hasta que la corrida acaba. No se espera por él: quien no lo encuentra libre lo deja para después.
-var longListing = make(chan struct{}, 1)
-
-func takeListing(ctx context.Context) (release func(), err error) {
-	select {
-	case listing <- struct{}{}:
-		return func() { <-listing }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 // turnKeys son las plazas que pide un trabajo: la organización donde escribe y quien responde de quien lo pidió (la persona, o la

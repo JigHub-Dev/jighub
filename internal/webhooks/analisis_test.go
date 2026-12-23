@@ -20,3 +20,13 @@ func TestElComodinNoIncluyeLosQueHayQueMarcar(t *testing.T) {
 		t.Error("los chats no lo reciben sin marcarlo")
 	}
 }
+
+// «Empeora» tampoco va en el comodín y pide poder entrar cambios.
+func TestAnalisisEmpeoraHayQueMarcarlo(t *testing.T) {
+	if webhooks.Matches([]string{webhooks.Wildcard}, webhooks.AnalysisRegression) || !webhooks.NeedsLand(webhooks.AnalysisRegression) {
+		t.Error("analysis.regression se recibe solo si se marca y con project.land")
+	}
+	if !webhooks.Matches([]string{webhooks.AnalysisRegression}, webhooks.AnalysisRegression) {
+		t.Error("marcado debe llegar")
+	}
+}

@@ -156,4 +156,5 @@ func (wikiTransformer) Transform(doc *ast.Document, src text.Reader, pc parser.C
 		}
 		return ast.WalkContinue, nil
 	})
+	tocTransformer{}.Transform(doc, src, pc) // después, con los encabezados ya con su id
 }

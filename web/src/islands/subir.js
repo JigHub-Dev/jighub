@@ -84,11 +84,13 @@ export function montar(marca) {
   const progreso = q('[data-progreso]')
   const textoProgreso = q('[data-progreso-texto]')
   const textoEnviar = enviar.textContent
+  const proponer = q('[data-subir-proponer]')
 
   const elegidos = new Map() // ruta relativa elegida -> { archivo, deCarpeta }
   const fuera = new Map() // ruta que se dejó fuera -> por qué
   let quitarRaiz = null // null: sin decidir
   let revision = null // { base, avisos: Map, zonas, lleno }
+  const sospechosos = new Set() // rutas en las que el servidor vio un secreto al recibir el contenido (la revisión solo mira nombres)
   let secretosSi = false
   let secretosVistos = ''
   let turno = 0
@@ -169,6 +171,12 @@ export function montar(marca) {
     return true
   }
 
+  // avisoDe es lo que se sabe de un archivo: lo de la revisión y lo que se vio al intentar subirlo.
+  const avisoDe = (s) => {
+    const a = (revision && revision.avisos.get(s.ruta)) || {}
+    return sospechosos.has(s.ruta.normalize('NFC')) ? { ...a, secret: true } : a
+  }
+
   const cambio = () => {
     form.toggleAttribute('data-pendiente', elegidos.size > 0) // acceso.js no recarga con archivos elegidos
     avisa('')
@@ -222,8 +230,7 @@ export function montar(marca) {
   function pinta() {
     const sel = seleccion()
     const total = sel.reduce((n, s) => n + s.archivo.size, 0)
-    const avisoDe = (s) => (revision && revision.avisos.get(s.ruta)) || {}
-    const porque = (s) => (s.archivo.size > tope.archivo ? `Pesa más de ${tamano(tope.archivo)}, el máximo por archivo.` : avisoDe(s).why || '')
+    const porque = (s) => (s.archivo.size > tope.archivo ? `Pesa más de ${tamano(tope.archivo)}, el máximo por archivo. Quítalo: si es algo que se descarga, va mejor como adjunto de una versión.` : avisoDe(s).why || '')
     const malos = sel.filter((s) => porque(s))
     const secretos = sel.filter((s) => avisoDe(s).secret && !porque(s))
     const reemplazos = sel.filter((s) => avisoDe(s).replace && !porque(s))
@@ -397,6 +404,7 @@ export function montar(marca) {
 
   const ocupado = (si) => {
     enviar.disabled = si
+    if (proponer) proponer.disabled = si
     cancelar.hidden = !si
     progreso.hidden = !si
     for (const b of zona.querySelectorAll('button')) b.disabled = si
@@ -424,7 +432,6 @@ export function montar(marca) {
       }
       const sel = seleccion()
       const total = sel.reduce((n, s) => n + s.archivo.size, 0)
-      const avisoDe = (s) => revision.avisos.get(s.ruta) || {}
       if (sel.length > tope.archivos || total > tope.total || sel.some((s) => s.archivo.size > tope.archivo || avisoDe(s).why)) {
         return avisa('Antes de subir, quita lo que no cabe o no se puede subir (está marcado en la lista).')
       }
@@ -444,12 +451,13 @@ export function montar(marca) {
         datos.append('ruta', s.ruta)
         datos.append('archivo', s.archivo)
       }
-      sube(datos)
+      // «Proponer para revisión» manda lo mismo a su propia dirección.
+      sube(datos, e.submitter?.getAttribute('formaction') || form.action)
     },
     { signal },
   )
 
-  function sube(datos) {
+  function sube(datos, destino) {
     const x = (xhr = new XMLHttpRequest())
     const barra = progreso.querySelector('progress')
     let anunciado = -25
@@ -487,6 +495,10 @@ export function montar(marca) {
       termina()
       const sesion = sinSesion(x.status, d)
       if (sesion) return avisa(sesion, [], true)
+      if (d && d.secret) {
+        for (const ruta of d.secret) sospechosos.add(ruta)
+        secretosSi = false // hay algo nuevo que mirar antes de confirmar
+      }
       const texto =
         (d && d.error) ||
         (x.status === 413 ? 'La subida es demasiado grande. No se subió nada.' : x.status === 429 ? 'Ya tienes varias subidas en marcha. No se subió nada: espera a que terminen.' : x.status >= 500 ? `El servidor falló (${x.status}) y no sabemos si entró: comprueba la historia antes de volver a subir. Tu selección sigue aquí.` : `El servidor respondió ${x.status}. No se subió nada; tu selección sigue aquí.`)
@@ -506,7 +518,7 @@ export function montar(marca) {
       termina()
       if (!signal.aborted) avisa('Cancelaste el envío. No se subió nada; tu selección sigue aquí.')
     })
-    x.open('POST', form.action)
+    x.open('POST', destino)
     x.setRequestHeader('Accept', 'application/json')
     x.send(datos)
   }

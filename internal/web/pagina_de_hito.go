@@ -24,6 +24,11 @@ type MilestoneDetailVM struct {
 	Base        string // la del proyecto
 	Description string // la del hito, ya pintada y saneada
 	Now         time.Time
+	Map         issues.DepMap // dependencias abiertas del hito
+	// Targets son los otros hitos abiertos, para pasarles las abiertas al cerrar; solo para quien puede cerrarlo.
+	Targets []issues.Milestone
+	// Proposals son las propuestas puestas en el hito (hito_propuesta.templ).
+	Proposals issues.MilestoneProposals
 }
 
 func milestoneHref(base string, id uuid.UUID) string { return base + "/hitos/" + id.String() }
@@ -59,6 +64,26 @@ func (s *Server) milestoneDetailPage(w http.ResponseWriter, r *http.Request, ref
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	vm := MilestoneDetailVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), D: d, Base: ref.Base(), Now: time.Now()}
+	if vm.Map, err = s.issues.DepMap(ctx, p, &id); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las dependencias del hito", err.Error())
+		return
+	}
+	if vm.Proposals, err = s.issues.MilestoneProposals(ctx, p, id); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas del hito", err.Error())
+		return
+	}
+	if vm.Perms.Triage && d.Milestone.State == "open" && d.Milestone.Open+vm.Proposals.Open > 0 {
+		all, err := s.issues.Milestones(ctx, p)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los hitos", err.Error())
+			return
+		}
+		for _, m := range all {
+			if m.State == "open" && m.ID != id {
+				vm.Targets = append(vm.Targets, m)
+			}
+		}
+	}
 	if d.Milestone.Description != "" {
 		vm.Description = s.conv.RenderMarkdown(ctx, p, d.Milestone.Description)
 	}

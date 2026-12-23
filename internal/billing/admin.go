@@ -9,7 +9,6 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
@@ -18,9 +17,6 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/store"
 )
-
-// providerAdmin marca en org_subscriptions.provider un plan que puso la administración.
-const providerAdmin = "admin"
 
 // AdminPlan lee el plan de cualquier organización y los que se le pueden asignar, incluidos los que no se ofrecen. Solo la
 // administración de la instalación.
@@ -48,23 +44,12 @@ func (s *Service) AdminSetPlan(ctx context.Context, c accounts.Caller, org store
 	if err := requireCloud(s); err != nil {
 		return plan, err
 	}
-	err := s.tx(ctx, org.ID, func(q *store.Queries) error {
-		sub, err := s.locked(ctx, q, org.ID)
-		if err != nil {
-			return err
-		}
-		plan, err = q.GetPlan(ctx, planKey)
-		if errors.Is(err, pgx.ErrNoRows) {
+	err := s.tx(ctx, org.ID, func(q *store.Queries) (err error) {
+		plan, err = s.quota.SetPlan(ctx, q, org, planKey, s.Now(), audit.Event{IP: c.IP}.By(c.Actor))
+		if errors.Is(err, quota.ErrNoPlan) {
 			return invalid("Ese plan no existe.")
-		} else if err != nil {
-			return err
 		}
-		if err := q.AssignOrgPlan(ctx, store.AssignOrgPlanParams{OrgID: org.ID, PlanKey: plan.Key,
-			CurrentPeriodStart: pgtype.Timestamptz{Time: s.Now(), Valid: true}, Provider: providerAdmin}); err != nil {
-			return err
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.BillingPlanChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"de": sub.PlanKey, "a": plan.Key, "por": "administración"}}.By(c.Actor))
+		return err
 	})
 	return plan, err
 }

@@ -141,11 +141,11 @@ func TestQueueLeaseLimitsAndRelease(t *testing.T) {
 	if _, err := e.svc.RenewTaken(ctx, e.cp, 1, dos); !errors.Is(err, issues.ErrNotHolder) {
 		t.Fatalf("renovar lo de otro: %v", err)
 	}
-	if err := e.svc.Release(ctx, e.cp, 1, dos.Actor, issues.Releaser{User: e.ana.ID, Agent: "dos"}, "no es mío"); !errors.Is(err, issues.ErrNotHolder) {
+	if err := e.svc.Release(ctx, e.cp, 1, dos.Actor, issues.Releaser{User: e.ana.ID, Agent: "dos", Tried: "nada"}, "no es mío"); !errors.Is(err, issues.ErrNotHolder) {
 		t.Fatalf("soltar lo de otro: %v", err)
 	}
 	// Al soltarlo vuelve a la cola, pero no a quien lo soltó.
-	if err := e.svc.Release(ctx, e.cp, 1, uno.Actor, issues.Releaser{User: e.ana.ID, Agent: "uno"}, "falta un dato"); err != nil {
+	if err := e.svc.Release(ctx, e.cp, 1, uno.Actor, issues.Releaser{User: e.ana.ID, Agent: "uno", Tried: "leerlo"}, "falta un dato"); err != nil {
 		t.Fatal(err)
 	}
 	if out := e.take(t, "uno"); out == nil || out.Issue.Number != 4 {

@@ -34,6 +34,13 @@ type specOp struct {
 	ID          string          `json:"operationId"`
 	Parameters  []specParam     `json:"parameters"`
 	RequestBody json.RawMessage `json:"requestBody"`
+	Responses   map[string]struct {
+		Content map[string]struct {
+			Schema struct {
+				Type string `json:"type"`
+			} `json:"schema"`
+		} `json:"content"`
+	} `json:"responses"`
 	// Binary: sube o baja un archivo; el SDK no lo genera.
 	Binary bool `json:"x-binary"`
 }
@@ -45,12 +52,16 @@ type route struct {
 	literals int
 	query    map[string]bool
 	body     bool
+	list     bool // contesta una lista suelta, no un objeto
 	id       string
 }
 
 // skipQuery son parámetros que la especificación declara y el SDK no expone en las opciones (cambian la forma de la respuesta);
 // la misma lista que skipParams de cmd/sdkgen. La clave es «operationId:parámetro».
 var skipQuery = map[string]bool{"get_projects_org_project_file:format": true}
+
+// notInRaw son parámetros de una operación que un método escrito a mano no manda porque con su forma de respuesta no valen.
+var notInRaw = map[string]bool{"Code.FileRaw:lines": true} // «lines» solo vale en json
 
 func loadRoutes(t *testing.T) []*route {
 	t.Helper()
@@ -71,6 +82,11 @@ func loadRoutes(t *testing.T) []*route {
 				continue
 			}
 			r := &route{key: strings.ToUpper(method) + " " + path, method: strings.ToUpper(method), query: map[string]bool{}, body: len(op.RequestBody) > 0, id: op.ID}
+			for code, res := range op.Responses {
+				if strings.HasPrefix(code, "2") && res.Content["application/json"].Schema.Type == "array" {
+					r.list = true
+				}
+			}
 			var pat []string
 			for _, seg := range strings.Split(strings.Trim(path, "/"), "/") {
 				if strings.HasPrefix(seg, "{") {
@@ -144,7 +160,11 @@ func TestSDKCoversEverySpecOperation(t *testing.T) {
 			t.Errorf("%s no declara cuerpo y el SDK mandó uno: %q", best.key, body)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
+		answer := `{}`
+		if best.list {
+			answer = `[]`
+		}
+		_, _ = w.Write([]byte(answer))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -215,7 +235,7 @@ func TestSDKCoversEverySpecOperation(t *testing.T) {
 			}
 			if hasOpts || len(rt.query) > 0 {
 				for k := range rt.query {
-					if _, ok := q[k]; !ok && !skipQuery[rt.id+":"+k] {
+					if _, ok := q[k]; !ok && !skipQuery[rt.id+":"+k] && !notInRaw[name+":"+k] {
 						t.Errorf("%s no manda el parámetro de consulta %q que %s declara", name, k, rt.key)
 					}
 				}

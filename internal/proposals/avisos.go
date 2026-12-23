@@ -35,6 +35,9 @@ func summary(files, added, removed int) string {
 }
 
 func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.Proposal, changes []Change) {
+	if s.OnOpened != nil {
+		s.OnOpened(ctx, p, int(row.Number))
+	}
 	if s.hub == nil {
 		return
 	}

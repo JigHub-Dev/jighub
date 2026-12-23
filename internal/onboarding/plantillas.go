@@ -48,6 +48,17 @@ var Templates = []Template{
 		}},
 }
 
+// LanguageIDs son los lenguajes con los que puede nacer un proyecto.
+func LanguageIDs() []string {
+	var ids []string
+	for _, t := range Templates {
+		if t.ID != TemplateEmpty {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
+}
+
 // ParseTemplate entiende el valor de un formulario. Vacío es la plantilla vacía; lo que no existe da false.
 func ParseTemplate(id string) (Template, bool) {
 	if id == "" {

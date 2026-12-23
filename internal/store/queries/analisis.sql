@@ -53,12 +53,15 @@ FROM jsonb_to_recordset(@rows::jsonb) AS r(path text, lines_total integer, lines
 -- after_id: el último de la página anterior.
 SELECT f.id, f.report_id, f.rule_id, f.rule_name, f.help, f.help_url, f.level, f.severity, f.security, f.path, f.line,
        f.end_line, f.message, r.tx, r.tool, r.category,
-       coalesce(d.reason, '')::text AS dismiss_reason, d.dismissed_at, coalesce(u.handle, '')::text AS dismissed_handle
+       coalesce(d.reason, '')::text AS dismiss_reason, d.dismissed_at, coalesce(u.handle, '')::text AS dismissed_handle,
+       coalesce(c.cause, '')::text AS dismiss_cause
 FROM analysis_finding f
 JOIN analysis_report r ON r.id = f.report_id
 LEFT JOIN analysis_dismissal d ON d.project_id = f.project_id AND d.tool = r.tool AND d.category = r.category
     AND d.fingerprint = f.fingerprint
 LEFT JOIN users u ON u.id = d.dismissed_by
+LEFT JOIN analysis_dismissal_cause c ON c.project_id = d.project_id AND c.tool = d.tool AND c.category = d.category
+    AND c.fingerprint = d.fingerprint
 WHERE f.project_id = @project_id AND f.report_id = ANY(@report_ids::uuid[])
   AND (@lstate::text = 'all' OR (@lstate::text = 'open' AND d.fingerprint IS NULL)
        OR (@lstate::text = 'dismissed' AND d.fingerprint IS NOT NULL))
@@ -83,7 +86,7 @@ WHERE f.project_id = @project_id AND f.report_id = ANY(@report_ids::uuid[])
   AND (cardinality(@paths::text[]) = 0 OR f.path = ANY(@paths::text[]));
 
 -- name: GetAnalysisFinding :one
-SELECT f.fingerprint, f.rule_id, f.path, r.tool, r.category
+SELECT f.fingerprint, f.rule_id, f.path, r.tool, r.category, f.rank
 FROM analysis_finding f
 JOIN analysis_report r ON r.id = f.report_id
 WHERE f.project_id = @project_id AND f.id = @id;
@@ -118,6 +121,7 @@ JOIN analysis_report r ON r.id = f.report_id
 LEFT JOIN analysis_dismissal d ON d.project_id = f.project_id AND d.tool = r.tool AND d.category = r.category
     AND d.fingerprint = f.fingerprint
 WHERE f.project_id = @project_id AND r.tx = @tx AND f.rank <= @max_rank::smallint AND d.fingerprint IS NULL
+    AND (@tool::text = '' OR lower(r.tool) = lower(@tool::text))
     AND (@all_open::boolean OR NOT EXISTS (
         SELECT 1 FROM analysis_report br JOIN analysis_finding bf ON bf.report_id = br.id
         WHERE br.project_id = @project_id AND br.kind = 'sarif' AND br.tx = @base_tx::bigint AND br.tool = r.tool
@@ -178,3 +182,12 @@ WHERE c.project_id = @project_id AND c.report_id = ANY(@report_ids::uuid[])
   AND (cardinality(@paths::text[]) = 0 OR c.path = ANY(@paths::text[]))
 ORDER BY (CASE WHEN @worst::boolean THEN c.lines_total - c.lines_covered ELSE 0 END) DESC, c.path, c.report_id
 LIMIT @lim::int OFFSET @skip::int;
+
+-- name: SetAnalysisDismissalCause :exec
+INSERT INTO analysis_dismissal_cause (project_id, tool, category, fingerprint, cause)
+VALUES (@project_id, @tool, @category, @fingerprint, @cause)
+ON CONFLICT (project_id, tool, category, fingerprint) DO UPDATE SET cause = excluded.cause;
+
+-- name: DeleteAnalysisDismissalCause :exec
+DELETE FROM analysis_dismissal_cause
+WHERE project_id = @project_id AND tool = @tool AND category = @category AND fingerprint = @fingerprint;

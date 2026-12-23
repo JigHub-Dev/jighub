@@ -113,13 +113,26 @@ func edEqual(a, b map[string]string) bool {
 // diffStat es el `diff` con `stat` de un @N (con j.mu tomado).
 func (j *edToy) diffStat(args map[string]any) (any, *jigd.Error) {
 	tx := int(num(args["tx"]))
-	if spec, ok := args["tx"].(string); ok { // un rango «@1..@2»: basta con su final
-		tx, _ = strconv.Atoi(spec[strings.LastIndexAny(spec, "@.")+1:])
+	from := tx - 1
+	if spec, ok := args["tx"].(string); ok { // un rango «@1..@2» o «@1..» (hasta la punta)
+		a, b, _ := strings.Cut(spec, "..")
+		from, _ = strconv.Atoi(strings.TrimPrefix(a, "@"))
+		tx = j.tip()
+		if b != "" {
+			tx, _ = strconv.Atoi(strings.TrimPrefix(b, "@"))
+		}
 	}
-	if tx < 1 || tx > j.tip() {
+	if tx < 1 || tx > j.tip() || from < 0 || from > j.tip() {
 		return nil, &jigd.Error{Code: "NotFound", Message: "no existe"}
 	}
-	return map[string]any{"files": j.changes(tx), "stat_only": true}, nil
+	only, _ := args["path"].(string)
+	files := []map[string]any{}
+	for _, f := range edBetween(j.trees[from], j.trees[tx]) {
+		if p, _ := f["path"].(string); only == "" || p == only || strings.HasPrefix(p, only+"/") {
+			files = append(files, f)
+		}
+	}
+	return map[string]any{"files": files, "stat_only": true}, nil
 }
 
 func (j *edToy) revertsSent() []map[string]any {

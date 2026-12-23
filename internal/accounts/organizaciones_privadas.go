@@ -31,10 +31,20 @@ func (p PublicThings) Empty() bool {
 // SetOrgPrivate hace privada la organización, o pública. Si va a ser privada y todavía tiene algo público no cambia nada y devuelve
 // la lista de lo que hay que resolver antes.
 func (s *Service) SetOrgPrivate(ctx context.Context, c Caller, org store.Organization, private bool) (PublicThings, error) {
-	var left PublicThings
-	if err := s.must(ctx, c, authz.OrgSettings, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
-		return left, err
+	// Con un token (jh, API, MCP) es el permiso marcado, que pide lo mismo: ser dueño.
+	act := authz.OrgSettings
+	if c.Actor.Token != nil {
+		act = authz.OrgVisibility
 	}
+	if err := s.must(ctx, c, act, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+		return PublicThings{}, err
+	}
+	return s.setOrgPrivate(ctx, c, org, private)
+}
+
+// setOrgPrivate es SetOrgPrivate ya autorizado.
+func (s *Service) setOrgPrivate(ctx context.Context, c Caller, org store.Organization, private bool) (PublicThings, error) {
+	var left PublicThings
 	err := s.tx(ctx, &org.ID, func(q *store.Queries) (err error) {
 		if private {
 			if _, err = q.LockOrgForQuota(ctx, org.ID); err != nil { // nadie publica un proyecto mientras tanto

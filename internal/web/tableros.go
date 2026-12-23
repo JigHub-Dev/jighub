@@ -102,6 +102,7 @@ func (s *Server) wireBoards() {
 	s.boards.svc = boards.New(s.pool, s.q, s.issues, s.labels)
 	s.boards.svc.Hook()
 	s.boards.svc.Conv = s.conv
+	s.wireBoardProposals()
 	s.api.SetBoards(api.BoardTools{Boards: s.boards.svc, Access: s.boardAccess()})
 	s.wireAutomations()
 }
@@ -121,16 +122,21 @@ func (s *Server) routesBoards() {
 	wr := s.boardWriter
 	handle("GET "+b+"/{n}", rd(s.boardPage))
 	handle("GET "+b+"/{n}/graficas", rd(s.boardCharts))
+	handle("GET "+b+"/{n}/informes", rd(s.boardStatusPage)) // tableros_informes.go
+	handle("POST "+b+"/{n}/informes", wr(s.boardStatusPost))
+	handle("POST "+b+"/{n}/informes/{id}/borrar", wr(s.boardStatusDelete))
 	handle("GET "+b+"/{n}/csv", rd(s.boardCSV(newWindowLimiter(csvPerMinute, time.Minute)))) // tableros_csv.go
 	handle("GET "+b+"/{n}/buscar", wr(s.boardSearch))
 	handle("GET "+b+"/{n}/ajustes", wr(s.boardSettings))
 	handle("POST "+b+"/{n}/ajustes", wr(s.boardUpdate))
+	handle("POST "+b+"/{n}/archivar-solo", wr(s.boardArchiveAfter))
 	handle("POST "+b+"/{n}/cerrar", wr(s.boardClose))
 	handle("POST "+b+"/{n}/reabrir", wr(s.boardReopen))
 	handle("POST "+b+"/{n}/borrar", wr(s.boardDelete))
 	handle("POST "+b+"/{n}/copiar", wr(s.boardCopy))
 	handle("POST "+b+"/{n}/items", wr(s.itemAdd))
-	handle("POST "+b+"/{n}/lote", wr(s.itemsBulk)) // tableros_lote.go
+	handle("POST "+b+"/{n}/anadir-busqueda", wr(s.boardAddMatching)) // tableros_por_busqueda.go
+	handle("POST "+b+"/{n}/lote", wr(s.itemsBulk))                   // tableros_lote.go
 	handle("POST "+b+"/{n}/items/{id}/quitar", wr(s.itemRemove))
 	handle("POST "+b+"/{n}/items/{id}/desarchivar", wr(s.itemUnarchive))
 	handle("POST "+b+"/{n}/items/{id}/valor", wr(s.itemValue))
@@ -146,6 +152,7 @@ func (s *Server) routesBoards() {
 	handle("POST "+b+"/{n}/campos/{id}/iteraciones", wr(s.iterationAdd))
 	handle("POST "+b+"/{n}/iteraciones/{id}/editar", wr(s.iterationEdit))
 	handle("POST "+b+"/{n}/iteraciones/{id}/borrar", wr(s.iterationDelete))
+	handle("POST "+b+"/{n}/iteraciones/{id}/pasar", wr(s.iterationRollover))
 	handle("POST "+b+"/{n}/reglas", wr(s.ruleSet))
 	handle("POST "+b+"/{n}/columna", wr(s.columnAdd))
 	handle("POST "+b+"/{n}/campos/{id}/limites", wr(s.columnLimits))
@@ -278,11 +285,12 @@ func boardMsg(err error) string {
 
 func isBoardErr(err error) bool {
 	for _, e := range []error{
-		boards.ErrNotFound, boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrClosed, boards.ErrItem, boards.ErrIssue, boards.ErrAlready,
+		boards.ErrArchiveDays, boards.ErrNotFound, boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrAboveCap, boards.ErrClosed, boards.ErrItem, boards.ErrIssue, boards.ErrAlready,
 		boards.ErrDraftTitle, boards.ErrLimit, boards.ErrNotDraft, boards.ErrDraftChanged, boards.ErrField, boards.ErrFieldName, boards.ErrFieldTaken, boards.ErrFieldKind,
 		boards.ErrOption, boards.ErrOptionName, boards.ErrOptionTaken, boards.ErrColor, boards.ErrIteration, boards.ErrIterDays,
 		boards.ErrDate, boards.ErrNumber, boards.ErrValue, boards.ErrView, boards.ErrViewName, boards.ErrLayout, boards.ErrRule,
-		boards.ErrTrigger, boards.ErrAnchor, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrCopyTooBig, boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue,
+		boards.ErrTrigger, boards.ErrAnchor, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrCopyTooBig, boards.ErrNoNextIteration, boards.ErrSameIteration, boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue,
+		boards.ErrStatusValue, boards.ErrStatusBody, boards.ErrStatusDates, boards.ErrUpdate, boards.ErrMatchSearch, issues.ErrFilterTerms,
 		issues.ErrTitle, issues.ErrStatus, issues.ErrSectionOff, conv.ErrTooLong,
 	} {
 		if errors.Is(err, e) {
@@ -372,10 +380,10 @@ func (s *Server) boardsList(w http.ResponseWriter, r *http.Request, org store.Or
 
 const onlyOwnerPublishes = "Hacer público un tablero pide ser dueño de la organización."
 
-// mayPublishBoard aplica a un tablero la regla de un proyecto (`project.visibility`): lo hace público quien es dueño de la
-// organización, y es una persona; un agente no publica nada por su cuenta.
+// mayPublishBoard aplica a un tablero la regla de un proyecto: lo hace público quien es dueño de la organización. Con un
+// token pide además el permiso de publicar (authz.OrgBoardPublish).
 func (s *Server) mayPublishBoard(ctx context.Context, u *store.User, org uuid.UUID) bool {
-	return s.authz.Can(ctx, actorOf(u), authz.OrgSettings, authz.OrgRes(org))
+	return s.authz.Can(ctx, actorOf(u), authz.OrgBoardPublish, authz.OrgRes(org))
 }
 
 // boardItem es el ítem sobre el que se actúa. El de un proyecto que quien mira no puede leer no existe para él, igual que en la API.
@@ -423,14 +431,14 @@ func (s *Server) boardCreate(w http.ResponseWriter, r *http.Request, org store.O
 		http.Redirect(w, r, base, http.StatusSeeOther)
 		return
 	}
-	if !s.confirmedPublic(w, r, *u) {
-		return
-	}
 	b, err := s.boards.svc.Create(ctx, org.ID, convActor(*u), boards.BoardInput{Title: r.PostFormValue("titulo"), Description: r.PostFormValue("descripcion"), Visibility: r.PostFormValue("visibilidad")})
 	if err != nil {
 		s.avisoSet(w, "aviso", boardMsg(err))
 		http.Redirect(w, r, base, http.StatusSeeOther)
 		return
+	}
+	if b.Visibility == authz.VisPublic {
+		s.boards.svc.VisibilityChanged(ctx, b, "", authz.ActorOf(*u))
 	}
 	s.avisoSet(w, "ok", "Tablero creado. Añade issues desde «Añadir ítems».")
 	http.Redirect(w, r, b.Path(org.Slug), http.StatusSeeOther)
@@ -445,11 +453,21 @@ func (s *Server) boardUpdate(w http.ResponseWriter, r *http.Request, c *boardCtx
 		s.boardFail(w, r, c, errString(onlyOwnerPublishes), http.StatusForbidden)
 		return
 	}
-	if c.Board.Visibility != authz.VisPublic && !s.confirmedPublic(w, r, *c.User) {
-		return
+	b, err := s.boards.svc.Update(r.Context(), c.Board, boards.BoardInput{Title: r.PostFormValue("titulo"), Description: r.PostFormValue("descripcion"), Visibility: r.PostFormValue("visibilidad")})
+	if err == nil {
+		s.boards.svc.VisibilityChanged(r.Context(), b, c.Board.Visibility, c.Actor)
 	}
-	_, err := s.boards.svc.Update(r.Context(), c.Board, boards.BoardInput{Title: r.PostFormValue("titulo"), Description: r.PostFormValue("descripcion"), Visibility: r.PostFormValue("visibilidad")})
 	s.boardDone(w, r, c, err, "Tablero guardado.")
+}
+
+// boardArchiveAfter fija cuántos días después de cerrarse se archiva solo un issue (0: nunca).
+func (s *Server) boardArchiveAfter(w http.ResponseWriter, r *http.Request, c *boardCtx) {
+	days, err := strconv.Atoi(r.PostFormValue("dias"))
+	if err != nil {
+		days = -1 // no es un número: el mismo aviso que un plazo fuera de rango
+	}
+	_, err = s.boards.svc.SetArchiveAfter(r.Context(), c.Board, days)
+	s.boardDone(w, r, c, err, "Guardado.")
 }
 
 func (s *Server) boardClose(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -558,7 +576,7 @@ func (s *Server) itemRemove(w http.ResponseWriter, r *http.Request, c *boardCtx)
 	if !ok {
 		return
 	}
-	s.boardDone(w, r, c, s.boards.svc.Remove(r.Context(), c.Board, id), "Quité el ítem del tablero. El issue sigue donde estaba.")
+	s.boardDone(w, r, c, s.boards.svc.Remove(r.Context(), c.Board, c.Actor, id), "Quité el ítem del tablero. El issue sigue donde estaba.")
 }
 
 func (s *Server) itemValue(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -571,8 +589,15 @@ func (s *Server) itemValue(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		s.notFound(w, r)
 		return
 	}
-	err = s.boards.svc.SetValue(r.Context(), c.Board, id, field, r.PostFormValue("valor"), c.conv().Name)
-	s.boardDone(w, r, c, err, "")
+	arrival, closes, err := s.boards.svc.Arriving(r.Context(), c.Board, s.boardAccess().Readable(r.Context(), c.Actor), id, field, r.PostFormValue("valor"))
+	if err == nil {
+		err = s.boards.svc.SetValue(r.Context(), c.Board, id, field, r.PostFormValue("valor"), c.conv().Name)
+	}
+	msg := ""
+	if err == nil && closes {
+		msg, err = s.closeArrival(r.Context(), c, arrival)
+	}
+	s.boardDone(w, r, c, err, msg)
 }
 
 // itemMove es el destino del arrastre y de las teclas de la isla. JSON:
@@ -620,7 +645,25 @@ func (s *Server) itemMove(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 		}
 		p.SetValue, p.FieldID, p.Value = true, field, *in.Col
 	}
-	s.boardDone(w, r, c, s.boards.svc.Place(r.Context(), c.Board, p, c.conv().Name), "")
+	var arrival boards.Arrival
+	closes := false
+	if p.SetValue {
+		arrival, closes, err = s.boards.svc.Arriving(r.Context(), c.Board, s.boardAccess().Readable(r.Context(), c.Actor), p.ItemID, p.FieldID, p.Value)
+	}
+	if err == nil {
+		err = s.boards.svc.Place(r.Context(), c.Board, p, c.conv().Name)
+	}
+	msg := ""
+	if err == nil && closes {
+		msg, err = s.closeArrival(r.Context(), c, arrival)
+	}
+	s.boardDone(w, r, c, err, msg)
+}
+
+// closeArrival cierra el issue de una tarjeta que llegó a una columna que cierra, si quien la movió puede cerrarlo.
+func (s *Server) closeArrival(ctx context.Context, c *boardCtx, a boards.Arrival) (string, error) {
+	out, err := s.boards.svc.CloseArrived(ctx, c.Board, s.boardAccess(), c.Actor, c.conv(), []boards.Arrival{a})
+	return out.CloseNotice(), err
 }
 
 // optUUID lee un id opcional: vacío es uuid.Nil.
@@ -710,7 +753,7 @@ func (s *Server) fieldDelete(w http.ResponseWriter, r *http.Request, c *boardCtx
 		s.notFound(w, r)
 		return
 	}
-	s.boardDone(w, r, c, s.boards.svc.DeleteField(r.Context(), c.Board, id), "Campo borrado con sus valores.")
+	s.boardDone(w, r, c, s.boards.svc.DeleteField(r.Context(), c.Board, c.Actor, id), "Campo borrado con sus valores.")
 }
 
 func (s *Server) optionAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -732,6 +775,9 @@ func (s *Server) optionEdit(w http.ResponseWriter, r *http.Request, c *boardCtx)
 	}
 	_ = r.ParseForm()
 	_, err := s.boards.svc.UpdateOption(r.Context(), c.Board, id, boards.OptionInput{Name: r.PostFormValue("nombre"), Color: r.PostFormValue("color"), Description: r.PostFormValue("descripcion")})
+	if err == nil && r.PostForm.Has("cierra_antes") { // el formulario que trae la casilla; sin ella marcada, se quita
+		err = s.boards.svc.SetOptionCloses(r.Context(), c.Board, id, r.PostFormValue("cierra") != "")
+	}
 	s.boardDone(w, r, c, err, "Opción guardada.")
 }
 
@@ -741,7 +787,7 @@ func (s *Server) optionDelete(w http.ResponseWriter, r *http.Request, c *boardCt
 		s.notFound(w, r)
 		return
 	}
-	s.boardDone(w, r, c, s.boards.svc.DeleteOption(r.Context(), c.Board, id), "Opción borrada.")
+	s.boardDone(w, r, c, s.boards.svc.DeleteOption(r.Context(), c.Board, c.Actor, id), "Opción borrada.")
 }
 
 func (s *Server) iterationAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -779,7 +825,25 @@ func (s *Server) iterationDelete(w http.ResponseWriter, r *http.Request, c *boar
 		s.notFound(w, r)
 		return
 	}
-	s.boardDone(w, r, c, s.boards.svc.DeleteIteration(r.Context(), c.Board, id), "Iteración borrada.")
+	s.boardDone(w, r, c, s.boards.svc.DeleteIteration(r.Context(), c.Board, c.Actor, id), "Iteración borrada.")
+}
+
+// iterationRollover pasa lo abierto de una iteración a la siguiente.
+func (s *Server) iterationRollover(w http.ResponseWriter, r *http.Request, c *boardCtx) {
+	id, ok := uuidParam(r, "id")
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	out, err := s.boards.svc.RollIteration(r.Context(), c.Board, s.boardAccess(), c.Actor, id, "", c.conv().Name)
+	msg := "No quedaba nada abierto en esa iteración."
+	if out.Moved > 0 {
+		msg = "Pasados " + strconv.Itoa(out.Moved) + " a «" + out.To.Title + "»."
+		if out.Moved == 1 {
+			msg = "Pasado 1 a «" + out.To.Title + "»."
+		}
+	}
+	s.boardDone(w, r, c, err, msg)
 }
 
 func (s *Server) ruleSet(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -866,7 +930,7 @@ func (s *Server) viewDelete(w http.ResponseWriter, r *http.Request, c *boardCtx)
 		s.notFound(w, r)
 		return
 	}
-	if err := s.boards.svc.DeleteView(r.Context(), c.Board, id); err != nil {
+	if err := s.boards.svc.DeleteView(r.Context(), c.Board, c.Actor, id); err != nil {
 		s.boardFail(w, r, c, err, http.StatusUnprocessableEntity)
 		return
 	}

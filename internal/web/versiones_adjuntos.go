@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/config"
 	"jighub/internal/espacio"
+	"jighub/internal/nombres"
 	"jighub/internal/obs"
 	"jighub/internal/quota"
 	"jighub/internal/releases"
@@ -126,6 +128,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	saved, others := 0, 0
 	var sent int64 // lo ya leído, para apartar solo lo que puede quedar
 	var failure error
+	var current string // el archivo que se estaba guardando: el aviso lo nombra
 	for {
 		part, err := mr.NextPart()
 		if err != nil {
@@ -146,6 +149,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			continue
 		}
 		extra.inFile, extra.left = true, extra.left+multipartBuffer
+		current = part.FileName()
 		var att releases.Attachment
 		checked := atEOF{part, func() error { return s.attachRecheck(r, ref) }}
 		att, err = s.rels.AddAttachment(ctx, ref.Project, rel, trunkActor(u), part.FileName(), releases.WithSize(checked, r.ContentLength-sent))
@@ -156,6 +160,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			break
 		}
 		saved++
+		current = ""
 	}
 	free() // el sitio se suelta al acabar de leer: contestar puede tener que esperar a quien se calló
 	// Lo que quedara por llegar conserva su plazo de lectura (sin él, net/http espera sin fin antes de contestar), y ese plazo,
@@ -175,7 +180,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		switch {
 		case errors.As(failure, &refused):
 			// Sin la página de la versión: quien perdió el permiso puede haber perdido también la vista.
-			msg = refused.msg
+			msg = attachNamed(current, refused.msg)
 			if saved > 0 {
 				msg += " Los " + strconv.Itoa(saved) + " anteriores sí quedaron guardados."
 			}
@@ -192,7 +197,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			s.logErr(r, failure)
 			status, msg = http.StatusServiceUnavailable, "No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento."
 		case attachTooSlow(failure):
-			status, msg = http.StatusRequestTimeout, "La subida llegaba demasiado despacio y se cortó."
+			status, msg = http.StatusRequestTimeout, "La subida llegaba demasiado despacio y se cortó. Prueba con una conexión mejor o sube los archivos de uno en uno."
 		case errors.As(failure, &full):
 			status = http.StatusPaymentRequired
 			accounts.QuotaRejected(ctx, s.q, accounts.AsQuotaError(full), audit.Event{ResourceKind: "project", ResourceID: ref.Org.Slug + "/" + ref.Project.Slug, IP: clientIP(r)}.By(authz.ActorOf(u)))
@@ -201,11 +206,12 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			}
 		case errors.As(failure, &tooBig):
 			obs.CountBodyTooLarge()
-			status, msg = http.StatusRequestEntityTooLarge, "La subida pasa el tope de "+humanSize(tooBig.Limit)+"."
+			status, msg = http.StatusRequestEntityTooLarge, "La subida pasa el tope de "+humanSize(tooBig.Limit)+". Sube menos archivos cada vez."
 		default:
 			s.logErr(r, failure)
 			status, msg = http.StatusInternalServerError, "La subida se cortó antes de terminar. Inténtalo de nuevo."
 		}
+		msg = attachNamed(current, msg)
 		if saved > 0 {
 			msg += " Los " + strconv.Itoa(saved) + " anteriores sí quedaron guardados."
 		}
@@ -217,6 +223,28 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref ProjectRe
 }
 
 // attachTooSlow dice si lo que falló fue el envío. Un jig que no contesta a tiempo también es un plazo vencido, y no es eso.
+// attachNamed dice qué archivo se quedó sin guardar, si el motivo no lo nombra ya. También cuando lo rechazado es el nombre:
+// entonces sin carpetas ni caracteres que no se ven, y acortado.
+func attachNamed(name, msg string) string {
+	clean, err := releases.CleanAttachmentName(name)
+	if err != nil {
+		clean = path.Base(strings.ReplaceAll(strings.ToValidUTF8(name, ""), `\`, "/"))
+		clean = strings.TrimSpace(strings.Map(func(r rune) rune {
+			if nombres.Hidden(string(r)) {
+				return -1
+			}
+			return r
+		}, clean))
+		if r := []rune(clean); len(r) > 80 {
+			clean = string(r[:80]) + "…"
+		}
+	}
+	if clean == "" || clean == "." || clean == "/" || clean == ".." || strings.Contains(msg, "«"+clean+"»") {
+		return msg
+	}
+	return "No se guardó «" + clean + "». " + msg
+}
+
 func attachTooSlow(err error) bool {
 	return !errors.Is(err, espacio.ErrUnmeasured) && (errors.Is(err, errUploadSlow) || errors.Is(err, os.ErrDeadlineExceeded))
 }

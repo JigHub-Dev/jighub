@@ -34,8 +34,9 @@ UPDATE oauth_apps SET logo = $2, logo_type = $3, logo_clean = true, updated_at =
 UPDATE oauth_apps SET logo = sqlc.arg(clean), logo_type = sqlc.arg(logo_type), logo_clean = true
 WHERE id = sqlc.arg(id) AND logo = sqlc.arg(old);
 
+-- El anterior sigue valiendo un día; rotar otra vez lo descarta.
 -- name: RotateOAuthAppSecret :exec
-UPDATE oauth_apps SET secret_hash = $2, secret_hint = $3, secret_rotated_at = now(), updated_at = now() WHERE id = $1 AND confidential;
+UPDATE oauth_apps SET previous_secret_hash = secret_hash, previous_secret_until = now() + interval '24 hours', secret_hash = $2, secret_hint = $3, secret_rotated_at = now(), updated_at = now() WHERE id = $1 AND confidential;
 
 -- name: DeleteOAuthApp :execrows
 DELETE FROM oauth_apps WHERE id = $1;
@@ -125,6 +126,7 @@ INSERT INTO oauth_tokens (grant_id, kind, token_hash, scopes, expires_at) VALUES
 SELECT t.id AS token_id, t.scopes AS token_scopes, t.created_at AS token_created_at, t.expires_at AS token_expires_at,
        g.id AS grant_id, g.scopes AS grant_scopes, g.org_ids, g.project_ids, g.resource, g.created_at AS grant_created_at,
        a.id AS app_id, a.name AS app_name, a.owner_org_id AS app_owner_org_id, a.scopes AS app_scopes,
+       a.dynamic AS app_dynamic,
        u.id AS user_id, u.handle, u.kind AS user_kind, u.is_instance_admin AS user_admin
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
@@ -136,10 +138,27 @@ WHERE t.token_hash = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.exp
   AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id))
   AND NOT EXISTS (SELECT 1 FROM app_withdrawals w WHERE w.app_id = a.id);
 
+-- La autorización con la que se dejó algo pedido, mientras siga viva: las condiciones de GetOAuthAccessToken y, en lugar del
+-- token de entonces, que le quede alguno que valga (el de refresco sin canjear o el de acceso).
+-- name: GetOAuthLiveGrant :one
+SELECT g.scopes AS grant_scopes, g.org_ids, g.project_ids, g.resource, g.created_at AS grant_created_at,
+       a.id AS app_id, a.scopes AS app_scopes, a.dynamic AS app_dynamic
+FROM oauth_grants g
+JOIN oauth_apps a ON a.id = g.app_id
+JOIN users u ON u.id = g.user_id
+WHERE g.id = sqlc.arg(id) AND g.user_id = sqlc.arg(user_id) AND g.revoked_at IS NULL
+  AND u.kind <> 'agent' AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id = a.owner_user_id AND o.quarantined_at IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = a.owner_user_id OR s.hidden->'closed' @> to_jsonb(a.owner_org_id))
+  AND NOT EXISTS (SELECT 1 FROM app_withdrawals w WHERE w.app_id = a.id)
+  AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id AND t.revoked_at IS NULL AND t.expires_at > now()
+              AND (t.kind = 'access' OR t.used_at IS NULL));
+
 -- Un token de refresco con su autorización y su aplicación, bloqueado para canjearlo sin carreras.
 -- name: GetOAuthRefreshForUpdate :one
 SELECT t.id AS token_id, t.scopes AS token_scopes, t.expires_at AS token_expires_at, t.used_at AS token_used_at, t.revoked_at AS token_revoked_at,
-       g.id AS grant_id, g.scopes AS grant_scopes, g.created_at AS grant_created_at, g.revoked_at AS grant_revoked_at, g.user_id, g.app_id
+       g.id AS grant_id, g.scopes AS grant_scopes, g.created_at AS grant_created_at, g.revoked_at AS grant_revoked_at, g.user_id, g.app_id,
+       g.resource
 FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
 WHERE t.token_hash = $1 AND t.kind = 'refresh'
   AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = g.user_id AND u.quarantined_at IS NOT NULL)
@@ -202,6 +221,9 @@ DELETE FROM oauth_org_apps WHERE org_id = $1 AND app_id = $2;
 
 -- Las organizaciones que exigen aprobación y no aprobaron esta aplicación (ni es suya): lo que la aplicación no puede tocar.
 -- Solo ve las que el contexto de la petición deja ver (la fijada, o todas en mantenimiento).
+-- name: OAuthOrgsRequiringApproval :many
+SELECT org_id FROM oauth_org_settings WHERE require_approval;
+
 -- name: OAuthDeniedOrgsForApp :many
 SELECT s.org_id FROM oauth_org_settings s
 WHERE s.require_approval

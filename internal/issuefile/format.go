@@ -20,7 +20,15 @@ const (
 // instalación que no las conozca.
 const ImagesDir = "imagenes/"
 
-// Los archivos del zip. Fuera de las imágenes no hay otros.
+// FilesDir es la carpeta de los archivos copiados de otro sitio (un PDF, un zip): una entrada `archivos/<comentario>_<archivo>`
+// por cada uno, como las imágenes, con el nombre de descarga en el comentario de la entrada del zip. Los textos los nombran
+// `-/archivo/<archivo>`.
+const FilesDir = "archivos/"
+
+// maxNameBytes es lo más que ocupa el nombre de descarga de un archivo.
+const maxNameBytes = 512
+
+// Los archivos del zip. Fuera de las imágenes y los adjuntos no hay otros.
 const (
 	ManifestName   = "manifest.json"
 	LabelsName     = "etiquetas.jsonl"
@@ -51,6 +59,10 @@ type Limits struct {
 	Images      int
 	ImageBytes  int64
 	ImagesBytes int64
+	// Lo mismo para los archivos adjuntos; FileBytes es el tope con el que se copian del origen (internal/issueimport).
+	Files      int
+	FileBytes  int64
+	FilesBytes int64
 }
 
 // DefaultLimits deja pasar un proyecto grande de verdad. TotalBytes pasa del texto que admite un proyecto
@@ -59,6 +71,7 @@ var DefaultLimits = Limits{
 	ArchiveBytes: 256 << 20, TotalBytes: 1536 << 20, LineBytes: 1 << 20, ManifestBytes: 64 << 10,
 	Issues: 50_000, Comments: 200_000, Events: 200_000, Labels: 1000, Milestones: 1000, Changes: 200_000, Relations: 200_000,
 	Images: 2000, ImageBytes: 4 << 20, ImagesBytes: 200 << 20,
+	Files: 1000, FileBytes: 25 << 20, FilesBytes: 200 << 20,
 }
 
 // Tally suma las relaciones de los issues. Cada una es una fila al importar, y el archivo entero tiene que entrar en su plazo.
@@ -107,6 +120,7 @@ type Counts struct {
 	Milestones int `json:"hitos"`
 	Changes    int `json:"cambios"`
 	Images     int `json:"imagenes,omitempty"`
+	Files      int `json:"archivos,omitempty"`
 }
 
 // Actor es quien hizo algo: un nombre y su tipo (user, agent o system). No es una cuenta.
@@ -146,6 +160,8 @@ type Issue struct {
 	Accepted    bool       `json:"aceptado,omitempty"`
 	Author      Actor      `json:"autor"`
 	Milestone   string     `json:"hito,omitempty"`
+	Estimate    *int32     `json:"estimacion,omitempty"` // en puntos; los archivos de antes no la traen
+	DueOn       string     `json:"vence,omitempty"`      // fecha límite AAAA-MM-DD
 	Labels      []string   `json:"etiquetas,omitempty"`
 	Assignees   []Actor    `json:"asignados,omitempty"`
 	Locked      bool       `json:"bloqueado,omitempty"`
@@ -157,6 +173,7 @@ type Issue struct {
 	ClosedBy    string     `json:"cerrado_por,omitempty"`
 	ClosedByTx  int64      `json:"cerrado_con,omitempty"` // @N de este proyecto
 	Parent      int        `json:"padre,omitempty"`
+	Position    int        `json:"orden,omitempty"` // puesto entre los sub-issues de su padre; sin él, por número
 	BlockedBy   []int      `json:"bloqueado_por,omitempty"`
 	Changes     []Link     `json:"cambios,omitempty"`
 	// Moved: en el origen se transfirió a otro proyecto.
@@ -225,6 +242,7 @@ var EventKeys = map[string][]string{
 	"demilestoned":    {"title"},
 	"renamed":         {"from", "to", "from_purged", "to_purged"},
 	"retyped":         {"from", "to"},
+	"due":             {"from", "to"},
 	"accepted":        {"on"},
 	"moved":           {"from", "to"},
 	"locked":          {"reason"},
@@ -239,10 +257,11 @@ var EventKeys = map[string][]string{
 	"dep_added":       {"rel", "n", "transfer"},
 	"dep_removed":     {"rel", "n", "transfer"},
 	"unblocked":       {"by"},
+	"subs_done":       {"by"},
 	"dup_added":       {"n"},
 	"dup_removed":     {"n"},
 	"linked":          {"rel", "target"},
-	"unlinked":        {"rel"},
+	"unlinked":        {"rel", "target"},
 	"transferred_in":  {"project", "n", "released", "labels_lost", "milestone_lost"},
 	"transferred_out": {"project", "n"},
 }

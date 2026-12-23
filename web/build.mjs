@@ -21,7 +21,7 @@ const PRESUPUESTO = { normal: { js: 50, css: 60 }, trabajo: { js: 150, css: 60 }
 const PAGINAS = {
   normal: {
     base: [], codigo: ['codigo', 'arbol', 'archivo', 'simbolos', 'diagrama'], issues: ['issues', 'adjuntar', 'diagrama', 'citar'], conversacion: ['vivo-sse', 'diagrama', 'citar'],
-    mapa: ['codigo', 'arbol', 'archivo', 'mapa'], bandeja: ['mirar', 'vivo-sse'], busqueda: ['busqueda'], acceso: ['passkeys'], subir: ['subir'], foto: ['recorte'], telefono: ['telefono'],
+    mapa: ['codigo', 'arbol', 'archivo', 'mapa'], bandeja: ['mirar', 'vivo-sse'], busqueda: ['busqueda'], acceso: ['passkeys'], subir: ['subir'], varios: ['varios'], foto: ['recorte'], telefono: ['telefono'],
   },
   trabajo: { diff: ['diff', 'diagrama'], editor: ['edicion', 'diff', 'diagrama'], tablero: ['tablero', 'issues', 'diagrama'] },
 }
@@ -61,7 +61,7 @@ function registra(meta, entradas) {
 
 // CSS (las fuentes se copian con hash y la URL del CSS se reescribe a /static/<archivo>)
 {
-  const entradas = { app: src('css/app.css'), diff: src('css/diff.css'), paleta: src('css/paleta.css'), landing: src('css/landing.css'), autocompletar: src('css/autocompletar.css') }
+  const entradas = { app: src('css/app.css'), diff: src('css/diff.css'), paleta: src('css/paleta.css'), landing: src('css/landing.css'), autocompletar: src('css/autocompletar.css'), tablero: src('css/isla-tablero.css'), subir: src('css/isla-subir.css'), recorte: src('css/isla-recorte.css') }
   const r = await esbuild.build({
     ...comunes, entryPoints: entradas, entryNames: '[name]-[hash]', assetNames: '[name]-[hash]', publicPath: '/static',
     loader: { '.woff2': 'file', '.webp': 'file' },
@@ -96,7 +96,7 @@ const islaChunks = {}
 // «diagrama» (el gestor de los marcos de Mermaid): sin Preact, así que van aparte del trozo común. Con ellas van «passkeys» e
 // «issues» y los demás guiones de js/ que shell.js carga solo en sus páginas.
 {
-  const entradas = { archivo: src('islands/archivo.js'), edicion: src('islands/edicion.js'), arbol: src('islands/arbol.js'), diagrama: src('islands/diagrama.js'), passkeys: src('js/passkeys.js'), issues: src('js/issues.js'), codigo: src('js/codigo.js'), mirar: src('js/mirar.js'), busqueda: src('js/busqueda.js'), respuestas: src('js/respuestas.js'), autocompletar: src('js/autocompletar.js'), subir: src('islands/subir.js'), recorte: src('js/recorte.js'), adjuntar: src('js/adjuntar.js'), lineas: src('js/lineas.js'), citar: src('js/citar.js'), escribir: src('js/escribir.js'), mapa: src('islands/mapa.js') }
+  const entradas = { archivo: src('islands/archivo.js'), edicion: src('islands/edicion.js'), varios: src('islands/varios.js'), arbol: src('islands/arbol.js'), diagrama: src('islands/diagrama.js'), passkeys: src('js/passkeys.js'), issues: src('js/issues.js'), codigo: src('js/codigo.js'), mirar: src('js/mirar.js'), busqueda: src('js/busqueda.js'), respuestas: src('js/respuestas.js'), autocompletar: src('js/autocompletar.js'), subir: src('islands/subir.js'), recorte: src('js/recorte.js'), adjuntar: src('js/adjuntar.js'), lineas: src('js/lineas.js'), citar: src('js/citar.js'), escribir: src('js/escribir.js'), mapa: src('islands/mapa.js') }
   const r = await esbuild.build({ ...comunes, entryPoints: entradas, entryNames: '[name]-[hash]', format: 'esm' })
   registra(r.metafile, entradas)
 }

@@ -66,6 +66,87 @@ templ analysisSettingsView(vm AnalysisSettingsVM) {
 					</div>
 				</form>
 			</section>
+			@analysisThresholds(vm)
 		</div>
 	}
+}
+
+templ analysisThresholds(vm AnalysisSettingsVM) {
+	<section class="seccion" aria-labelledby="um-t">
+		<h2 id="um-t">Umbrales en las propuestas</h2>
+		<p class="mut">
+			Se miran con los informes enviados sobre la versión de cada propuesta. De fábrica solo se enseñan; los que marques
+			como bloqueo impiden unir mientras no se cumplan o falte su informe. No frenan lo que entra directo al tronco; los
+			marcados para el principal ponen en rojo el check de ese cambio.
+		</p>
+		if len(vm.Thresholds) > 0 {
+			<ul class="lista">
+				for _, t := range vm.Thresholds {
+					<li class="fila">
+						<span>
+							{ t.Name() }
+							<small class="mut">
+								if t.Blocks {
+									Bloquea la unión
+								} else {
+									Solo avisa
+								}
+								if t.Trunk {
+									· también en cada { "@N" } del principal
+								}
+							</small>
+						</span>
+						<form method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/analisis/umbrales/quitar") } hx-boost="false">
+							<input type="hidden" name="clase" value={ t.Kind }/>
+							<input type="hidden" name="herramienta" value={ t.Tool }/>
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Type: "submit", Small: true})
+						</form>
+					</li>
+				}
+			</ul>
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/analisis/umbrales") } hx-boost="false">
+			<div class="campo">
+				<label for="um-clase">Qué se pide</label>
+				<select class="entrada" id="um-clase" name="clase">
+					<option value="findings">Sin resultados nuevos</option>
+					<option value="coverage">Cobertura de las líneas cambiadas</option>
+				</select>
+			</div>
+			<div class="campo">
+				<label for="um-herramienta">Herramienta o formato de cobertura</label>
+				<input class="entrada" id="um-herramienta" name="herramienta" maxlength="80" aria-describedby="um-herramienta-ayuda"/>
+				<p class="campo-ayuda" id="um-herramienta-ayuda">Vacío: cualquiera.</p>
+			</div>
+			<div class="campo">
+				<label for="um-nivel">Nivel que no puede aparecer (resultados)</label>
+				<select class="entrada" id="um-nivel" name="nivel">
+					<option value="error">Error</option>
+					<option value="warning">Aviso o peor</option>
+					<option value="note">Nota o peor</option>
+				</select>
+			</div>
+			<div class="campo">
+				<label for="um-minimo">Porcentaje mínimo (cobertura)</label>
+				<input class="entrada" id="um-minimo" type="number" name="minimo" min="1" max="100" step="1" value="80"/>
+			</div>
+			<label class="opcion">
+				<input type="checkbox" name="bloquea" value="1"/>
+				<span>
+					Bloquear la unión si no se cumple
+					<small>Sin marcar, solo se enseña en la propuesta y en la cola de revisión.</small>
+				</span>
+			</label>
+			<label class="opcion">
+				<input type="checkbox" name="principal" value="1"/>
+				<span>
+					Mirarlo también en cada cambio del principal
+					<small>Entra en los checks de análisis y cobertura. La cobertura ahí es la total del cambio, no la de las líneas cambiadas.</small>
+				</span>
+			</label>
+			<div class="form-acciones">
+				<button class="btn btn-secundario" type="submit">Guardar umbral</button>
+			</div>
+		</form>
+	</section>
 }

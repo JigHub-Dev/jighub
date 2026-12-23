@@ -120,7 +120,7 @@ func TestTurnoDeEntregaEnLaNube(t *testing.T) {
 func TestAtascoDeLaColaDeWebhooks(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.Pool(t)
-	probe := StallProbe(pool, QueueLimits(0, 0), 3*time.Minute)
+	probe := StallProbe(pool, QueueLimits(false, 0), 3*time.Minute)
 	stalled := func() bool {
 		t.Helper()
 		got, err := probe(ctx)

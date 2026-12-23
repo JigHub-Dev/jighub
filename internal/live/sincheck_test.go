@@ -113,4 +113,16 @@ func TestElMotivoDeEntrarSinComprobarQuedaGuardado(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].Agent != "ana" || len(rows[0].Paths) != 1 {
 		t.Errorf("choques: %+v %v", rows, err)
 	}
+
+	// Tras otro arranque se sigue desde el cursor guardado, haya habido choques o no: el motivo de lo que entró con jighub
+	// parado también queda.
+	mu.Lock()
+	diary = append(diary, land(6, "no_check_declared"))
+	mu.Unlock()
+	if err := w.uncheckedEvents(ctx, p, &projState{}); err != nil {
+		t.Fatal(err)
+	}
+	if why, err := get(6); err != nil || why != "no_check_declared" {
+		t.Errorf("@6: %q %v", why, err)
+	}
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"html"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/highlight"
 	"jighub/internal/jigd"
+	"jighub/internal/ocultos"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/ui"
@@ -40,6 +42,8 @@ func (vm IssueNewVM) carry() string {
 	}
 	if vm.From != "" {
 		q.Set("desde", vm.From) // la cita se vuelve a armar: entera no cabe en la dirección
+	} else if vm.CopyOf > 0 {
+		q.Set("copia", strconv.Itoa(vm.CopyOf))
 	} else if vm.Body != "" {
 		q.Set("cuerpo", vm.Body)
 	}
@@ -47,6 +51,20 @@ func (vm IssueNewVM) carry() string {
 		return ""
 	}
 	return "&" + q.Encode()
+}
+
+// lineTipOf es conv.TipFunc: el @N con el que se fija un enlace a líneas escrito sin él. Quién puede pedirlo lo decide conv.
+func (s *Server) lineTipOf(ctx context.Context, p store.Project, trunk string) (uint64, bool) {
+	if s.jd == nil || p.JigdDoubtMs != nil {
+		return 0, false
+	}
+	ctx = jigd.WithTrunk(ctx, trunk) // el de la petición no vale: manda el que dice el enlace
+	if trunk != "" {
+		t, found, err := s.trunkInfo(ctx, p, trunk)
+		return t.Tip, err == nil && found && t.Tip > 0
+	}
+	st, err := s.loadStatus(ctx, p)
+	return st.Tip, err == nil && st.Tip > 0
 }
 
 // LineQuoteVM es el dato del trozo citado.
@@ -103,7 +121,7 @@ func quoteRows(raw, colored []string, from, to int) []QuoteRow {
 		default:
 			out = html.EscapeString(line)
 		}
-		rows = append(rows, QuoteRow{N: n, HTML: out})
+		rows = append(rows, QuoteRow{N: n, HTML: ocultos.MarkHTML(out)})
 	}
 	return rows
 }

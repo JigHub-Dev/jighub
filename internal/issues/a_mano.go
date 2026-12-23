@@ -45,7 +45,7 @@ func (s *Service) CloseWithoutTests(ctx context.Context, p conv.Project, number 
 	if err != nil || i.ClosedAt == nil {
 		return err
 	}
-	links, err := s.q.ListIssueLandLinks(ctx, store.ListIssueLandLinksParams{IssueProjectID: p.ID, IssueNumber: int32(number)})
+	links, err := s.Lands(ctx, p, number)
 	if err != nil {
 		return err
 	}
@@ -53,8 +53,8 @@ func (s *Service) CloseWithoutTests(ctx context.Context, p conv.Project, number 
 		if l.Rel != "fixes" || l.State != "pending" || l.RevertedBy != 0 || !EsperaVerde(l.CloseWhen) {
 			continue
 		}
-		if err := s.q.MarkFixClosedByHand(ctx, store.MarkFixClosedByHandParams{ProjectID: l.ProjectID, IssueProjectID: l.IssueProjectID,
-			IssueNumber: l.IssueNumber, Tx: l.Tx, Rel: l.Rel, AppliedAt: pgtype.Timestamptz{Time: *i.ClosedAt, Valid: true}}); err != nil {
+		if err := s.q.MarkFixClosedByHand(ctx, store.MarkFixClosedByHandParams{ProjectID: l.ProjectID, IssueProjectID: p.ID,
+			IssueNumber: int32(number), Tx: int64(l.Tx), Rel: l.Rel, AppliedAt: pgtype.Timestamptz{Time: *i.ClosedAt, Valid: true}}); err != nil {
 			return err
 		}
 	}

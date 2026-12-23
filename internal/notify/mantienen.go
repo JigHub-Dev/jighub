@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,9 +16,31 @@ import (
 // (internal/analysis). Lo deja directo en la bandeja de quien mantiene, sin evento (ni webhooks del Hub ni actividad).
 const KindAnalysis Kind = "analisis-grave"
 
+// KindRuleSkipped: un cambio entró saltándose una regla del tronco (internal/congelacion/saltadas.go). Como el de análisis, va
+// directo a la bandeja de quien mantiene.
+const KindRuleSkipped Kind = "regla-saltada"
+
+// KindPassRequest: alguien pide un pase para una congelación, o la respuesta a quien lo pidió (internal/congelacion/peticiones.go).
+const KindPassRequest Kind = "pase"
+
+// KindCredit: quien mantiene anotó a mano una ayuda tuya o de tu agente (internal/community/reconocidas.go). Va directo a la
+// bandeja, sin evento, para que sepas que puedes quitarte.
+const KindCredit Kind = "reconocimiento"
+
 // Maintainers son las personas que mantienen el proyecto y pueden entrar cambios en él: de la organización, con rol directo o
 // por un equipo. ctx no debe llevar la sesión de quien hace la petición (authz.WithSession(ctx, nil)).
 func Maintainers(ctx context.Context, q store.Querier, az *authz.Authorizer, p store.Project) ([]uuid.UUID, error) {
+	return peopleWho(ctx, q, az, p, authz.ProjectSettings, authz.ProjectLand)
+}
+
+// Admins son las personas que deciden quién ve el proyecto: dueñas de la organización o del proyecto, también por un equipo.
+// ctx, como en Maintainers, sin la sesión de quien hace la petición.
+func Admins(ctx context.Context, q store.Querier, az *authz.Authorizer, p store.Project) ([]uuid.UUID, error) {
+	return peopleWho(ctx, q, az, p, authz.ProjectVisibility)
+}
+
+// peopleWho son las personas activas con acceso al proyecto que pueden todo lo de need.
+func peopleWho(ctx context.Context, q store.Querier, az *authz.Authorizer, p store.Project, need ...authz.Action) ([]uuid.UUID, error) {
 	var candidates []uuid.UUID
 	members, err := q.ListOrgMemberIDs(ctx, p.OrgID)
 	if err != nil {
@@ -61,7 +84,7 @@ func Maintainers(ctx context.Context, q store.Querier, az *authz.Authorizer, p s
 		}
 		actor := authz.ActorOf(u)
 		res := authz.ProjectRes(p)
-		if u.DisabledAt.Valid || !actor.IsHuman() || !az.Can(ctx, actor, authz.ProjectSettings, res) || !az.Can(ctx, actor, authz.ProjectLand, res) {
+		if u.DisabledAt.Valid || !actor.IsHuman() || slices.ContainsFunc(need, func(a authz.Action) bool { return !az.Can(ctx, actor, a, res) }) {
 			continue
 		}
 		out = append(out, id)

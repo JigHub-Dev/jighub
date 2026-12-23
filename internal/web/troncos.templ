@@ -3,6 +3,7 @@ package web
 import (
 	"strconv"
 	"time"
+	"jighub/internal/jigd"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
 )
@@ -200,7 +201,7 @@ func trunkAutoClose(t trunks.Trunk) string {
 	case t.Principal || t.Keep:
 		return "nunca (se conserva)"
 	case t.State == "closed":
-		return "—"
+		return "ya cerrado"
 	case !t.ClosesAt.IsZero():
 		return "se cierra " + timeLeft(t.ClosesAt.Sub(ui.Ahora()))
 	case t.IdleClose > 0:
@@ -239,7 +240,7 @@ func trunkDistance(t trunks.Trunk) string {
 		if t.Ahead > 0 && t.GraftedTo == "" {
 			return strconv.FormatUint(t.Ahead, 10) + " sin injertar"
 		}
-		return "—"
+		return "nada pendiente"
 	}
 	return strconv.FormatUint(t.Ahead, 10) + " por injertar · " + strconv.FormatUint(t.Behind, 10) + " detrás"
 }
@@ -247,11 +248,21 @@ func trunkDistance(t trunks.Trunk) string {
 func trunkQuota(t trunks.Trunk) string {
 	switch {
 	case t.State == "closed":
-		return "—"
+		return "no cuenta"
 	case t.Principal || t.OwnerMax == 0:
 		return "sin cupo"
 	}
 	return strconv.Itoa(t.OwnerOpen) + " de " + strconv.Itoa(t.OwnerMax)
+}
+
+func markerEventText(e jigd.MarkEvent) string {
+	switch e.Op {
+	case "move":
+		return "Movido de " + txs(e.From) + " a " + txs(e.Tx)
+	case "delete":
+		return "Borrado"
+	}
+	return "Creado en " + txs(e.Tx)
 }
 
 func markerKindText(m MarkerRow) string {
@@ -287,7 +298,7 @@ templ trunksPageView(vm TrunksVM) {
 					<h2 id="troncos-t">Troncos</h2>
 					<span class="mut" title="Troncos abiertos del proyecto y el máximo que fija jig ([trunks] max)">{ strconv.Itoa(vm.Ov.Open) } de { strconv.Itoa(vm.Ov.Max) } abiertos</span>
 				</header>
-				<div class="tabla-envoltura">
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Lista de troncos">
 					<table class="tabla tabla-troncos tabla-apilable">
 						<thead>
 							<tr>
@@ -403,7 +414,7 @@ templ trunksPageView(vm TrunksVM) {
 				if len(vm.Markers) == 0 {
 					<div class="caja-cuerpo"><p class="mut">Este tronco todavía no tiene marcadores: { "@verde" } lo pone el servidor cuando las pruebas pasan.</p></div>
 				} else {
-					<div class="tabla-envoltura">
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ "Marcadores de " + vm.Sel }>
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
@@ -419,7 +430,21 @@ templ trunksPageView(vm TrunksVM) {
 							<tbody>
 								for _, m := range vm.Markers {
 									<tr>
-										<th scope="row"><span class="mono">{ m.Label() }</span></th>
+										<th scope="row">
+											<span class="mono">{ m.Label() }</span>
+											if vm.CanFollow && m.Kind == "moving" {
+												<form class="prop-mover" method="post" action={ templ.SafeURL(vm.Base + "/avisos-de-version/marcador") }>
+													<input type="hidden" name="nombre" value={ m.Name }/>
+													if vm.Following[m.Name] {
+														<input type="hidden" name="seguir" value="0"/>
+														<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ "Dejar de seguir " + m.Label() }>Dejar de seguir</button>
+													} else {
+														<input type="hidden" name="seguir" value="1"/>
+														<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ "Seguir " + m.Label() }>Seguir</button>
+													}
+												</form>
+											}
+										</th>
 										<td class="col-media" data-label="Tipo">
 											{ markerKindText(m) }
 											if m.Guard != "" {
@@ -456,6 +481,26 @@ templ trunksPageView(vm TrunksVM) {
 											if m.Reason != "" {
 												<span class="mut tr-motivo">{ m.Reason }</span>
 											}
+											if len(m.History) > 1 {
+												<details>
+													<summary>Historia de { m.Label() }</summary>
+													<ul>
+														for _, e := range m.History {
+															<li>
+																{ markerEventText(e) }
+																if e.By != "" {
+																	{ " por " + e.By }
+																}
+																{ " " }
+																@ui.TimeEl(time.UnixMilli(e.TimeMs))
+																if e.Reason != "" {
+																	<span class="mut tr-motivo">{ e.Reason }</span>
+																}
+															</li>
+														}
+													</ul>
+												</details>
+											}
 										</td>
 										if vm.CanLand && vm.SelOpen {
 											<td>
@@ -484,6 +529,9 @@ templ trunksPageView(vm TrunksVM) {
 							</tbody>
 						</table>
 					</div>
+				}
+				if vm.CanFollow {
+					<div class="caja-cuerpo"><p class="mut"><a href={ templ.SafeURL(vm.Base + "/avisos-de-version") }>Seguir por patrón (entorno-*)</a> y ver todo lo que sigues de este proyecto.</p></div>
 				}
 				if vm.CanLand && !vm.SelOpen {
 					<div class="caja-cuerpo"><p class="mut">Este tronco está cerrado: sus marcadores se leen, pero ya no se crean ni se mueven.</p></div>
@@ -672,6 +720,9 @@ templ graftsPanel(vm ChangeVM) {
 							@ui.Icon("arrow-right")
 							<span>Injertado en</span>
 							<a class="mono" href={ templ.SafeURL(graftToHref(vm.Proj.Base(), g)) }>{ trunkRef(g.ToTrunk, g.ToTx) }</a>
+							if vm.X.Gone[g.ToTrunk] {
+								<span class="pill">ya no está allí</span>
+							}
 						</li>
 					}
 				</ul>

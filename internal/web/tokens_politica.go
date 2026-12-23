@@ -18,10 +18,10 @@ import (
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
-		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/{id}/quitar", s.acct(s.fresh(s.orgAgentTokenCut)))
-		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/quitar-todos", s.acct(s.fresh(s.orgAgentTokensCutAll)))
+		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/{id}/quitar", s.acct(s.orgAgentTokenCut))
+		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/quitar-todos", s.acct(s.orgAgentTokensCutAll))
 	})
-	auditLabels[audit.TokenOrgCut] = "Quitó a un token de agente el acceso a la organización"
+	auditLabels[audit.TokenOrgCut] = "Quitó a un token o una sesión el acceso a la organización"
 }
 
 func agentTokensAnchor(org store.Organization) string {
@@ -39,7 +39,7 @@ func (s *Server) orgAgentTokenCut(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	_, err = s.tokens.CutFromOrg(r.Context(), c, org, id)
-	s.finish(w, r, agentTokensAnchor(org), err, "Ese token ya no entra en "+org.Name+". En las demás organizaciones sigue igual.")
+	s.finish(w, r, agentTokensAnchor(org), err, "Ese acceso ya no entra en "+org.Name+". En las demás organizaciones sigue igual.")
 }
 
 func (s *Server) orgAgentTokensCutAll(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -55,18 +55,18 @@ func (s *Server) orgAgentTokensCutAll(w http.ResponseWriter, r *http.Request, u 
 	s.finish(w, r, agentTokensAnchor(org), err, msg)
 }
 
-// trasEncender lleva a la lista a quien acaba de encender una política con tokens de agente que siguen entrando, y se lo
+// trasEncender lleva a la lista a quien acaba de encender una política que deja fuera accesos de agente ya abiertos, y se lo
 // dice en el aviso. Si no se puede mirar, la política queda encendida igual y la lista se ve al abrir Seguridad.
 func (s *Server) trasEncender(r *http.Request, c accounts.Caller, org store.Organization, back, msg string) (string, string) {
 	list, err := s.tokens.OrgNonCompliant(r.Context(), c, org)
 	if err != nil {
-		slog.Error("seguridad: no se pudieron listar los tokens de agente que no cumplen", "org", org.Slug, "error", err)
+		slog.Error("seguridad: no se pudieron listar los accesos de agente que no cumplen", "org", org.Slug, "error", err)
 		return back, msg
 	}
 	if len(list) == 0 {
 		return back, msg
 	}
-	return agentTokensAnchor(org), msg + " " + plural(len(list), "token de agente emitido antes sigue entrando", "tokens de agente emitidos antes siguen entrando") + ": míralos en Seguridad."
+	return agentTokensAnchor(org), msg + " " + plural(len(list), "acceso de agente anterior ya no entra", "accesos de agente anteriores ya no entran") + ": míralos en Seguridad."
 }
 
 // agentTokenResponsible dice de quién es el agente sin nombrar otra organización.
@@ -100,9 +100,16 @@ func agentTokenWhy(t tokens.OrgAgentToken) string {
 
 // agentTokenButton es el nombre del botón de una fila: un agente puede tener varios tokens.
 func agentTokenButton(t tokens.OrgAgentToken) string {
-	which := "el token emitido el " + fecha(t.Created)
+	what := "el token"
+	if t.Session {
+		what = "la sesión"
+	}
+	if t.CI {
+		what = "la política de CI"
+	}
+	which := what + " del " + fecha(t.Created)
 	if t.Name != "" {
-		which = "el token «" + t.Name + "»"
+		which = what + " «" + t.Name + "»"
 	}
 	return "Quitar el acceso a " + which + " de @" + t.Agent
 }

@@ -39,7 +39,7 @@ func init() {
 		{opScope{class: scope.Read}, []string{
 			"ping", "projects", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
 			"runs", "tests", "folders", "concerns", "verify_status", "approvals", "approval", "approval_policy", "zone_for",
-			"git_mirror", "git_index", "git_bundle", "markers", "trunks", "derivatives", "project_info", "import_status", "stats", "cuts",
+			"git_mirror", "git_index", "git_bundle", "markers", "trunks", "derivatives", "project_info", "stats", "cuts",
 			"notices", "usage", "freezes",
 		}},
 		{opScope{class: scope.Read, also: scope.Create}, []string{"project_copy"}},
@@ -51,15 +51,8 @@ func init() {
 		// La copia de una revisión posterior: jig la firma con quien diga el token.
 		{opScope{class: scope.Note, by: byPerson}, []string{"note"}},
 		{opScope{class: scope.Create}, []string{"project_create"}},
-		// Un jigd que solo aloja (`host_only`) no lee una carpeta suya para nadie que llegue por red sin `all:admin` (jig @321), y jighub
-		// importa de la carpeta donde clonó. El emisor lo firma solo para una importación que él mismo comprueba (jigdauth/importar.go);
-		// los permisos del proyecto van para atar el token a su nombre.
-		{opScope{class: scope.Create, own: scope.Admin, also: scope.Admin}, []string{"git_import"}},
 		// Las ventanas de congelación las pone jighub como servicio: quién puede ponerlas ya lo comprobó él.
 		{opScope{class: scope.Admin}, []string{"verify_cancel", "freeze_set", "freeze_remove"}},
-		// Como `git_import`: `git_push` lee el clon del espejo, una carpeta de jighub, y el emisor solo lo firma para un espejo que él
-		// mismo comprueba (jigdauth/espejar.go).
-		{opScope{class: scope.Admin, also: scope.Admin}, []string{"git_push"}},
 		{opScope{class: scope.Admin, by: byEither}, []string{"project_access", "project_delete"}},
 		// El tope de disco lo decide jighub, también cuando la petición que lo provoca es de una persona. De quién es un proyecto
 		// (qué runners lo prueban), también: jig se lo pide a quien administra el servidor.

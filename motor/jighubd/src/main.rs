@@ -93,6 +93,8 @@ fn die_with(pid: u32) {
 }
 
 fn main() -> ExitCode {
+    // Antes de cualquier hilo: lo que glibc retiene de la memoria liberada crece con sus arenas.
+    jig_fs::limit_heap_arenas();
     let (ajustes, idle_exit) = match parse_args() {
         Ok(Orden::Servir(a, idle)) => (*a, idle),
         Ok(Orden::Version) => {

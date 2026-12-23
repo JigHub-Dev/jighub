@@ -225,6 +225,43 @@ function VistaPrevia({ texto }) {
   return <div class="vista-previa prosa" hx-disable="" aria-live="polite" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
+// Las respuestas guardadas y las plantillas del proyecto, como en los cuadros de la conversación. El servidor las entrega con
+// las variables ya puestas; se piden la primera vez que se abre.
+function Plantillas({ insertar }) {
+  const [lista, setLista] = useState(null)
+  const pide = async (e) => {
+    if (!e.currentTarget.open || lista) return
+    const [, org, proyecto, , n] = location.pathname.split('/')
+    const q = new URLSearchParams({ en: `${org}/${proyecto}` })
+    if (/^\d+$/.test(n || '')) q.set('n', n)
+    try {
+      const r = await fetch(`/ajustes/respuestas/selector?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      setLista(r.ok ? (await r.json()).replies : [])
+    } catch {
+      setLista([])
+    }
+  }
+  return (
+    <details class="resp" onToggle={pide} onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.open) (e.preventDefault(), e.stopPropagation(), (e.currentTarget.open = false)) }}>
+      <summary class="btn btn-fantasma btn-pequeno">Respuestas guardadas</summary>
+      <div class="resp-panel" role="group" aria-label="Respuestas guardadas" aria-live="polite">
+        {lista === null && <p class="resp-vacio">Cargando…</p>}
+        {lista && !lista.length && <p class="resp-vacio">No hay respuestas guardadas ni plantillas.</p>}
+        <ul class="resp-lista" role="list">
+          {(lista || []).map((x) => (
+            <li>
+              <button type="button" class="resp-item" onClick={(e) => { e.currentTarget.closest('details').open = false; insertar(x.text) }}>
+                <b>{x.title}</b>
+                <small>{x.group}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  )
+}
+
 // Un formulario de una caja de texto con Enviar y Cancelar. accion(texto) devuelve una promesa.
 // extra = { boton, accion }: un segundo botón (secundario) que usa su propia acción, como «Empezar revisión».
 function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, accion, cierra, foco = true, extra }) {
@@ -262,6 +299,7 @@ function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, acci
       <div class="form-acciones">
         <button type="button" class="btn btn-primario btn-pequeno" disabled={ocupado} onClick={() => enviar()}>{boton}</button>
         {extra && <button type="button" class="btn btn-pequeno" disabled={ocupado} onClick={() => enviar(extra.accion)}>{extra.boton}</button>}
+        <Plantillas insertar={(x) => escribe(t ? `${t.replace(/\n+$/, '')}\n${x}` : x)} />
         <button type="button" class="btn btn-fantasma btn-pequeno" aria-pressed={previa !== null} disabled={!t.trim()} onClick={() => setPrevia(previa === null ? t : null)}>Vista previa</button>
         <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cancela}>Cancelar</button>
         <span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía · <kbd>Esc</kbd> cancela</span>
@@ -453,8 +491,9 @@ function Hilo({ h, com, base, tx }) {
     }
   }
   return (
-    <section class={'hilo cm-hilo' + (h.resolved ? ' hilo-resuelto' : '') + (h.pending ? ' hilo-pendiente' : '')} aria-label={`Hilo de ${h.comments[0] ? h.comments[0].author : ''}${h.start ? `, líneas ${h.start} a ${h.line}` : ''}`}>
+    <section class={'hilo cm-hilo' + (h.resolved ? ' hilo-resuelto' : '') + (h.pending ? ' hilo-pendiente' : '')} aria-label={`Hilo de ${h.comments[0] ? h.comments[0].author : ''}${h.start ? `, líneas ${h.start} a ${h.line}` : h.line ? '' : ', sobre el archivo entero'}`}>
       {h.start > 0 && <p class="cm-rango">Líneas {h.start}–{h.line}</p>}
+      {h.line === 0 && <p class="cm-rango">Sobre el archivo entero</p>}
       {h.resolved && <p class="cm-resuelto"><I n="circle-check" iconos={com.iconos} /><span>Resuelto{h.by ? ` por ${h.by}` : ''}</span></p>}
       {h.comments.map((c) => <Comentario key={c.id} c={c} com={com} base={base} hilo={h} onCita={com.puede && !h.pending ? cita : undefined} />)}
       {h.omitted > 0 && (
@@ -565,19 +604,62 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, p
   )
 }
 
-// Panel fijo de la revisión por lotes: cuenta los pendientes de quien mira y los envía (comentar, revisado o con reparos) o descarta.
+// Lo que cuelga de una celda o de una fila (celdas.jsx): sus hilos y, si se pidió, el formulario de un hilo nuevo.
+export function DeCelda({ hilos, nuevo, cierraNuevo, com, base, tx, path, side, cell, nombre }) {
+  const borrador = claveNuevo(base, tx, path, `celda-${side}${cell}`)
+  return (
+    <div class="cel-hilos">
+      {hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={tx} />)}
+      {nuevo && (
+        <div class="hilo cm-hilo cm-nuevo">
+          <div class="hilo-pie">
+            <Formulario borrador={borrador} etiqueta={`Comentario sobre la ${nombre}`} placeholder={`Comenta la ${nombre}. Markdown; @nombre avisa a alguien.`} boton="Comentar" cierra={cierraNuevo}
+              accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, path, side, cell }))} />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Los hilos sobre el archivo entero (line 0) y, si se pidió, el formulario de uno nuevo. nuevo: 'abre' o 'repuesto' (un
+// borrador que volvió: no roba el foco).
+export function DelArchivo({ hilos, nuevo, cierraNuevo, com, base, tx, path }) {
+  const borrador = claveNuevo(base, tx, path, 'archivo')
+  const pon = async (datos) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, datos))
+  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? 'Añadir a la revisión' : 'Empezar revisión', accion: (t) => pon({ body: t, path, pending: true }) } : undefined
+  return (
+    <div class="cel-hilos">
+      {hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={tx} />)}
+      {nuevo && (
+        <div class="hilo cm-hilo cm-nuevo">
+          <div class="hilo-pie">
+            <Formulario borrador={borrador} etiqueta="Comentario sobre el archivo entero" placeholder="Comenta el archivo entero. Markdown; @nombre avisa a alguien." boton="Comentar" cierra={cierraNuevo} extra={lote} foco={nuevo !== 'repuesto'}
+              accion={(t) => pon({ body: t, path })} />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Si quedó a medias un comentario sobre este archivo entero.
+export const archivoAMedias = (base, tx, path) => !!borradores.get(claveNuevo(base, tx, path, 'archivo'))?.trim()
+
 // Los hilos cuya línea ya no está en la versión actual de la propuesta: plegados sobre el diff, con el código que comentaban.
-export function Viejos({ hilos, com, base, tx }) {
+export function Viejos({ hilos, com, base, tx, deCeldas }) {
   if (!hilos.length) return null
   const abiertos = hilos.reduce((n, h) => n + (h.resolved ? 0 : 1), 0)
   return (
     <details class="dv-viejos">
       <summary>
-        {hilos.length === 1 ? '1 hilo de una versión anterior' : `${hilos.length} hilos de una versión anterior`}
+        {deCeldas
+          ? hilos.length === 1 ? '1 hilo sobre una celda o una fila' : `${hilos.length} hilos sobre celdas o filas`
+          : hilos.length === 1 ? '1 hilo de una versión anterior' : `${hilos.length} hilos de una versión anterior`}
         {abiertos > 0 && <span class="mut"> · {abiertos} sin resolver</span>}
       </summary>
       {hilos.map((h) => (
-        <section key={h.id} class="dv-viejo" aria-label={`Hilo sobre la línea ${h.line} de una versión anterior`}>
+        <section key={h.id} class="dv-viejo" aria-label={deCeldas ? `Hilo sobre la celda o fila ${h.cell}` : `Hilo sobre la línea ${h.line} de una versión anterior`}>
           {h.ctx?.length > 0 && (
             <pre class="dv-viejo-codigo">
               {h.ctx.map((l) => <span class={l.sel ? 'sel' : undefined}>{l.op + l.text + '\n'}</span>)}
@@ -590,6 +672,7 @@ export function Viejos({ hilos, com, base, tx }) {
   )
 }
 
+// Panel fijo de la revisión por lotes: cuenta los pendientes de quien mira y los envía (comentar, revisado o con reparos) o descarta.
 export function PanelRevision({ com, base, tx }) {
   const n = com.hilos.reduce((k, h) => k + (h.pending ? 1 : 0), 0)
   const [abre, setAbre] = useState(false)

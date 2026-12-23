@@ -43,7 +43,7 @@ func parsePackageJSON(at, src string) jsPkg {
 	entries := []string{d.Main, d.Module, d.Types}
 	entries = append(entries, rootExports(d.Exports, 0)...)
 	for _, e := range entries {
-		if e != "" {
+		if e != "" && len(p.Entries) < maxEntries {
 			p.Entries = append(p.Entries, trimJSExt(path.Clean(e)))
 		}
 	}
@@ -126,7 +126,7 @@ func jsOrigin(o *Origin, pkgs []jsPkg, defSrc string, read func(string) string) 
 			o.Exact = appendNew(o.Exact, pkg.Name+"/"+s)
 		}
 	}
-	// ¿Lo publica el nombre a secas? Si es la entrada, o la entrada lo reexporta (un solo salto).
+	// ¿Lo publica el nombre a secas? Si es la entrada, o la entrada lo reexporta, directamente o por otros archivos.
 	entries := pkg.Entries
 	if len(entries) == 0 {
 		entries = []string{"index", "src/index"}
@@ -135,32 +135,76 @@ func jsOrigin(o *Origin, pkgs []jsPkg, defSrc string, read func(string) string) 
 		o.Exact = appendNew(o.Exact, pkg.Name)
 		return ""
 	}
+	start := make([]string, 0, 3)
 	for _, e := range entries[:min(len(entries), 3)] {
-		base := e
 		if d := path.Dir(pkg.Path); d != "." {
-			base = d + "/" + e
+			e = d + "/" + e
 		}
-		for _, ext := range []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".d.ts"} {
-			src := read(base + ext)
-			if src == "" {
+		start = append(start, e)
+	}
+	if found, renamed := jsReexported(o, start, read); found {
+		o.Exact = appendNew(o.Exact, pkg.Name)
+		o.namedToo = renamed
+	}
+	return ""
+}
+
+const (
+	maxReexportHops  = 4
+	maxReexportFiles = 24 // archivos que se siguen buscando quién reexporta el nombre
+)
+
+// jsReexported sigue desde las entradas del paquete los `export … from` relativos que llevan el nombre hasta el archivo de o.
+// renamed: lo exportado por omisión sale con su nombre (`export { default as Nombre } from`).
+func jsReexported(o *Origin, queue []string, read func(string) string) (found, renamed bool) {
+	full := trimJSExt(o.Path)
+	seen := map[string]bool{}
+	for hop := 0; hop < maxReexportHops && len(queue) > 0; hop++ {
+		var next []string
+		for _, base := range queue {
+			if seen[base] || len(seen) >= maxReexportFiles {
 				continue
+			}
+			seen[base] = true
+			dir, src := path.Dir(base), ""
+			for _, c := range []string{base, base + "/index"} {
+				for _, ext := range []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".d.ts"} {
+					if src = read(c + ext); src != "" {
+						dir = path.Dir(c)
+						break
+					}
+				}
+				if src != "" {
+					break
+				}
 			}
 			for _, m := range jsReexportRE.FindAllStringSubmatch(src, 200) {
 				what, spec := m[1], m[2]
-				if !strings.HasPrefix(spec, ".") || (what != "*" && !regexp.MustCompile(`\b`+name+`\b`).MatchString(what)) {
+				if !strings.HasPrefix(spec, ".") {
 					continue
 				}
-				target := path.Join(path.Dir(base), spec)
-				full := trimJSExt(o.Path)
-				if target = trimJSExt(target); target == full || target+"/index" == full {
-					o.Exact = appendNew(o.Exact, pkg.Name)
-					return ""
+				asName := false
+				if what != "*" {
+					_, _, named := jsClause(what)
+					asName = o.isDefault && named["default"] == o.Name
+					if !asName && named[o.Name] != o.Name { // no lo lleva, o lo saca con otro nombre
+						continue
+					}
 				}
+				target := trimJSExt(path.Join(dir, spec))
+				if target == full || target+"/index" == full {
+					// `export *` no lleva lo exportado por omisión.
+					if o.isDefault && !asName && what == "*" {
+						continue
+					}
+					return true, asName
+				}
+				next = append(next, target)
 			}
-			break
 		}
+		queue = next
 	}
-	return ""
+	return false, false
 }
 
 func appendNew(list []string, v string) []string {
@@ -172,9 +216,9 @@ func appendNew(list []string, v string) []string {
 
 var (
 	jsReexportRE = regexp.MustCompile(`\bexport\s+(?:type\s+)?(\*|\{[^}]*\})\s*from\s*["']([^"'\n]+)["']`)
-	jsImportRE   = regexp.MustCompile(`\bimport\s+(?:type\s+)?([^'";()]*?)\s*\bfrom\s*["']([^"'\n]+)["']`)
-	jsExportRE   = regexp.MustCompile(`\bexport\s+(?:type\s+)?(\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*["']([^"'\n]+)["']`)
-	jsRequireRE  = regexp.MustCompile(`\b(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*["']([^"'\n]+)["']\s*\)`)
+	jsImportRE   = symbols.JSImportRE // las mismas con las que el índice apunta lo que importa un archivo
+	jsExportRE   = symbols.JSExportRE
+	jsRequireRE  = symbols.JSRequireRE
 	jsNameRE     = regexp.MustCompile(`^(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s*(?:\bas\b|:)\s*([A-Za-z_$][\w$]*))?$`)
 	jsStarRE     = regexp.MustCompile(`^\*\s+as\s+([A-Za-z_$][\w$]*)$`)
 )
@@ -210,6 +254,30 @@ func jsClause(clause string) (def, star string, named map[string]string) {
 	return def, star, named
 }
 
+// memberLines son las líneas con `ns.name` o `ns?.name`.
+func memberLines(masked, ns, name string) []int {
+	var out []int
+	line := lineCounter(masked)
+	eachWord(masked, ns, func(at int) {
+		rest := strings.TrimLeft(masked[at+len(ns):], " \t\n")
+		rest, dot := strings.CutPrefix(rest, ".")
+		if !dot {
+			rest, dot = strings.CutPrefix(strings.TrimLeft(masked[at+len(ns):], " \t\n"), "?.")
+		}
+		if !dot {
+			return
+		}
+		rest = strings.TrimLeft(rest, " \t\n")
+		if strings.HasPrefix(rest, name) && (len(rest) == len(name) || !isIdent(rest[len(name)])) {
+			out = append(out, line(at))
+		}
+	})
+	return out
+}
+
+// maxEntries son las entradas de un package.json que se miran: exports puede traer miles.
+const maxEntries = 32
+
 // jsUses busca en un archivo JavaScript o TypeScript de otro proyecto. pkgs son sus package.json.
 func jsUses(o *Origin, pkgs []jsPkg, file, raw string) (File, bool) {
 	own, _ := nearest(file, pkgs, func(p jsPkg) string { return p.Path })
@@ -244,9 +312,14 @@ func jsUses(o *Origin, pkgs []jsPkg, file, raw string) (File, bool) {
 	if len(stmts) == 0 {
 		return File{}, false
 	}
+	// Las sentencias vienen ordenadas por forma (import, export, require), no por su sitio: el contador vale en los dos sentidos.
+	at := lineCounter(src)
+	alone := func(name string) []int {
+		return res.search("bare "+name, func() []int { return bare(masked, name, spans) })
+	}
 	for _, s := range stmts {
 		exact := o.exact(s.spec)
-		line := lineAt(src, s.at)
+		line := at(s.at)
 		res.imported(line)
 		add := func(lines []int, sure bool) {
 			if sure && exact && !o.Member {
@@ -263,38 +336,23 @@ func jsUses(o *Origin, pkgs []jsPkg, file, raw string) (File, bool) {
 			star, def = def, ""
 		}
 		if s.export {
-			if _, ok := named[o.Name]; ok && !o.isDefault {
-				add([]int{lineAt(src, s.at+strings.Index(src[s.at:], o.Name))}, true)
+			if _, ok := named[o.Name]; ok && (!o.isDefault || o.namedToo) {
+				add([]int{at(s.at + strings.Index(src[s.at:], o.Name))}, true)
 			}
 			continue
 		}
 		member := func(ns string, sure bool) {
-			var lines []int
-			eachWord(masked, ns, func(at int) {
-				rest := strings.TrimLeft(masked[at+len(ns):], " \t\n")
-				rest, dot := strings.CutPrefix(rest, ".")
-				if !dot {
-					rest, dot = strings.CutPrefix(strings.TrimLeft(masked[at+len(ns):], " \t\n"), "?.")
-				}
-				if !dot {
-					return
-				}
-				rest = strings.TrimLeft(rest, " \t\n")
-				if strings.HasPrefix(rest, o.Name) && (len(rest) == len(o.Name) || !isIdent(rest[len(o.Name)])) {
-					lines = append(lines, lineAt(masked, at))
-				}
-			})
-			add(lines, sure)
+			add(res.search("member "+ns, func() []int { return memberLines(masked, ns, o.Name) }), sure)
 		}
-		if local, ok := named[o.Name]; ok && !o.isDefault {
-			add(bare(masked, local, spans), true)
+		if local, ok := named[o.Name]; ok && (!o.isDefault || o.namedToo) {
+			add(alone(local), true)
 		}
 		if local, ok := named["default"]; ok && o.isDefault {
-			add(bare(masked, local, spans), true)
+			add(alone(local), true)
 		}
 		if def != "" {
 			if o.isDefault {
-				add(bare(masked, def, spans), true)
+				add(alone(def), true)
 			} else {
 				member(def, false)
 			}

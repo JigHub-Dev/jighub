@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"jighub/internal/campoerr"
 )
 
 // Perfil completo (docs/COMUNIDAD-WEB.md, «Perfil completo»): estado de la cuenta, enlaces propios y listas de proyectos destacados.
@@ -62,11 +64,12 @@ const (
 	ExpiryWeek  = "semana"
 
 	expiryKeep = "hasta-"
-	maxExpiry  = 8 * 24 * time.Hour // nada dura más que «esta semana»
+	maxExpiry  = 367 * 24 * time.Hour // nada dura más de un año
 )
 
 // StatusExpiry convierte la elección en el momento en que vence (cero: nunca). «hoy» y «semana» terminan a medianoche UTC (la semana,
-// en la del lunes), porque jighub no sabe la zona horaria de la persona.
+// en la del lunes), porque jighub no sabe la zona horaria de la persona. Una fecha (AAAA-MM-DD) dura hasta el final de ese día
+// en UTC, a un año como mucho («de vacaciones hasta el 5»).
 func StatusExpiry(choice string, now time.Time) (time.Time, error) {
 	now = now.UTC()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -91,7 +94,17 @@ func StatusExpiry(choice string, now time.Time) (time.Time, error) {
 			}
 		}
 	}
-	return time.Time{}, userError("elige cuándo vence el estado: nunca, en 1 hora, hoy o esta semana")
+	if day, err := time.Parse(time.DateOnly, choice); err == nil {
+		switch end := day.AddDate(0, 0, 1); {
+		case !end.After(now):
+			return time.Time{}, userError("esa fecha ya pasó")
+		case end.After(now.Add(maxExpiry)):
+			return time.Time{}, userError("el estado puede durar hasta un año")
+		default:
+			return end, nil
+		}
+	}
+	return time.Time{}, userError("elige cuándo vence el estado: nunca, en 1 hora, hoy, esta semana o una fecha (AAAA-MM-DD)")
 }
 
 // KeepExpiry es el valor de la opción «como está» para un estado que vence en t.
@@ -128,7 +141,7 @@ func CleanStatus(message, availability string) (Status, error) {
 	}
 	a := strings.ToLower(strings.TrimSpace(availability))
 	if a != "" && AvailabilityLabel(a) == "" {
-		return Status{}, userError("la disponibilidad es disponible, ocupada o fuera")
+		return Status{}, campoerr.Con(userError("la disponibilidad es disponible, ocupada o fuera"), campoerr.Dato{Field: "availability", Allowed: Availabilities})
 	}
 	return Status{Message: m, Availability: a}, nil
 }
@@ -158,7 +171,7 @@ func (s *Service) StatusByHandles(ctx context.Context, handles []string) (map[st
 	if len(handles) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT u.handle, ps.message, ps.availability, ps.updated_at FROM profile_status ps JOIN users u ON u.id = ps.user_id
+	rows, err := s.pool.Query(ctx, `SELECT u.handle, ps.message, ps.availability, ps.updated_at, ps.expires_at FROM profile_status ps JOIN users u ON u.id = ps.user_id
 		WHERE u.handle = ANY($1) AND (ps.message <> '' OR ps.availability <> '') AND `+liveStatus, handles)
 	if err != nil {
 		return nil, err
@@ -167,8 +180,12 @@ func (s *Service) StatusByHandles(ctx context.Context, handles []string) (map[st
 	for rows.Next() {
 		var h string
 		var st Status
-		if err := rows.Scan(&h, &st.Message, &st.Availability, &st.UpdatedAt); err != nil {
+		var until *time.Time
+		if err := rows.Scan(&h, &st.Message, &st.Availability, &st.UpdatedAt, &until); err != nil {
 			return nil, err
+		}
+		if until != nil {
+			st.ExpiresAt = until.UTC()
 		}
 		out[h] = st
 	}

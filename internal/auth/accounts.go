@@ -139,6 +139,7 @@ func (s *Service) loginWithProfile(ctx context.Context, p social.Profile, d OAut
 	if d.LinkUser != nil {
 		return s.link(ctx, p, *d.LinkUser, o)
 	}
+	o.Policy = s.policyNow(ctx, s.q, o.Policy)
 	id, err := s.q.GetIdentity(ctx, store.GetIdentityParams{Provider: p.Provider, Subject: p.Subject})
 	switch {
 	case err == nil:
@@ -273,8 +274,10 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 		default:
 			return ErrSignupClosed
 		}
-		if self && !s.signupDomainOK(p.Email, proven) {
-			return ErrDomainNotAllowed
+		if self {
+			if err := s.admitted(ctx, q, p.Email, proven); err != nil {
+				return err
+			}
 		}
 		if !first {
 			if err := s.roomFor(ctx, q, linkAdmin(link.Inv)); err != nil {
@@ -506,8 +509,8 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 			if email, err = takeProvenEmail(ctx, q, d.Code); err != nil {
 				return err
 			}
-			if !s.signupDomainOK(email, true) {
-				return ErrDomainNotAllowed
+			if err := s.admitted(ctx, q, email, true); err != nil {
+				return err
 			}
 		}
 		// La organización antes que la fila de la cuenta, como en SCIM (DirectoryAccount).
@@ -659,8 +662,8 @@ func (s *Service) RemoveIdentity(ctx context.Context, user, identity uuid.UUID, 
 	})
 }
 
-// ErrLastStrongFactor se devuelve al quitar la última passkey de quien no tiene TOTP y es miembro de una organización
-// que exige verificación en dos pasos: se quedaría sin poder abrir sus proyectos.
+// ErrLastStrongFactor se devuelve al quitar la última passkey de quien no tiene TOTP y es miembro o colaborador externo
+// de una organización que exige verificación en dos pasos: se quedaría sin poder abrir sus proyectos.
 var ErrLastStrongFactor = errors.New("no puedes quitar tu última passkey: una organización tuya exige verificación en dos pasos o una passkey. Activa antes la verificación en dos pasos")
 
 // guardLastFactor impide quitar la única passkey cuando la cuenta se quedaría sin passkey ni TOTP dentro de una

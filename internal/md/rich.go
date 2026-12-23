@@ -126,10 +126,12 @@ func (richExtension) Extend(m goldmark.Markdown) {
 			util.Prioritized(imageTransformer{}, 860),
 			util.Prioritized(emojiTransformer{}, 950),
 			util.Prioritized(taskTransformer{}, 960),
+			util.Prioritized(colorTransformer{}, 970),
 		),
 	)
 	m.Renderer().AddOptions(renderer.WithNodeRenderers(
 		util.Prioritized(blockRenderer{}, 400),
+		util.Prioritized(colorRenderer{}, 400),
 	))
 }
 

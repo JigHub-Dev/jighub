@@ -181,7 +181,7 @@ func (s *Service) loginWithSSO(ctx context.Context, in SSOLogin) (SSOOutcome, er
 			if err := q.TouchIdentity(ctx, store.TouchIdentityParams{ID: existing.ID, Login: ssoLogin(cl), Email: optStr(cl.Email), EmailVerified: true, AvatarUrl: existing.AvatarUrl}); err != nil {
 				return err
 			}
-			m, err := s.ssoEnsureMember(ctx, q, conn, user, in.Client.IP, domain, false)
+			m, err := s.ssoEnsureMember(ctx, q, conn, user, cl.Groups, in.Client.IP, domain, false)
 			if err == nil && m.joined && in.IdPInitiated {
 				return ErrSSOIdPStart // deshace la transacción: no queda sumada
 			}
@@ -327,7 +327,7 @@ func (s *Service) ssoLink(ctx context.Context, in SSOLogin, domain string, exist
 		} else if err := q.TouchIdentity(ctx, store.TouchIdentityParams{ID: existing.ID, Login: ssoLogin(cl), Email: optStr(cl.Email), EmailVerified: true, AvatarUrl: existing.AvatarUrl}); err != nil {
 			return err
 		}
-		m, err := s.ssoEnsureMember(ctx, q, conn, u, in.Client.IP, domain, false)
+		m, err := s.ssoEnsureMember(ctx, q, conn, u, cl.Groups, in.Client.IP, domain, false)
 		if err == nil && m.joined && !in.Consent {
 			return ErrSSOLinkConsent // deshace la transacción: no queda sumada
 		}
@@ -392,10 +392,10 @@ type ssoMembership struct {
 	invite      *store.OrgMemberInvite
 }
 
-// ssoEnsureMember suma a la persona a la organización con el rol por defecto de la conexión si todavía no es miembro. Quien
-// ya es miembro conserva su rol (el SSO no sube ni baja a nadie). En la nube, a una cuenta que ya existía no la suma: entrar
+// ssoEnsureMember suma a la persona a la organización con el rol por defecto de la conexión, o el de sus grupos, si todavía no
+// es miembro, y la pone en los equipos de sus grupos. Quien ya es miembro conserva su rol (el SSO no sube ni baja a nadie). En la nube, a una cuenta que ya existía no la suma: entrar
 // por SSO (por enlace, desde el panel del proveedor o como sea) no acepta nada; eso se hace con un botón en jighub.
-func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn store.SsoConnection, u store.User, ip, domain string, newAccount bool) (ssoMembership, error) {
+func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn store.SsoConnection, u store.User, groups []string, ip, domain string, newAccount bool) (ssoMembership, error) {
 	var m ssoMembership
 	if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: conn.OrgID, UserID: u.ID}); err == nil {
 		return m, nil
@@ -435,9 +435,9 @@ func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn st
 			return m, err
 		}
 	}
-	role := conn.DefaultRole
-	if role == "owner" || role == "" { // la base ya lo impide; esto es el cinturón
-		role = "reader"
+	role, teams, err := accounts.SSOGrantFor(ctx, q, conn, groups) // nunca owner
+	if err != nil {
+		return m, err
 	}
 	if ask {
 		inv, created, err := accounts.OfferBySSO(ctx, q, conn.OrgID, u.ID, role, conn.CreatedBy, s.now())
@@ -458,6 +458,9 @@ func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn st
 		}
 	}
 	if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: conn.OrgID, UserID: u.ID, Role: role}); err != nil {
+		return m, err
+	}
+	if err := accounts.AddSSOTeams(ctx, q, conn.OrgID, u, teams, ip); err != nil {
 		return m, err
 	}
 	return ssoMembership{joined: true}, audit.Write(ctx, q, audit.Event{OrgID: &conn.OrgID, ActorID: u.ID, ActorKind: u.Kind, Action: audit.SSOJIT, ResourceKind: "user", ResourceID: u.Handle, IP: ip,
@@ -495,7 +498,7 @@ func (s *Service) ssoCreateUser(ctx context.Context, q *store.Queries, conn stor
 		Email: optStr(cl.Email), EmailVerified: true, DisplayName: cl.Name, AvatarUrl: ""}); err != nil {
 		return store.User{}, err
 	}
-	_, err = s.ssoEnsureMember(ctx, q, conn, u, ip, domain, true)
+	_, err = s.ssoEnsureMember(ctx, q, conn, u, cl.Groups, ip, domain, true)
 	return u, err
 }
 

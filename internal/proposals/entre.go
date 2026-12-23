@@ -7,12 +7,14 @@ package proposals
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
+	"jighub/internal/trunks"
 	"jighub/internal/udiff"
 )
 
@@ -37,8 +39,20 @@ func (f file) same(o file) bool {
 
 func (s *Service) fileAt(ctx context.Context, loaded int, project string, tx uint64, path string) (f file, err error) {
 	f.content, f.exec, f.exists, err = s.readHolding(ctx, loaded, project, tx, path)
+	var big *jigd.ContentTooLarge
+	if errors.As(err, &big) {
+		err = bigFile{big}
+	}
 	return f, err
 }
+
+// bigFile es un archivo que pesa más de lo que admite una propuesta. Es a la vez un fallo que se enseña tal cual (IsUserError) y,
+// para quien quiere decirlo a su manera (aldia.go), el *jigd.ContentTooLarge que dice cuál.
+type bigFile struct{ big *jigd.ContentTooLarge }
+
+func (b bigFile) Error() string { return fileTooBig(b.big.Path, b.big.Size) }
+
+func (b bigFile) Unwrap() []error { return []error{b.big, &Error{Msg: b.Error()}} }
 
 // fromSource arma el cambio que va de From a To en el proyecto fuente sobre el proyecto p en `base`, mezclando a tres vías: lo que
 // p ya tiene se salta, lo que p no tocó se toma entero y lo que tocaron los dos se mezcla por líneas o se rechaza con su ruta.
@@ -50,10 +64,21 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 	if p.JigdDoubtMs != nil || src.Project.JigdDoubtMs != nil {
 		return nil, fail("No se puede traer nada entre estos proyectos hasta decidir si el que tiene jig es el mismo o es otro.")
 	}
+	if src.Trunk != "" {
+		if trunks.ValidTrunkName(src.Trunk) != nil {
+			return nil, fail("Ese tronco no es válido.")
+		}
+		// @1 es el nacimiento del tronco, con el árbol entero de donde salió: desde @0 se propondría todo ese árbol.
+		if src.From == 0 {
+			return nil, fail("En un tronco el rango empieza en @1, su nacimiento, o después.")
+		}
+	}
 	if src.To <= src.From {
 		return nil, fail("El rango de origen va de un @N a otro más nuevo (por ejemplo @%d..@%d).", src.From, src.From+1)
 	}
 	from := src.Project.JigdProject
+	// Solo las lecturas del origen van a su tronco: lo que hay en p se lee siempre de `principal`.
+	theirCtx := jigd.WithTrunk(ctx, src.Trunk)
 	// Al proponer de vuelta, lo que el derivado trajo del original dentro del rango (had..got) no es cambio suyo (aldia.go).
 	// Solo nombres: el texto del rango puede pesar decenas de megas y aquí no se usa.
 	var d jigd.Diff
@@ -68,7 +93,11 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 				return err
 			}
 		}
-		d, err = s.jig.DiffRange(ctx, from, src.From, src.To, "", true)
+		d, err = s.jig.DiffRange(theirCtx, from, src.From, src.To, "", true)
+		var refused *jigd.Error
+		if errors.As(err, &refused) && (refused.Code == "NotFound" || refused.Code == "InvalidArgument") {
+			return fail("No se encontró ese rango en el origen: comprueba el tronco y que @%d y @%d existan en él.", src.From, src.To)
+		}
 		return err
 	})
 	if err != nil {
@@ -91,21 +120,24 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 			return nil, err
 		}
 	}
-	if len(paths) > MaxFiles {
-		return nil, fail("Ese rango toca %d archivos y una propuesta admite hasta %d: hazlo por partes, con un @N más cercano.", len(paths), MaxFiles)
+	// El tope de la propuesta cuenta lo que de verdad cambia (al final del bucle); este solo acota cuánto se lee para saberlo.
+	most := CurrentLimits().Files
+	if len(paths) > 10*most {
+		return nil, fail("Ese rango toca %d archivos: propónlo por partes, con un @N más cercano.", len(paths))
 	}
 	var out []target
+	count := 0 // archivos que cambian o chocan
 	var clashes []string
 	var read budget
 	for _, path := range paths {
 		if err := udiff.ValidPath(path); err != nil {
 			return nil, fail("%v", err)
 		}
-		was, err := s.fileAt(ctx, read.held, from, src.From, path)
+		was, err := s.fileAt(theirCtx, read.held, from, src.From, path)
 		if err != nil {
 			return nil, err
 		}
-		theirs, err := s.fileAt(ctx, read.held+len(was.content), from, src.To, path)
+		theirs, err := s.fileAt(theirCtx, read.held+len(was.content), from, src.To, path)
 		if err != nil {
 			return nil, err
 		}
@@ -115,6 +147,7 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 				return nil, err
 			}
 			if !ok {
+				count++
 				clashes = append(clashes, path)
 				continue
 			}
@@ -130,11 +163,13 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		next := theirs
 		if !mine.same(was) {
 			if !was.exists || !theirs.exists || !mine.exists || isBinary(was.content) || isBinary(theirs.content) || isBinary(mine.content) {
+				count++
 				clashes = append(clashes, path)
 				continue
 			}
 			merged, ok := udiff.Merge3(ctx, string(was.content), string(mine.content), string(theirs.content))
 			if !ok {
+				count++
 				clashes = append(clashes, path)
 				continue
 			}
@@ -145,6 +180,9 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 			if next.same(mine) {
 				continue
 			}
+		}
+		if count++; count > most {
+			continue // ya no cabe: solo se cuenta, para decir cuánto sobra
 		}
 		t := target{path: path, base: mine.content, baseExists: mine.exists, exec: next.exec}
 		switch {
@@ -159,6 +197,9 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 			return nil, err
 		}
 		out = append(out, t)
+	}
+	if count > most {
+		return nil, fail("Ese rango toca %d archivos y una propuesta admite hasta %d (sobran %d): hazlo por partes, con un @N más cercano.", count, most, count-most)
 	}
 	if len(clashes) > 0 {
 		return out, clashError(clashes) // lo que sí se puede mezclar va con el error: «Traer» aparta antes lo que no trae

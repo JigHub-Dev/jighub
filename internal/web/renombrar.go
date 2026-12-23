@@ -21,9 +21,9 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/nombre", s.acct(s.orgRename))
-		g.HandleFunc("POST /orgs/{org}/nombre", s.acct(s.fresh(s.orgRenamePost)))
+		g.HandleFunc("POST /orgs/{org}/nombre", s.acct(s.orgRenamePost))
 		g.HandleFunc("GET /ajustes/nombre", s.acct(s.accountRename))
-		g.HandleFunc("POST /ajustes/nombre", s.acct(s.fresh(s.accountRenamePost)))
+		g.HandleFunc("POST /ajustes/nombre", s.acct(s.accountRenamePost))
 		p.HandleFunc("GET /{org}/{proj}/ajustes/nombre", s.project(s.projectRename))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/nombre", s.project(s.projectRenamePost))
 	})
@@ -185,7 +185,7 @@ func (s *Server) projectRename(w http.ResponseWriter, r *http.Request, ref Proje
 
 func (s *Server) projectRenamePost(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
-	if !ok || !s.formOrFail(w, r) || !s.requireConfirmed(w, r, *u) {
+	if !ok || !s.formOrFail(w, r) {
 		return
 	}
 	p, err := s.accounts.RenameProject(r.Context(), c, ref.Project, formVal(r, "nombre"), formVal(r, "confirmar"))

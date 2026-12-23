@@ -45,10 +45,10 @@ func localRange(rng string) bool {
 	return false
 }
 
-// yarnSpecs parte la cabecera `a@^1, "@b/c@^2"`.
-func yarnSpecs(s string) []string {
+// yarnSpecs parte la cabecera `a@^1, "@b/c@^2"`, hasta limit especificaciones.
+func yarnSpecs(s string, limit int) []string {
 	var out []string
-	for s != "" {
+	for s != "" && len(out) < limit {
 		var spec string
 		if s[0] == '"' {
 			var ok bool
@@ -85,6 +85,7 @@ func parseYarnClassic(ctx context.Context, b *builder, data []byte) error {
 		cur     *yarnEntry
 		section string
 		deps    int
+		specs   int
 	)
 	err := eachLine(ctx, data, func(line string) {
 		indent, text := indentOf(line)
@@ -100,7 +101,13 @@ func parseYarnClassic(ctx context.Context, b *builder, data []byte) error {
 				b.truncated = true
 				return
 			}
-			cur = &yarnEntry{specs: yarnSpecs(head)}
+			// Una sola cabecera puede traer millones de especificaciones, y cada una ocupa su sitio en el índice.
+			list := yarnSpecs(head, maxEdges-specs)
+			specs += len(list)
+			if specs >= maxEdges {
+				b.truncated = true
+			}
+			cur = &yarnEntry{specs: list}
 			entries = append(entries, cur)
 		case cur == nil:
 		case indent == 2:

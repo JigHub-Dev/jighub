@@ -1,0 +1,46 @@
+package web
+
+import (
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+templ adminSignupPage(vm AdminSignupVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-ancha admin">
+			@adminHeader("altas", "Altas", "Quién puede crear una cuenta, y cerrarlo más sin reiniciar el servidor.")
+			if vm.Error != "" {
+				<p class="aviso-bloque" role="alert">{ vm.Error }</p>
+			}
+			<section class="seccion" aria-labelledby="al-hoy-t">
+				<h2 id="al-hoy-t">Ahora</h2>
+				<dl class="datos">
+					<div><dt>Quién crea cuentas</dt><dd>{ vm.Effective }</dd></div>
+					<div><dt>Altas en las últimas 24 horas</dt><dd><a href="/admin/cuentas?alta=24h">{ vm.Today }</a></dd></div>
+					<div><dt>Plazas para cuentas</dt><dd>{ vm.Places }</dd></div>
+					if len(vm.ConfDoms) > 0 {
+						<div><dt>Dominios de la configuración</dt><dd class="mono">{ strings.Join(vm.ConfDoms, ", ") }</dd></div>
+					}
+					if len(vm.ConfBlock) > 0 {
+						<div><dt>Bloqueados en la configuración</dt><dd class="mono">{ strings.Join(vm.ConfBlock, ", ") }</dd></div>
+					}
+				</dl>
+				<p class="mut">La configuración del servidor (<code>JIGHUB_SIGNUP</code> y sus dominios) es el máximo de apertura: desde aquí solo se cierra.</p>
+			</section>
+			<section class="seccion" aria-labelledby="al-cerrar-t">
+				<h2 id="al-cerrar-t">Cerrar más</h2>
+				<form class="form" method="post" action={ templ.SafeURL(signupAdminPath) }>
+					@ui.Field(ui.FieldProps{ID: "al-registro", Label: "Registro", Hint: "Tus invitaciones siguen creando cuentas con cualquiera de las opciones."}) {
+						@adminSelect("al-registro", "registro", vm.Policy, vm.Policies)
+					}
+					@ui.TextArea(ui.FieldProps{ID: "dominios", Label: "Solo estos dominios de correo", Optional: true, Rows: 3, Value: vm.Domains, Hint: "Uno por línea. Vale para quien se da de alta por su cuenta; no para tus invitaciones, el inicio de sesión único ni SCIM. Vacío: sin límite añadido."})
+					@ui.TextArea(ui.FieldProps{ID: "bloqueados", Label: "Dominios que no abren cuenta", Optional: true, Rows: 3, Value: vm.Blocked, Hint: "Uno por línea, con sus subdominios. Además de los de usar y tirar, que ya se rechazan."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					</div>
+				</form>
+			</section>
+		</div>
+	}
+}

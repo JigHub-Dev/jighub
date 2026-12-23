@@ -12,8 +12,8 @@ import (
 var (
 	pyNameRE  = regexp.MustCompile(`(?m)^\s*name\s*=\s*["']?([A-Za-z0-9][A-Za-z0-9._-]*)`)
 	pySetupRE = regexp.MustCompile(`\bname\s*=\s*["']([A-Za-z0-9][A-Za-z0-9._-]*)["']`)
-	pyFromRE  = regexp.MustCompile(`(?m)^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n;#]+)`)
-	pyPlainRE = regexp.MustCompile(`(?m)^[ \t]*import[ \t]+([^\n;#]+)`)
+	pyFromRE  = symbols.PyFromRE // las mismas con las que el índice apunta lo que importa un archivo
+	pyPlainRE = symbols.PyImportRE
 	pyItemRE  = regexp.MustCompile(`^([\w.]+|\*)(?:[ \t]+as[ \t]+(\w+))?$`)
 )
 
@@ -115,7 +115,7 @@ func pyOrigin(o *Origin, manifests []manifest, isPackage func(string) bool, read
 			if tail, ok := strings.CutPrefix(from, "."); ok {
 				from = strings.Join(parts[:i], ".") + "." + strings.TrimPrefix(tail, ".")
 			}
-			if from != module {
+			if !slices.Contains(o.Exact, from) { // de abajo arriba: un paquete puede reexportar lo que otro ya reexportó
 				continue
 			}
 			for _, it := range pyItems(m[2]) {
@@ -131,7 +131,10 @@ func pyOrigin(o *Origin, manifests []manifest, isPackage func(string) bool, read
 // pyItems parte «a, b as c» o «(a,\n b)» en pares nombre y alias.
 func pyItems(list string) [][2]string {
 	var out [][2]string
-	for _, part := range strings.Split(strings.Trim(strings.TrimSpace(list), "()"), ",") {
+	for part := range strings.SplitSeq(strings.Trim(strings.TrimSpace(list), "()"), ",") {
+		if len(out) >= maxImportsRead {
+			break
+		}
 		if m := pyItemRE.FindStringSubmatch(strings.Join(strings.Fields(strings.ReplaceAll(part, `\`, " ")), " ")); m != nil {
 			out = append(out, [2]string{m[1], m[2]})
 		}
@@ -167,6 +170,8 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 		items [][2]string
 	}
 	var froms []from
+	at := lineCounter(src)
+	items := 0 // lo importado que se sigue, entre todas las sentencias
 	for _, m := range pyFromRE.FindAllStringSubmatchIndex(masked, 500) {
 		spans = append(spans, [2]int{m[0], m[1]})
 		spec := masked[m[2]:m[3]]
@@ -174,9 +179,13 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 			continue
 		}
 		imported = true
-		res.imported(lineAt(src, m[0]))
-		froms = append(froms, from{spec, pyItems(masked[m[4]:m[5]])})
+		res.imported(at(m[0]))
+		names := pyItems(masked[m[4]:m[5]])
+		names = names[:min(len(names), 2*maxImportsRead-items)]
+		items += len(names)
+		froms = append(froms, from{spec, names})
 	}
+	taken := map[ns]bool{}
 	for _, m := range pyPlainRE.FindAllStringSubmatchIndex(masked, 500) {
 		spans = append(spans, [2]int{m[0], m[1]})
 		for _, it := range pyItems(masked[m[2]:m[3]]) {
@@ -184,16 +193,25 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 				continue
 			}
 			imported = true
-			res.imported(lineAt(src, m[0]))
+			res.imported(at(m[0]))
 			local := it[1]
 			if local == "" {
 				local = it[0]
 			}
-			spaces = append(spaces, ns{local, it[0]})
+			if x := (ns{local, it[0]}); !taken[x] && len(spaces) < maxImportsRead {
+				taken[x] = true
+				spaces = append(spaces, x)
+			}
 		}
 	}
 	if !imported {
 		return File{}, false
+	}
+	alone := func(name string) []int {
+		return res.search("bare "+name, func() []int { return bare(masked, name, spans) })
+	}
+	under := func(prefix string) []int {
+		return res.search("dot "+prefix, func() []int { return dotted(masked, prefix, o.Name, spans) })
 	}
 	for _, f := range froms {
 		for _, it := range f.items {
@@ -205,13 +223,16 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 			case name == "*":
 				if o.exact(f.spec) && !o.Member {
 					res.doubt("importa con *: el nombre suelto puede ser de otra cosa")
-					res.maybe = append(res.maybe, bare(masked, o.Name, spans)...)
+					res.maybe = append(res.maybe, alone(o.Name)...)
 				}
 			case name == o.Name:
-				add(bare(masked, local, spans), f.spec)
+				add(alone(local), f.spec)
 			default: // puede ser un submódulo: from paquete import modulo
 				if sub := f.spec + "." + name; o.within(sub) {
-					spaces = append(spaces, ns{local, sub})
+					if x := (ns{local, sub}); !taken[x] && len(spaces) < 2*maxImportsRead {
+						taken[x] = true
+						spaces = append(spaces, x)
+					}
 				}
 			}
 		}
@@ -226,10 +247,10 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 				}
 				tail = "." + t
 			}
-			add(dotted(masked, s.local+tail, o.Name, spans), spec)
+			add(under(s.local+tail), spec)
 		}
 		if !o.exact(s.spec) {
-			add(dotted(masked, s.local, o.Name, spans), s.spec)
+			add(under(s.local), s.spec)
 		}
 	}
 	if o.Member {
@@ -248,11 +269,12 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 
 // dotted son las líneas donde aparece `prefix.name`, fuera de skip.
 func dotted(masked, prefix, name string, skip [][2]int) []int {
+	line := lineCounter(masked)
 	var out []int
 	full := prefix + "." + name
 	eachWord(masked, full, func(at int) {
 		if !inSpans(skip, at) && before(masked, at) != '.' {
-			out = append(out, lineAt(masked, at))
+			out = append(out, line(at))
 		}
 	})
 	return out

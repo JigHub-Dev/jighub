@@ -1,0 +1,108 @@
+package web
+
+// Traer la wiki de un zip (internal/migrate/wiki_zip.go): /{org}/{proj}/wiki/-/importar.
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"jighub/internal/migrate"
+	"jighub/internal/store"
+)
+
+func init() {
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
+		if s.wiki == nil {
+			return
+		}
+		p.HandleFunc("GET /{org}/{proj}/wiki/-/importar", s.project(s.wikiImportForm))
+		p.HandleFunc("POST /{org}/{proj}/wiki/-/importar", s.project(s.wikiImportUpload))
+	})
+}
+
+// isWikiImport: la subida del zip, «/organización/proyecto/wiki/-/importar».
+func isWikiImport(path string) bool {
+	p := strings.Split(path, "/")
+	return len(p) == 6 && p[3] == "wiki" && p[4] == "-" && p[5] == "importar"
+}
+
+type wikiImportVM struct {
+	Page    Page
+	Base    string
+	Problem string
+	Result  *migrate.WikiZipResult
+}
+
+// wikiImportMay niega, antes de recibir nada, a quien no puede editar.
+func (s *Server) wikiImportMay(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) bool {
+	access, err := s.wiki.Access(r.Context(), ref.Project, wikiWho(u))
+	if err == nil && !access.Edit {
+		err = access.Why
+	}
+	if err != nil {
+		s.wikiFail(w, r, err)
+		return false
+	}
+	return true
+}
+
+func (s *Server) wikiImportPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, status int, vm wikiImportVM) {
+	vm.Base = wikiBase(ref)
+	vm.Page = s.wikiPage(w, r, ref, u, "Importar a la wiki", Crumb{Label: "Importar"})
+	s.render(w, r, status, wikiImportView(vm))
+}
+
+func (s *Server) wikiImportForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if !s.wikiImportMay(w, r, ref, u) {
+		return
+	}
+	s.wikiImportPage(w, r, ref, u, http.StatusOK, wikiImportVM{})
+}
+
+func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if u == nil {
+		s.toLogin(w, r)
+		return
+	}
+	if !s.wikiImportMay(w, r, ref, u) {
+		return
+	}
+	to := wikiBase(ref) + "/-/importar"
+	done, ok := s.receiveImage(w, r, to, migrate.WikiZipMax+64<<10)
+	if !ok {
+		return
+	}
+	defer done()
+	if err := r.ParseMultipartForm(64 << 10); err != nil {
+		msg := "No entendimos ese formulario. Recarga la página e inténtalo otra vez."
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			msg = "El zip pasa de 16 MiB. Pártelo en varios: lo que ya esté no se duplica."
+		}
+		s.wikiImportPage(w, r, ref, u, http.StatusBadRequest, wikiImportVM{Problem: msg})
+		return
+	}
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
+	f, head, err := r.FormFile("zip")
+	if err != nil {
+		s.wikiImportPage(w, r, ref, u, http.StatusUnprocessableEntity, wikiImportVM{Problem: "Elige el archivo zip."})
+		return
+	}
+	defer f.Close()
+	who, ok := s.wikiSigned(r)
+	if !ok {
+		s.toLogin(w, r)
+		return
+	}
+	res, err := migrate.ImportWikiZip(r.Context(), s.wiki, ref.Project, who, f, head.Size)
+	if err != nil {
+		status, msg, ok := wikiProblem(w, err)
+		if !ok {
+			s.logErr(r, err)
+		}
+		s.wikiImportPage(w, r, ref, u, status, wikiImportVM{Problem: msg})
+		return
+	}
+	s.wikiImportPage(w, r, ref, u, http.StatusOK, wikiImportVM{Result: &res})
+}

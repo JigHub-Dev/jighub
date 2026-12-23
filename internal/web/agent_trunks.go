@@ -108,21 +108,27 @@ func (s *Server) agentTrunksSave(w http.ResponseWriter, r *http.Request, u store
 		s.render(w, r, http.StatusUnprocessableEntity, agentTrunksPage(vm))
 		return
 	}
-	event := audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentTrunksSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP}
 	if formVal(r, "quitar") != "" || names == nil {
-		err = s.q.AgentTrunksDelete(ctx, a.ID)
-		if err == nil {
-			event.Detail = map[string]any{"troncos": "todos"}
-			s.audit.Log(ctx, event.By(c.Actor))
-		}
-		s.finish(w, r, base+"/troncos", err, "Sin límite de troncos.")
+		s.finish(w, r, base+"/troncos", s.putAgentTrunks(ctx, c, a, nil), "Sin límite de troncos.")
 		return
 	}
-	by := c.Actor.ID
-	err = s.q.AgentTrunksPut(ctx, store.AgentTrunksPutParams{AgentID: a.ID, Trunks: names, UpdatedBy: &by})
-	if err == nil {
+	s.finish(w, r, base+"/troncos", s.putAgentTrunks(ctx, c, a, names), "Troncos guardados.")
+}
+
+// putAgentTrunks pone los troncos de un agente (nil: todos) y lo apunta. Quien llama ya comprobó que c lo gestiona.
+func (s *Server) putAgentTrunks(ctx context.Context, c accounts.Caller, a store.User, names []string) error {
+	event := audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentTrunksSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP,
+		Detail: map[string]any{"troncos": "todos"}}
+	var err error
+	if names == nil {
+		err = s.q.AgentTrunksDelete(ctx, a.ID)
+	} else {
 		event.Detail = map[string]any{"troncos": names}
+		by := c.Actor.ID
+		err = s.q.AgentTrunksPut(ctx, store.AgentTrunksPutParams{AgentID: a.ID, Trunks: names, UpdatedBy: &by})
+	}
+	if err == nil {
 		s.audit.Log(ctx, event.By(c.Actor))
 	}
-	s.finish(w, r, base+"/troncos", err, "Troncos guardados.")
+	return err
 }

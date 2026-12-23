@@ -13,31 +13,31 @@ import (
 	"io"
 	"time"
 
+	"github.com/google/uuid"
 	"jighub/internal/conv"
 	"jighub/internal/issueimport"
 )
 
-// Piezas que se pueden migrar, en el orden en que corren. El código va primero porque lo demás se enlaza con los @N que la historia crea.
+// Piezas que se pueden migrar, en el orden en que corren. El código no se trae: se sube antes con `jig git upload`, y lo demás se
+// enlaza con los @N de esa historia.
 const (
-	PieceCode       = "code"
 	PieceLabels     = "labels"
 	PieceMilestones = "milestones"
 	PieceIssues     = "issues"
 	PieceReleases   = "releases"
 	PiecePulls      = "pulls"
-	PieceWiki       = "wiki"
+	// PieceWiki es de GitLab, Gitea y Forgejo (wiki.go).
+	PieceWiki = "wiki"
 	// PieceDiscussions es solo de GitHub (discussions.go).
 	PieceDiscussions = "discussions"
 )
 
 // Pieces es el orden fijo de las piezas.
-var Pieces = []string{PieceCode, PieceLabels, PieceMilestones, PieceIssues, PieceReleases, PiecePulls, PieceWiki, PieceDiscussions}
+var Pieces = []string{PieceLabels, PieceMilestones, PieceIssues, PieceReleases, PiecePulls, PieceWiki, PieceDiscussions}
 
 // PieceTitle es el nombre de una pieza para la persona.
 func PieceTitle(piece string) string {
 	switch piece {
-	case PieceCode:
-		return "Código con su historia"
 	case PieceLabels:
 		return "Etiquetas"
 	case PieceMilestones:
@@ -67,12 +67,15 @@ func ValidPiece(piece string) bool {
 }
 
 // PieceOffered dice si ese origen tiene la pieza. Bitbucket Cloud no tiene etiquetas, hitos ni versiones, y retiró sus issues
-// y sus wikis el 20 de agosto de 2026: de ahí solo se traen el código y los pull requests. Las discusiones son solo de GitHub.
+// y sus wikis el 20 de agosto de 2026: de ahí solo se traen los pull requests. Las discusiones son solo de GitHub.
 func PieceOffered(provider, piece string) bool {
 	if piece == PieceDiscussions {
 		return provider == "github"
 	}
-	return provider != "bitbucket" || piece == PieceCode || piece == PiecePulls
+	if piece == PieceWiki { // las otras wikis solo se pueden clonar con git
+		return provider == "gitlab" || provider == "gitea"
+	}
+	return provider != "bitbucket" || piece == PiecePulls
 }
 
 // Label es una etiqueta de origen.
@@ -192,7 +195,7 @@ type Provider interface {
 	Name() string
 	// Source es la clave del origen que se guarda en las tablas de importación, por ejemplo «github.com/dueño/repo».
 	Source() string
-	// CloneURL es la dirección https desde la que git trae el código.
+	// CloneURL es la dirección https del repositorio: con ella se comprueba que un servidor propio no esté en la red interna.
 	CloneURL() string
 	// Describe comprueba que el repositorio existe y se puede leer.
 	Describe(ctx context.Context) (Repo, error)
@@ -308,6 +311,8 @@ type IssueEnv struct {
 	Project       conv.Project
 	IncludeClosed bool
 	By            string
+	// ByID es la cuenta de quien migra, a la que se cargan las imágenes que se copian; cero: no se copian.
+	ByID uuid.UUID
 	// Manager es el gestor de importación de issues (internal/issueimport), el mismo de «Importar issues».
 	Manager *issueimport.Manager
 }
@@ -319,8 +324,12 @@ type IssueProgress struct {
 	Updated   int
 	Unchanged int
 	Failed    int
-	Omitted   []string // lo que quedó fuera por un tope
-	Skipped   int      // lo que el origen mezcla con los issues y se trae aparte (los pull requests de GitHub) o no se trae (los confidenciales de GitLab)
+	Pictures  int                // imágenes del origen copiadas
+	Files     int                // y adjuntos que no son imágenes
+	Left      []issueimport.Left // lo que se intentó copiar y no entró
+	Relations int                // padres, sub-issues y bloqueos anotados
+	Omitted   []string           // lo que quedó fuera por un tope
+	Skipped   int                // lo que el origen mezcla con los issues y se trae aparte (los pull requests de GitHub) o no se trae (los confidenciales de GitLab)
 	// SkippedNote dice qué es Skipped cuando el origen lo sabe; vacío usa el texto de los pull requests.
 	SkippedNote string
 	Errors      []string

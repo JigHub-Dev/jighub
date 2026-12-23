@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"jighub/internal/issues"
@@ -56,7 +57,47 @@ func ParseGitLabServer(s string) (string, error) {
 	default:
 		return "", errGitLabServer
 	}
-	return u.Scheme + "://" + strings.ToLower(u.Host) + strings.TrimSuffix(u.EscapedPath(), "/"), nil
+	out := u.Scheme + "://" + strings.ToLower(u.Host)
+	if prefix := strings.Trim(u.EscapedPath(), "/"); prefix != "" { // una instalación bajo una subruta
+		segs := strings.Split(prefix, "/")
+		if len(segs) > maxGiteaPrefix {
+			return "", errGitLabServer
+		}
+		for _, seg := range segs {
+			if !glSegmentRE.MatchString(seg) || strings.Contains(seg, "..") {
+				return "", errGitLabServer
+			}
+		}
+		out += "/" + prefix
+	}
+	return out, nil
+}
+
+// underGitLab dice, para la dirección completa de un proyecto, qué queda de su ruta si cuelga de la subruta del servidor escrito
+// aparte, o si trae la marca «//» con la que Ref separa la subruta del proyecto.
+func underGitLab(server string, u *url.URL) (srv, rest string, ok bool) {
+	if strings.TrimSpace(server) != "" {
+		if srv, err := ParseGitLabServer(server); err == nil {
+			if su, err := url.Parse(srv); err == nil && su.Path != "" && su.Scheme == u.Scheme && strings.EqualFold(su.Host, u.Host) {
+				if rest, ok := strings.CutPrefix(u.Path, su.Path+"/"); ok {
+					return srv, rest, true
+				}
+			}
+		}
+	}
+	if i := strings.Index(u.Path, "//"); i > 0 {
+		return u.Scheme + "://" + u.Host + u.Path[:i], u.Path[i+2:], true
+	}
+	return "", "", false
+}
+
+// Ref es la dirección que, leída sola por ParseGitLab, vuelve a dar este mismo proyecto. Las rutas de GitLab tienen la
+// profundidad que quieran, así que con una subruta «//» dice dónde acaba el servidor.
+func (p GitLabProject) Ref() string {
+	if u, err := url.Parse(p.Server); err == nil && u.Path != "" {
+		return p.Server + "//" + p.Path
+	}
+	return p.Server + "/" + p.Path
 }
 
 // ParseGitLab entiende `grupo/proyecto`, `grupo/subgrupo/proyecto`, `gitlab.com/grupo/proyecto` y la URL completa del
@@ -69,7 +110,11 @@ func ParseGitLab(server, repo string) (GitLabProject, error) {
 		if err != nil || u.Host == "" || u.User != nil || !pageFilters(u) {
 			return GitLabProject{}, errGitLabRepo
 		}
-		server, repo = u.Scheme+"://"+u.Host, u.Path
+		if srv, rest, ok := underGitLab(server, u); ok {
+			server, repo = srv, rest
+		} else {
+			server, repo = u.Scheme+"://"+u.Host, u.Path
+		}
 	}
 	srv, err := ParseGitLabServer(server)
 	if err != nil {
@@ -120,11 +165,13 @@ type GitLab struct {
 	project GitLabProject
 	// awardsClosed: el origen no deja leer las reacciones (reactions.go).
 	awardsClosed bool
+	// projectID es el número del proyecto en el origen, que llevan algunos enlaces de sus archivos (imagenes.go).
+	projectID atomic.Int64
 }
 
 // NewGitLab crea el cliente de una importación. El token puede ir vacío. Solo viaja al servidor del proyecto.
 func NewGitLab(token string, p GitLabProject) *GitLab {
-	return &GitLab{project: p, Core: newCore("GitLab", p.Server+"/api/v4", token, spec{
+	g := &GitLab{project: p, Core: newCore("GitLab", p.Server+"/api/v4", token, spec{
 		headers: func(h http.Header, token string) {
 			h.Set("Accept", "application/json")
 			if token != "" {
@@ -146,6 +193,21 @@ func NewGitLab(token string, p GitLabProject) *GitLab {
 		forbidden: true,
 		anonymous: "el límite de peticiones sin token de ese servidor",
 	})}
+	// Bajo una subruta, una redirección solo se sigue dentro de ella: al lado, en la misma máquina, puede haber otra cosa que
+	// recibiría el token.
+	if root, err := url.Parse(p.Server); err == nil && root.Path != "" {
+		same := g.HTTP.CheckRedirect
+		g.HTTP.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if err := same(req, via); err != nil {
+				return err
+			}
+			if !strings.HasPrefix(req.URL.Path, root.Path+"/") || strings.Contains(req.URL.Path, "/../") {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+	}
+	return g
 }
 
 // Origin implementa Provider.
@@ -194,14 +256,18 @@ type glMilestone struct {
 
 type glIssue struct {
 	IID            int              `json:"iid"`
+	ProjectID      int64            `json:"project_id"`
 	Title          string           `json:"title"`
 	Description    string           `json:"description"`
-	State          string           `json:"state"` // opened | closed
+	Weight         *int             `json:"weight"`            // solo en los planes de pago
+	Locked         bool             `json:"discussion_locked"` // puede venir null
+	State          string           `json:"state"`             // opened | closed
 	WebURL         string           `json:"web_url"`
 	Author         *glUser          `json:"author"`
 	ClosedBy       *glUser          `json:"closed_by"`
 	Labels         Bounded[glLabel] `json:"labels"`
 	Milestone      *glMilestone     `json:"milestone"`
+	DueDate        string           `json:"due_date"`
 	IssueType      string           `json:"issue_type"` // issue | incident | test_case | task
 	Assignees      Bounded[glUser]  `json:"assignees"`
 	UserNotesCount int              `json:"user_notes_count"`
@@ -258,10 +324,15 @@ func glType(s string) string {
 }
 
 func (g *GitLab) neutral(i glIssue) Issue {
+	g.projectID.Store(i.ProjectID)
 	out := Issue{
-		Number: i.IID, Title: i.Title, Body: i.Description, Open: i.State != "closed", URL: i.WebURL, Author: glLogin(i.Author),
+		Number: i.IID, Title: i.Title, Body: g.project.Links(i.Description), Open: i.State != "closed", URL: i.WebURL, Author: glLogin(i.Author),
 		Comments: i.UserNotesCount, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, ClosedAt: i.ClosedAt, Skipped: i.Confidential,
-		Type: glType(i.IssueType),
+		Type: glType(i.IssueType), Due: i.DueDate, rel: linkHint{project: i.ProjectID, duplicate: i.DuplicatedToID != nil}, Locked: i.Locked,
+	}
+	if w := i.Weight; w != nil && *w >= 0 && *w <= issues.MaxEstimate {
+		points := int32(*w)
+		out.Estimate = &points
 	}
 	out.Reactions = out.Reactions.set("+1", i.Upvotes).set("-1", i.Downvotes)
 	if !out.Open {
@@ -410,7 +481,7 @@ func (g *GitLab) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 		if i.URL != "" {
 			link = i.URL + "#note_" + strconv.FormatInt(n.ID, 10)
 		}
-		return t.add(Comment{ID: n.ID, Body: n.Body, URL: link, Author: glLogin(n.Author), CreatedAt: n.CreatedAt})
+		return t.add(Comment{ID: n.ID, Body: g.project.Links(n.Body), URL: link, Author: glLogin(n.Author), CreatedAt: n.CreatedAt})
 	})
 	if !g.Authenticated() && errors.Is(err, ErrAuth) { // gitlab.com da los issues sin token, pero no sus notas
 		return nil, nil

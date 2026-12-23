@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,7 @@ import (
 
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // Estados de un reporte.
@@ -53,6 +55,22 @@ type (
 
 func (e Invalid) Error() string { return string(e) }
 func (e Limit) Error() string   { return string(e) }
+
+// overDay es el Limit del cupo de 24 horas: además dice cuánto falta (tope.RetryIn). errors.As lo da como Limit.
+type overDay struct {
+	msg  Limit
+	wait time.Duration
+}
+
+func (e overDay) Error() string          { return string(e.msg) }
+func (e overDay) RetryIn() time.Duration { return e.wait }
+func (e overDay) As(target any) bool {
+	l, ok := target.(*Limit)
+	if ok {
+		*l = e.msg
+	}
+	return ok
+}
 
 // Who es quien mira o escribe. El valor cero es una visita sin sesión.
 type Who struct {
@@ -158,15 +176,18 @@ func (s *Service) Create(ctx context.Context, project uuid.UUID, who Who, in Inp
 			return err
 		}
 		var mine, unseen, total int
+		var oldest *time.Time // el más viejo de los míos en las últimas 24 horas
 		if err := tx.QueryRow(ctx, `SELECT
 			count(*) FILTER (WHERE reporter_id = $2 AND created_at > now() - interval '24 hours'),
-			count(*) FILTER (WHERE state = 'abierto'), count(*)
-			FROM security_reports WHERE project_id = $1`, project, who.ID).Scan(&mine, &unseen, &total); err != nil {
+			count(*) FILTER (WHERE state = 'abierto'), count(*),
+			min(created_at) FILTER (WHERE reporter_id = $2 AND created_at > now() - interval '24 hours')
+			FROM security_reports WHERE project_id = $1`, project, who.ID).Scan(&mine, &unseen, &total, &oldest); err != nil {
 			return err
 		}
 		switch {
-		case mine >= MaxPerDay:
-			return Limit("Ya enviaste 3 reportes a este proyecto en las últimas 24 horas. Sigue en uno de ellos o espera a mañana.")
+		case mine >= MaxPerDay && oldest != nil:
+			wait := max(time.Until(oldest.Add(24*time.Hour)), time.Second)
+			return overDay{Limit(fmt.Sprintf("Llegaste al máximo de %d reportes de seguridad a este proyecto en 24 horas. Sigue en uno de ellos o vuelve a intentarlo dentro de %s.", MaxPerDay, tope.Wait(wait))), wait}
 		case unseen >= MaxUnseen || total >= MaxPerProject:
 			return Limit("Este proyecto tiene demasiados reportes sin atender. Escribe a quien lo mantiene por otro medio.")
 		}
@@ -417,15 +438,8 @@ func (s *Service) Delete(ctx context.Context, project, id uuid.UUID, who Who) er
 // Export son los reportes que envió una persona, para «Mis datos». ctx tiene que ver todas las organizaciones.
 func Export(ctx context.Context, pool *pgxpool.Pool, user uuid.UUID) ([]byte, error) {
 	var out json.RawMessage
-	err := pool.QueryRow(ctx, `SELECT coalesce(json_agg(json_build_object('titulo', title, 'texto', body, 'afectadas', affected,
-		'estado', state, 'fecha', created_at) ORDER BY created_at), '[]') FROM security_reports WHERE reporter_id = $1`, user).Scan(&out)
-	return out, err
-}
-
-// ExportMessages son sus mensajes en reportes, propios o ajenos.
-func ExportMessages(ctx context.Context, pool *pgxpool.Pool, user uuid.UUID) ([]byte, error) {
-	var out json.RawMessage
-	err := pool.QueryRow(ctx, `SELECT coalesce(json_agg(json_build_object('texto', body, 'fecha', created_at) ORDER BY id), '[]')
-		FROM security_report_messages WHERE author_id = $1`, user).Scan(&out)
+	err := pool.QueryRow(ctx, `SELECT coalesce(json_agg(json_build_object('proyecto_id', project_id, 'titulo', title,
+		'texto', body, 'afectadas', affected, 'estado', state, 'fecha', created_at, 'solo_tuyo', true) ORDER BY created_at), '[]')
+		FROM security_reports WHERE reporter_id = $1`, user).Scan(&out)
 	return out, err
 }

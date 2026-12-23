@@ -176,13 +176,13 @@ func (p *peticion) propuestaListo() error {
 	return p.propuestaPaso("ready", "quedó lista para revisión")
 }
 
-// propuestaRevisores pide y retira revisiones, y enseña a quién está pedida.
-func (p *peticion) propuestaRevisores() error {
+// propuestaResponsables asigna y quita responsables, y enseña quién la tiene.
+func (p *peticion) propuestaResponsables() error {
 	ruta, err := p.propuestaRuta()
 	if err != nil {
 		return err
 	}
-	ruta += "/reviewers"
+	ruta += "/assignees"
 	var poner, quitar []string
 	if len(p.valores["poner"])+len(p.valores["quitar"]) > 0 {
 		if poner, quitar, err = p.ponerQuitar(); err != nil {
@@ -199,13 +199,69 @@ func (p *peticion) propuestaRevisores() error {
 			return err
 		}
 	}
+	type responsable struct {
+		Handle string `json:"handle"`
+	}
+	return hecho(p, http.MethodGet, ruta, nil, nil, func(x struct {
+		Assignees []responsable `json:"assignees"`
+	}) {
+		if len(x.Assignees) == 0 {
+			p.di("Asignada a: nadie")
+			return
+		}
+		for _, r := range x.Assignees {
+			p.di("%s", arroba(r.Handle))
+		}
+	})
+}
+
+// propuestaRevisores pide y retira revisiones, y enseña a quién está pedida.
+func (p *peticion) propuestaRevisores() error {
+	ruta, err := p.propuestaRuta()
+	if err != nil {
+		return err
+	}
+	ruta += "/reviewers"
+	var poner, quitar []string
+	if len(p.valores["poner"])+len(p.valores["quitar"]) > 0 {
+		if poner, quitar, err = p.ponerQuitar(); err != nil {
+			return err
+		}
+	}
+	for _, quien := range poner {
+		in := map[string]any{"user": quien}
+		if p.marcas["uno"] {
+			in["one"] = true
+		}
+		if _, err := p.api(http.MethodPost, ruta, nil, in); err != nil {
+			return err
+		}
+	}
+	for _, quien := range quitar {
+		if _, err := p.api(http.MethodDelete, ruta+"/"+url.PathEscape(strings.TrimPrefix(quien, "@")), nil, nil); err != nil {
+			return err
+		}
+	}
 	type pedido struct {
 		User     string `json:"user"`
 		Answered bool   `json:"answered"`
 	}
-	return hecho(p, http.MethodGet, ruta, nil, nil, func(x struct {
-		Reviewers []pedido `json:"reviewers"`
+	// Con --otra-vez la última petición es esa, y su respuesta trae la lista y a quién se avisó.
+	metodo, otraVez := http.MethodGet, p.marcas["otra-vez"]
+	var cuerpo any
+	if otraVez {
+		metodo, cuerpo = http.MethodPost, map[string]any{"again": true}
+	}
+	return hecho(p, metodo, ruta, nil, cuerpo, func(x struct {
+		Reviewers  []pedido `json:"reviewers"`
+		AskedAgain []string `json:"asked_again"`
 	}) {
+		switch {
+		case otraVez && len(x.AskedAgain) == 0:
+			p.di("A nadie que volver a pedírsela: nadie quedó atrás de esta versión, o ya la tiene pendiente.")
+		case otraVez:
+			p.di("Pedida otra vez a: %s", linea(strings.Join(x.AskedAgain, ", ")))
+		}
 		if len(x.Reviewers) == 0 {
 			p.di("Revisión pedida a: nadie")
 			return

@@ -41,7 +41,9 @@ func Plain(err error) string {
 		return "La comprobación del proyecto falló con este cambio, así que no entró. Esto es lo que dijo: " + je.Message
 	case "Busy":
 		return "El proyecto está ocupado con otros cambios. Espera unos segundos y prueba otra vez."
-	case "BlockedPath", "CaseCollision":
+	case "BlockedPath":
+		return "No entró nada: jig no deja guardar archivos de claves o contraseñas (.env, claves privadas, certificados, .npmrc y parecidos). Quítalo o usa otro nombre; un ejemplo sin valores puede llamarse .env.example."
+	case "CaseCollision":
 		return "Ese nombre de archivo o carpeta no se puede usar en este proyecto. Elige otro."
 	case "InvalidArgument":
 		return "El proyecto no aceptó esos datos. Revísalos y prueba otra vez."

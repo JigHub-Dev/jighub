@@ -1,15 +1,18 @@
 package web
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
+	"jighub/internal/codesearch"
 	"jighub/internal/community"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
+	"jighub/internal/wiki"
 
 	"github.com/google/uuid"
 )
@@ -55,6 +58,13 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 	if vm.Kind == "todo" {
 		limit = searchDiscsTodo
 	}
+	if filter, err := codesearch.ParseDiscussionQuery(vm.Text); err != nil {
+		vm.DiscProblem = err.Error()
+		return
+	} else if filter.Qualified {
+		s.searchFilteredDiscussions(r, viewer, vm, ids, filter, limit)
+		return
+	}
 	hits, total, _ := s.com.SearchDiscussions(ctx, ids, root, vm.Text, limit)
 	vm.DiscTotal = total
 	for _, h := range hits {
@@ -65,6 +75,54 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 		})
 	}
 	vm.Topics, _ = s.com.SearchTopics(ctx, vm.Text, searchTopicsLimit)
+}
+
+// searchFilteredDiscussions es la búsqueda con filtros (codesearch.ParseDiscussionQuery) sobre los proyectos públicos ids.
+func (s *Server) searchFilteredDiscussions(r *http.Request, viewer *store.User, vm *GlobalSearchVM, ids []uuid.UUID, filter codesearch.DiscussionFilter, limit int) {
+	ctx := r.Context()
+	me := ""
+	if viewer != nil {
+		me = viewer.Handle
+		id := viewer.ID
+		filter.Viewer = &id
+	}
+	if err := filter.Resolve(ctx, s.q, me); err != nil {
+		vm.DiscProblem = err.Error()
+		return
+	}
+	found, total, err := codesearch.Discussions(ctx, s.pool, ids, filter, 0, limit)
+	switch {
+	case errors.Is(err, codesearch.ErrBusy):
+		vm.DiscProblem = "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos."
+	case errors.Is(err, codesearch.ErrQuota):
+		vm.DiscProblem = "Gastaste tu tiempo de búsqueda de este minuto. " + codesearch.QuotaHint(err)
+	case errors.Is(err, codesearch.ErrTicketsSlow):
+		vm.DiscProblem = "La búsqueda tardó demasiado. Acótala más."
+	case err != nil:
+		slog.WarnContext(ctx, "búsqueda global: discusiones con filtros", "error", err)
+		vm.DiscProblem = "No pudimos leer las discusiones."
+	}
+	vm.DiscTotal = total
+	orgs := map[uuid.UUID]store.Organization{}
+	projects := map[uuid.UUID]store.Project{}
+	ps, _ := s.visibleProjects(ctx, viewer)
+	for _, p := range ps {
+		projects[p.ID] = p
+	}
+	for _, h := range found {
+		p := projects[h.Project]
+		org, seen := orgs[p.OrgID]
+		if !seen {
+			if org, err = s.q.GetOrg(ctx, p.OrgID); err != nil {
+				continue
+			}
+			orgs[p.OrgID] = org
+		}
+		vm.Discussions = append(vm.Discussions, DiscussionHitVM{
+			Href: "/" + org.Slug + "/" + p.Slug + "/discusiones/" + strconv.Itoa(h.Number), Title: h.Title, Where: ui.FullName(org.Slug, p.Slug),
+			Category: h.Category, Author: h.Author, AuthorAgent: h.Kind == "agent", Snippet: h.Snippet, At: h.LastActivityAt,
+		})
+	}
 }
 
 // WikiHitVM es una página de wiki en los resultados.
@@ -82,7 +140,16 @@ func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *GlobalSearc
 	if vm.Kind == "todo" {
 		limit = searchWikiTodo
 	}
-	rows, err := s.q.SearchWikiAcross(ctx, store.SearchWikiAcrossParams{ProjectIds: ids, Needle: vm.Text, MaxRows: int32(limit)})
+	patterns, first := wiki.Terms(vm.Text)
+	if len(patterns) == 0 {
+		return
+	}
+	in := store.SearchWikiAcrossParams{ProjectIds: ids, Patterns: patterns, First: first, ViewerIds: []uuid.UUID{}, MaxRows: int32(limit)}
+	if viewer != nil {
+		root := community.Root(*viewer)
+		in.Viewer, in.ViewerIds = &root, []uuid.UUID{root, viewer.ID}
+	}
+	rows, err := s.q.SearchWikiAcross(ctx, in)
 	if err != nil {
 		slog.Warn("búsqueda global: wiki", "error", err)
 		return

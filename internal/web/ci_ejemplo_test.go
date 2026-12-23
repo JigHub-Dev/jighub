@@ -171,7 +171,7 @@ func TestEjemplosDeIdentidadDeCI(t *testing.T) {
 	}
 	// La política con los permisos que el formulario trae marcados.
 	expect(t, e.cpost(t, "/equipo/jig/ajustes/ci", url.Values{"nombre": {"Checks desde main"}, "emisor": {"custom"}, "emisor_url": {idp.srv.URL},
-		"audiencia": {origin}, "sub": {"repo:acme/app:ref:refs/heads/main"}, "agente": {"ci-bot"}, "permiso": {"project.read", "project.checks"}, "segundos": {"300"}}), 303)
+		"audiencia": {origin}, "sub": {"repo:acme/app:ref:refs/heads/main"}, "agente": {"ci-bot"}, "permiso": {"project.read"}, "segundos": {"300"}}), 303)
 
 	page := expect(t, e.get(t, "/equipo/jig/ajustes/ci"), 200, "Es un token para", "no para la API de jighub", "exija DPoP")
 	github, gitlab := ciSnippets(t, page)

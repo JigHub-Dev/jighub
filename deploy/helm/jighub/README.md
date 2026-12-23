@@ -11,6 +11,7 @@ ningún clúster: el camino probado de punta a punta es `docker-compose.yml` (ve
 | StatefulSet (1 réplica, jighub y jigd en el mismo pod), Service, Ingress | siempre (Ingress con `ingress.enabled`) | `templates/jighub.yaml` |
 | CronJob de respaldos, PVC `<release>-backups` y `<release>-backup-status` | `backup.enabled` | `templates/backup.yaml` |
 | NetworkPolicy del pod y del respaldo | `networkPolicy.enabled` | `templates/networkpolicy.yaml` |
+| Pod para restaurar (jighub y jigd a 0, respaldo suspendido) | `restore.enabled` | `templates/restore.yaml` |
 | PodDisruptionBudget | `podDisruptionBudget.enabled` | `templates/poddisruptionbudget.yaml` |
 | ServiceMonitor (Prometheus Operator) | `serviceMonitor.enabled` | `templates/servicemonitor.yaml` |
 | PrometheusRule (las alertas de `deploy/observabilidad/jighub.rules.yml`) | `prometheusRule.enabled` | `templates/prometheusrule.yaml` |
@@ -40,14 +41,15 @@ helm template jighub deploy/helm/jighub --set image.tag=0.1.0   # revisar
 helm install jighub deploy/helm/jighub --set image.tag=0.1.0
 ```
 
-OAuth y SMTP (`JIGHUB_GITHUB_*`, `JIGHUB_GOOGLE_*`, `JIGHUB_SMTP_*`) son claves opcionales del mismo Secret.
+OAuth y SMTP (`JIGHUB_GITHUB_*`, `JIGHUB_GOOGLE_*`, `JIGHUB_SMTP_*`) son claves opcionales del mismo Secret, y también
+`JIGHUB_ALERT_WEBHOOK_URL` (avisos de la instalación por webhook; si no es por el 443, ábrele la salida en la NetworkPolicy)
+y `JIGHUB_HEARTBEAT_URL` (latido para un monitor externo).
 
-## Importar proyectos desde git
+## Envío a un repositorio externo
 
 `import.*` fija `JIGHUB_IMPORT_MAX_MB`, `JIGHUB_IMPORT_ALLOW_PRIVATE` y `JIGHUB_IMPORT_ALLOW_HTTP`. El directorio de trabajo `/importaciones` es un `emptyDir`
-compartido por jighub y jigd (jigd lee lo que jighub clona), con tope `import.sizeLimit` (4Gi): cuenta como almacenamiento efímero del nodo, y si se pasa el
-pod se desaloja. Un repositorio de 1 GB necesita sitio para el clon y para armar el proyecto. Para repositorios de la red interna (`allowPrivate: true`),
-revisa también `networkPolicy.extraEgress`: la política solo deja salir a HTTPS, DNS y PostgreSQL.
+de jighub, con tope `import.sizeLimit` (4Gi): cuenta como almacenamiento efímero del nodo, y si se pasa el pod se desaloja. Los permisos `allow*` valen también
+para migrar issues desde un GitLab o Gitea de la red interna. El código se trae desde la computadora con `jig git upload`, que necesita jigd abierto por red.
 
 ## Respaldos
 
@@ -57,7 +59,7 @@ helm upgrade --install jighub deploy/helm/jighub \
   --set backup.database.passwordSecret.name=jighub-db-password        # clave PGPASSWORD (por omisión)
 ```
 
-Cada noche (`backup.schedule`, 03:17 UTC) el CronJob corre `backup.sh once` de la imagen `jighub-backup` (la de `deploy/backup/`): `pg_dump` de la base,
+Cada noche (`backup.schedule`, 03:17 UTC) el CronJob corre `backup.sh diario` de la imagen `jighub-backup` (la de `deploy/backup/`): `pg_dump` de la base,
 `jig backup` del hogar de jigd (consistente sin pararlo), tar de los datos de jighub, `MANIFEST.sha256`, poda a `backup.keep` y, si el Secret
 `backup.extraSecret` trae `OFFSITE_*`, copia a un S3 externo. Escribe `last_attempt` y `last_success` en el PVC `<release>-backup-status`, que jighub monta de solo
 lectura y expone como `jighub_backup_last_success_timestamp_seconds` (las alertas `RespaldoViejo` de `deploy/observabilidad/` funcionan igual que con compose).
@@ -71,11 +73,13 @@ instantáneas de volumen (VolumeSnapshot) sin tocar los PVC vivos, que este char
 Con Docker y las mismas restricciones del CronJob (raíz de solo lectura, uid 10001, hogar de jigd de solo lectura) el respaldo termina bien; en un
 clúster no se ha probado. La base se describe con `backup.database.*` y no con la URL de
 `JIGHUB_DATABASE_URL` porque esa URL puede llevar parámetros del pool (`pool_max_conns`) que libpq no acepta.
-**Restaurar** es igual que en compose pero a mano: monta el PVC de respaldos en un pod con la imagen `jighub-backup` y ejecuta `restore.sh /backups/jighub-<UTC>` con los PVC
-de jigd y jighub en escritura (jighub y jigd parados: `kubectl scale statefulset jighub --replicas=0`). Córrelo con terminal (`kubectl exec -it`):
-antes de tocar nada dice qué se pierde y desde qué hora, y pide escribir `perder desde AAAA-MM-DD HH:MM`; sin respuesta, no cambia nada.
+**Restaurar** es igual que en compose: `--set restore.enabled=true` y `kubectl exec -it <release>-restaurar -- restore.sh /backups/jighub-<UTC>`.
+Córrelo con terminal (`-it`): antes de tocar nada dice qué se pierde y desde qué hora, y pide escribir `perder desde AAAA-MM-DD HH:MM`; sin respuesta, no cambia nada.
 También enseña los proyectos borrados que quedarían cerrados; `--salvar <identificador> --por <tu usuario>` recupera uno.
-Ver `docs/DESPLIEGUE.md`, sección 4.
+Ver `docs/DESPLIEGUE.md`, sección 4. El pod lo pone el chart con `restore.enabled=true`.
+
+**Restauración de prueba.** Tras el respaldo diario, cada `backup.restoreTestDays` (7), se restaura aparte la copia más nueva y
+se tira; el resultado sale en `/admin/respaldos`. El usuario de PostgreSQL necesita `CREATEDB`.
 
 ## NetworkPolicy
 
@@ -110,5 +114,5 @@ espacio de nombres del controlador de ingress ni en `monitoringNamespace`; ponlo
 ## Qué falta
 
 - Instalar en un clúster real (kind o k3d): `helm test`, un respaldo completo y una restauración.
-- Respaldos por VolumeSnapshot (sin la restricción de nodo) y un Job de restauración.
+- Respaldos por VolumeSnapshot (sin la restricción de nodo).
 - Que `helm test` pruebe también `/listo` (hoy `jighub healthcheck` solo consulta `/salud`).

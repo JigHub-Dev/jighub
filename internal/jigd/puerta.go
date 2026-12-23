@@ -30,7 +30,7 @@ func admit(ctx context.Context, op string, args map[string]any) error {
 }
 
 // growsOps son las operaciones que meten contenido de golpe en jig.
-var growsOps = map[string]bool{"project_create": true, "git_import": true, "project_copy": true, "blob_put": true, "git_push": true}
+var growsOps = map[string]bool{"project_create": true, "project_copy": true, "blob_put": true}
 
 // bringsContent dice si un `land` mete contenido: el que solo borra pasa con el disco lleno.
 func bringsContent(args map[string]any) bool {

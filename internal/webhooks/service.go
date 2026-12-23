@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/labels"
+	"jighub/internal/retencion"
 	"jighub/internal/secret"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
@@ -27,6 +28,7 @@ var (
 	ErrFormat   = errors.New("el formato debe ser json, slack, discord, teams o telegram")
 	ErrEvents   = errors.New("elige al menos un evento, o «*» para todos")
 	ErrLabels   = errors.New("las etiquetas son hasta 10, de 1 a 50 caracteres, sin comillas, comas ni saltos de línea")
+	ErrPaths    = errors.New("las rutas son hasta 10: un archivo, una carpeta/ o un patrón con *, ? o **, sin barra inicial")
 	ErrNotFound = errors.New("no existe ese webhook")
 	ErrLimit    = errors.New("ya hay demasiados webhooks aquí (máximo 20): borra alguno para crear otro; esperar no libera sitio")
 )
@@ -40,9 +42,9 @@ func (e *UnknownEventError) Error() string { return fmt.Sprintf("el evento %q no
 const (
 	MaxPerScope     = 20
 	MaxLabels       = 10 // etiquetas del filtro de un webhook
+	MaxPathFilters  = 10 // rutas del filtro de un webhook
 	MaxFailures     = 5  // entregas seguidas que agotaron sus reintentos antes de pausar
 	MaxAttempts     = 6  // intentos por entrega
-	RetentionDays   = 30
 	requestTimeout  = 10 * time.Second
 	excerptMaxBytes = 1024
 )
@@ -67,6 +69,8 @@ type Service struct {
 	// Ritmo por destino y tope diario por dueño (Config).
 	perHost, perOwnerDay int
 	telegramAPI          string // la Bot API; solo las pruebas la cambian
+	// Counts cuenta lo del parte diario (diario.go). Sin él no sale ninguno.
+	Counts DailyCounter
 }
 
 // Config son los ajustes de despliegue del servicio.
@@ -112,6 +116,7 @@ type Hook struct {
 	Format       string
 	Events       []string
 	Labels       []string // filtro: solo eventos de sujetos con alguna de estas etiquetas; vacío: sin filtro
+	Paths        []string // filtro: los avisos de cambios del tronco, solo si tocan alguna de estas rutas (rutas.go)
 	Template     string   // cuerpo propio del formato json (template.go); vacío: el evento completo
 	SecretHint   string
 	Active       bool
@@ -119,17 +124,21 @@ type Hook struct {
 	PausedReason string
 	Failures     int
 	CreatedAt    time.Time
+	Daily        *Daily // parte diario (diario.go); nil: apagado
 }
 
 // Paused dice si el webhook está pausado por fallos.
 func (h Hook) Paused() bool { return h.PausedAt != nil }
 
 func hookOf(w store.Webhook) Hook {
-	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: MaskURL(w.Url), Chat: w.TelegramChat, Format: w.Format, Events: w.Events, Labels: append([]string{}, w.Labels...), SecretHint: w.SecretHint, Template: w.BodyTemplate,
+	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: MaskURL(w.Url), Chat: w.TelegramChat, Format: w.Format, Events: w.Events, Labels: append([]string{}, w.Labels...), Paths: append([]string{}, w.Paths...), SecretHint: w.SecretHint, Template: w.BodyTemplate,
 		Active: w.Active, PausedReason: w.PausedReason, Failures: int(w.Failures), CreatedAt: w.CreatedAt.Time}
 	if w.PausedAt.Valid {
 		t := w.PausedAt.Time
 		h.PausedAt = &t
+	}
+	if w.DailyHour != nil {
+		h.Daily = &Daily{Hour: int(*w.DailyHour), Zone: w.DailyZone}
 	}
 	return h
 }
@@ -142,6 +151,8 @@ type Input struct {
 	Events []string
 	// Labels filtra por etiqueta (nombres del proyecto); vacío recibe todos los eventos del webhook.
 	Labels []string
+	// Paths filtra los avisos de cambios del tronco por las rutas que tocan (archivo, carpeta/ o patrón); vacío: sin filtro.
+	Paths []string
 	// Template es la plantilla del cuerpo; solo con el formato json. Vacía: se envía el evento completo.
 	Template string
 	// Chat y Token son de Telegram (en lugar de URL). Token vacío al editar conserva el que había.
@@ -213,6 +224,9 @@ func (s *Service) clean(in Input) (Input, error) {
 		return in, err
 	}
 	in.Labels = labels
+	if in.Paths, err = CleanPaths(in.Paths); err != nil {
+		return in, err
+	}
 	return in, nil
 }
 
@@ -256,8 +270,10 @@ func labelsMatch(filter, subject []string) bool {
 // labelable dice si el sujeto de ese tipo de evento puede llevar etiquetas (y por tanto el filtro por etiqueta aplica).
 func labelable(typ string) bool {
 	switch typ {
-	case LandCreated, CheckReported, IssueOpened, IssueClosed, IssueReopened, CommentCreated,
-		ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened:
+	case LandCreated, CheckReported, IssueOpened, IssueClosed, IssueReopened, CommentCreated, CommentEdited, CommentDeleted,
+		ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened, ProposalAutoMergeCanceled, ConversationLocked, ConversationUnlocked,
+		ReviewRequested, ReviewRequestRemoved, ReviewSubmitted, ReviewDismissed, ConcernResolved,
+		AssigneeAdded, AssigneeRemoved, LabelAdded, LabelRemoved, PlanCreated, PlanCompleted:
 		return true
 	}
 	return false
@@ -277,6 +293,10 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	} else if n >= MaxPerScope {
 		return Hook{}, "", ErrLimit
 	}
+	agent, err := s.mayAim(ctx, sc.OrgID, sc.ProjectID, in.Events)
+	if err != nil {
+		return Hook{}, "", err
+	}
 	sec := secret.New("whsec_", 32)
 	sealed, err := seal(s.master, sec)
 	if err != nil {
@@ -286,10 +306,15 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	err = s.atomic(ctx, func(ctx context.Context) error {
 		row, err := s.q.InsertWebhook(ctx, store.InsertWebhookParams{ // sin dirección: cifrada va atada a la fila
 			OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Format: in.Format, Events: in.Events,
-			SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels, BodyTemplate: in.Template,
+			SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels, Paths: in.Paths, BodyTemplate: in.Template,
 		})
 		if err != nil {
 			return err
+		}
+		if agent != uuid.Nil {
+			if err := s.q.SetWebhookAgents(ctx, store.SetWebhookAgentsParams{ID: row.ID, AgentAuthors: []uuid.UUID{agent}}); err != nil {
+				return err
+			}
 		}
 		w, err = s.sealURL(ctx, row.ID, in.URL)
 		if err == nil && in.Format == FormatTelegram { // el token se ata a la fila: va después de crearla
@@ -355,6 +380,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, err
 		return Hook{}, err
 	}
 	old = s.opened(old)
+	rawURL, rawToken := in.URL, strings.TrimSpace(in.Token)
 	wasTelegram, toTelegram := old.Format == FormatTelegram, in.Format == FormatTelegram
 	sameURL := in.URL == "" || in.URL == old.Url || in.URL == MaskURL(old.Url)
 	var keep []byte
@@ -381,14 +407,29 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, err
 	if toTelegram && in.Token == "" && len(keep) == 0 {
 		return Hook{}, ErrTelegramToken
 	}
+	agents, err := s.aim(ctx, old, in, rawURL, rawToken)
+	if err != nil {
+		return Hook{}, err
+	}
 	var w store.Webhook
 	err = s.atomic(ctx, func(ctx context.Context) error {
+		if !slices.Equal(agents, old.AgentAuthors) {
+			if err := s.q.SetWebhookAgents(ctx, store.SetWebhookAgentsParams{ID: id, AgentAuthors: agents}); err != nil {
+				return err
+			}
+		}
+		// El parte es de los chats, y a un destino nuevo solo lo manda una persona.
+		if old.DailyHour != nil && (!IsChat(in.Format) || actingAgent(ctx) != uuid.Nil && redirects(old, in, rawToken)) {
+			if err := s.dailyOff(ctx, id); err != nil {
+				return err
+			}
+		}
 		if wasTelegram || toTelegram {
 			if _, err := s.setTelegram(ctx, id, in, keep); err != nil {
 				return err
 			}
 		}
-		if _, err := s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Format: in.Format, Events: in.Events, Labels: in.Labels, BodyTemplate: in.Template}); err != nil {
+		if _, err := s.q.UpdateWebhook(ctx, store.UpdateWebhookParams{ID: id, Name: in.Name, Format: in.Format, Events: in.Events, Labels: in.Labels, Paths: in.Paths, BodyTemplate: in.Template}); err != nil {
 			return err
 		}
 		var err error
@@ -422,7 +463,7 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// RotateSecret emite un secreto nuevo (el anterior deja de valer ya) y lo devuelve.
+// RotateSecret emite un secreto nuevo y lo devuelve. El anterior sigue firmando las entregas 24 horas, junto al nuevo.
 func (s *Service) RotateSecret(ctx context.Context, id uuid.UUID) (string, error) {
 	w, err := s.q.GetWebhook(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -435,7 +476,19 @@ func (s *Service) RotateSecret(ctx context.Context, id uuid.UUID) (string, error
 	if err != nil {
 		return "", err
 	}
-	if err := s.q.SetWebhookSecret(ctx, store.SetWebhookSecretParams{ID: id, SecretSealed: sealed, SecretHint: sec[len(sec)-4:]}); err != nil {
+	agent, err := s.mayAim(ctx, w.OrgID, w.ProjectID, w.Events)
+	if err != nil {
+		return "", err
+	}
+	if err := s.atomic(ctx, func(ctx context.Context) error {
+		if agent != uuid.Nil {
+			w.AgentAuthors = withAgent(w.AgentAuthors, agent)
+			if err := s.q.SetWebhookAgents(ctx, store.SetWebhookAgentsParams{ID: id, AgentAuthors: w.AgentAuthors}); err != nil {
+				return err
+			}
+		}
+		return s.q.SetWebhookSecret(ctx, store.SetWebhookSecretParams{ID: id, SecretSealed: sealed, SecretHint: sec[len(sec)-4:]})
+	}); err != nil {
 		return "", err
 	}
 	s.noticeOrg(ctx, w, "rotó el secreto de")
@@ -450,7 +503,29 @@ func (s *Service) SetActive(ctx context.Context, id uuid.UUID, on bool) (Hook, e
 	} else if err != nil {
 		return Hook{}, err
 	}
-	w, err := s.q.SetWebhookActive(ctx, store.SetWebhookActiveParams{ID: id, Active: on})
+	agent := uuid.Nil
+	if on && (!old.Active || old.PausedAt.Valid) { // volver a encender es volver a mandar
+		if agent, err = s.mayAim(ctx, old.OrgID, old.ProjectID, old.Events); err != nil {
+			return Hook{}, err
+		}
+	}
+	var w store.Webhook
+	err = s.atomic(ctx, func(ctx context.Context) error {
+		if agent != uuid.Nil {
+			if err := s.q.SetWebhookAgents(ctx, store.SetWebhookAgentsParams{ID: id, AgentAuthors: withAgent(old.AgentAuthors, agent)}); err != nil {
+				return err
+			}
+		}
+		// Un agente que vuelve a encender el webhook no reenciende con él el parte diario: eso es de una persona.
+		if on && (!old.Active || old.PausedAt.Valid) && old.DailyHour != nil && actingAgent(ctx) != uuid.Nil {
+			if err := s.dailyOff(ctx, id); err != nil {
+				return err
+			}
+		}
+		var err error
+		w, err = s.q.SetWebhookActive(ctx, store.SetWebhookActiveParams{ID: id, Active: on})
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Hook{}, ErrNotFound
 	} else if err != nil {
@@ -541,7 +616,16 @@ func (s *Service) Deliveries(ctx context.Context, id uuid.UUID, before Cursor, l
 		next = &Cursor{At: last.CreatedAt.Time, ID: last.ID}
 	}
 	out := make([]Delivery, 0, len(rows))
+	visible, err := s.readerSight(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, r := range rows {
+		if ok, err := visible(ctx, r); err != nil {
+			return nil, nil, err
+		} else if !ok {
+			continue
+		}
 		if err := s.withdraw(ctx, &r); err != nil {
 			return nil, nil, err
 		}
@@ -564,10 +648,39 @@ func (s *Service) GetDelivery(ctx context.Context, id uuid.UUID) (Delivery, erro
 	} else if err != nil {
 		return Delivery{}, err
 	}
+	visible, err := s.readerSight(ctx, d.WebhookID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if ok, err := visible(ctx, d); err != nil {
+		return Delivery{}, err
+	} else if !ok {
+		return Delivery{}, ErrNotFound
+	}
 	if err := s.withdraw(ctx, &d); err != nil {
 		return Delivery{}, err
 	}
 	return deliveryOf(d), nil
+}
+
+// readerSight filtra para quien lee: un agente no ve en un webhook de organización las entregas de un proyecto que no puede ver.
+func (s *Service) readerSight(ctx context.Context, id uuid.UUID) (func(context.Context, store.WebhookDelivery) (bool, error), error) {
+	all := func(context.Context, store.WebhookDelivery) (bool, error) { return true, nil }
+	agent := actingAgent(ctx)
+	if agent == uuid.Nil {
+		return all, nil
+	}
+	w, err := s.q.GetWebhook(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if w.ProjectID != nil {
+		return all, nil
+	}
+	v := s.sightOf(agent)
+	return func(ctx context.Context, d store.WebhookDelivery) (bool, error) {
+		return v.sees(ctx, d.ProjectID, d.EventType)
+	}, nil
 }
 
 // Redeliver crea una entrega nueva con el mismo evento y la encola. Sirve también si el webhook estaba pausado.
@@ -585,6 +698,17 @@ func (s *Service) Redeliver(ctx context.Context, deliveryID uuid.UUID) (Delivery
 	if err != nil {
 		return Delivery{}, err
 	}
+	agent, err := s.mayAim(ctx, w.OrgID, w.ProjectID, w.Events) // reenviar es entregar datos
+	if err != nil {
+		return Delivery{}, err
+	}
+	if agent != uuid.Nil {
+		if ok, err := s.sightOf(agent).sees(ctx, old.ProjectID, old.EventType); err != nil {
+			return Delivery{}, err
+		} else if !ok {
+			return Delivery{}, ErrAgentSight
+		}
+	}
 	if err := s.room(ctx, w.ID); err != nil {
 		return Delivery{}, err
 	}
@@ -594,6 +718,9 @@ func (s *Service) Redeliver(ctx context.Context, deliveryID uuid.UUID) (Delivery
 	d, err := s.insertAndEnqueue(ctx, store.InsertDeliveryParams{WebhookID: old.WebhookID, EventID: old.EventID, EventType: old.EventType, Payload: old.Payload, RedeliveryOf: &old.ID, ProjectID: old.ProjectID})
 	if err != nil {
 		return Delivery{}, err
+	}
+	if agent != uuid.Nil {
+		s.noticeOrg(ctx, w, "reenvió una entrega de")
 	}
 	return deliveryOf(d), nil
 }
@@ -623,6 +750,8 @@ func (s *Service) SendPing(ctx context.Context, id uuid.UUID, org store.Organiza
 
 // Event es un hecho que puede disparar webhooks.
 type Event struct {
+	// ID, si se da, es el del evento: emitir otra vez el mismo no repite la entrega en los webhooks que ya la tienen.
+	ID      uuid.UUID
 	Org     store.Organization
 	Project store.Project
 	Type    string
@@ -632,6 +761,9 @@ type Event struct {
 	// webhooks. LabelsUnknown dice que no se pudieron leer: el evento se entrega igual, sin filtrar por etiqueta.
 	Labels        []string
 	LabelsUnknown bool
+	// Paths son los archivos del cambio del que avisa el evento, para el filtro por ruta. Vacío (no es un cambio del tronco,
+	// nadie filtra o no se pudieron leer): no se filtra.
+	Paths []string
 }
 
 func (s *Service) envelope(typ string, org store.Organization, p *store.Project, actor string, data map[string]any) Envelope {
@@ -718,6 +850,7 @@ type Pending struct {
 	At            time.Time       `json:"at"`
 	Labels        []string        `json:"labels,omitempty"`
 	LabelsUnknown bool            `json:"labels_unknown,omitempty"`
+	Paths         []string        `json:"paths,omitempty"`
 }
 
 // Deferrer es la cola que sabe reintentar el registro de un evento. La implementa jobs.
@@ -727,12 +860,15 @@ type Deferrer interface {
 
 func (s *Service) pending(ev Event) (Pending, error) {
 	env := s.envelope(ev.Type, ev.Org, &ev.Project, ev.Actor, ev.Data)
+	if ev.ID != uuid.Nil {
+		env.ID = ev.ID.String()
+	}
 	raw, err := json.Marshal(env)
 	if err != nil {
 		return Pending{}, err
 	}
 	return Pending{OrgID: ev.Org.ID, ProjectID: ev.Project.ID, EventID: uuid.MustParse(env.ID), Type: ev.Type, Payload: raw,
-		At: env.CreatedAt, Labels: ev.Labels, LabelsUnknown: ev.LabelsUnknown}, nil
+		At: env.CreatedAt, Labels: ev.Labels, LabelsUnknown: ev.LabelsUnknown, Paths: ev.Paths}, nil
 }
 
 // RegisterPending crea la entrega de cada webhook que recibe el evento y aún no la tiene, y las encola.
@@ -742,7 +878,7 @@ func (s *Service) RegisterPending(ctx context.Context, p Pending) error {
 		return err
 	}
 	// Un comentario borrado, oculto o editado mientras el registro esperaba no viaja.
-	late := store.WebhookDelivery{EventType: p.Type, Payload: p.Payload, CreatedAt: pgtype.Timestamptz{Time: p.At, Valid: true}}
+	late := store.WebhookDelivery{EventType: p.Type, Payload: p.Payload, CreatedAt: pgtype.Timestamptz{Time: p.At, Valid: true}, ProjectID: &p.ProjectID}
 	if err := s.withdraw(ctx, &late); err != nil {
 		return err
 	}
@@ -752,6 +888,15 @@ func (s *Service) RegisterPending(ctx context.Context, p Pending) error {
 			continue
 		}
 		if labelable(p.Type) && !p.LabelsUnknown && !labelsMatch(h.Labels, p.Labels) {
+			continue
+		}
+		if !PathsMatch(h.Paths, p.Paths) {
+			continue
+		}
+		if ok, err := s.passes(ctx, h, &p.ProjectID, p.Type); err != nil {
+			failed = append(failed, fmt.Errorf("webhook %s: %w", h.ID, err))
+			continue
+		} else if !ok {
 			continue
 		}
 		if done, err := s.q.DeliveryExists(ctx, store.DeliveryExistsParams{WebhookID: h.ID, EventID: p.EventID}); err != nil {
@@ -780,9 +925,13 @@ func (s *Service) dispatch(ctx context.Context, id uuid.UUID, priority int) {
 	}
 }
 
-// Purge borra las entregas de más de RetentionDays días, por tandas hasta que no queden.
+// Purge borra las entregas más viejas que su plazo (internal/retencion), por tandas hasta que no queden.
 func (s *Service) Purge(ctx context.Context) (int64, error) {
-	before := pgtype.Timestamptz{Time: s.now().AddDate(0, 0, -RetentionDays), Valid: true}
+	days, err := retencion.Valor(ctx, s.q, retencion.Webhooks, s.now())
+	if err != nil {
+		return 0, err
+	}
+	before := pgtype.Timestamptz{Time: s.now().AddDate(0, 0, -days), Valid: true}
 	var total int64
 	for {
 		n, err := s.q.PurgeDeliveries(ctx, before)

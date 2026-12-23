@@ -1,6 +1,6 @@
 -- name: InsertWebhook :one
-INSERT INTO webhooks (org_id, project_id, name, url, format, events, secret_sealed, secret_hint, created_by, labels, body_template)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO webhooks (org_id, project_id, name, url, format, events, secret_sealed, secret_hint, created_by, labels, body_template, paths)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING *;
 
 -- name: GetWebhook :one
@@ -19,14 +19,24 @@ WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) AND active AND pau
 ORDER BY created_at, id;
 
 -- name: UpdateWebhook :one
-UPDATE webhooks SET name = $2, url = $3, format = $4, events = $5, labels = $6, body_template = $7, updated_at = now() WHERE id = $1 RETURNING *;
+UPDATE webhooks SET name = $2, url = $3, format = $4, events = $5, labels = $6, body_template = $7, paths = $8, updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: SetWebhookSecret :exec
-UPDATE webhooks SET secret_sealed = $2, secret_hint = $3, updated_at = now() WHERE id = $1;
+-- El que se sustituye sigue firmando 24 horas, junto al nuevo, para que quien recibe cambie el suyo sin perder entregas.
+UPDATE webhooks SET previous_secret_sealed = secret_sealed, previous_secret_until = now() + interval '24 hours',
+    secret_sealed = $2, secret_hint = $3, updated_at = now() WHERE id = $1;
 
 -- name: SetWebhookTelegram :one
 -- El chat y el token cifrado de un webhook de Telegram; vacíos al pasar a otro formato.
 UPDATE webhooks SET telegram_chat = $2, token_sealed = $3, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- Los agentes que crearon o redirigieron un webhook de organización (internal/webhooks/agentes.go).
+-- name: SetWebhookAgents :exec
+UPDATE webhooks SET agent_authors = sqlc.arg(agent_authors)::uuid[] WHERE id = sqlc.arg(id);
+
+-- Los proyectos cuyo contenido puede recibir un webhook de organización: los cerrados o apartados no emiten.
+-- name: ListProjectsForOrgHooks :many
+SELECT * FROM projects WHERE org_id = $1 AND quarantined_at IS NULL AND restore_closed_at IS NULL ORDER BY slug;
 
 -- name: SetWebhookActive :one
 UPDATE webhooks SET active = $2, paused_at = NULL, paused_reason = '', failures = 0, updated_at = now() WHERE id = $1 RETURNING *;
@@ -100,3 +110,9 @@ UPDATE webhook_deliveries SET state = 'failed', error = $2 WHERE id = $1;
 SELECT w.org_id, COALESCE(o.created_by, w.org_id)::uuid AS payer
 FROM webhooks w LEFT JOIN org_origins o ON o.organization_id = w.org_id
 WHERE w.id = $1;
+
+-- name: NamesQuarantinedAccount :one
+-- Si el texto nombra una cuenta apartada: por su nombre de cuenta o por el nombre visible que la cuarentena le guardó.
+SELECT EXISTS (SELECT 1 FROM users u WHERE u.quarantined_at IS NOT NULL AND (sqlc.arg(payload)::text ~* ('(^|[^a-z0-9-])' || u.handle || '($|[^a-z0-9-])')
+    OR EXISTS (SELECT 1 FROM quarantine_stash q WHERE q.tbl = 'users' AND q.col = 'display_name' AND q.row_id = u.id::text
+        AND char_length(q.original) >= 8 AND strpos(sqlc.arg(payload)::text, q.original) > 0)))::boolean AS named;

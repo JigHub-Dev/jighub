@@ -31,7 +31,7 @@ func (c *Client) trunkGate(ctx context.Context, op string, args map[string]any) 
 		if files, ok := args["files"].([]any); ok && len(files) == 0 { // la sonda de actas.go
 			return nil
 		}
-	case "graft", "revert", "git_push", "approve":
+	case "graft", "revert", "approve":
 	default:
 		return nil
 	}

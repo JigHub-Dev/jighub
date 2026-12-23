@@ -1,0 +1,25 @@
+{
+  "name": "jighub-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cliente de la API de jighub, sin dependencias",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=20.3"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}

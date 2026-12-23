@@ -3,10 +3,13 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/antes"
@@ -14,6 +17,63 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
+
+// loadAssignees pone en la vista los responsables y, para quien puede asignar (como en un issue), a quién.
+func (s *Server) loadAssignees(ctx context.Context, ref ProjectRef, u *store.User, vm *PropVM) (err error) {
+	p := convProject(ref)
+	if vm.Assignees, err = s.issues.ProposalAssignees(ctx, p, vm.P.Number); err != nil {
+		return err
+	}
+	if vm.CanAssign = u != nil && s.can(ctx, u, authz.ProjectLand, ref); vm.CanAssign {
+		vm.People, err = s.issues.Candidates(ctx, p)
+	}
+	names := make([]string, 0, len(vm.Assignees)+len(vm.People))
+	for _, a := range vm.Assignees {
+		if a.UserID != nil { // un agente sin cuenta no lleva el estado de quien se llame igual
+			names = append(names, a.Name)
+		}
+	}
+	for _, c := range vm.People {
+		if c.Account {
+			names = append(names, c.Name)
+		}
+	}
+	vm.Estados = s.conEstados(ctx, u, vm.Estados, names)
+	return err
+}
+
+// propAssign asigna o quita un responsable, con el mismo formulario y permiso que issueAssign.
+func (s *Server) propAssign(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	pr, ok := s.propLoad(w, r, ref)
+	if !ok {
+		return
+	}
+	ctx, p := r.Context(), convProject(ref)
+	var err error
+	code := ""
+	if who := r.FormValue("quitar"); who != "" {
+		err = s.issues.UnassignProposal(ctx, p, pr.Number, convActor(u), who)
+	} else {
+		who := r.FormValue("asignado")
+		name, typed := r.Form["agente"]
+		if typed {
+			who = strings.Join(name, "")
+		}
+		err = s.issues.AssignProposal(ctx, p, pr.Number, pr.Title, convActor(u), who, typed)
+		if err == nil {
+			if au, aerr := s.q.AssigneeUser(ctx, strings.TrimPrefix(strings.TrimSpace(who), "@")); aerr == nil && au.Kind == "agent" &&
+				!s.authz.Can(ctx, authz.ActorOf(au), authz.ProjectRead, authz.ProjectRes(ref.Project)) {
+				code = "issue-sin-acceso"
+			}
+		}
+	}
+	if err != nil {
+		if code = issueFlash(err); code == "no-guardado" {
+			s.logErr(r, err)
+		}
+	}
+	s.done(w, r, ref, code, "asignados")
+}
 
 // Pedir revisión de una propuesta. Lo hace quien la propuso o quien puede unir, y solo se le puede pedir a quien puede unir en
 // el proyecto: la respuesta es la misma para una cuenta que no existe y para una que no puede, para no decir quién hay.
@@ -24,7 +84,7 @@ func (s *Server) mayAskReview(r *http.Request, ref ProjectRef, u store.User, pr 
 }
 
 // loadReviewers pone en la vista a quién se le pidió, si quien mira puede saberlo.
-func (s *Server) loadReviewers(ctx context.Context, ref ProjectRef, vm *PropVM, member bool) error {
+func (s *Server) loadReviewers(ctx context.Context, ref ProjectRef, u *store.User, vm *PropVM, member bool) error {
 	all, err := s.props.ReviewRequests(ctx, ref.Project, vm.P.Number)
 	if err != nil {
 		return err
@@ -33,7 +93,51 @@ func (s *Server) loadReviewers(ctx context.Context, ref ProjectRef, vm *PropVM, 
 	if member || asked || vm.CanAsk {
 		vm.Reviewers = all
 	}
+	if vm.CanAsk && vm.P.State == proposals.StateOpen {
+		s.loadSuggestedOwners(ctx, ref, vm)
+	}
+	names := make([]string, 0, len(vm.Reviewers)+len(vm.Owners)+len(vm.Authors))
+	for _, q := range vm.Reviewers {
+		names = append(names, q.Handle)
+	}
+	for _, o := range vm.Owners {
+		if !o.Team {
+			names = append(names, o.Owner)
+		}
+	}
+	for _, a := range vm.Authors {
+		names = append(names, a.User)
+	}
+	vm.Estados = s.conEstados(ctx, u, vm.Estados, names)
 	return nil
+}
+
+// askedAndPending dice si a esa cuenta se le pidió revisar y todavía no contestó.
+func (vm PropVM) askedAndPending(id uuid.UUID) bool {
+	return slices.ContainsFunc(vm.Reviewers, func(q proposals.ReviewRequest) bool { return q.UserID == id && !q.Answered })
+}
+
+// suggestedMax son los responsables sugeridos que caben en el panel.
+const suggestedMax = 5
+
+// loadSuggestedOwners pone a quién pedírselo según CODEOWNERS y, después, la autoría. Si no se puede leer ahora, la página sale
+// sin esas sugerencias.
+func (s *Server) loadSuggestedOwners(ctx context.Context, ref ProjectRef, vm *PropVM) {
+	found, err := s.props.SuggestedOwners(ctx, ref.Project, vm.P)
+	if err != nil {
+		slog.WarnContext(ctx, "web: responsables sugeridos", "proyecto", ref.Project.Slug, "propuesta", vm.P.Number, "error", err)
+	}
+	for _, o := range found.Owners {
+		if o.Status == "" && len(vm.Owners) < suggestedMax {
+			vm.Owners = append(vm.Owners, o)
+		}
+	}
+	authors, err := s.props.SuggestedAuthors(ctx, ref.Project, vm.P, found)
+	if err != nil {
+		slog.WarnContext(ctx, "web: revisores por autoría", "proyecto", ref.Project.Slug, "propuesta", vm.P.Number, "error", err)
+		return
+	}
+	vm.Authors = authors.Authors
 }
 
 // reviewAccount es la cuenta que nombra el formulario.
@@ -90,7 +194,7 @@ func (s *Server) propAskReview(w http.ResponseWriter, r *http.Request, ref Proje
 // propAskTeam pide la revisión a las personas de un equipo que pueden unir aquí.
 func (s *Server) propAskTeam(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, pr proposals.Proposal, name string) {
 	org, team, _ := strings.Cut(name, "/")
-	asked, found, err := s.props.AskTeamReview(r.Context(), ref.Project, pr, u, org, team, func(t store.User) bool {
+	asked, found, err := s.props.AskTeamReview(r.Context(), ref.Project, pr, u, org, team, r.FormValue("uno") != "", func(t store.User) bool {
 		return s.authz.Can(r.Context(), actorOf(&t), authz.ProjectLand, authz.ProjectRes(ref.Project))
 	})
 	var rule *proposals.Error
@@ -104,6 +208,11 @@ func (s *Server) propAskTeam(w http.ResponseWriter, r *http.Request, ref Project
 	case asked == 0:
 		s.done(w, r, ref, "rev-equipo-nadie", "revisores")
 	default:
+		s.auditTeamReview(r, ref, u, "proposal", strconv.Itoa(pr.Number))
+		if r.FormValue("uno") != "" {
+			s.done(w, r, ref, "rev-equipo-uno", "revisores")
+			return
+		}
 		s.done(w, r, ref, "rev-equipo", "revisores")
 	}
 }

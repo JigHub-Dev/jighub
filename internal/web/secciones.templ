@@ -1,6 +1,9 @@
 package web
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/issues"
+	"jighub/internal/web/ui"
+)
 
 templ sectionsPage(vm SectionsVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
@@ -31,11 +34,41 @@ templ sectionsPage(vm SectionsVM) {
 							<span>Discusiones<small>El foro por categorías y su feed.</small></span>
 						</label>
 					</fieldset>
+					<fieldset class="opciones" disabled?={ !vm.CanChange }>
+						<legend>En solo lectura</legend>
+						<label class="opcion">
+							<input type="checkbox" name="wiki_lectura" checked?={ vm.Ref.Project.WikiReadOnly }/>
+							<span>Wiki<small>Se lee y se busca, pero nadie crea ni cambia páginas.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="discusiones_lectura" checked?={ vm.Ref.Project.DiscussionsReadOnly }/>
+							<span>Discusiones<small>Se leen, pero nadie abre, responde ni vota.</small></span>
+						</label>
+					</fieldset>
 					<div class="form-acciones">
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit", Disabled: !vm.CanChange})
 					</div>
 				</form>
 			</section>
+			if !vm.Ref.Project.IssuesOff {
+				<section class="seccion" aria-labelledby="estim-t">
+					<h2 id="estim-t">Estimaciones de issues</h2>
+					<p class="mut">Con ellas encendidas, cada issue puede llevar una estimación que se suma en hitos y tableros. Apagarlas las esconde sin borrarlas.</p>
+					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/estimaciones") }>
+						<div class="campo">
+							<label for="escala">Escala</label>
+							<select class="entrada" id="escala" name="escala" disabled?={ vm.Ref.Project.ArchivedAt.Valid }>
+								<option value="" selected?={ vm.EstimateScale == "" }>No estimar</option>
+								<option value={ issues.EstimatePoints } selected?={ vm.EstimateScale == issues.EstimatePoints }>Puntos (0 a 999)</option>
+								<option value={ issues.EstimateSizes } selected?={ vm.EstimateScale == issues.EstimateSizes }>Tallas (XS, S, M, L, XL, XXL)</option>
+							</select>
+						</div>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit", Disabled: vm.Ref.Project.ArchivedAt.Valid})
+						</div>
+					</form>
+				</section>
+			}
 		</div>
 	}
 }

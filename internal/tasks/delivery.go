@@ -191,7 +191,7 @@ func (s *Runs) TakeSecrets(ctx context.Context, box Box, ip string) (map[string]
 
 // AppendLog guarda un trozo del registro, tapado otra vez. El registro solo avanza: un trozo que empieza antes de lo ya
 // recibido (repetido o solapado) no entra, y así lo guardado no pasa del principio y el final. stop: la máquina puede dejar de
-// enviar.
+// enviar. Con el dueño del proyecto sin espacio no se guarda más registro y la ejecución dice por qué.
 func (s *Runs) AppendLog(ctx context.Context, box Box, offset int64, data []byte) (stop bool, err error) {
 	run := box.Run
 	if len(data) == 0 {
@@ -199,6 +199,17 @@ func (s *Runs) AppendLog(ctx context.Context, box Box, offset int64, data []byte
 	}
 	if offset < 0 || offset > maxLogOffset-int64(len(data)) || len(data) > MaxLogChunk || run.LogChunks >= maxLogChunks || authz.DiskFull() {
 		return true, nil
+	}
+	// La marca que deja el reparto del espacio (internal/espacio): sumar lo del dueño en cada trozo sería caro.
+	full, err := s.q.ProjectOwnerFull(ctx, box.Project.ID)
+	if err != nil {
+		return false, err
+	}
+	if full {
+		if run.Detail != "" {
+			return true, nil
+		}
+		return true, s.q.SetTaskRunDetail(ctx, store.SetTaskRunDetailParams{ID: run.ID, Detail: logNoRoom})
 	}
 	masker, err := s.Secrets.Masker(ctx, run)
 	if err != nil {
@@ -243,6 +254,8 @@ func (s *Runs) keepDelivered(ctx context.Context, run store.TaskRun, env map[str
 }
 
 const omitted = "\n[… se omitió la parte del medio del registro …]\n"
+
+const logNoRoom = "El registro se cortó: el dueño del proyecto no tiene espacio libre."
 
 // LogTail es el final del registro, hasta max bytes, como texto. cut: hay más antes.
 func (s *Runs) LogTail(ctx context.Context, run store.TaskRun, max int) (text string, cut bool, err error) {

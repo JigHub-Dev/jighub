@@ -81,7 +81,7 @@ func Refusal(err error) (string, bool) {
 	case "secret_held":
 		return je.Message, true
 	case "ignored_path":
-		return "No entró: trae archivos que .gitignore o .jigignore ignoran. " + je.Message, true
+		return "No entró: trae archivos que .gitignore o .jigignore ignoran; quítalos del envío o cambia esa regla. " + je.Message, true
 	case "land_too_large":
 		return fmt.Sprintf("No entró: el cambio trae %s de contenido nuevo y el máximo por cambio es %s. Divídelo o saca lo que no sea código.",
 			quota.Size(d.NewBytes), quota.Size(d.MaxBytes)), true
@@ -132,26 +132,4 @@ func Warnings(raw json.RawMessage) []string {
 		out = append(out, strings.TrimSuffix(text, ".")+".")
 	}
 	return out
-}
-
-// Excluded es la nota de una importación sobre lo que jig dejó fuera. Vacía si no dejó nada.
-func Excluded(list []jigd.ExcludedFile, count int) string {
-	if count == 0 {
-		return ""
-	}
-	var parts []string
-	for _, f := range list[:min(len(list), listed)] {
-		parts = append(parts, f.Path+" ("+plain(f.Why)+")")
-	}
-	if more := count - len(parts); more > 0 && len(parts) > 0 {
-		parts = append(parts, fmt.Sprintf("y %d más", more))
-	}
-	s := fmt.Sprintf("Se quedaron fuera %d archivos porque solo se versiona código fuente", count)
-	if count == 1 {
-		s = "Se quedó fuera 1 archivo porque solo se versiona código fuente"
-	}
-	if len(parts) == 0 {
-		return s + "."
-	}
-	return s + ": " + strings.Join(parts, ", ") + "."
 }

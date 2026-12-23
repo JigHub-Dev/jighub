@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"jighub/internal/authz"
@@ -105,6 +106,73 @@ func TestFragmentosAPI(t *testing.T) {
 	}
 }
 
+// Lo que borra un agente va a la papelera y se recupera; no elimina para siempre ni toca lo que no es suyo.
+func TestFragmentosPapelera(t *testing.T) {
+	f := setup(t)
+	f.a.SetFragments(fragmentos.New(f.pool), nil)
+	const route = "/api/v1/fragments"
+	ana := f.token(t, f.ana, f.ana, authz.UserSnippets)
+	beto := f.token(t, f.beto, f.beto, authz.UserSnippets)
+	bot := f.token(t, f.bot, f.ana, authz.UserSnippets)
+	botRead := f.token(t, f.bot, f.ana, authz.UserRead)
+	create := func(tok string) string {
+		t.Helper()
+		code, obj, _ := f.send("POST", route, tok, `{"files":[{"content":"x"}]}`)
+		if code != 201 {
+			t.Fatalf("crear: %d %v", code, obj)
+		}
+		return route + "/" + obj["key"].(string)
+	}
+	mine, hers := create(bot), create(ana)
+
+	// Sin permiso, o sobre lo que no creó (de su responsable o de otro dueño), no.
+	for _, c := range []struct{ method, at, tok string }{
+		{"DELETE", mine, botRead}, {"DELETE", mine, beto}, {"DELETE", hers, bot}, {"POST", mine + "/restore", botRead},
+	} {
+		if code, obj, _ := f.send(c.method, c.at, c.tok, ""); code != 403 {
+			t.Fatalf("%s %s: %d %v", c.method, c.at, code, obj)
+		}
+	}
+	if code, _, _ := f.send("DELETE", mine, bot, ""); code != 204 {
+		t.Fatalf("a la papelera: %d", code)
+	}
+	if code, _, _ := f.send("GET", mine, bot, ""); code != 404 {
+		t.Fatalf("en la papelera no se ve: %d", code)
+	}
+	if code, _, arr := f.send("GET", route+"?trashed=true", bot, ""); code != 200 || len(arr) != 1 {
+		t.Fatalf("papelera: %d %v", code, arr)
+	}
+	if code, _, _ := f.send("POST", mine+"/restore", beto, ""); code != 404 {
+		t.Fatalf("otro dueño no recupera: %d", code)
+	}
+	if code, obj, _ := f.send("POST", mine+"/restore", bot, ""); code != 200 {
+		t.Fatalf("recuperar: %d %v", code, obj)
+	}
+	// Lo que mandó una persona no lo devuelve su agente.
+	if code, _, _ := f.send("DELETE", mine+"?trash=true", ana, ""); code != 204 {
+		t.Fatalf("la persona a la papelera: %d", code)
+	}
+	if code, _, _ := f.send("POST", mine+"/restore", bot, ""); code != 404 {
+		t.Fatalf("el agente no deshace a la persona: %d", code)
+	}
+	// La persona sí elimina de verdad lo que está en la papelera.
+	if code, _, _ := f.send("DELETE", mine, ana, ""); code != 204 {
+		t.Fatalf("eliminar: %d", code)
+	}
+	if code, _, arr := f.send("GET", route+"?trashed=true", ana, ""); code != 200 || len(arr) != 0 {
+		t.Fatalf("no queda: %d %v", code, arr)
+	}
+
+	// Un comentario se elimina de verdad: un agente no, ni el suyo.
+	code, obj, _ := f.send("POST", hers+"/comments", bot, `{"body":"visto"}`)
+	if code != 201 {
+		t.Fatalf("comentar: %d %v", code, obj)
+	}
+	if code, _, _ := f.send("DELETE", hers+"/comments/"+obj["id"].(string), bot, ""); code != 403 {
+		t.Fatalf("un agente no elimina comentarios: %d", code)
+	}
+}
+
 // La lista se lee por páginas y sin el contenido; con una dirección que no está en ella, el cursor no vale.
 func TestFragmentosListaPaginaSinContenido(t *testing.T) {
 	f := setup(t)
@@ -184,5 +252,44 @@ func TestFragmentosVisibilidadSubeRevision(t *testing.T) {
 	agent := fragmentos.Who{Person: f.ana.ID, Account: f.ana.ID, Agent: true}
 	if _, err := svc.Update(t.Context(), agent, obj["key"].(string), 0, fragmentos.Input{Visibility: fragmentos.Secret, Files: []fragmentos.File{{Name: "a", Content: "x"}}}); !errors.Is(err, fragmentos.ErrAgentWiden) {
 		t.Errorf("un agente no amplía: %v", err)
+	}
+}
+
+// `q` mira la descripción, los nombres y el contenido, y solo dentro de lo que la lista ya enseña a quien pide.
+func TestFragmentosBuscarTextoAPI(t *testing.T) {
+	f := setup(t)
+	f.a.SetFragments(fragmentos.New(f.pool), nil)
+	const route = "/api/v1/fragments"
+	const public = "/api/v1/users/ana/fragments"
+	ana := f.token(t, f.ana, f.ana, authz.UserSnippets)
+	beto := f.token(t, f.beto, f.beto, authz.UserSnippets)
+	for _, body := range []string{
+		`{"description":"informe zzdesc","files":[{"name":"a.md","content":"uno"}]}`,
+		`{"visibility":"publico","files":[{"name":"zznombre.log","content":"dos"}]}`,
+		`{"visibility":"privado","files":[{"name":"b.txt","content":"la ZZClave privada"}]}`,
+	} {
+		if code, obj, _ := f.send("POST", route, ana, body); code != 201 {
+			t.Fatalf("crear: %d %v", code, obj)
+		}
+	}
+	for _, c := range []struct {
+		path, token string
+		want        int
+	}{
+		{route + "?q=zzdesc", ana, 1},
+		{route + "?q=zznombre", ana, 1},
+		{route + "?q=zzclave", ana, 1},
+		{route + "?q=no-esta", ana, 0},
+		{route + "?q=zzclave", beto, 0},
+		{public + "?q=zznombre", "", 1},
+		{public + "?q=zzdesc", beto, 0},
+		{public + "?q=zzclave", beto, 0},
+	} {
+		if code, _, arr := f.send("GET", c.path, c.token, ""); code != 200 || len(arr) != c.want {
+			t.Errorf("%s: %d %v", c.path, code, arr)
+		}
+	}
+	if code, obj, _ := f.send("GET", route+"?q="+strings.Repeat("a", fragmentos.MaxSearch+1), ana, ""); code != 422 {
+		t.Errorf("demasiado largo: %d %v", code, obj)
 	}
 }

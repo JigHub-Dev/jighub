@@ -32,6 +32,30 @@ type ProposalTemplate struct {
 	About string
 	Path  string // ruta en el proyecto
 	Body  string
+	From  string // «organización/perfil» si es heredada; vacío si es del proyecto
+}
+
+// HasProposalTemplates dice si el proyecto trae alguna plantilla de propuesta: con una propia, aunque no se pueda leer, no hereda
+// las del proyecto `perfil`.
+func HasProposalTemplates(root map[string]string) bool {
+	for _, n := range ProposalTemplateNames {
+		if _, found := root[n]; found {
+			return true
+		}
+	}
+	return len(namedProposalTemplates(root)) > 0
+}
+
+// InheritedTemplates son las plantillas del proyecto `perfil` (from) vistas desde un proyecto que no trae ninguna. No toca list.
+func InheritedTemplates(list []ProposalTemplate, from string) []ProposalTemplate {
+	out := make([]ProposalTemplate, len(list))
+	for i, t := range list {
+		if t.From = from; t.Slug == DefaultProposalTemplate {
+			t.Name = "La de la organización"
+		}
+		out[i] = t
+	}
+	return out
 }
 
 // ProposalTemplates arma las plantillas de un proyecto con sus rutas (RootFiles): primero la de siempre y luego las que tienen

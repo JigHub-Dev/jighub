@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/secciones"
 	"jighub/internal/store"
 )
 
@@ -17,6 +18,39 @@ import (
 
 // ErrLocked: el hilo está bloqueado y quien comenta no modera.
 var ErrLocked = errors.New("la conversación está bloqueada")
+
+// ErrReadOnly: la wiki o las discusiones del proyecto están en solo lectura. Para quien ya trata ErrLocked, es lo mismo.
+var ErrReadOnly error = readOnly{}
+
+type readOnly struct{}
+
+func (readOnly) Error() string        { return "esta sección del proyecto está en solo lectura" }
+func (readOnly) Is(target error) bool { return target == ErrLocked }
+
+// checkReadOnly frena lo que escribe en una discusión o en la wiki de un proyecto que las tiene en solo lectura. Aquí no
+// hay excepción para quien modera.
+func (s *Service) checkReadOnly(ctx context.Context, sub Subject) error {
+	var sec secciones.Section
+	switch sub.Kind {
+	case "discussion":
+		sec = secciones.Discussions
+	case WikiKind:
+		sec = secciones.Wiki
+	default:
+		return nil
+	}
+	p, err := s.q.GetProjectByID(ctx, sub.Project.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if secciones.ReadOnly(p, sec) {
+		return ErrReadOnly
+	}
+	return nil
+}
 
 // ErrBadReason: el motivo no es de la lista.
 var ErrBadReason = errors.New("motivo desconocido")
@@ -105,6 +139,9 @@ func guarded(ctx context.Context, q store.Querier) error {
 // marca con WithModerator (quien modera o hace triaje). Comentar, editar, marcar casillas, reescribir la descripción y revisar
 // pasan por aquí; borrar lo propio, no.
 func (s *Service) Writable(ctx context.Context, sub Subject) error {
+	if err := s.checkReadOnly(ctx, sub); err != nil {
+		return err
+	}
 	if isModerator(ctx) {
 		return nil
 	}
@@ -225,12 +262,16 @@ func (s *Service) LockSubject(ctx context.Context, sub Subject, actor Actor, rea
 	if !inReasons(LockReasons, reason) {
 		return ErrBadReason
 	}
-	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		if _, err := q.InsertConvLock(ctx, store.InsertConvLockParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, Reason: reason, ByID: actor.UserID, ByName: actor.Name}); err != nil {
 			return err
 		}
 		return s.event(ctx, q, sub, actor, "locked", map[string]any{"reason": reason})
 	})
+	if err == nil {
+		s.occurred(context.WithoutCancel(ctx), Occurrence{Subject: sub, Actor: actor, Kind: "locked", Data: map[string]any{"reason": reason}})
+	}
+	return err
 }
 
 // UnlockSubject abre el hilo otra vez. Dice si estaba bloqueado.
@@ -247,6 +288,9 @@ func (s *Service) UnlockSubject(ctx context.Context, sub Subject, actor Actor) (
 		was = true
 		return s.event(ctx, q, sub, actor, "unlocked", nil)
 	})
+	if err == nil && was {
+		s.occurred(context.WithoutCancel(ctx), Occurrence{Subject: sub, Actor: actor, Kind: "unlocked"})
+	}
 	return was, err
 }
 

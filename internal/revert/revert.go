@@ -16,6 +16,7 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
+	"jighub/internal/motivo"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
@@ -96,10 +97,16 @@ type Outcome struct {
 type Service struct {
 	JD *jigd.Client
 	Q  store.Querier
+	// Trunk es el tronco donde se revierte, como lo da VersionTrunk; "" es principal.
+	Trunk string
 }
+
+// on apunta las lecturas de ctx al tronco del servicio.
+func (s Service) on(ctx context.Context) context.Context { return jigd.WithTrunk(ctx, s.Trunk) }
 
 // Prepare lee del tronco qué hay que deshacer de @tx.
 func (s Service) Prepare(ctx context.Context, project string, tx uint64) (Plan, error) {
+	ctx = s.on(ctx)
 	show, err := s.JD.Show(ctx, project, tx)
 	if err != nil {
 		return Plan{}, err
@@ -144,11 +151,12 @@ func (s Service) input(ctx context.Context, project string, plan Plan, u store.U
 			}
 		}
 	}
+	ref := jigd.Ref(s.Trunk, plan.Tx)
 	return jigd.RevertInput{
-		Project: project, Tx: plan.Tx, Motive: reason,
-		Task:  fmt.Sprintf("Revertir @%d", plan.Tx),
+		Project: project, Trunk: s.Trunk, Tx: plan.Tx, Motive: reason,
+		Task:  "Revertir " + ref,
 		Agent: u.Handle, Human: human,
-		Notes: fmt.Sprintf("Lo pidió %s desde jighub: revierte @%d.", u.Handle, plan.Tx), // sin su motivo: puede llevar un título
+		Notes: fmt.Sprintf("Lo pidió %s desde jighub: revierte %s.", u.Handle, ref), // sin su motivo: puede llevar un título
 	}
 }
 
@@ -159,11 +167,15 @@ func signed(ctx context.Context, u store.User) context.Context {
 
 // requestID es el `id` con que jig reconoce un envío repetido. Lleva quién, qué y la clave del envío resumidos, así que la clave
 // de una persona nunca da con la respuesta de otra. Sin clave no hay nada que reconocer.
-func requestID(ctx context.Context, p store.Project, u store.User, tx uint64, key string) context.Context {
+func requestID(ctx context.Context, p store.Project, u store.User, trunk string, tx uint64, key string) context.Context {
 	if key == "" {
 		return ctx
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%s", u.ID, p.ID, tx, key))
+	seed := fmt.Appendf(nil, "%s\x00%s\x00%d\x00%s", u.ID, p.ID, tx, key)
+	if trunk != "" { // cada tronco numera lo suyo
+		seed = fmt.Appendf(seed, "\x00%s", trunk)
+	}
+	sum := sha256.Sum256(seed)
 	return jigd.WithRequestID(ctx, "jighub-revert-"+hex.EncodeToString(sum[:]))
 }
 
@@ -188,7 +200,7 @@ func (s Service) Apply(ctx context.Context, p store.Project, plan Plan, u store.
 	in := s.input(ctx, p.JigdProject, plan, u, strings.TrimSpace(reason))
 	ctx, cancel := jigd.Uncut(ctx) // desde aquí jig puede entrar la reversión aunque se corte la petición
 	defer cancel()
-	done, err := s.JD.Revert(requestID(ctx, p, u, plan.Tx, key), in)
+	done, err := s.JD.Revert(requestID(ctx, p, u, s.Trunk, plan.Tx, key), in)
 	if err != nil {
 		if mc, ok := jigd.ConflictOf(err); ok {
 			return Outcome{}, &ClashError{Tx: plan.Tx, Tip: mc.Tip, Clashes: clashes(mc.Conflicts)}
@@ -202,7 +214,7 @@ func (s Service) Apply(ctx context.Context, p store.Project, plan Plan, u store.
 		return Outcome{Pending: true, Approval: done.Approval}, nil
 	}
 	// El cambio ya está en el tronco: si no se puede anotar de quién es, no se le pide a la persona que lo repita.
-	if err := autoria.Registrar(context.WithoutCancel(ctx), s.Q, p.ID, done.Tx, u.ID, u.ID); err != nil {
+	if err := autoria.RegistrarEnTronco(context.WithoutCancel(ctx), s.Q, p.ID, s.Trunk, done.Tx, u.ID, u.ID); err != nil {
 		slog.ErrorContext(ctx, "no se pudo registrar la autoría", "tx", done.Tx, "error", err)
 	}
 	return Outcome{Tx: done.Tx}, nil
@@ -249,18 +261,20 @@ func Explain(err error) *Error {
 		return nil
 	}
 	switch je.Code {
+	case "Closed":
+		return failf(http.StatusConflict, "conflict", "Ese tronco está cerrado y no admite cambios, ni se reabre. El arreglo va a principal y, si hace falta, se lleva desde allí a un tronco de versión abierto.")
 	case jigd.CodeOutdated:
-		return failf(http.StatusConflict, "outdated", "%s", je.Message)
+		return failf(http.StatusConflict, "outdated", "%s", motivo.Limpio(je.Message))
 	case "Conflict":
 		return failf(http.StatusConflict, "conflict", "El tronco cambió mientras se revertía y jig no pudo unirlo. No se guardó nada: vuelve a intentarlo.")
 	case "CheckFailed":
-		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró la reversión: el comando de comprobación del proyecto falló. %s", je.Message)
+		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró la reversión: el comando de comprobación del proyecto falló. Arregla a mano sobre la punta lo que dice (o revierte antes lo que depende de ese cambio) y súbelo como un cambio normal o una propuesta. %s", je.Message)
 	case "Forbidden":
-		return failf(http.StatusForbidden, "forbidden", "jig no deja entrar este cambio: %s", je.Message)
+		return failf(http.StatusForbidden, "forbidden", "jig no deja entrar este cambio: %s", motivo.Limpio(je.Message))
 	case "Busy":
 		return failf(http.StatusServiceUnavailable, "busy", "jig está ocupado con otros cambios. Espera unos segundos e inténtalo otra vez.")
 	case "InvalidArgument", "BlockedPath", "CaseCollision":
-		return failf(http.StatusUnprocessableEntity, "invalid", "jig rechazó la reversión: %s", je.Message)
+		return failf(http.StatusUnprocessableEntity, "invalid", "jig rechazó la reversión: %s", motivo.Limpio(je.Message))
 	}
 	return nil
 }

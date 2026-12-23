@@ -349,6 +349,21 @@ func TestExploreRanksHealthNotVolume(t *testing.T) {
 	}
 }
 
+// Con la misma salud, cuarenta cambios de una persona y sus agentes no pasan por encima de dos cambios de dos personas.
+func TestExploreNoSubePorVolumen(t *testing.T) {
+	uno := community.Card{Lands: 40, Reviewed: 0, Runs: 1, RunsOK: 1, People: 1}
+	dos := community.Card{Lands: 2, Reviewed: 0, Runs: 1, RunsOK: 1, People: 2}
+	_, av, rv := community.Rank(uno)
+	_, ad, rd := community.Rank(dos)
+	if ad <= av || rd <= rv {
+		t.Fatalf("volumen %v/%v, gente %v/%v", av, rv, ad, rd)
+	}
+	uno.Lands = 1
+	if _, a, _ := community.Rank(uno); a != av {
+		t.Fatalf("un cambio que sigue vale como cuarenta: %v y %v", a, av)
+	}
+}
+
 func TestDiscussionsNumberingQuotaAndBlock(t *testing.T) {
 	e := newEnv(t)
 	cats, err := e.svc.Categories(e.ctx, e.proj.ID)

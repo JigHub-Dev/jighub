@@ -93,6 +93,9 @@ func (s *Service) Reopening(ctx context.Context, p store.Project, actor authz.Ac
 		return no("Quien la subió borró su contenido para liberar espacio: no se reabre. Hay que proponerlo de nuevo.")
 	}
 	res := authz.ProjectRes(p)
+	if pr.CloseReason == ReasonSpam && (actor.Kind == "agent" || !s.access.Can(ctx, actor, authz.ProjectSettings, res)) {
+		return no("Se cerró como spam: solo la reabre una persona que mantiene el proyecto. Si no lo era, dilo en un comentario.")
+	}
 	if s.access.Can(ctx, actor, authz.ProjectLand, res) {
 		return Reopening{Allowed: true}, nil
 	}
@@ -148,6 +151,9 @@ func (s *Service) Reopening(ctx context.Context, p store.Project, actor authz.Ac
 
 // Reopen vuelve a abrir una propuesta cerrada (no una unida), si Reopening deja.
 func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor, number int) error {
+	if err := s.braked(ctx, p, actor.ID, actor.Kind); err != nil {
+		return err
+	}
 	pr, err := s.Get(ctx, p, number)
 	if err != nil {
 		return err
@@ -168,7 +174,7 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor
 	capped := !s.access.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
 	var author store.User
 	var who uploader
-	var most int
+	var most openLimit
 	if capped {
 		if author, err = s.q.GetUser(ctx, pr.Author.ID); err != nil {
 			return err
@@ -176,7 +182,7 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor
 		if who, err = s.uploaderOf(ctx, p, author); err != nil {
 			return err
 		}
-		most = s.openCap(ctx, author)
+		most = s.openCap(ctx, p, author)
 	}
 	err = s.inTx(ctx, func(ctx context.Context, q store.Querier) error {
 		if capped {
@@ -197,8 +203,14 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor
 		return err
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(u), "proposal_reopened", nil)
+	if pr.CloseReason == ReasonSpam {
+		s.unmarkSpam(ctx, p, number)
+	}
 	s.forgetAuto(ctx, pr.ID) // una unión pedida antes de cerrarla no revive con ella
 	// Jig no reabre un tronco cerrado: la propuesta reabierta sube sus cambios a uno nuevo (`propuesta/N-r2`).
 	s.kickTrunk(ctx, p, u, number, true)
+	if s.OnOpened != nil {
+		s.OnOpened(ctx, p, number)
+	}
 	return nil
 }

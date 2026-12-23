@@ -27,6 +27,21 @@ import (
 // (espejo_saliente_git.go), sin forzar nunca, con la credencial del proyecto y las mismas defensas de red que al importar. El trabajo
 // de la cola está en internal/jobs.
 
+// Estados del envío.
+const (
+	MirrorActive = "activo"
+	MirrorPaused = "pausado"
+)
+
+// Motivos de pausa del envío que comparte con los errores de git.
+const (
+	PauseToken      = CodeAuth      // el servidor de git rechazó el token
+	PauseKey        = "llave"       // por ssh: falta pegar la clave pública en el servidor de git
+	PauseLink       = "enlace"      // el proyecto dejó de estar enlazado con su proyecto de jig (lo pone la base); no se reanuda solo
+	PauseOwner      = "sin_permiso" // quien lo configuró ya no administra el proyecto
+	PausePermission = "permiso"     // jigd no deja a jighub
+)
+
 // Acciones de auditoría del envío.
 const (
 	ActPushEnabled  = "project.push_mirror.enabled"
@@ -36,7 +51,7 @@ const (
 	ActPushDisabled = "project.push_mirror.disabled"
 )
 
-// Motivos de pausa propios del envío; los demás son los del espejo entrante (llave, enlace, permiso, token, sin_objetos…).
+// Motivos de pausa propios del envío.
 const (
 	PushDiverged = "destino_divergio" // el destino tiene historia que jighub no envió: nunca se fuerza
 	PushRefused  = "destino_rechazo"  // el destino no aceptó el envío (rama protegida, una regla suya)
@@ -126,12 +141,12 @@ func (s *Service) pushGuard(ctx context.Context, c accounts.Caller, p store.Proj
 	return nil
 }
 
-// pushOwner: decidir adónde sale el código (encenderlo o cambiar su token) pide además `project.visibility`, como guardar
+// pushOwner: decidir adónde sale el código (encenderlo o cambiar su token) pide además `project.credentials`, como guardar
 // una credencial en el espejo entrante: es de quien administra el proyecto, no de todo el que lo mantiene.
 func (s *Service) pushOwner(ctx context.Context, c accounts.Caller, p store.Project) error {
-	if !s.Authz.Can(ctx, c.Actor, authz.ProjectVisibility, authz.ProjectRes(p)) {
+	if !s.Authz.Can(ctx, c.Actor, authz.ProjectCredentials, authz.ProjectRes(p)) {
 		_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &p.OrgID, Action: audit.AccessDenied, ResourceKind: "project", ResourceID: p.Slug, Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"acción": string(authz.ProjectVisibility)}}.By(c.Actor))
+			Detail: map[string]any{"acción": string(authz.ProjectCredentials)}}.By(c.Actor))
 		return forbidden("Solo un dueño del proyecto decide adónde se envía su código.")
 	}
 	return nil
@@ -158,12 +173,6 @@ func (s *Service) loadPush(ctx context.Context, c accounts.Caller, p store.Proje
 		return m, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Este proyecto no envía su código a ningún repositorio."}
 	}
 	return m, nil
-}
-
-// sameRepo dice si dos direcciones nombran a la vista el mismo repositorio.
-func sameRepo(a, b string) bool {
-	clean := func(u string) string { return strings.TrimSuffix(strings.TrimRight(strings.ToLower(u), "/"), ".git") }
-	return clean(a) == clean(b)
 }
 
 func validPushBranch(b string) bool {
@@ -210,11 +219,6 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	branch := strings.TrimSpace(in.Branch)
 	if !validPushBranch(branch) {
 		return none, invalid("Escribe el nombre de la rama de destino (por ejemplo main).")
-	}
-	if from, ok, err := s.MirrorOf(ctx, p.ID); err != nil {
-		return none, err
-	} else if ok && sameRepo(from.Url, Remote(u)) {
-		return none, conflict("Ese repositorio es el origen del espejo entrante de este proyecto: el envío necesita otro.")
 	}
 	if s.EnqueuePushMirror == nil {
 		return none, errors.New("la cola de trabajos no está conectada")
@@ -418,6 +422,9 @@ func (s *Service) PushNowMirror(ctx context.Context, c accounts.Caller, p store.
 
 // DisablePushMirror apaga el envío y olvida la credencial. Vale también con el interruptor de la instalación apagado.
 func (s *Service) DisablePushMirror(ctx context.Context, c accounts.Caller, p store.Project) error {
+	if !c.Actor.IsHuman() {
+		return forbidden("Quitar el envío a otro repositorio olvida su credencial y no se deshace: lo hace una persona.")
+	}
 	m, err := s.loadPush(ctx, c, p)
 	if err != nil {
 		return err
@@ -661,4 +668,40 @@ func (s *Service) pushAudit(ctx context.Context, p store.Project, act string, de
 	if err := s.mirrorAudit(ctx, s.Q, nil, p, act, detail); err != nil {
 		slog.Warn("envío: no se pudo escribir la auditoría", "proyecto", p.ID, "error", err)
 	}
+}
+
+// requester es la cuenta por la que va una tarea (nil: nadie) y si puede escribir en jig. Un error es «no pude comprobarlo».
+func (s *Service) requester(ctx context.Context, id *uuid.UUID) (authz.Actor, bool, error) {
+	var by authz.Actor
+	if id != nil {
+		u, err := s.Q.GetUser(ctx, *id)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			by = authz.Actor{ID: *id}
+		case err != nil:
+			return by, false, err
+		default:
+			by = authz.ActorOf(u)
+		}
+	}
+	reach, err := authz.CheckReachJigd(ctx, by)
+	return by, reach, err
+}
+
+func (s *Service) mirrorAudit(ctx context.Context, q store.Querier, c *accounts.Caller, p store.Project, act string, detail map[string]any) error {
+	ev := audit.Event{OrgID: &p.OrgID, Action: act, ResourceKind: "project", ResourceID: p.Slug, Detail: detail}
+	if c != nil {
+		ev.IP = c.IP
+		ev = ev.By(c.Actor)
+	}
+	return audit.Write(ctx, q, ev)
+}
+
+// DeployKey devuelve la clave pública del proyecto, si tiene una.
+func (s *Service) DeployKey(ctx context.Context, projectID uuid.UUID) (string, bool, error) {
+	k, err := s.Q.GetDeployKey(ctx, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return k.PublicKey, err == nil, err
 }

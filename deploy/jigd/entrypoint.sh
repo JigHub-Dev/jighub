@@ -12,7 +12,6 @@
 #                      escribir en un proyecto. Solo si confías en todos ellos (docs/ABRIR-REGISTRO.md §1).
 #   JIGD_TRUSTED_PROXIES direcciones o redes, separadas por comas, de las que se cree X-Forwarded-For (por omisión las
 #                      privadas). Si tienes un proxy delante de jigd, la suya tiene que estar.
-#   JIGHUB_IMPORT_DIR    la carpeta compartida con jighub, la única del disco de la que jigd importa (/importaciones).
 #   JIGHUB_LAND_MAX_MB   lo más que trae un cambio o una subida de git, en MB ([intake] land_max_mb; sin ella, el de jig).
 #                        jighub recibe la misma variable para decirlo en sus páginas.
 set -eu
@@ -43,6 +42,10 @@ PUB=$(printf %s "$JIGD_PUBLIC_URL" | sed 's:/*$::')
 
 # Un jigd rechaza las claves que no conoce y no arranca: cada bloque se escribe solo si su binario lo entiende.
 conoce() { grep -qa "$1" "$(command -v jigd)"; }
+# Desde jig 304 las lecturas sin cuenta de proyectos públicos vienen encendidas: se apagan siempre. Un jigd anterior no
+# arranca con la clave.
+LECTURAS=""
+if conoce public_reads; then LECTURAS="public_reads = false"; fi
 NET_LIMITS=""
 NET_EXTRA=""
 if conoce per_identity_requests; then
@@ -73,16 +76,40 @@ fi
 # Solo para un jig con límites por identidad: el mismo que ya no escribe fuera de su almacén con un árbol con «../».
 INTAKE=""
 if conoce per_identity_requests; then
-  INTAKE="
-[intake]
-import_roots = [\"${JIGHUB_IMPORT_DIR:-/importaciones}\"]"
   LAND_MAX="${JIGHUB_LAND_MAX_MB:-}"
   case "$LAND_MAX" in *[!0-9]* | 0*) echo "jigd: JIGHUB_LAND_MAX_MB es un número de MB mayor que 0, no «$LAND_MAX»" >&2; exit 1 ;; esac
   if [ -n "$LAND_MAX" ] && conoce land_max_mb; then
-    INTAKE="$INTAKE
+    INTAKE="
+[intake]
 land_max_mb = $LAND_MAX"
   fi
 fi
+
+# Las subidas de git entran de una en una (dos a la vez pueden agotar la memoria); la que espera lo lee en su terminal.
+if conoce apply_max; then
+  [ -n "$INTAKE" ] || INTAKE="
+[intake]"
+  INTAKE="$INTAKE
+apply_max = 1"
+fi
+
+# Tope de archivos por proyecto (JIGHUB_MAX_FILES; sin ella, el de jig): jighub recibe el mismo valor y lo dice en la web.
+MAX_FILES="${JIGHUB_MAX_FILES:-}"
+case "$MAX_FILES" in *[!0-9]* | 0*) echo "jigd: JIGHUB_MAX_FILES es un número mayor que 0, no «$MAX_FILES»" >&2; exit 1 ;; esac
+if [ -n "$MAX_FILES" ] && conoce files_per_project; then
+  [ -n "$INTAKE" ] || INTAKE="
+[intake]"
+  INTAKE="$INTAKE
+entries_per_commit = $MAX_FILES
+
+[quota]
+files_per_project = $MAX_FILES"
+fi
+
+# Dos runners de la misma organización cuentan como dos ejecutores, como en el servidor Ubuntu. Un jigd anterior no
+# arranca con la clave: solo se escribe si la conoce.
+TRUST_RUNNERS=""
+if conoce trust_own_org_runners; then TRUST_RUNNERS="trust_own_org_runners = true"; fi
 
 # El grupo de cada quien (sus runners) va en el claim «group» del token. Un jigd anterior no arranca con la clave: al volver
 # a su imagen corre su entrypoint, que no la escribe.
@@ -115,11 +142,13 @@ cat > "$CONF" <<TOML
 listen_http = "0.0.0.0:7080"
 behind_proxy = true
 public_url = "$PUB"
+$LECTURAS
 $NET_EXTRA
 $NET_LIMITS
 
 [server]
 host_only = $HOST_ONLY
+$TRUST_RUNNERS
 $INTAKE
 
 [auth]
@@ -138,4 +167,6 @@ $GROUP_CLAIM
 TOML
 
 echo "jigd: sirviendo $HOME_DIR (trabajo $WORK_DIR) con red en 0.0.0.0:7080, emisor $ISS" >&2
+# glibc abre una reserva de memoria por hilo y no la devuelve tras una operación grande: con dos basta.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 exec jigd --home "$HOME_DIR" --work "$WORK_DIR" --net-config "$CONF"

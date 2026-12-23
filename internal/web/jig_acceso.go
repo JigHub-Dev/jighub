@@ -16,6 +16,7 @@ type jigAccess struct {
 	noFolders bool   // nube: quien lee no trabaja en la máquina de jigd
 	remote    string // dirección de jigd para `jig login`; vacía si no está expuesto
 	site      string // dirección de jighub, que sirve el instalador de jig
+	upload    bool   // jig está abierto por red: se puede traer código con `jig git upload`, que es la única vía
 }
 
 // unreachable: desde fuera todavía no hay forma de conectar jig, ni por tanto una máquina de pruebas.
@@ -26,10 +27,11 @@ type keyJigAccess struct{}
 func (s *Server) jigFolders() bool { return s.cfg.Mode != config.ModeCloud }
 
 func (s *Server) jigAccess() jigAccess {
+	remote := s.cfg.JigdRemoteURL()
 	if s.jigFolders() {
-		return jigAccess{}
+		return jigAccess{upload: remote != ""}
 	}
-	return jigAccess{noFolders: true, remote: s.cfg.JigdRemoteURL(), site: s.cfg.BaseURL}
+	return jigAccess{noFolders: true, remote: remote, site: s.cfg.BaseURL, upload: remote != ""}
 }
 
 func withJigAccess(ctx context.Context, a jigAccess) context.Context {
@@ -48,6 +50,9 @@ func jigFolders(ctx context.Context) bool { return !jigAccessOf(ctx).noFolders }
 func jigRemote(ctx context.Context) string { return jigAccessOf(ctx).remote }
 
 func jigSite(ctx context.Context) string { return jigAccessOf(ctx).site }
+
+// canBringGit dice si desde aquí se puede traer un repositorio de git (subiéndolo).
+func canBringGit(ctx context.Context) bool { return jigAccessOf(ctx).upload }
 
 // jigUnreachable dice que desde fuera todavía no hay forma de conectar jig.
 func jigUnreachable(ctx context.Context) bool { return jigAccessOf(ctx).unreachable() }

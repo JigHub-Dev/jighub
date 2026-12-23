@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jighub/internal/obs"
+	"jighub/internal/salud"
 )
 
 // Version la fija main al arrancar (la lee /metrics).
@@ -16,6 +17,12 @@ var Version = "dev"
 // SetQueueHealth conecta el estado del supervisor de la cola de trabajos (jobs.Supervisor.Up): /listo da 503 mientras la cola esté
 // caída o reiniciándose. Sin él (pruebas, instalaciones mínimas) /listo no mira la cola.
 func (s *Server) SetQueueHealth(up func() bool) { s.queueUp = up }
+
+// SetHealth conecta la vigilancia de la instalación: la enseñan /admin y la API.
+func (s *Server) SetHealth(v *salud.Vigia) {
+	s.vigia = v
+	s.api.SetHealth(v)
+}
 
 // ready responde /listo: 200 solo si la base contesta, jigd contesta, la cola de trabajos corre y el proceso no se está apagando. Es lo que mira un balanceador o `depends_on`.
 // /salud da el mismo estado con más detalle para personas; /listo es la sonda, sin cuerpo útil más allá del código.
@@ -60,6 +67,9 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		up = 0
 	}
 	extra = append(extra, obs.Gauge{Name: "jighub_jigd_up", Help: "1 si jigd contesta.", Value: up})
+	if s.vigia != nil {
+		extra = append(extra, s.vigia.Gauges(ctx)...)
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	obs.Default.Write(w, Version, extra)

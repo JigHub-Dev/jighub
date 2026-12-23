@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"jighub/internal/auth"
+	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/config"
 	"jighub/internal/dbtest"
 	"jighub/internal/jigd"
@@ -80,7 +81,7 @@ func (c *cadena) entries(tx int, dir string) ([]map[string]any, bool) {
 				}
 			}
 		}
-		e := map[string]any{"name": name, "path": full, "kind": "file", "size": size, "mode": "0644", "hash": "h", "last_tx": last, "files": 0}
+		e := map[string]any{"name": name, "path": full, "kind": "file", "size": size, "mode": "0644", "hash": fakejigd.Hash(c.versions[tx][full]), "last_tx": last, "files": 0}
 		if isDir {
 			e["kind"], e["hash"], e["files"] = "dir", nil, files
 		}
@@ -174,6 +175,10 @@ func trunkJigd(t *testing.T) *jigd.Client {
 		}
 		if op == "projects" {
 			return map[string]any{"projects": []string{"jig"}}, nil
+		}
+		// comparar pregunta por un marcador cuando un punto no es un número: aquí no hay ninguno.
+		if op == "markers" {
+			return map[string]any{"project": "jig", "tip": 3, "reserved": []any{}, "markers": []any{}, "deleted": []any{}}, nil
 		}
 		if op == "trunks" {
 			return map[string]any{"project": "jig", "open": 1, "max": 8, "trunks": []any{
@@ -275,6 +280,14 @@ func trunkJigd(t *testing.T) *jigd.Client {
 		}
 		return nil, &jigd.Error{Code: "InvalidArgument", Message: "operación desconocida: " + op}
 	}
+	// jig acepta un rango entre troncos en `diff`: aquí, lo que solo tiene v1.
+	crossed := func(op string, args map[string]any) (any, *jigd.Error) {
+		if spec, _ := args["tx"].(string); op != "diff" || spec != "principal@3..v1@3" {
+			return handler(op, args)
+		}
+		return map[string]any{"label": map[string]any{"kind": "range", "tx": 3, "motive": "m"}, "matching": 1, "shown": 1, "next": nil, "added": 1, "removed": 0, "files": []any{
+			map[string]any{"path": "notas.txt", "op": "add", "added": 1, "removed": 0, "diff": "--- /dev/null\n+++ b/notas.txt\n@@ -0,0 +1 @@\n+solo v1\n"}}}, nil
+	}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -290,7 +303,7 @@ func trunkJigd(t *testing.T) *jigd.Client {
 					Args map[string]any
 				}
 				_ = json.Unmarshal(line, &req)
-				res, e := handler(req.Op, req.Args)
+				res, e := crossed(req.Op, req.Args)
 				resp := map[string]any{"id": req.ID}
 				if e != nil {
 					resp["ok"], resp["error"] = false, map[string]any{"code": e.Code, "message": e.Message}
@@ -397,8 +410,11 @@ func TestTroncoArchivoTraeAutoriaDeJig(t *testing.T) {
 	if n := strings.Count(b, `class="bl-n"`); n != 2 {
 		t.Errorf("la columna debe agrupar bloques: %d cabeceras, quería 2", n)
 	}
-	// ni símbolos ni edición: son de principal
-	for _, no := range []string{"data-sim-abrir", "/editar/", "/eliminar/"} {
+	// los nombres definidos en el tronco son pulsables y abren su índice, no el de principal
+	mustContain(t, "símbolos en la vista de v1", b, "data-sim-abrir", `class="sim" href="/equipo/jig/simbolos?q=A&amp;tronco=v1&amp;en=v1@2"`,
+		`data-en="v1@2"`, `data-esquema="/equipo/jig/simbolos/archivo/@2/a.go?tronco=v1"`)
+	// la edición sigue siendo de principal
+	for _, no := range []string{"/editar/", "/eliminar/"} {
 		if strings.Contains(b, no) {
 			t.Errorf("en otro tronco no puede haber %q", no)
 		}
@@ -448,11 +464,40 @@ func TestTroncoHistoriaYComparar(t *testing.T) {
 	if w := e.get(t, "/equipo/jig/comparar/zz@1..3"); w.Code != http.StatusNotFound {
 		t.Errorf("tronco inexistente al comparar: %d", w.Code)
 	}
+	// entre dos troncos: los archivos tal como quedan en cada punto
+	w = e.get(t, "/equipo/jig/comparar/@3..v1@3")
+	b = body(w)
+	if w.Code != 200 {
+		t.Fatalf("comparar entre troncos: %d %s", w.Code, b[:min(len(b), 300)])
+	}
+	mustContain(t, "entre troncos", b, "/equipo/jig/diff-rango/@3..v1@3", `<span class="mono">principal@1</span>`)
+	// no hay un rango de @N entre dos troncos: se lista lo que tiene cada lado desde donde se separan, sin mezclarlos
+	iTo, iFrom := strings.Index(b, "Solo en v1@3"), strings.Index(b, "Solo en @3")
+	if iTo < 0 || iFrom < iTo {
+		t.Fatalf("entre troncos: faltan las listas de cada lado (%d, %d)", iTo, iFrom)
+	}
+	mustContain(t, "solo en v1", b[iTo:iFrom], "añade notas", "arregla A en v1")
+	mustContain(t, "solo en principal", b[iFrom:], "A llama a x", "añade B")
+	if strings.Contains(b[iTo:iFrom], "A llama a x") || strings.Contains(b[iFrom:], "arregla A en v1") {
+		t.Error("los cambios de un lado no van en la lista del otro")
+	}
+	if strings.Contains(b, "crea el paquete") || strings.Contains(b, "nace de principal@1") {
+		t.Error("lo común y el nacimiento del tronco no son cambios de un lado")
+	}
+	w = e.get(t, "/equipo/jig/diff-rango/@3..v1@3")
+	if b = body(w); w.Code != 200 || !strings.Contains(b, "notas.txt") {
+		t.Errorf("el diff entre principal y v1: %d %s", w.Code, b)
+	}
+	for _, mal := range []string{"/equipo/jig/comparar/@3..v1@99", "/equipo/jig/comparar/v1@1..zz@1", "/equipo/jig/diff-rango/@99..v1@1"} {
+		if w := e.get(t, mal); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", mal, w.Code)
+		}
+	}
 }
 
 func TestTroncoLoQueSoloCubrePrincipalLoDice(t *testing.T) {
 	e := newTrunkEnv(t)
-	for _, url := range []string{"/equipo/jig/buscar?q=func&en=v1@2", "/equipo/jig/buscar?q=func&modo=significado&tronco=v1", "/equipo/jig/simbolos?q=A&en=v1@2"} {
+	for _, url := range []string{"/equipo/jig/buscar?q=func&modo=significado&tronco=v1"} {
 		w := e.get(t, url)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d", url, w.Code)
@@ -460,13 +505,21 @@ func TestTroncoLoQueSoloCubrePrincipalLoDice(t *testing.T) {
 		mustContain(t, url, body(w), "solo cubre principal", "/equipo/jig/arbol/v1@tip")
 	}
 	for url, want := range map[string]string{
-		"/equipo/jig/editar/v1@2/a.go":                 "La edición solo cubre principal",
-		"/equipo/jig/crear/v1@tip/":                    "La edición solo cubre principal",
-		"/equipo/jig/descargar/v1@2.zip":               "Las descargas solo cubren principal",
-		"/equipo/jig/descargar/punta.tar.gz?tronco=v1": "Las descargas solo cubren principal",
+		"/equipo/jig/editar/v1@2/a.go":                   "La edición solo cubre principal",
+		"/equipo/jig/crear/v1@tip/":                      "La edición solo cubre principal",
+		"/equipo/jig/descargar/produccion.zip?tronco=v1": "Los marcadores son de principal",
 	} {
 		if w := e.get(t, url); w.Code != http.StatusNotFound || !strings.Contains(body(w), want) {
 			t.Errorf("%s: %d, quería %q", url, w.Code, want)
+		}
+	}
+	for url, name := range map[string]string{
+		"/equipo/jig/descargar/v1@2.zip":               "jig-v1-@2.zip",
+		"/equipo/jig/descargar/punta.tar.gz?tronco=v1": "jig-v1-@3.tar.gz",
+	} {
+		w := e.get(t, url)
+		if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Disposition"), name) {
+			t.Errorf("%s: %d %q, quería %s", url, w.Code, w.Header().Get("Content-Disposition"), name)
 		}
 	}
 	b := body(e.get(t, "/equipo/jig/historia/docs?hasta=v1@tip"))
@@ -477,6 +530,51 @@ func TestTroncoLoQueSoloCubrePrincipalLoDice(t *testing.T) {
 	mustContain(t, "formulario", body(e.get(t, "/equipo/jig/comparar")), `name="de" value="@2"`, `name="a" value="@3"`)
 	if w := e.get(t, "/equipo/jig/comparar?de=x&a=@2"); w.Code != http.StatusBadRequest || !strings.Contains(body(w), `name="de" value="x"`) {
 		t.Errorf("rango mal escrito: %d", w.Code)
+	}
+}
+
+func TestTroncoSimbolosDeOtroTronco(t *testing.T) {
+	e := newTrunkEnv(t)
+	w := e.get(t, "/equipo/jig/simbolos?q=A&en=v1@2")
+	b := body(w)
+	if w.Code != http.StatusOK {
+		t.Fatalf("símbolos de v1: %d %s", w.Code, b[:min(len(b), 300)])
+	}
+	// La definición y sus líneas son las de v1 en ese @N, con sus enlaces en el tronco.
+	mustContain(t, "símbolos de v1", b, "v1@2", "/equipo/jig/archivo/v1@2/a.go#L3", "v1()", `name="tronco" value="v1"`)
+	if strings.Contains(b, "solo cubre principal") {
+		t.Error("sigue diciendo que solo cubre principal")
+	}
+}
+
+func TestTroncoRaizTraeSuAcercaDe(t *testing.T) {
+	e := newTrunkEnv(t)
+	w := e.get(t, "/equipo/jig/arbol/v1@tip")
+	b := body(w)
+	if w.Code != http.StatusOK {
+		t.Fatalf("raíz de v1: %d %s", w.Code, b[:min(len(b), 300)])
+	}
+	mustContain(t, "«Acerca de» de v1", b, "Acerca de", "Quién más aportó",
+		`href="/equipo/jig/tronco?tronco=v1&amp;agente=maria"`, `/equipo/jig/comparar/v1@2..3`, "Lenguajes")
+}
+
+func TestTroncoPanelDeSimbolosLeeElTronco(t *testing.T) {
+	e := newTrunkEnv(t)
+	for url, want := range map[string][]string{
+		"/equipo/jig/simbolos/definiciones?nombre=A&en=v1@2":            {"/equipo/jig/archivo/v1@2/a.go#L3", "simbolos/referencias?nombre=A&amp;en=v1@2"},
+		"/equipo/jig/simbolos/referencias?nombre=v1&en=v1@2":            {"/equipo/jig/archivo/v1@2/a.go#L3"},
+		"/equipo/jig/simbolos/archivo/@2/a.go?tronco=v1":                {"data-sim-lista", ">A<"},
+		"/equipo/jig/simbolos/definiciones?nombre=A&en=v1@3&desde=a.go": {`href="#L3"`},
+	} {
+		w := e.get(t, url)
+		b := body(w)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", url, w.Code, b[:min(len(b), 300)])
+		}
+		mustContain(t, url, b, want...)
+	}
+	if w := e.get(t, "/equipo/jig/simbolos/definiciones?nombre=A&en=v1@9"); w.Code != http.StatusBadRequest {
+		t.Errorf("un @N que el tronco no tiene: %d", w.Code)
 	}
 }
 
@@ -494,6 +592,13 @@ func TestTroncoPaginaTroncoLeeLog(t *testing.T) {
 	if w := e.get(t, "/equipo/jig/tronco?tronco=zz"); w.Code != http.StatusNotFound {
 		t.Errorf("tronco inexistente: %d", w.Code)
 	}
+}
+
+func TestTroncoPaginaTroncoFiltra(t *testing.T) {
+	e := newTrunkEnv(t)
+	b := expect(t, e.get(t, "/equipo/jig/tronco?tronco=v1&tarea=no-hay-tarea-asi"), 200, "Ningún cambio con esos filtros", "Quitar filtros", `name="tarea"`)
+	notContain(t, "filtrado", b, "arregla A en v1")
+	expect(t, e.get(t, "/equipo/jig/tronco?tronco=v1&ruta=a.go"), 200, "arregla A en v1", `value="a.go"`)
 }
 
 func TestTroncoIrYFormularios(t *testing.T) {

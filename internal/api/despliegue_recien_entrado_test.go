@@ -28,7 +28,14 @@ func TestSeDespliegaUnCambioRecienEntrado(t *testing.T) {
 	if code, obj, _ := f.send("POST", url, tok, `{"environment":"pruebas","tx":99}`); code != 422 {
 		t.Fatalf("un @N que no existe: %d %v", code, obj)
 	}
-	// El @99 ya indexó el tronco: se olvida para que el @1 vuelva a estar recién entrado.
+	// Comprobarlo antes de pedirlo tampoco lo niega por ir el índice detrás.
+	if _, err := f.pool.Exec(t.Context(), "DELETE FROM trunk_index; DELETE FROM trunk_index_state"); err != nil {
+		t.Fatal(err)
+	}
+	if code, obj, _ := f.send("GET", "/api/v1/projects/acme/abierto/environments/pruebas/check?tx=1", tok, ""); code != 200 || obj["accepted"] != true {
+		t.Fatalf("comprobar un @N sin indexar: %d %v", code, obj)
+	}
+	// Se olvida otra vez para que el @1 vuelva a estar recién entrado.
 	if _, err := f.pool.Exec(t.Context(), "DELETE FROM trunk_index; DELETE FROM trunk_index_state"); err != nil {
 		t.Fatal(err)
 	}

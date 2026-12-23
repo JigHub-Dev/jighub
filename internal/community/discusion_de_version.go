@@ -51,6 +51,9 @@ func (s *Service) OpenReleaseDiscussion(ctx context.Context, in NewDiscussion) (
 	if !in.Project.DiscussionsOn {
 		return none, userError("este proyecto tiene las discusiones apagadas")
 	}
+	if in.Project.DiscussionsReadOnly {
+		return none, userError("las discusiones de este proyecto están en solo lectura")
+	}
 	if d, err := s.ReleaseDiscussion(ctx, in.Project.ID, in.Release); err != nil {
 		return none, err
 	} else if d != nil {

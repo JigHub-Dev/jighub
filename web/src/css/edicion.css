@@ -33,6 +33,17 @@ button.ed-pestana:focus-visible { outline: 2px solid var(--foco); outline-offset
 .ed-texto { min-height: 50vh; max-height: 78vh; font-family: var(--f-codigo); font-size: 13.5px; line-height: 1.55; tab-size: 4; white-space: pre; overflow: auto; resize: vertical }
 @media (max-width: 700px) { .ed-texto { min-height: 40vh; font-size: 16px } }
 
+/* Color al escribir (editor-color.js): el <pre> va encima del cuadro, que conserva el cursor y la selección con el texto
+   transparente. Sin cursivas ni negritas, para que cada letra caiga donde cae la del cuadro. */
+.ed-pintado { position: absolute; z-index: 1; margin: 0; box-sizing: border-box; overflow: hidden; pointer-events: none; user-select: none; white-space: pre; color: var(--texto); background: none; border-style: solid; border-color: transparent }
+.ed-pintado[hidden] { display: none }
+.ed-pintado code { font: inherit; padding: 0; background: none }
+.ed-texto.ed-concolor { color: transparent; caret-color: var(--texto) }
+.ed-texto.ed-concolor::selection { color: transparent }
+.ed-pintado .hl-k { color: var(--sx-clave) } .ed-pintado .hl-m { color: var(--sx-numero) } .ed-pintado .hl-kt { color: var(--sx-tipo) }
+.ed-pintado .hl-nf { color: var(--sx-funcion) } .ed-pintado .hl-nb { color: var(--sx-nombre) } .ed-pintado .hl-s { color: var(--sx-cadena) }
+.ed-pintado .hl-c { color: var(--sx-comentario) } .ed-pintado .hl-o { color: var(--sx-operador) }
+
 /* README: plantillas, botones de bloques y vista previa al lado (code_readme_editor.templ). Sin la clase «activo» (la ruta no es
    .md) no se ve nada de esto, salvo las plantillas al crear. */
 .pagina-edicion.pagina-doble { max-width: var(--ancho-marco) }
@@ -42,8 +53,8 @@ button.ed-pestana:focus-visible { outline: 2px solid var(--foco); outline-offset
 .ed-ayuda { padding: var(--e1) 0; color: var(--accion-texto); font-size: var(--t-pequeno) }
 .ed-grupo-t { margin-right: var(--e1); color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 500 }
 .ed-doble, .ed-col-escribir { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--e3); min-width: 0 }
-.ed-readme:not(.ed-readme-activo) :is(.ed-vista, .ed-bloques, .ed-conmutador) { display: none }
-.ed-readme-activo .ed-texto { white-space: pre-wrap; overflow-wrap: anywhere }
+.ed-readme:not(.ed-readme-activo) :is(.ed-vista, .ed-bloques, .ed-conmutador), .ed-readme:not(.ed-md) .ed-bloques { display: none }
+.ed-md .ed-texto { white-space: pre-wrap; overflow-wrap: anywhere }
 .ed-vista { display: flex; flex-direction: column; min-width: 0; margin: 0; scroll-margin-top: var(--e8) }
 .ed-vista .caja-cab { gap: var(--e3); flex-wrap: wrap }
 .ed-vista .caja-cab h2 { margin-right: auto }
@@ -63,6 +74,45 @@ button.ed-pestana:focus-visible { outline: 2px solid var(--foco); outline-offset
 }
 .ed-conmutador .ed-pestana[aria-pressed='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
 
+.ed-vista-salida > :is(.tabla-vista, .cuaderno, .mapa-vista) { margin: calc(-1 * var(--e4)) }
+.ed-vista-salida .mapa { grid-template-columns: minmax(0, 1fr) }
+
+/* Cuaderno por celdas (web/src/islands/cuaderno.js). */
+.nb-ed { display: flex; flex-direction: column; gap: var(--e3); min-width: 0 }
+.nb-ed [hidden] { display: none }
+.nb-ed > .ed-pestanas button[aria-pressed='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
+.nb-ed-celda { display: flex; flex-direction: column; gap: var(--e2); min-width: 0; padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.nb-ed-cab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.nb-ed-tipo { margin-right: auto; color: var(--texto-2); font-size: var(--t-pequeno); font-weight: 600 }
+.nb-ed-texto { width: 100%; max-height: 60vh; font-family: var(--f-codigo); font-size: 13.5px; line-height: 1.55; tab-size: 4; resize: vertical }
+.nb-ed-mas { display: flex; flex-wrap: wrap; gap: var(--e2) }
+.nb-ed-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin: 0; color: var(--texto-2); font-size: var(--t-pequeno) }
+.nb-ed-aviso:empty { display: none }
+.nb-ed-nota { margin: 0; color: var(--texto-3); font-size: var(--t-pequeno) }
+@media (max-width: 700px) { .nb-ed .btn { min-height: 40px } .nb-ed-texto { font-size: 16px } }
+
+/* Comparación por celdas en «Cambios». */
+.ed-por-t { margin: 0; padding: var(--e3) var(--e4) 0; font: 600 var(--t-pequeno)/1.4 var(--f-ui) }
+.ed-cambios .ed-por-celdas { margin: var(--e2) var(--e4) 0 }
+
+/* Bajo el cuadro: dónde está el cursor, ir a una línea y buscar y reemplazar (web/src/islands/teclas.js). */
+.ed-conlineas { position: relative }
+.ed-conlineas .ed-texto { display: block }
+.ed-numeros { position: absolute; top: 0; bottom: 0; left: 0; margin: 0; padding: 0 1ch 0 0; overflow: hidden; text-align: right; color: var(--texto-3); user-select: none; box-sizing: border-box }
+.ed-numeros[hidden] { display: none }
+.ed-imagenes[hidden] { display: none }
+.ed-imagenes-lista { margin: 0; padding: 0; list-style: none }
+.ed-imagenes-lista li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); padding: var(--e1) 0 }
+.ed-barra, .ed-buscar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
+.ed-buscar[hidden] { display: none }
+.ed-barra .ed-donde { margin-right: auto }
+.ed-donde { color: var(--texto-3); font-size: var(--t-pequeno) }
+.ed-barra .ed-ir { width: 10rem; height: 28px }
+.ed-barra .ed-sangria { width: auto; height: 28px }
+.ed-buscar .entrada { flex: 1 1 12rem; min-width: 0; height: 28px }
+.ed-caso { display: inline-flex; align-items: center; gap: var(--e1); font-size: var(--t-pequeno) }
+@media (max-width: 700px), (pointer: coarse) { .ed-barra .ed-ir, .ed-barra .ed-sangria, .ed-buscar .entrada { height: 44px } }
+
 /* Diff: el signo va dentro del texto de cada línea, así que no depende del color. */
 .ed-cambios .caja-cab, .ed-conf-cols h3 { gap: var(--e3) }
 .ed-diff { overflow-x: auto; padding: var(--e1) 0; font: 400 13px/1.55 var(--f-codigo); border-top: 1px solid var(--borde) }
@@ -81,7 +131,7 @@ button.ed-pestana:focus-visible { outline: 2px solid var(--foco); outline-offset
 .ed-vacio { margin: 0; padding: var(--e3) var(--e4); color: var(--texto-3); font-size: var(--t-pequeno) }
 
 /* Guardar */
-.ed-guardar { display: flex; flex-direction: column; gap: var(--e4); min-width: 0; margin: 0; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.ed-guardar { overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--e4); min-width: 0; margin: 0; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
 .ed-guardar legend { padding: 0 var(--e2); font: 600 var(--t-cuerpo)/1.3 var(--f-ui) }
 .ed-confirma { margin: 0; color: var(--texto); line-height: 1.55 }
 
@@ -99,3 +149,15 @@ button.ed-pestana:focus-visible { outline: 2px solid var(--foco); outline-offset
 .ed-actual-texto { max-height: 40vh; margin: var(--e2) 0 0; padding: var(--e3) var(--e4); overflow: auto; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 13px/1.55 var(--f-codigo); tab-size: 4 }
 .ed-actual-texto:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px }
 @media (max-width: 800px) { .ed-conf-cols { grid-template-columns: minmax(0, 1fr) } }
+
+/* Varios archivos en un cambio (code_varios.templ, web/src/islands/varios.js). */
+.va-zona { display: flex; flex-direction: column; gap: var(--e4); min-width: 0 }
+.va-zona [hidden] { display: none }
+.va-lista { margin: 0; padding: 0; list-style: none; border: 1px solid var(--borde); border-radius: var(--r-control) }
+.va-lista:empty { display: none }
+.va-lista li { display: flex; align-items: center; gap: var(--e2); padding: var(--e1) var(--e2) }
+.va-lista li + li { border-top: 1px solid var(--borde) }
+.va-elige { flex: 1; min-width: 0; min-height: 40px; border: 0; background: transparent; color: var(--texto); font: 400 var(--t-pequeno)/1.4 var(--f-codigo); text-align: left; overflow-wrap: anywhere; cursor: pointer }
+.va-elige[aria-current] { font-weight: 700 }
+.va-op { color: var(--texto-3); font-family: var(--f-ui) }
+.va-acciones { display: flex; flex-wrap: wrap; gap: var(--e2) }

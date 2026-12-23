@@ -120,6 +120,12 @@ type TransferResult struct {
 // queda anotada la transferencia; después se cierra el origen como «no se hará» (si seguía abierto) y los dos issues lo anotan en su línea
 // de tiempo. Un issue ya transferido no se vuelve a transferir; sí puede serlo el nuevo.
 func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, to conv.Project, actor conv.Actor) (TransferResult, error) {
+	return s.transfer(ctx, from, number, to, actor, false)
+}
+
+// transfer es Transfer; con plan hace las mismas comprobaciones y vuelve antes de escribir nada, con los comentarios que
+// viajarían y lo que se perdería (sin Issue: el número nuevo solo se sabe al moverlo).
+func (s *Service) transfer(ctx context.Context, from conv.Project, number int, to conv.Project, actor conv.Actor, plan bool) (TransferResult, error) {
 	var res TransferResult
 	if from.ID == to.ID {
 		return res, ErrTransferSame
@@ -142,8 +148,10 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 		return res, err
 	}
 	// Cada traslado crea otro issue y deja el anterior: cuenta como una escritura.
-	if err := s.conv.Charge(ctx, actor, to.ID, 0); err != nil {
-		return res, err
+	if !plan {
+		if err := s.conv.Charge(ctx, actor, to.ID, 0); err != nil {
+			return res, err
+		}
 	}
 	srcSub := Subject(from, number)
 	rows, err := s.q.ListComments(ctx, store.ListCommentsParams{ProjectID: from.ID, SubjectKind: srcSub.Kind, SubjectKey: srcSub.Key})
@@ -204,6 +212,33 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 		}
 	}
 
+	if plan {
+		if src.MilestoneTitle != "" {
+			if _, err := s.q.GetMilestoneByTitle(ctx, store.GetMilestoneByTitleParams{ProjectID: to.ID, Lower: src.MilestoneTitle}); errors.Is(err, pgx.ErrNoRows) {
+				res.LostMilestone = src.MilestoneTitle
+			} else if err != nil {
+				return res, err
+			}
+		}
+		// Como al moverlos: las raíces de hilo y, de las respuestas, las de una raíz que pasa.
+		roots := map[uuid.UUID]bool{}
+		for _, replies := range []bool{false, true} {
+			for _, c := range rows {
+				_, ok := carried[c.ID]
+				if !ok || c.Role != "comment" || isHidden(hidden, c.ID) || strings.TrimSpace(c.Body) == "" || (c.ThreadID != nil) != replies {
+					continue
+				}
+				if !replies {
+					roots[c.ID] = true
+				} else if !roots[*c.ThreadID] {
+					continue
+				}
+				res.Comments++
+			}
+		}
+		return res, nil
+	}
+
 	var newRow store.Issue
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		var milestoneID *uuid.UUID
@@ -255,6 +290,15 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 			return err
 		}
 		if err := q.CopyIssueImportedAt(ctx, store.CopyIssueImportedAtParams{ToID: newRow.ID, FromID: src.ID}); err != nil {
+			return err
+		}
+		if err := q.CopyIssueEstimate(ctx, store.CopyIssueEstimateParams{FromID: src.ID, ToID: newRow.ID}); err != nil {
+			return err
+		}
+		if err := q.ClearIssueEstimate(ctx, src.ID); err != nil {
+			return err
+		}
+		if err := q.CopyIssueDue(ctx, store.CopyIssueDueParams{FromID: src.ID, ToID: newRow.ID}); err != nil {
 			return err
 		}
 		if src.TypeID != nil { // el destino es de la misma organización: el tipo vale allí
@@ -438,6 +482,10 @@ func (s *Service) Transfer(ctx context.Context, from conv.Project, number int, t
 		}
 	}
 	// El cierre de arriba todavía informa a quien seguía el original; después las suscripciones ya solo viven en el destino.
+	// Antes de borrar las del origen: «cada comentario» se muda con la suscripción.
+	if err := s.conv.CopyEveryComment(ctx, srcSub, dstSub); err != nil {
+		return res, err
+	}
 	if err := s.q.DeleteIssueSubscriptions(ctx, store.DeleteIssueSubscriptionsParams{ProjectID: from.ID, SubjectKey: srcSub.Key}); err != nil {
 		return res, err
 	}

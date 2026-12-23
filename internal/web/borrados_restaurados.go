@@ -235,9 +235,6 @@ func (s *Server) adminRestoredKeep(w http.ResponseWriter, r *http.Request, u sto
 		s.notFound(w, r)
 		return
 	}
-	if !s.requireConfirmed(w, r, u) {
-		return
-	}
 	p := rows[i]
 	ev := audit.Event{Action: audit.ProjectRestoreKept, ResourceKind: "project", ResourceID: p.Gone.Project.String(), IP: c.IP,
 		Detail: map[string]any{"salvado_por": u.Handle}}

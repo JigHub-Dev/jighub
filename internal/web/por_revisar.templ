@@ -1,0 +1,93 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ porRevisarView(vm PorRevisarVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					if vm.All {
+						<h1>Lo que espera de ti</h1>
+						<p>En todos tus proyectos, lo que solo tú puedes mover: revisiones, preguntas, aprobaciones, frenos. Lo que lleva más tiempo parado, primero.</p>
+					} else {
+						<h1>Me toca revisar</h1>
+						<p>Propuestas, cambios y aprobaciones que esperan por ti, lo que más urge primero. Dentro de cada motivo, lo que lleva más esperando.</p>
+					}
+				</div>
+			</header>
+			<nav class="iss-estados" aria-label="Vista">
+				<a href="/por-revisar" aria-current={ boolStr(!vm.All) }>Revisar</a>
+				<a href="/por-revisar?de=todo" aria-current={ boolStr(vm.All) }>Todo lo que espera</a>
+			</nav>
+			if vm.Incomplete {
+				<p role="status">No pudimos preguntarle a jig por lo retenido en algún proyecto: puede faltar alguna aprobación.</p>
+			}
+			<div class="iss-lista">
+				if vm.Total > 0 {
+					<div class="iss-cab">
+						<nav class="iss-estados" aria-label="Motivo">
+							<a href={ templ.SafeURL(porRevisarURL(vm.All, "")) } aria-current={ boolStr(vm.Only == "") }>Todo ({ strconv.Itoa(vm.Total) })</a>
+							for _, k := range porRevisarKinds(vm.Counts, vm.All) {
+								<a href={ templ.SafeURL(porRevisarURL(vm.All, k)) } aria-current={ boolStr(vm.Only == k) }>{ porRevisarLabels[k] } ({ strconv.Itoa(vm.Counts[k]) })</a>
+							}
+						</nav>
+					</div>
+				}
+				if len(vm.Rows) == 0 {
+					<div class="iss-vacio">
+						if vm.All {
+							@ui.EmptyState("No hay nada esperando por ti", "Aquí salen las preguntas, revisiones, aprobaciones, retenidos, guiones, frenos, intentos agotados e issues de la cola que ningún agente puede tomar.", nil)
+						} else {
+							@ui.EmptyState("No te toca revisar nada", "Aquí salen las revisiones que te piden, lo que cambió desde la tuya, las aprobaciones que puedes decidir y lo que puedes unir.", nil)
+						}
+					</div>
+				} else {
+					<ol class="prop-lista">
+						for i, row := range vm.Rows {
+							<li class="prop-fila">
+								<div class="prop-cuerpo">
+									<p class="prop-titulo">
+										<a href={ templ.SafeURL(row.Href) }>{ row.Title }</a>
+										<span class="pill">{ row.Why }</span>
+									</p>
+									<p class="prop-meta">
+										if row.Project != "" {
+											<a href={ templ.SafeURL(row.ProjectHref) }>{ row.Project }</a>
+										}
+										<span>{ row.Meta }</span>
+										if row.Prop > 0 {
+											@underSignalSlot(row.Base, row.Prop, true)
+										}
+									</p>
+									if row.ErrandTo != "" {
+										<form class="form form-ancho" method="post" action={ templ.SafeURL(row.ErrandTo) }>
+											<input type="hidden" name="agente" value={ row.Agent }/>
+											<input type="hidden" name="volver" value={ porRevisarURL(vm.All, vm.Only) }/>
+											<label for={ "recado-" + strconv.Itoa(i) }>Contestarle con un recado (sin secretos)</label>
+											<input class="entrada" id={ "recado-" + strconv.Itoa(i) } type="text" name="texto" maxlength="500" required/>
+											<p><button class="btn btn-pequeno" type="submit">Mandar recado<span class="sr"> a { row.Agent }</span></button></p>
+										</form>
+									}
+									if row.Decline != "" {
+										<form method="post" action={ templ.SafeURL(row.Decline) }>
+											<input type="hidden" name={ row.DeclineField } value={ row.DeclineValue }/>
+											<button class="btn btn-fantasma btn-pequeno" type="submit">No me toca<span class="sr">: { row.Title }</span></button>
+										</form>
+									}
+								</div>
+							</li>
+						}
+					</ol>
+				}
+			</div>
+			if vm.Truncated {
+				<p>Hay más de lo que cabe aquí: al ir resolviendo lo de arriba aparece el resto.</p>
+			}
+		</div>
+	}
+}

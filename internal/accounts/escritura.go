@@ -78,40 +78,18 @@ func (l *TextLimit) Charge(ctx context.Context, q *store.Queries, project, by uu
 	}
 	// Sin proyecto (un borrador de tablero) escribe quien mantiene la organización.
 	member := project == uuid.Nil || l.HasRole != nil && l.HasRole(ctx, u, project)
-	perHour, perDay, perBytes := CommentsPerHour, CommentsPerDay, TextBytesPerDay
-	what := "comentarios y ediciones"
-	switch kind {
-	case conv.WriteIssue:
-		perHour, perDay, what = TopicsPerHour, TopicsPerDay, "issues nuevos"
-		if !member && l.IssuesPerDayOf != nil {
-			n, err := l.IssuesPerDayOf(ctx, u)
-			if err != nil {
-				return err
-			}
-			if n > 0 && n < perDay {
-				perDay = n
-			}
-		}
-	case conv.WriteDiscussion:
-		perHour, perDay, what = TopicsPerHour, TopicsPerDay, "discusiones nuevas"
-	case conv.WriteLabel:
-		perHour, perDay, what = l.LabelsPerHour, l.LabelsPerDay, "cambios de etiquetas"
-		if perHour <= 0 && perDay <= 0 {
-			return nil // sin tope y sin texto: no hay nada que contar
-		}
-	case conv.WriteNote:
-		perHour, perDay, what = l.NotesPerHour, l.NotesPerDay, "notas y comentarios"
+	if kind == conv.WriteLabel && l.LabelsPerHour <= 0 && l.LabelsPerDay <= 0 {
+		return nil // sin tope y sin texto: no hay nada que contar
 	}
-	if member {
-		perBytes *= MemberWriteFactor
-		if kind != conv.WriteLabel {
-			perHour, perDay = perHour*MemberWriteFactor, perDay*MemberWriteFactor
-		}
-	}
-	if agentIssue && AgentIssuesPerDay < perDay {
-		perDay, what = AgentIssuesPerDay, "issues nuevos de un agente"
+	perHour, perDay, perBytes, what, err := l.caps(ctx, u, kind, member)
+	if err != nil {
+		return err
 	}
 	if err := q.LockTextLimit(ctx, account); err != nil {
+		return err
+	}
+	// Abrir un issue o una discusión pasa además el tope de abiertos a la vez del proyecto (topes_abiertos.go).
+	if err := l.CheckOpen(ctx, q, project, by, kind); err != nil {
 		return err
 	}
 	now := l.now()
@@ -140,12 +118,15 @@ func (l *TextLimit) Charge(ctx context.Context, q *store.Queries, project, by uu
 	}
 	var retry time.Time
 	var limit string
+	var hit Tope // las mismas cifras que limit, aparte
 	if perHour > 0 && len(hour) >= perHour {
 		retry, limit = hour[len(hour)-perHour].Add(time.Hour), fmt.Sprintf("%d %s por hora", perHour, what)
+		hit = Tope{Resource: writeResource(l.class(kind)), Limit: int64(perHour), Used: int64(len(hour)), Window: time.Hour}
 	}
 	if perDay > 0 && len(day) >= perDay {
 		if t := day[len(day)-perDay].Add(dailyWindow); t.After(retry) {
 			retry, limit = t, fmt.Sprintf("%d %s en 24 horas", perDay, what)
+			hit = Tope{Resource: writeResource(l.class(kind)), Limit: int64(perDay), Used: int64(len(day)), Window: dailyWindow}
 		}
 	}
 	if kind != conv.WriteLabel && total > int64(perBytes) {
@@ -154,6 +135,7 @@ func (l *TextLimit) Charge(ctx context.Context, q *store.Queries, project, by uu
 			if over -= int64(r.Bytes); over <= 0 {
 				if t := r.CreatedAt.Time.Add(dailyWindow); t.After(retry) {
 					retry, limit = t, fmt.Sprintf("%d MiB de texto en 24 horas", perBytes>>20)
+					hit = Tope{Resource: "written_text", Limit: int64(perBytes), Used: total - int64(bytes), Unit: "bytes", Window: dailyWindow}
 				}
 				break
 			}
@@ -164,13 +146,48 @@ func (l *TextLimit) Charge(ctx context.Context, q *store.Queries, project, by uu
 			obs.CountRateLimited(obs.LimiterCuotaIssues)
 		}
 		in, at := waitFor(retry, now)
-		return &Error{Kind: KindRate, Retry: retry.Sub(now), Msg: fmt.Sprintf("Llegaste al máximo de %s (lo de tus agentes cuenta). "+
+		return &Error{Kind: KindRate, Retry: retry.Sub(now), Tope: &hit, Msg: fmt.Sprintf("Llegaste al máximo de %s (lo de tus agentes cuenta). "+
 			"Podrás volver a escribir dentro de %s (a las %s UTC).", limit, in, at)}
 	}
 	if err := q.AddTextWrite(ctx, store.AddTextWriteParams{Account: account, Kind: kind, Bytes: int32(bytes), CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil {
 		return err
 	}
 	return l.stored(ctx, q, project, bytes, !member)
+}
+
+// caps son los topes de la cuenta para un tipo de escritura de u, con rol en el proyecto o sin él, y cómo se llama lo que
+// cuentan. Los usan Charge, que decide, y Usage (consumo.go), que los cuenta: no hay un segundo cálculo.
+func (l *TextLimit) caps(ctx context.Context, u store.User, kind string, member bool) (perHour, perDay, perBytes int, what string, err error) {
+	perHour, perDay, perBytes, what = CommentsPerHour, CommentsPerDay, TextBytesPerDay, "comentarios y ediciones"
+	switch kind {
+	case conv.WriteIssue:
+		perHour, perDay, what = TopicsPerHour, TopicsPerDay, "issues nuevos"
+		if !member && l.IssuesPerDayOf != nil {
+			n, err := l.IssuesPerDayOf(ctx, u)
+			if err != nil {
+				return 0, 0, 0, "", err
+			}
+			if n > 0 && n < perDay {
+				perDay = n
+			}
+		}
+	case conv.WriteDiscussion:
+		perHour, perDay, what = TopicsPerHour, TopicsPerDay, "discusiones nuevas"
+	case conv.WriteLabel:
+		perHour, perDay, what = l.LabelsPerHour, l.LabelsPerDay, "cambios de etiquetas"
+	case conv.WriteNote:
+		perHour, perDay, what = l.NotesPerHour, l.NotesPerDay, "notas y comentarios"
+	}
+	if member {
+		perBytes *= MemberWriteFactor
+		if kind != conv.WriteLabel {
+			perHour, perDay = perHour*MemberWriteFactor, perDay*MemberWriteFactor
+		}
+	}
+	if u.Kind == "agent" && kind == conv.WriteIssue && AgentIssuesPerDay < perDay {
+		perDay, what = AgentIssuesPerDay, "issues nuevos de un agente"
+	}
+	return perHour, perDay, perBytes, what, nil
 }
 
 // Stored suma al proyecto texto que no escribe una cuenta a mano (lo importado), con el tope del proyecto y sin el de cuenta.
@@ -191,10 +208,12 @@ func (l *TextLimit) stored(ctx context.Context, q *store.Queries, project uuid.U
 		return err
 	}
 	if sum.Bytes > ProjectText {
-		return conflict("Este proyecto llegó al máximo de texto en issues y conversación (%d GiB).", ProjectText>>30)
+		return &Error{Kind: KindConflict, Msg: fmt.Sprintf("Este proyecto llegó al máximo de texto en issues y conversación (%d GiB).", ProjectText>>30),
+			Tope: &Tope{Resource: "project_text", Limit: ProjectText, Used: sum.Bytes - int64(bytes), Unit: "bytes", How: "Borrar texto hace sitio."}}
 	}
 	if outside && sum.OutsideBytes > ProjectTextOutside {
-		return conflict("Este proyecto llegó al máximo de texto de gente sin rol en él (%d MiB): solo puede escribir quien tiene un rol.", ProjectTextOutside>>20)
+		return &Error{Kind: KindConflict, Msg: fmt.Sprintf("Este proyecto llegó al máximo de texto de gente sin rol en él (%d MiB): solo puede escribir quien tiene un rol.", ProjectTextOutside>>20),
+			Tope: &Tope{Resource: "project_text_outsiders", Limit: ProjectTextOutside, Used: sum.OutsideBytes - int64(bytes), Unit: "bytes", How: "Pide un rol en el proyecto a quien lo mantiene."}}
 	}
 	// El texto cuenta en el espacio del dueño. Sumarlo en cada escritura sería caro: se mira la marca que deja el reparto.
 	full, err := q.ProjectOwnerFull(ctx, project)
@@ -256,6 +275,21 @@ func (l *TextLimit) Move(ctx context.Context, q *store.Queries, from, to, by uui
 		return err
 	}
 	return l.stored(ctx, q, to, in, l.HasRole == nil || !l.HasRole(ctx, u, to))
+}
+
+// writeResource es el nombre estable, en `error.details.resource`, de lo que cuenta un tope por tiempo.
+func writeResource(class string) string {
+	switch class {
+	case conv.WriteIssue:
+		return "new_issues"
+	case conv.WriteDiscussion:
+		return "new_discussions"
+	case conv.WriteLabel:
+		return "label_changes"
+	case conv.WriteNote:
+		return "incident_notes"
+	}
+	return "text_writes"
 }
 
 // class es textClass, salvo las notas sin tope: van aparte, para que no gasten el cupo de comentarios.

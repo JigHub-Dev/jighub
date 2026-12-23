@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/dbtest"
 	"jighub/internal/migrate"
-	"jighub/internal/onboarding"
 	"jighub/internal/store"
 )
 
@@ -48,8 +46,8 @@ func TestRegisterMigrationsAgregaTrabajadoresYElBarridoDeTokens(t *testing.T) {
 	}
 }
 
-// migrationRow crea la fila de una migración a proyecto nuevo cuyo código lo trae una importación que la prueba termina a mano.
-func migrationRow(t *testing.T, q *store.Queries) (store.Migration, store.ProjectImport) {
+// legacyMigration crea la fila que dejó una versión anterior: proyecto nuevo, con el código y sin proyecto de destino.
+func legacyMigration(t *testing.T, q *store.Queries) store.Migration {
 	t.Helper()
 	ctx := context.Background()
 	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "equipo", Name: "Equipo"})
@@ -64,18 +62,12 @@ func migrationRow(t *testing.T, q *store.Queries) (store.Migration, store.Projec
 	if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: string(authz.RoleOwner)}); err != nil {
 		t.Fatal(err)
 	}
-	imp, err := q.CreateImport(ctx, store.CreateImportParams{ID: uuid.New(), OrgID: org.ID, RequestedBy: &u.ID, SourceUrl: "https://github.com/acme/app.git", History: true,
-		Slug: "nuevo", Name: "nuevo", Visibility: "private", JigdProject: "equipo-nuevo"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	m, err := q.CreateMigration(ctx, store.CreateMigrationParams{ID: uuid.New(), OrgID: org.ID, RequestedBy: &u.ID, Provider: "github", Source: "github.com/acme/app",
-		Repo: "acme/app", Pieces: []string{migrate.PieceCode, migrate.PieceLabels}, IncludeClosed: true, Target: migrate.TargetNew, Slug: "nuevo", Name: "nuevo",
-		Visibility: "private", ImportID: &imp.ID})
+		Repo: "acme/app", Pieces: []string{"code", migrate.PieceLabels}, IncludeClosed: true, Target: "new", Slug: "nuevo", Name: "nuevo", Visibility: "private"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, imp
+	return m
 }
 
 func migrationJob(id uuid.UUID, attempt int) *river.Job[MigrateArgs] {
@@ -93,25 +85,12 @@ func TestTrabajoDeMigracion(t *testing.T) {
 		t.Errorf("migración inexistente: %v", err)
 	}
 
-	// Mientras el código sigue importándose, el trabajo se pospone sin gastar un intento.
-	m, imp := migrationRow(t, q)
-	err := w.Work(ctx, migrationJob(m.ID, 1))
-	var snooze *rivertype.JobSnoozeError
-	if !errors.As(err, &snooze) || snooze.Duration <= 0 {
-		t.Fatalf("debía posponerse con JobSnooze: %v", err)
-	}
-	if got, err := q.GetMigration(ctx, m.ID); err != nil || got.State != migrate.StRunning {
-		t.Errorf("tras posponerse sigue en marcha: %s, %v", got.State, err)
-	}
-
-	// Si la importación falla, la migración falla y el trabajo termina bien: reintentarlo no arreglaría nada.
-	if _, err := q.FinishImport(ctx, store.FinishImportParams{ID: imp.ID, State: onboarding.StFailed, Detail: "Falló"}); err != nil {
-		t.Fatal(err)
-	}
+	// La que quedó de cuando se traía el código falla con su motivo y el trabajo termina bien: reintentarlo no arreglaría nada.
+	m := legacyMigration(t, q)
 	if err := w.Work(ctx, migrationJob(m.ID, 1)); err != nil {
 		t.Fatalf("un fallo permanente no se reintenta: %v", err)
 	}
-	if got, err := q.GetMigration(ctx, m.ID); err != nil || got.State != migrate.StFailed || got.ErrorCode != "codigo" {
+	if got, err := q.GetMigration(ctx, m.ID); err != nil || got.State != migrate.StFailed || got.ErrorCode != "sin-proyecto" {
 		t.Errorf("migración = %s (%s), %v", got.State, got.ErrorCode, err)
 	}
 	// Despertada otra vez, ya no hace nada.

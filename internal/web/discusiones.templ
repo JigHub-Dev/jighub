@@ -30,6 +30,12 @@ func discHref(vm DiscussionsVM, cat, state, sort string) string {
 	if vm.Reason != "" && state == "cerrada" {
 		q.Set("motivo", vm.Reason)
 	}
+	if vm.Answer != "" {
+		q.Set("respuesta", vm.Answer)
+	}
+	if vm.Author != "" {
+		q.Set("autor", vm.Author)
+	}
 	if len(q) == 0 {
 		return vm.Ref.Base() + "/discusiones"
 	}
@@ -51,6 +57,36 @@ func reasonHref(vm DiscussionsVM, reason string) string {
 
 func discSortHref(vm DiscussionsVM, sort string) string { return discHref(vm, vm.Active, vm.State, sort) }
 
+// mineHref deja solo las que abrió quien mira, o quita el filtro por autor.
+func mineHref(vm DiscussionsVM) string {
+	if vm.Author == vm.Me {
+		vm.Author = ""
+	} else {
+		vm.Author = vm.Me
+	}
+	return discHref(vm, vm.Active, vm.State, vm.Sort)
+}
+
+// answerHref pone el filtro de respuesta, o lo quita si ya estaba. «Sin responder» mira las abiertas, y una categoría que no
+// es de preguntas se suelta: nunca tendría nada.
+func answerHref(vm DiscussionsVM, answer string) string {
+	if vm.Answer == answer {
+		vm.Answer = ""
+		return discHref(vm, vm.Active, vm.State, vm.Sort)
+	}
+	vm.Answer = answer
+	cat, state := "", vm.State
+	for _, c := range vm.Cats {
+		if c.Slug == vm.Active && c.Kind == community.CatQuestion {
+			cat = vm.Active
+		}
+	}
+	if answer == "sin" {
+		state, vm.Reason = "abierta", ""
+	}
+	return discHref(vm, cat, state, vm.Sort)
+}
+
 templ discussionListView(vm DiscussionsVM) {
 	@ui.Shell(discussionShell(ctx, vm)) {
 		<div class="pagina">
@@ -58,8 +94,34 @@ templ discussionListView(vm DiscussionsVM) {
 				<div>
 					<h1>Discusiones</h1>
 					<p>Preguntas, ideas y novedades de { vm.Ref.Project.Name }. Lo que pide trabajo concreto va a un issue; aquí se conversa antes.</p>
+					@screenHelp("discusiones")
 				</div>
 				<div class="pagina-acciones">
+					if vm.HasUnseen {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones-leidas") }>
+							<button class="btn btn-fantasma" type="submit">@ui.Icon("check")<span>Marcar todo como leído</span></button>
+						</form>
+					}
+					if vm.LoggedIn && vm.Active != "" {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones-seguir") }>
+							<input type="hidden" name="categoria" value={ vm.Active }/>
+							if vm.FollowsCat {
+								<button class="btn btn-fantasma" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>Dejar de seguir la categoría</span></button>
+							} else {
+								<button class="btn btn-fantasma" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>Seguir la categoría</span></button>
+							}
+						</form>
+					}
+					if vm.LoggedIn && vm.Label != "" {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones-seguir") }>
+							<input type="hidden" name="etiqueta" value={ vm.Label }/>
+							if vm.FollowsTag {
+								<button class="btn btn-fantasma" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>Dejar de seguir la etiqueta</span></button>
+							} else {
+								<button class="btn btn-fantasma" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>Seguir la etiqueta</span></button>
+							}
+						</form>
+					}
 					if vm.LoggedIn {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva discusión", Href: newDiscHref(vm), Icon: "plus"})
 					} else {
@@ -90,7 +152,13 @@ templ discussionListView(vm DiscussionsVM) {
 					if vm.Label != "" {
 						<input type="hidden" name="etiqueta" value={ vm.Label }/>
 					}
-					<input class="entrada" type="search" name="q" value={ vm.Text } placeholder="Buscar por título" aria-label="Buscar discusiones"/>
+					if vm.Answer != "" {
+						<input type="hidden" name="respuesta" value={ vm.Answer }/>
+					}
+					if vm.Author != "" {
+						<input type="hidden" name="autor" value={ vm.Author }/>
+					}
+					<input class="entrada" type="search" name="q" value={ vm.Text } placeholder="Texto o filtros: is:sin-responder, autor:ana…" aria-label="Buscar discusiones"/>
 				</form>
 			</div>
 			<div class="disc-filtros">
@@ -99,6 +167,17 @@ templ discussionListView(vm DiscussionsVM) {
 					<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "abierta")) } aria-current={ boolStr(vm.State == "abierta") }>Abiertas</a></li>
 					<li><a class="disc-cat" href={ templ.SafeURL(stateHref(vm, "cerrada")) } aria-current={ boolStr(vm.State == "cerrada") }>Cerradas</a></li>
 				</ul>
+				if vm.Questions {
+					<ul class="disc-cats" role="list" aria-label="Preguntas">
+						<li><a class="disc-cat" href={ templ.SafeURL(answerHref(vm, "sin")) } aria-current={ boolStr(vm.Answer == "sin") }>Sin responder</a></li>
+						<li><a class="disc-cat" href={ templ.SafeURL(answerHref(vm, "con")) } aria-current={ boolStr(vm.Answer == "con") }>Respondidas</a></li>
+					</ul>
+				}
+				if vm.Me != "" {
+					<ul class="disc-cats" role="list" aria-label="Autor">
+						<li><a class="disc-cat" href={ templ.SafeURL(mineHref(vm)) } aria-current={ boolStr(vm.Author == vm.Me) }>Mías</a></li>
+					</ul>
+				}
 				<ul class="disc-cats" role="list" aria-label="Orden">
 					<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "")) } aria-current={ boolStr(vm.Sort == "") }>Recientes</a></li>
 					<li><a class="disc-cat" href={ templ.SafeURL(discSortHref(vm, "votos")) } aria-current={ boolStr(vm.Sort == "votos") }>Más votadas</a></li>
@@ -114,7 +193,11 @@ templ discussionListView(vm DiscussionsVM) {
 				@discussionLabelFilter(vm)
 				@agentFilterChip(vm.AgentFilter)
 			</div>
-			if len(vm.Rows) == 0 && (vm.Text != "" || vm.State != "" || vm.Active != "" || vm.AgentFilter.On || vm.Label != "") {
+			@discussionFilterHelp()
+			@savedSearchBar(vm.Saved)
+			if vm.Problem != "" {
+				<p role="alert">{ vm.Problem }</p>
+			} else if len(vm.Rows) == 0 && (vm.Text != "" || vm.State != "" || vm.Active != "" || vm.AgentFilter.On || vm.Label != "" || vm.Answer != "" || vm.Author != "") {
 				@ui.EmptyState("Ninguna discusión coincide", "Prueba con otra palabra o quita los filtros.", discClearFilters(vm))
 			} else if len(vm.Rows) == 0 {
 				@ui.EmptyState("Todavía no hay discusiones aquí", "Abre la primera: una pregunta, una idea o algo que mostrar.", newDiscAction(vm))
@@ -133,7 +216,13 @@ templ discussionListView(vm DiscussionsVM) {
 											<span>{ "@" + d.Author }</span>
 										}
 										@ui.TimeEl(d.At)
+										if d.Unseen > 0 {
+											@ui.PillIcon("info", "message-square", plural(d.Unseen, "nuevo", "nuevos"))
+										}
 									</small>
+									if d.Snippet != "" {
+										<small class="datos-linea"><span>{ d.Snippet }</span></small>
+									}
 									@discussionRowLabels(vm, d)
 								</div>
 							</div>
@@ -207,6 +296,7 @@ templ discussionFormView(vm DiscussionFormVM) {
 				<div>
 					<h1>Nueva discusión</h1>
 					<p>Elige la categoría que mejor encaja. Escribes en markdown; <span class="mono">{ "@nombre" }</span> avisa a una persona o a un agente que trabaje aquí.</p>
+					@screenHelp("discusion-nueva")
 				</div>
 			</header>
 			if vm.Alert != "" {
@@ -217,6 +307,7 @@ templ discussionFormView(vm DiscussionFormVM) {
 					<p class="mut"><span class="mono">{ warning.Source }</span>: { problem }.</p>
 				}
 			}
+			@welcomeNote(vm.Welcome)
 			<form class="form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones") } novalidate>
 				if vm.HasTemplates() {
 					// Intro envía con el primer botón del formulario: que sea abrir la discusión y no el de cargar la plantilla.
@@ -237,6 +328,7 @@ templ discussionFormView(vm DiscussionFormVM) {
 					</div>
 				}
 				@ui.TextInput(ui.FieldProps{ID: "d-titulo", Name: "titulo", Label: "Título", Value: vm.Title, Required: true, Hint: "Entre 3 y 200 caracteres. Que se entienda sin abrirla."})
+				@duplicatesSlot(vm.Ref.Base()+"/discusiones/parecidas", "#d-titulo")
 				@ui.TextArea(ui.FieldProps{ID: "d-texto", Name: "texto", Label: "Texto", Value: vm.Body, Required: true, Rows: 10})
 				if vm.TemplatePath != "" {
 					<p class="campo-ayuda">Viene de la plantilla de la categoría (<span class="mono">{ vm.TemplatePath }</span>). Llénala o bórrala.</p>
@@ -250,7 +342,9 @@ templ discussionFormView(vm DiscussionFormVM) {
 						<pre tabindex="0">{ vm.TemplateOffered }</pre>
 					</details>
 				}
-				@ui.TextArea(ui.FieldProps{ID: "d-opciones", Name: "opciones", Label: "Opciones de encuesta", Value: vm.Options, Optional: true, Rows: 4, Hint: "De 2 a 6 opciones, una por línea: la discusión se abre como encuesta, con un voto por persona. En la categoría Encuestas son obligatorias."})
+				@ui.TextArea(ui.FieldProps{ID: "d-opciones", Name: "opciones", Label: "Opciones de encuesta", Value: vm.Options, Optional: true, Rows: 4, Hint: "De 2 a 8 opciones, una por línea: la discusión se abre como encuesta. En las categorías de encuestas son obligatorias."})
+				<p><label><input type="checkbox" name="varias" value="si" checked?={ vm.Multiple }/> En la encuesta, cada persona puede elegir varias opciones</label></p>
+				@ui.TextInput(ui.FieldProps{ID: "d-cierra", Name: "cierra", Type: "datetime-local", Label: "Cierre de la encuesta (UTC)", Value: vm.Closes, Optional: true, Hint: "Vacío: admite votos hasta que quien mantiene el proyecto la cierre."})
 				<p class="mut">Tienes un cupo diario de discusiones según tu reputación en esta instalación; si lo agotas te decimos cuándo vuelve.</p>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Abrir la discusión", Type: "submit"})
@@ -308,6 +402,10 @@ templ discussionView_(vm DiscussionVM) {
 				@discussionLabels(vm)
 				<div class="disc-acciones">
 					@voteControl(vm, "", vm.Votes, vm.Voted)
+					@copiarOrden(ordenDe("discusion ver", vm.Ref.Base(), itoaC(int(vm.D.Number))))
+					if vm.LoggedIn && !vm.D.Hidden {
+						@savedLaterButton(vm.Ref.Base(), "discusion", itoaC(int(vm.D.Number)), vm.Saved)
+					}
 					if vm.Converted > 0 {
 						<span class="disc-convertida">
 							@ui.PillIcon("accion", "circle-dot", "Convertida en issue")
@@ -319,6 +417,12 @@ templ discussionView_(vm DiscussionVM) {
 				</div>
 			</header>
 			<div class="disc-cuerpo">
+				@welcomeNote(vm.Welcome)
+				@discussionTransferBanner(vm)
+				@summaryCard(vm.CV.AgentSummary)
+				@pinnedCard(vm.CV.Pinned, vm.CV.CanPin)
+				@reminderBox(vm.CV.Reminder)
+				@participantsBox(vm.CV.Participants)
 				<section class="caja" id="descripcion" data-citable>
 					<div class="caja-cuerpo">
 						if citableView(vm.CV.X.Conv.Description) {
@@ -338,6 +442,10 @@ templ discussionView_(vm DiscussionVM) {
 				if vm.Poll != nil {
 					@pollView(*vm.Poll)
 				}
+				if vm.AnswerID != "" {
+					<p class="pista-respuesta"><a href={ templ.SafeURL("#c-" + vm.AnswerID) }>Ver la respuesta marcada</a></p>
+				}
+				@unseenNote(vm.CV.Unseen)
 				<div class="linea-tiempo" id="conversacion">
 					for _, e := range vm.CV.X.Conv.Entries {
 						if e.Thread != nil {
@@ -347,7 +455,7 @@ templ discussionView_(vm DiscussionVM) {
 								}
 								@threadView(discussionThreadVM(vm), *e.Thread)
 							</div>
-						} else if e.Event != nil && (e.Event.Kind == "labeled" || e.Event.Kind == "unlabeled") {
+						} else if e.Event != nil && (e.Event.Kind == "labeled" || e.Event.Kind == "unlabeled" || e.Event.Kind == community.EventAnswerMarked || e.Event.Kind == community.EventAnswerUnmarked || e.Event.Kind == community.EventInactiveWarned || e.Event.Kind == community.EventInactiveClosed) {
 							@eventView(discussionThreadVM(vm), *e.Event)
 						} else if e.More != nil {
 							@moreEntries(vm.CV, *e.More)
@@ -360,6 +468,7 @@ templ discussionView_(vm DiscussionVM) {
 						<textarea class="entrada" id="nueva-respuesta" name="body" rows="5" required maxlength="40000" data-enviar-con-cmd placeholder="Responde. Markdown; @nombre avisa a alguien."></textarea>
 						<div class="form-acciones">
 							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Responder", Type: "submit"})
+							@savedRepliesControl(replyPickerURL(vm.Ref.Base(), vm.Base, vm.CV.X.Conv.Description.Author.Name))
 							@previewButton(vm.Ref.Base(), false)
 							<span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía</span>
 						</div>
@@ -415,6 +524,7 @@ templ discussionView_(vm DiscussionVM) {
 							<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Base + "/reportar") }>@ui.Icon("flag")<span>Reportar la discusión</span></a>
 						</div>
 						@discussionMoveForm(vm)
+						@discussionTransferForm(vm)
 					</section>
 				}
 			</div>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"sort"
@@ -19,6 +20,8 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/hechos"
+	"jighub/internal/incidentes"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/store"
@@ -75,6 +78,10 @@ type IncidentsVM struct {
 	Rows        []IncidentRow
 	Sum         IncidentSummary
 	Hidden      int // incidentes que jig cuenta en sus estadísticas pero ya no guarda en la historia
+	Weeks       []IncidentWeek
+	// AutoOn: los incidentes van solos a la cola al abrirse; CanAuto: quien mira puede encenderlo o apagarlo.
+	AutoOn  bool
+	CanAuto bool
 }
 
 // revertOf es la reversión de un incidente: la que jig anotó con su `incident_id`. Si jig ya no la guarda en su lista, queda al
@@ -223,8 +230,15 @@ func (s *Server) incidentListVM(w http.ResponseWriter, r *http.Request, ref Proj
 		rows[i].Owner = owners[rows[i].ID]
 		rows[i].Notes = counts[rows[i].ID]
 	}
+	by, err := s.issues.IncidentAuto(ctx, convProject(ref))
+	if err != nil {
+		s.logErr(r, err)
+	}
+	vm.AutoOn = by != uuid.Nil
+	vm.CanAuto = u != nil && s.mayCommandQueue(ctx, p, *u) && s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p))
 	vm.Rows = rows
 	vm.Sum = summarize(rows)
+	vm.Weeks = weeksOf(v, time.Now())
 	if n := v.Stats.Incidents - len(rows); n > 0 {
 		vm.Hidden = n
 	}
@@ -281,6 +295,8 @@ type IncidentPageVM struct {
 	OwnerName   string
 	Claimed     bool
 	CanClaim    bool
+	CanRelease  bool
+	Stale       bool // quien lo tiene lleva el plazo sin señales y se puede relevar
 	Anonymous   bool
 	NotesHidden bool // no es miembro: ve el incidente, no las notas
 	CanWrite    bool
@@ -290,6 +306,9 @@ type IncidentPageVM struct {
 	Draft       string
 	DraftErr    string
 	Base        string
+	// Issue es el issue con el que se mandó a la cola (0: no se mandó); CanQueue, que quien mira puede mandarlo ahora.
+	Issue    int
+	CanQueue bool
 }
 
 func (s *Server) incidentPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -360,10 +379,16 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref Proj
 	row.Href = vm.Base
 	if o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: id}); err == nil {
 		vm.OwnerName, vm.Claimed = o.DisplayName, true
+		vm.Stale = row.Open && incidentes.Caducada(o.RenewedAt.Time, time.Now())
+		vm.CanRelease = row.Open && u != nil && vm.CanWrite && (o.UserID == u.ID || s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)))
 		row.Owner = o.DisplayName
 	}
 	vm.Row = *row
-	vm.CanClaim = row.Open && u != nil && !vm.Claimed && vm.CanWrite
+	if vm.Issue, err = s.issues.IncidentIssue(ctx, convProject(ref), id); err != nil {
+		s.logErr(r, err)
+	}
+	vm.CanQueue = err == nil && row.Open && vm.Issue == 0 && u != nil && s.mayCommandQueue(ctx, p, *u)
+	vm.CanClaim = row.Open && u != nil && (!vm.Claimed || vm.Stale) && vm.CanWrite
 	openedMs := row.Opened.UnixMilli()
 	closedMs := int64(0)
 	if !row.Closed.IsZero() {
@@ -634,6 +659,7 @@ func (s *Server) deleteIncidentNote(w http.ResponseWriter, r *http.Request, ref 
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos borrar la nota", "No se borró nada. Vuelve a intentarlo.")
 		return
 	}
+	hechos.NotaDeIncidente(ctx, s.q, p, hechos.IncidentNoteDeleted, authz.ActorOf(*u), id, note)
 	s.avisoSet(w, "ok", "Nota borrada.")
 	http.Redirect(w, r, incidentHref(ref, id)+"#notas", http.StatusSeeOther)
 }
@@ -657,10 +683,10 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref Pro
 		s.jigdFail(w, r, err)
 		return
 	}
-	known := false
+	known, closed := false, false
 	for _, row := range incidentRows(v, time.Now().UnixMilli()) {
 		if row.ID == id {
-			known = true
+			known, closed = true, !row.Open
 		}
 	}
 	if !known {
@@ -710,7 +736,16 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref Pro
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la nota", err.Error())
 		return
 	}
-	s.avisoSet(w, "ok", "Nota guardada. Queda con tu nombre y la hora; no se puede editar, una corrección va en otra nota.")
+	hechos.NotaDeIncidente(ctx, s.q, p, hechos.IncidentNoteAdded, authz.ActorOf(*u), id, n.ID)
+	// Escribir es señal de vida de quien lo tiene; si no es suyo, no hace nada.
+	if err := s.q.RenewIncidentClaim(ctx, store.RenewIncidentClaimParams{ProjectID: p.ID, IncidentID: id, UserID: u.ID}); err != nil {
+		slog.WarnContext(ctx, "incidente: nota sin renovar la toma", "proyecto", p.Slug, "error", err)
+	}
+	msg = "Nota guardada. Queda con tu nombre y la hora; no se puede editar, una corrección va en otra nota."
+	if closed && s.keepClosingNote(context.WithoutCancel(ctx), convProject(ref), p, *u, id, body) {
+		msg += " Como el incidente está cerrado, queda también en las notas para agentes del proyecto."
+	}
+	s.avisoSet(w, "ok", msg)
 	page := 1
 	if total, err := s.q.CountNotesOfIncident(ctx, store.CountNotesOfIncidentParams{ProjectID: p.ID, IncidentID: id}); err == nil {
 		page = notePages(int(total))

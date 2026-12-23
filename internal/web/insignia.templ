@@ -2,11 +2,110 @@ package web
 
 import "jighub/internal/web/ui"
 
+// badgeKeyView enseña la clave de insignias recién creada: es la única vez que se ve.
+templ badgeKeyView(vm BadgeKeyVM) {
+	@ui.Shell(shellProps(ctx, vm.PS.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Clave de insignias</h1>
+					<p>Cópiala ahora: no se vuelve a enseñar. La anterior ya no vale.</p>
+				</div>
+			</header>
+			<section class="seccion" aria-label="Clave y texto para pegar">
+				<p class="mut">Solo sirve para las insignias publicadas de este proyecto. Quien lea la dirección de la imagen puede verlas, y nada más.</p>
+				<div class="campo">
+					<label for="insc-clave">Clave</label>
+					<input class="entrada mono" id="insc-clave" readonly value={ vm.Key }/>
+				</div>
+				for _, m := range vm.Snippets {
+					<div class="campo">
+						<label for={ m.ID }>{ "Markdown: " + m.Title }</label>
+						<textarea class="entrada" id={ m.ID } rows="3" readonly spellcheck="false">{ m.Markdown }</textarea>
+					</div>
+				}
+				if len(vm.Snippets) == 0 {
+					<p>Todavía no hay ninguna insignia publicada. Publícalas en los ajustes y crea la clave después, o añade <code>?clave=</code> y la clave a la dirección de la imagen.</p>
+				}
+				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes") }>Volver a los ajustes</a></p>
+			</section>
+		</div>
+	}
+}
+
+// manualBadges son las insignias que solo se sirven si una persona las publica.
+templ manualBadges(m ManualBadgesVM) {
+	if len(m.Rows) > 0 {
+		<section class="seccion" aria-labelledby="insp-t">
+			<h2 id="insp-t">Insignias que se publican a mano</h2>
+			<p class="mut">Apagadas de fábrica: enseñan fuera algo que hoy solo ve quien tiene permiso. Las enciende una persona.</p>
+			<ul class="lista">
+				for _, row := range m.Rows {
+					<li class="fila">
+						<span>
+							{ row.Title }
+							<small class="mut">
+								if row.Published {
+									Publicada
+								} else {
+									Sin publicar
+								}
+							</small>
+						</span>
+						<form method="post" action={ templ.SafeURL(m.Base + "/ajustes/insignias") } hx-boost="false">
+							<input type="hidden" name="insignia" value={ row.Key }/>
+							if row.Published {
+								<input type="hidden" name="publicar" value="0"/>
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Retirar", Type: "submit", Small: true})
+							} else {
+								<input type="hidden" name="publicar" value="1"/>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Publicar", Type: "submit", Small: true})
+							}
+						</form>
+					</li>
+				}
+			</ul>
+			for _, row := range m.Rows {
+				if row.Published && m.Public {
+					<div class="insignia-md">
+						<div class="campo">
+							<label for={ "insp-" + row.Key }>{ "Markdown: " + row.Title }</label>
+							<textarea class="entrada" id={ "insp-" + row.Key } rows="3" readonly spellcheck="false">{ row.Markdown }</textarea>
+						</div>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": row.Markdown, "data-copiado": "Markdown copiado"}})
+						</div>
+					</div>
+				}
+			}
+			if !m.Public {
+				<p class="mut">
+					Este proyecto no es público: una insignia publicada solo se ve con sesión y permiso, o con la clave de insignias en
+					su dirección, que no sirve para nada más.
+					if m.KeyAt != "" {
+						Hay una clave, creada el { m.KeyAt }.
+					}
+				</p>
+				<div class="form-acciones">
+					<form method="post" action={ templ.SafeURL(m.Base + "/ajustes/insignias/clave") } hx-boost="false">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Crear una clave nueva", Type: "submit", Small: true})
+					</form>
+					if m.KeyAt != "" {
+						<form method="post" action={ templ.SafeURL(m.Base + "/ajustes/insignias/clave/quitar") } hx-boost="false">
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Anular la clave", Type: "submit", Small: true})
+						</form>
+					}
+				</div>
+			}
+		</section>
+	}
+}
+
 // badgeSection es «Insignia para tu README» en Ajustes del proyecto: la vista previa, el markdown y un botón para copiarlo.
 templ badgeSection(b BadgeVM) {
 	<section class="seccion" aria-labelledby="ins-t">
 		<h2 id="ins-t">Insignia para tu README</h2>
-		<p class="mut">Dice si el tronco está en verde, sin probar, con incidente o sin verificador. Se actualiza sola: las copias en caché duran como mucho un minuto.</p>
+		<p class="mut">La primera dice si el tronco está en verde, sin probar, con incidente o sin verificador. Las demás, la última versión y las tareas para empezar. Se actualizan solas: quien guarda una copia pregunta cada vez si sigue igual.</p>
 		if b.Public {
 			<p class="insignia-vista">
 				<img src={ b.Preview } alt="Vista previa de la insignia de estado" height="20"/>
@@ -21,12 +120,28 @@ templ badgeSection(b BadgeVM) {
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": b.Markdown, "data-copiado": "Markdown copiado"}})
 				</div>
 			</div>
+			for _, m := range b.More {
+				<p class="insignia-vista">
+					<img src={ m.Preview } alt={ "Vista previa: " + m.Title } height="20"/>
+					<span class="mut">{ m.Title }</span>
+				</p>
+				<div class="insignia-md">
+					<div class="campo">
+						<label for={ m.ID }>{ "Markdown: " + m.Title }</label>
+						<textarea class="entrada" id={ m.ID } rows="3" readonly spellcheck="false">{ m.Markdown }</textarea>
+					</div>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": m.Markdown, "data-copiado": "Markdown copiado"}})
+					</div>
+				</div>
+			}
 			<p class="mut insignia-nota">Añade <code>?estilo=plano-cuadrado</code> a la dirección de la imagen para esquinas rectas.</p>
 		} else {
 			<div class="insignia-nota insignia-aviso">
 				@ui.PillIcon("aviso", "lock", b.Visib)
-				<span>La insignia solo la sirve un proyecto público y este no lo es: quien no tiene acceso no puede ver ni su estado. Cambia la visibilidad arriba si quieres usarla.</span>
+				<span>La insignia solo la sirve un proyecto público y este no lo es: quien no tiene acceso no puede ver ni su estado. Cambia la visibilidad arriba, o publica la del estado abajo y úsala con una clave.</span>
 			</div>
 		}
 	</section>
+	@manualBadges(b.Manual)
 }

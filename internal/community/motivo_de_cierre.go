@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/campoerr"
 	"jighub/internal/store"
 )
 
@@ -42,7 +43,7 @@ func (s *Service) CheckCloseReason(ctx context.Context, d store.Discussion, reas
 	case CloseResolved, CloseOutdated:
 		return &reason, nil, nil
 	case CloseDuplicate:
-		missing := userError("una duplicada debe indicar de qué otra discusión de este proyecto es copia, por ejemplo #7")
+		missing := campoerr.Con(userError("una duplicada debe indicar de qué otra discusión de este proyecto es copia, por ejemplo #7"), campoerr.Dato{Field: "duplicate_of", Expected: "el número de otra discusión de este proyecto"})
 		if of <= 0 || of > math.MaxInt32 || int32(of) == d.Number {
 			return nil, nil, missing
 		}
@@ -56,7 +57,7 @@ func (s *Service) CheckCloseReason(ctx context.Context, d store.Discussion, reas
 		}
 		return &reason, &n, nil
 	}
-	return nil, nil, userError("ese motivo de cierre no existe: elige resuelta, desactualizada o duplicada")
+	return nil, nil, campoerr.Con(userError("ese motivo de cierre no existe: elige resuelta, desactualizada o duplicada"), campoerr.Dato{Field: "state_reason", Allowed: []string{CloseResolved, CloseOutdated, CloseDuplicate}})
 }
 
 // Original es la discusión de la que otra es duplicada. visible es false si no hay número, si no existe o si está oculta y quien

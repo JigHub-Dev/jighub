@@ -12,18 +12,22 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
+	"jighub/internal/analysis"
 	"jighub/internal/api"
 	"jighub/internal/approvals"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/escritura"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/live"
+	"jighub/internal/llevar"
 	"jighub/internal/md"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
@@ -45,6 +49,8 @@ func init() {
 		"prop-unir-pedida":     {"ok", "Quedó pedido: se unirá sola cuando la verificación previa de esta versión quede en verde."},
 		"prop-unir-cancelada":  {"ok", "Cancelado: ya no se unirá sola."},
 		"prop-cerrada":         {"ok", "Propuesta cerrada."},
+		"prop-spam":            {"ok", "Propuesta cerrada como spam. Si no lo era, reábrela."},
+		"prop-repartida":       {"ok", "Propuesta repartida: las nuevas quedan enlazadas en la conversación."},
 		"prop-retirada":        {"ok", "Versión retirada: no entró al tronco. La propuesta sigue abierta y se puede subir otra versión."},
 		"prop-tarde":           {"aviso", "No se retiró: la decisión de otra persona se registró antes."},
 		"prop-tarde-cerrar":    {"aviso", "No se cerró: la decisión de otra persona sobre la versión que esperaba se registró antes."},
@@ -52,8 +58,16 @@ func init() {
 		"prop-lista":           {"ok", "Marcada como lista para revisión: ya se avisó a quienes aprueban."},
 		"prop-a-borrador":      {"ok", "Devuelta a borrador: no se puede unir hasta que la marques lista."},
 		"prop-reabierta":       {"ok", "Propuesta reabierta."},
+		"prop-depende":         {"ok", "Guardado: no se unirá antes que la otra."},
+		"prop-no-depende":      {"ok", "Dependencia quitada."},
 		"prop-pruebas":         {"ok", "Pruebas aprobadas: la propuesta ya puede subirse a su tronco y probarse."},
 		"prop-ajustes":         {"ok", "Ajustes de propuestas guardados."},
+
+		"prop-visto-bueno":          {"ok", "Visto bueno dado."},
+		"prop-cambios-pedidos":      {"ok", "Cambios pedidos."},
+		"prop-comentada":            {"ok", "Comentario publicado."},
+		"prop-veredicto-retirado":   {"ok", "Retiraste tu veredicto."},
+		"prop-veredicto-descartado": {"ok", "Veredicto descartado."},
 	} {
 		flashTexts[k] = v
 	}
@@ -64,6 +78,7 @@ func (s *Server) wirePropuestas() {
 	s.trunks = trunks.New(s.q, s.jd)
 	s.rels = releases.New(s.q, s.jd, s.trunks, s.labels, s.cfg.DataDir)
 	s.rels.Storage = s.space
+	s.rels.Pool = s.pool
 	s.rels.SetMaxBuilds(s.cfg.MaxReleaseBuilds)
 	s.props = proposals.New(s.pool, s.q, s.jd, s.conv, s.trunks)
 	s.props.Space = s.space
@@ -78,6 +93,8 @@ func (s *Server) wirePropuestas() {
 	})
 	s.conv.Register(s.props.Kind())
 	s.wireAutoMerge()
+	s.wireRestacks()
+	s.wireBackports()
 	s.api.SetProposals(api.ProposalTools{Props: s.props})
 	uploads := s.issueFileTools() // los mismos puestos y el mismo ritmo que las demás subidas grandes
 	s.api.SetReleases(api.ReleaseTools{
@@ -92,6 +109,7 @@ func (s *Server) wirePropuestas() {
 		Refresh: s.refreshInline,
 		Mtime:   s.relMtime,
 	})
+	s.wireForks() // derivados_api.go
 }
 
 // registerPropuestas añade las rutas de Propuestas, Troncos, Marcadores y Versiones al mux de proyectos.
@@ -108,8 +126,16 @@ func (s *Server) registerPropuestas(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/vivo/proposal/{n}", s.project(s.propLive))
 	p.HandleFunc("GET "+pp+"/{n}/versiones", s.project(s.propVersions))
 	p.HandleFunc("GET "+pp+"/{n}/diff.json", s.project(s.propDiffJSON))
+	p.HandleFunc("GET "+pp+"/{n}/resumen.json", s.project(s.propReviewSummaryJSON)) // resumen_revision.go
 	p.HandleFunc("GET "+pp+"/{n}/motivo.json", s.project(s.propLineMotive))
 	p.HandleFunc("POST "+pp+"/{n}/visto", s.project(s.propSeen))
+	p.HandleFunc("GET "+pp+"/{n}/vistos.json", s.project(s.propViewed))
+	p.HandleFunc("GET "+pp+"/{n}/mios.json", s.project(s.propMineJSON))
+	p.HandleFunc("POST "+pp+"/{n}/archivo/visto", s.project(s.writer(authz.ProjectComment, s.propPostViewed)))
+	p.HandleFunc("POST "+pp+"/{n}/asignados", s.project(s.writer(authz.ProjectLand, s.propAssign)))
+	p.HandleFunc("POST "+pp+"/{n}/hito", s.project(s.writer(authz.ProjectLand, s.propMilestone)))          // hito_propuesta.go
+	p.HandleFunc("POST "+pp+"/{n}/depende", s.project(s.writer(authz.ProjectPropose, s.propDepend(true)))) // propuesta_depende.go
+	p.HandleFunc("POST "+pp+"/{n}/depende/quitar", s.project(s.writer(authz.ProjectPropose, s.propDepend(false))))
 	p.HandleFunc("POST "+pp+"/{n}/revisores", s.project(s.writer(authz.ProjectComment, s.propAskReview)))
 	p.HandleFunc("POST "+pp+"/{n}/revisores/quitar", s.project(s.writer(authz.ProjectComment, s.propDropReview)))
 	p.HandleFunc("POST "+pp+"/{n}/suscripcion", s.project(s.writer(authz.ProjectRead, s.propSubscription)))
@@ -129,14 +155,24 @@ func (s *Server) registerPropuestas(p *http.ServeMux) {
 	p.HandleFunc("POST "+pp+"/{n}/reaccion", s.project(s.writer(authz.ProjectComment, s.propReact)))
 	p.HandleFunc("POST "+pp+"/{n}/etiquetas", s.project(s.writer(authz.ProjectLand, s.propLabel)))
 	p.HandleFunc("POST "+pp+"/{n}/enlaces", s.project(s.writer(authz.ProjectLand, s.propLink)))
+	p.HandleFunc("POST "+pp+"/{n}/veredicto", s.project(s.writer(authz.ProjectComment, s.propVerdict)))
+	p.HandleFunc("POST "+pp+"/{n}/veredicto/retirar", s.project(s.writer(authz.ProjectComment, s.propVerdictWithdraw)))
+	p.HandleFunc("POST "+pp+"/{n}/veredicto/descartar", s.project(s.writer(authz.ProjectSettings, s.propVerdictDismiss)))
 	p.HandleFunc("POST "+pp+"/{n}/unir", s.project(s.writer(authz.ProjectLand, s.propMerge)))
 	p.HandleFunc("POST "+pp+"/{n}/unir-cuando-pase", s.project(s.writer(authz.ProjectLand, s.propAutoMerge)))
 	p.HandleFunc("POST "+pp+"/{n}/cancelar-union", s.project(s.writer(authz.ProjectPropose, s.propAutoMergeCancel)))
+	s.registerPropBackports(p, pp) // propuestas_llevar.go
 	p.HandleFunc("POST "+pp+"/{n}/cerrar", s.project(s.writer(authz.ProjectPropose, s.propClose)))
+	p.HandleFunc("POST "+pp+"/{n}/spam", s.project(s.writer(authz.ProjectSettings, s.propSpam)))
 	p.HandleFunc("POST "+pp+"/{n}/lista", s.project(s.writer(authz.ProjectPropose, s.propReady(true))))
 	p.HandleFunc("POST "+pp+"/{n}/borrador", s.project(s.writer(authz.ProjectPropose, s.propReady(false))))
 	p.HandleFunc("POST "+pp+"/{n}/reabrir", s.project(s.writer(authz.ProjectPropose, s.propReopen)))
+	p.HandleFunc("POST "+pp+"/{n}/deshacer", s.project(s.writer(authz.ProjectPropose, s.propUndo))) // propuestas_deshacer.go
 	p.HandleFunc("POST "+pp+"/{n}/poner-al-dia", s.project(s.writer(authz.ProjectPropose, s.propRebase)))
+	p.HandleFunc("POST "+pp+"/{n}/desencadenar", s.project(s.writer(authz.ProjectPropose, s.propUnstack)))
+	p.HandleFunc("GET "+pp+"/{n}/debajo", s.project(s.propUnder)) // debajo.go
+	p.HandleFunc("GET "+pp+"/{n}/repartir", s.project(s.propSplitForm))
+	p.HandleFunc("POST "+pp+"/{n}/repartir", s.project(s.writerMax(authz.ProjectPropose, 4<<20, s.propSplit)))
 	p.HandleFunc("POST "+pp+"/{n}/sugerencia/{id}", s.project(s.writer(authz.ProjectPropose, s.propSuggestion)))
 	p.HandleFunc("POST /{org}/{proj}/cambio/{tx}/sugerencia/{id}", s.project(s.writer(authz.ProjectLand, s.changeSuggestion)))
 	p.HandleFunc("GET "+pp+"/{n}/sugerencias", s.project(s.propSuggestions))
@@ -148,6 +184,7 @@ func (s *Server) registerPropuestas(p *http.ServeMux) {
 	p.HandleFunc("POST "+pp+"/{n}/actualizar", s.project(s.writerMax(authz.ProjectPropose, 4<<20, s.propUpdate)))
 	s.registerTroncos(p)
 	s.registerVersiones(p)
+	s.registerHojaDeRuta(p)
 	s.registerVersionesFeed(p)
 }
 
@@ -227,6 +264,8 @@ type PropRow struct {
 	Auto     bool               // tiene «Unir cuando pase» pedido; quién, solo en su página
 	Cambio   int                // abierta y cambiada desde la versión en la que quien mira comentó (0: no)
 	Mark     proposals.ListMark // cómo van sus comprobaciones (marcas_lista.go); "": nada que decir
+	Review   string             // proposals.VerdictApprove o VerdictChanges, de quien puede unir ("": ninguno)
+	Refs     templ.Component    // referencias automáticas del título, fuera de su enlace
 }
 
 // PropListVM es la lista de propuestas.
@@ -250,6 +289,12 @@ type PropListVM struct {
 	CanSet          bool                    // puede cambiar los ajustes del proyecto
 	Stale           proposals.StaleSettings // plazo de las propuestas sin movimiento
 	RequireResolved bool                    // «Exigir conversaciones resueltas» antes de unir
+	Review          proposals.ReviewSettings
+	// OrgReview es lo que rige cuando la organización pide más que el proyecto.
+	OrgReview    *proposals.ReviewSettings
+	OrgResolved  bool   // la organización exige conversaciones resueltas y el proyecto no
+	LabelRules   string // etiquetas automáticas por ruta, una regla por línea
+	ReminderDays int    // recordar la revisión pendiente tras estos días quieta (0: apagado)
 }
 
 // propQuery lee la búsqueda de la lista: `?q=` con la sintaxis de proposals.ParseQuery; sin ella, las abiertas. `?autor=` es el atajo
@@ -285,7 +330,16 @@ func (s *Server) propList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	s.props.SweepStale(ctx, ref.Project) // avisa y cierra las que llevan tiempo quietas, antes de listar
 	if vm.CanSet = s.can(ctx, u, authz.ProjectSettings, ref); vm.CanSet {
 		vm.Stale, _ = s.props.StaleSettings(ctx, ref.Project)
-		vm.RequireResolved, _ = s.props.RequiresResolved(ctx, ref.Project)
+		vm.Review, _ = s.props.ProjectReviewSettings(ctx, ref.Project)
+		if eff, err := s.props.ReviewSettings(ctx, ref.Project); err == nil && eff != vm.Review {
+			vm.OrgReview = &eff
+		}
+		vm.LabelRules, _ = s.props.LabelRules(ctx, ref.Project)
+		vm.ReminderDays, _ = s.props.ReviewReminderDays(ctx, ref.Project)
+		vm.RequireResolved, _ = s.props.ProjectRequiresResolved(ctx, ref.Project)
+		if eff, err := s.props.RequiresResolved(ctx, ref.Project); err == nil {
+			vm.OrgResolved = eff && !vm.RequireResolved
+		}
 	}
 	if vm.CanPropose && u != nil && s.com.Gate(ctx, ref.Project, *u, community.ActPropose) != nil { // interruptor y límites (moderacion_avanzada.go)
 		vm.CanPropose = false
@@ -307,6 +361,10 @@ func (s *Server) propList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	if err != nil {
 		s.logErr(r, err) // la lista sale igual, sin la marca
 	}
+	verdicts, err := s.props.ReviewMarks(ctx, ref.Project, vm.Res.Items)
+	if err != nil {
+		s.logErr(r, err) // igual: sin la marca
+	}
 	marks, err := s.props.ListMarks(ctx, ref.Project, vm.Res.Items)
 	if err != nil {
 		s.logErr(r, err) // igual: sin la marca
@@ -321,13 +379,14 @@ func (s *Server) propList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			s.logErr(r, err) // igual: sin la marca
 		}
 	}
+	rules := s.conv.Autolinks(ctx, ref.Project.ID)
 	for i, it := range vm.Res.Items {
 		it.PendingApproval = authz.MembersOnly(member, it.PendingApproval)
 		changed := 0
 		if it.State == proposals.StateOpen {
-			changed, _ = reviewed[it.Number].Since(0) // la galleta de lo visto no llega a la lista: solo comentarios
+			changed, _ = reviewed[it.Number].Since(0) // la galleta de lo visto no llega a la lista: comentarios y veredictos
 		}
-		vm.Rows = append(vm.Rows, PropRow{P: it, Labels: lbl[keys[i]], Comments: it.Comments, Href: vm.Base + "/" + keys[i], Origin: propOriginOf(it, seen), Auto: auto[it.ID], Mark: marks[it.ID], Cambio: changed})
+		vm.Rows = append(vm.Rows, PropRow{P: it, Labels: lbl[keys[i]], Comments: it.Comments, Href: vm.Base + "/" + keys[i], Origin: propOriginOf(it, seen), Auto: auto[it.ID], Mark: marks[it.ID], Review: verdicts[it.ID], Cambio: changed, Refs: refsBeside(it.Title, rules)})
 	}
 	vm.Labels, _ = s.labels.Effective(ctx, cp)
 	o, m, c, _ := s.props.Counts(ctx, ref.Project)
@@ -348,21 +407,25 @@ func (s *Server) propList(w http.ResponseWriter, r *http.Request, ref ProjectRef
 func (s *Server) propSettings(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
 	atoi := func(k string) int { n, _ := strconv.Atoi(strings.TrimSpace(r.FormValue(k))); return n }
 	st := proposals.StaleSettings{Enabled: r.FormValue("activo") != "0", Days: atoi("dias"), CloseDays: atoi("cierre")}
-	save := func() error { return s.props.SaveStaleSettings(r.Context(), ref.Project, st) }
+	save := func() error {
+		return s.props.ChangeStaleSettings(audit.WithIP(r.Context(), clientIP(r)), ref.Project, u, st)
+	}
 	if r.FormValue("seccion") == "unir" { // cada formulario de la página guarda solo lo suyo
 		save = func() error { // frena o deja pasar uniones: queda en la auditoría, como las demás reglas del proyecto
-			before, err := s.props.RequiresResolved(r.Context(), ref.Project)
-			if err != nil {
+			if err := s.props.ChangeRequireResolved(audit.WithIP(r.Context(), clientIP(r)), ref.Project, u, r.FormValue("resueltas") == "si"); err != nil {
 				return err
 			}
-			on := r.FormValue("resueltas") == "si"
-			if err := s.props.SetRequireResolved(r.Context(), ref.Project, on); err != nil {
-				return err
-			}
-			rules := func(v bool) map[string]any { return map[string]any{"conversaciones_resueltas": v} }
-			s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: ref.Project.Slug,
-				IP: clientIP(r), Detail: map[string]any{"antes": rules(before), "después": rules(on)}}.By(authz.ActorOf(u)))
-			return nil
+			return s.saveReviewSettings(r, ref, u)
+		}
+	}
+	if r.FormValue("seccion") == "etiquetas" {
+		save = func() error {
+			return s.props.SetLabelRules(audit.WithIP(r.Context(), clientIP(r)), ref.Project, u, r.FormValue("reglas"))
+		}
+	}
+	if r.FormValue("seccion") == "recordar" {
+		save = func() error {
+			return s.props.SetReviewReminderDays(audit.WithIP(r.Context(), clientIP(r)), ref.Project, u, atoi("recordar"))
 		}
 	}
 	if err := save(); err != nil {
@@ -393,6 +456,7 @@ type PropFormVM struct {
 	BaseTx string
 	Forks  []PropFork
 	Fork   string // id del derivado elegido
+	On     string // número de la propuesta sobre la que se abre (encadenadas)
 	From   string
 	To     string
 	Alert  string
@@ -405,13 +469,21 @@ type PropFormVM struct {
 	BodySeen string
 
 	Guide        *GuideVM // la guía de contribución del proyecto, si la tiene
+	Conduct      string   // enlace al código de conducta, si lo tiene
+	Welcome      *Welcome // el saludo del proyecto, si es la primera vez
 	ContribHref  string   // «Cómo contribuir»
 	TemplatePath string   // la descripción vino precargada de esta plantilla del proyecto
+	TemplateFrom string   // «organización/perfil» si esa plantilla es heredada
+	// SecretPaths son las rutas que parecen traer una clave: subir pide marcar que no la llevan.
+	SecretPaths []string
 
 	Templates       []community.ProposalTemplate // las del proyecto, solo en una propuesta nueva
 	TemplateSlug    string                       // la elegida
 	TemplateNotice  string                       // por qué no se puso la que se pidió
 	TemplateOffered string                       // su texto, cuando la descripción ya tenía otro
+
+	NoSpace bool   // la cuenta puede tener espacio personal y no lo tiene (lacksSpace)
+	Terms   string // versión de las condiciones que acepta quien lo crea; vacía si no hay
 }
 
 // PropFileSlot es un archivo del editor.
@@ -428,6 +500,7 @@ type PropFork struct {
 	Name     string
 	OriginTx uint64
 	Tip      uint64
+	Trunks   []PropForkTrunk // los abiertos, aparte de `principal`
 }
 
 func (s *Server) propForm(ctx context.Context, ref ProjectRef, u *store.User, vm *PropFormVM) {
@@ -446,6 +519,7 @@ func (s *Server) propForm(ctx context.Context, ref ProjectRef, u *store.User, vm
 	if u == nil {
 		return
 	}
+	vm.NoSpace, vm.Terms = s.lacksSpace(ctx, *u), s.terms()
 	// Se propone desde un derivado propio: uno donde la persona puede entrar cambios, esté en la organización que esté.
 	forks, _ := s.com.ForksAcross(ctx, ref.Project.ID, u.ID)
 	for _, f := range forks {
@@ -460,6 +534,7 @@ func (s *Server) propForm(ctx context.Context, ref ProjectRef, u *store.User, vm
 		if lr, err := s.jd.Log(ctx, f.JigdProject, 0, 0, 1); err == nil {
 			pf.Tip = lr.Tip
 		}
+		pf.Trunks = s.forkTrunks(ctx, f.JigdProject)
 		vm.Forks = append(vm.Forks, pf)
 	}
 }
@@ -483,6 +558,7 @@ func (s *Server) propNew(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	s.propForm(ctx, ref, u, &vm)
 	s.propFormGuide(ctx, ref, u, &vm)
 	vm.preloadTemplate(r.URL.Query().Get("plantilla"))
+	vm.On = r.URL.Query().Get("sobre")
 	if f := r.URL.Query().Get("archivo"); f != "" {
 		if b, _, err := s.jd.ReadFile(ctx, ref.Project.JigdProject, vm.Tip, f, 256<<10); err == nil && !strings.ContainsRune(string(b), 0) {
 			eol, _ := eolOf(b)
@@ -495,8 +571,7 @@ func (s *Server) propNew(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 	if d := r.URL.Query().Get("derivado"); d != "" {
 		for _, f := range vm.Forks {
 			if f.Name == d {
-				vm.Mode, vm.Fork, vm.From = "derivado", f.ID, strconv.FormatUint(f.OriginTx, 10)
-				vm.To = strconv.FormatUint(f.Tip, 10)
+				vm.Mode, vm.Fork = "derivado", f.ID // el rango lo pone derivedSource: depende del tronco que se elija
 			}
 		}
 	}
@@ -527,25 +602,23 @@ func (s *Server) inputFromForm(ctx context.Context, r *http.Request, ref Project
 	}
 	in := proposals.Input{Title: vm.Title, Body: vm.Body, Note: vm.Note, Draft: r.FormValue("borrador") != "", RequireBase: true}
 	vm.Draft = in.Draft
+	if vm.On = strings.TrimSpace(r.FormValue("sobre")); vm.On != "" && vm.Update == nil {
+		n, err := strconv.Atoi(strings.TrimPrefix(vm.On, "#"))
+		if err != nil || n <= 0 {
+			return in, errors.New("«Encima de» es el número de una propuesta.")
+		}
+		in.On = n
+	}
 	norm := func(t string) string { return strings.ReplaceAll(t, "\r\n", "\n") }
 	switch vm.Mode {
 	case "parche":
 		in.Patch = norm(vm.Patch)
 	case "derivado":
-		id, err := uuid.Parse(vm.Fork)
+		src, err := s.derivedSource(ctx, ref, u, vm)
 		if err != nil {
-			return in, errors.New("Elige el derivado de donde sale el cambio.")
+			return in, err
 		}
-		fp, _, err := s.com.ProjectAcross(ctx, id)
-		if err != nil || fp == nil || fp.OriginProjectID == nil || *fp.OriginProjectID != ref.Project.ID || !s.canWriteThere(ctx, *fp, u) {
-			return in, errors.New("Ese proyecto no es un derivado tuyo de este.")
-		}
-		from, e1 := strconv.ParseUint(strings.TrimPrefix(vm.From, "@"), 10, 64)
-		to, e2 := strconv.ParseUint(strings.TrimPrefix(vm.To, "@"), 10, 64)
-		if e1 != nil || e2 != nil {
-			return in, errors.New("Escribe el rango como dos números de cambio, por ejemplo 12 y 20.")
-		}
-		in.Source = &proposals.SourceInput{Project: *fp, From: from, To: to}
+		in.Source = src
 	default:
 		vm.Mode = "archivo"
 		// Solo los archivos enteros parten de lo que se precargó; un parche o un derivado van contra la punta.
@@ -560,10 +633,36 @@ func (s *Server) inputFromForm(ctx context.Context, r *http.Request, ref Project
 			in.Files = append(in.Files, proposals.FileInput{Path: f.Path, Content: []byte(content), Delete: f.Delete})
 		}
 	}
+	if r.PostFormValue("usar_plantilla") != "" { // no propone nada
+		return in, nil
+	}
+	// Lo propuesto lo lee quien ve la propuesta: una clave se detiene aquí como en el editor y en la API.
+	written := make([]escritura.Change, len(in.Files))
+	for i, f := range in.Files {
+		written[i] = escritura.Change{Path: f.Path, Content: f.Content, Delete: f.Delete}
+	}
+	in.AllowSecrets = r.Form["secreto"]
+	if no := escritura.ProposalSecrets(written, in.Patch, in.AllowSecrets); no != nil {
+		return in, errors.New(vm.askSecrets(no.Paths, in.AllowSecrets))
+	}
 	return in, nil
 }
 
+// askSecrets pone las casillas de lo que falta confirmar y devuelve el porqué. Las ya marcadas siguen: un parche se mira dos
+// veces y perderlas haría pedirlas en bucle.
+func (vm *PropFormVM) askSecrets(paths, confirmed []string) string {
+	vm.SecretPaths = append(slices.Clone(confirmed), paths...)
+	slices.Sort(vm.SecretPaths)
+	vm.SecretPaths = slices.Compact(vm.SecretPaths)
+	return "Todavía no se subió nada: parece que hay claves en " + strings.Join(paths, ", ") +
+		". Si son de verdad, quítalas y cámbialas en su proveedor. Si no lo son, marca las casillas de abajo y vuelve a enviar."
+}
+
 func (s *Server) formFail(w http.ResponseWriter, r *http.Request, vm PropFormVM, err error) {
+	var no *escritura.Refusal
+	if errors.As(err, &no) && no.Code == "possible_secret" { // lo que solo se ve con el parche aplicado
+		err = &proposals.Error{Msg: vm.askSecrets(no.Paths, r.Form["secreto"])}
+	}
 	if proposals.IsUserError(err) || errors.Is(err, errForm) {
 		vm.Alert = err.Error()
 		s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), propFormView(vm))
@@ -641,6 +740,9 @@ func (s *Server) propCreate(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 // PropVM es la página de una propuesta. CV lleva lo que comparten los paneles de conversación con la página de un cambio.
 type PropVM struct {
+	Welcome  *Welcome            // a quien la abrió, si es lo primero que hace en el proyecto
+	Analysis string              // marcas de análisis de «Archivos» (analisis_propuesta.go); vacía si no hay o no se pueden ver
+	Mine     string              // qué archivos de «Archivos» son de quien mira (mios.go)
 	Follow   proposals.Following // lo que quien mira tiene con la propuesta (panel «Avisos»)
 	Cierres  []issues.Cierre     // los `fixes` del texto, para quien puede unir
 	CV       ChangeVM
@@ -649,6 +751,7 @@ type PropVM struct {
 	Changes  []proposals.Change
 	Revs     []proposals.Revision
 	Checks   []proposals.Check
+	Falta    proposals.ToMerge // lo que falta para unir (solo abiertas, en «resumen»)
 	Alert    string
 	Tip      uint64
 	Origin   *PropOrigin // nil: no es entre proyectos
@@ -659,6 +762,7 @@ type PropVM struct {
 
 	IsAuthor, CanMerge, CanClose, CanReopen, CanUpdate, CanApprove bool
 	CanReady, CanDraft                                             bool         // marcarla lista para revisión / devolverla a borrador
+	CanSpam                                                        bool         // cerrarla como spam: quien mantiene, y no es suya
 	ReopenWhy                                                      string       // por qué quien la propuso no puede reabrirla
 	SinProbar                                                      string       // por qué quien mira no puede aprobar las pruebas en una máquina ajena
 	MergeWhy                                                       string       // por qué no se puede unir ahora
@@ -666,17 +770,52 @@ type PropVM struct {
 	Desde                                                          *PropDesde   // cambió desde su revisión (desde.go)
 	Compara                                                        *PropCompara // Archivos con solo lo que cambió desde ?desde=
 	CanRebase                                                      bool         // el tronco avanzó desde su base
+	Cadena                                                         proposals.Chain
+	Moved                                                          *PropMoved // el original avanzó y choca: traerlo (nil: no se ofrece)
 	// «Unir cuando pase»: Auto, está pedido (AutoBy, por quién; "" a quien no es miembro); AutoOffer, se puede pedir.
 	Auto, AutoOffer, AutoCancel bool
 	AutoBy                      string
-	ActAs                       *ActAsNotice
-	Withdraw                    string  // la aprobación que quien mira puede retirar (no se pinta)
-	Salida                      *Salida // unida: en qué versión y entornos está ya su cambio
-	RevertHref                  string  // unida: la página para revertir su cambio; vacío para quien no puede
+	// Sus troncos de versión (propuestas_llevar.go); nil: no hay nada que enseñar.
+	Backports   *llevar.BackportView
+	CanBackport bool
+	// Los veredictos (propuestas_veredictos.go). NoAuto: no dejan pedir la unión sola; PorRevision: MergeWhy es por ellos.
+	Rev                 PropRevision
+	NoAuto, PorRevision bool
+	PideMotivo          []string // quienes pidieron cambios y «Unir» a mano pasa por encima con un motivo
+	ActAs               *ActAsNotice
+	Withdraw            string  // la aprobación que quien mira puede retirar (no se pinta)
+	Salida              *Salida // unida: en qué versión y entornos está ya su cambio
+	RevertHref          string  // unida: la página para revertir su cambio; vacío para quien no puede
+	CanUndo             bool    // unida: se puede abrir otra propuesta que la deshaga
 	// A quién se le pidió revisar; solo se carga para miembros, quien la propuso y a quien se le pidió.
 	Reviewers []proposals.ReviewRequest
 	CanAsk    bool
-	Me        uuid.UUID
+	// Owners son los responsables de CODEOWNERS a quien aún se le puede pedir (solo con CanAsk).
+	Owners []proposals.SuggestedOwner
+	// Authors son, además, quienes escribieron lo que cambia (solo con CanAsk).
+	Authors []proposals.SuggestedAuthor
+	Me      uuid.UUID
+	// Overlaps son las otras abiertas que tocan los mismos archivos (proposals/coincidencias.go).
+	Overlaps []proposals.Overlap
+	// Responsables, como en un issue; People solo para quien puede asignar.
+	Assignees []issues.Assignee
+	People    []issues.Candidate
+	// Estados de quienes salen en «Asignados» y «Revisión pedida», lo que quien mira puede ver.
+	Estados   map[string]StatusVM
+	CanAssign bool
+	// Su hito; Milestones (los abiertos) solo para quien puede cambiarlo.
+	Milestone  *issues.MilestoneRef
+	Milestones []issues.Milestone
+	// «Depende de #N» (propuesta_depende.go).
+	Deps      proposals.Dependencies
+	CanDepend bool
+	// CanLandDeps: puede unir, así que puede quitar también las dependencias protegidas.
+	CanLandDeps bool
+
+	// AnalysisDigest resume los informes de la versión (analisis_propuesta.go); nil si no hay o no se pueden ver.
+	AnalysisDigest *analysis.ProposalDigest
+	// Tests son las pruebas enviadas sobre la versión (resultados_pruebas.go); nil si no hay o no se pueden ver.
+	Tests *TestsVM
 }
 
 func (vm PropVM) Base() string { return vm.CV.Base }
@@ -792,11 +931,33 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	vm.CV = ChangeVM{Page: pg, Tab: "resumen", Base: ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number), X: x}
 	vm.CV.Autolinks = s.conv.Autolinks(ctx, ref.Project.ID)
 	vm.SignedIn = u != nil
+	if tab != "archivos" && tab != "versiones" {
+		vm.AnalysisDigest = s.analysisDigest(ctx, ref, u, pr)
+		vm.Tests = s.proposalTests(ctx, ref, u, pr)
+	}
+	if tab == "archivos" {
+		vm.Analysis = s.analysisProposalHref(ctx, ref, u, pr)
+		if href := s.mineHref(u, vm.CV.Base); href != "" {
+			vm.Mine = href + "?v=" + strconv.Itoa(pr.Rev)
+		}
+	}
 	if pr.State == proposals.StateMerged && pr.Trunk == trunks.Principal && pr.MergedTx > 0 {
 		vm.Salida = s.salidaDe(ctx, ref, u, pr.MergedTx)
 		vm.RevertHref = s.revertHref(r, ref, u, pr.MergedTx)
+		vm.CanUndo = u != nil && !ref.Project.ArchivedAt.Valid && s.can(ctx, u, authz.ProjectPropose, ref)
 	}
 	vm.IsAuthor = u != nil && pr.Author.ID == u.ID
+	if vm.IsAuthor && tab != "archivos" && tab != "versiones" {
+		sub := proposals.Subject(convProject(ref), pr.Number)
+		vm.Welcome = s.welcomeFor(ctx, ref, u, sub.Kind, sub.Key, true)
+	}
+	if tab != "archivos" && tab != "versiones" {
+		vm.CV.AgentSummary = s.summaryVM(ctx, ref, u, proposals.Subject(convProject(ref), pr.Number), vm.CV.Base, x.Conv)
+		vm.CV.Unseen = s.visit(ctx, u, proposals.Subject(convProject(ref), pr.Number), &vm.CV.X.Conv)
+		s.pinned(ctx, ref, u, proposals.Subject(convProject(ref), pr.Number), &vm.CV, vm.CV.Base)
+		vm.CV.Participants = s.participants(ctx, proposals.Subject(convProject(ref), pr.Number))
+		vm.CV.Reminder = s.reminderVM(ctx, ref, u, proposals.Subject(convProject(ref), pr.Number), vm.CV.Base)
+	}
 	open := pr.State == proposals.StateOpen
 	waiting := pr.PendingApproval != ""
 	if open && waiting {
@@ -804,10 +965,16 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	}
 	member := s.isMember(ctx, ref.Project, u)
 	vm.P.PendingApproval = authz.MembersOnly(member, vm.P.PendingApproval)
+	if err := s.loadAssignees(ctx, ref, u, &vm); err != nil {
+		s.logErr(r, err)
+	}
+	if err := s.loadPropMilestone(ctx, ref, &vm); err != nil {
+		s.logErr(r, err)
+	}
 	if u != nil {
 		vm.Me = u.ID
 		vm.CanAsk = s.mayAskReview(r, ref, *u, pr)
-		if err := s.loadReviewers(ctx, ref, &vm, member); err != nil {
+		if err := s.loadReviewers(ctx, ref, u, &vm, member); err != nil {
 			s.logErr(r, err)
 		}
 		if vm.Follow, err = s.props.FollowState(ctx, ref.Project, pr.Number, u.ID); err != nil {
@@ -833,6 +1000,7 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	}
 	own := u != nil && s.props.ActsForAuthor(ctx, u.ID, pr)                             // quien propuso, o responde por el agente
 	vm.CanClose = open && (!waiting && (x.CanWrite || own) || own && vm.Withdraw != "") // cerrar lo que espera lo retira
+	vm.CanSpam = open && !waiting && !own && s.canModerate(ctx, u, ref)
 	if u != nil && pr.State == proposals.StateClosed {
 		re, err := s.props.Reopening(ctx, ref.Project, reopenActor(ctx, u), pr)
 		if err != nil {
@@ -845,12 +1013,31 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		}
 	}
 	vm.CanUpdate = open && !waiting && (x.CanWrite || vm.IsAuthor)
+	vm.CanDepend = open && !waiting && (x.CanWrite || own)
+	vm.CanLandDeps = x.CanWrite
+	if err := s.loadPropDependencies(ctx, pr, &vm); err != nil {
+		s.logErr(r, err)
+	}
 	vm.CanReady = open && pr.Draft && (x.CanWrite || vm.IsAuthor)
 	vm.CanDraft = open && !pr.Draft && !waiting && (x.CanWrite || vm.IsAuthor)
 	if open && pr.Draft {
 		vm.MergeWhy = "Es un borrador: " + pr.Author.Handle + " tiene que marcarla lista para revisión antes de unirla."
 	}
-	vm.CanRebase = vm.CanUpdate && pr.BaseTx < tip
+	if vm.Cadena, err = s.props.Chain(ctx, ref.Project, pr); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la propuesta", err.Error())
+		return
+	}
+	if vm.Cadena.Waiting && vm.MergeWhy == "" {
+		vm.MergeWhy = vm.Cadena.Status
+	}
+	if unmet := vm.Deps.Unmet(); open && len(unmet) > 0 && vm.MergeWhy == "" {
+		vm.MergeWhy = dependencyWhy(unmet)
+	}
+	if vm.Overlaps, _, err = s.props.Overlaps(ctx, pr); err != nil { // es un aviso: sin él la página sale igual
+		slog.Warn("propuesta: coincidencias", "proyecto", ref.Project.Slug, "propuesta", pr.Number, "error", err)
+		vm.Overlaps = nil
+	}
+	vm.CanRebase = vm.CanUpdate && (pr.BaseTx < tip || vm.Cadena.Stale)
 	needsRun := (x.CanWrite || vm.IsAuthor) && s.props.NeedsRunApproval(ctx, ref.Project, pr)
 	vm.CanApprove = x.CanWrite && needsRun
 	if needsRun {
@@ -878,6 +1065,23 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 			return
 		}
 		vm.Checks = proposals.ForViewer(vm.Checks, pr, member)
+		vm.Moved = s.propMoved(ctx, ref, u, pr, vm.Checks)
+		if open && u != nil {
+			paths := make([]string, 0, len(vm.Changes))
+			for _, c := range vm.Changes {
+				paths = append(paths, c.Path)
+				if c.OldPath != "" && c.OldPath != c.Path { // la historia está con el nombre de antes
+					paths = append(paths, c.OldPath)
+				}
+			}
+			vm.CV.Missing = s.missingFrom(ctx, ref.Project, tip, paths, codeLinks{Base: ref.Base(), Tx: tip, AtTip: true})
+		}
+		if open {
+			if vm.Falta, err = s.props.ToMerge(ctx, ref.Project, pr, s.propAsker(ctx, ref, u, member, x.CanWrite), vm.Checks); err != nil {
+				s.logErr(r, err)
+				vm.Falta = proposals.ToMerge{} // a medias no se enseña
+			}
+		}
 		// El porqué entero va una sola vez, junto a «Unir»; en la comprobación, lo corto.
 		for i, c := range vm.Checks {
 			switch c.Detail {
@@ -895,12 +1099,24 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		for _, c := range vm.Checks {
 			if c.Name == "aplica" && c.State == "fail" {
 				vm.MergeWhy = "Ya no entra limpia sobre la punta: hay que subir una versión nueva."
-				vm.CanRebase = false // poner al día solo sirve cuando todo entra limpio
+				vm.CanRebase = vm.CanRebase && vm.Cadena.Stale // poner al día solo sirve cuando todo entra limpio, salvo que la de abajo cambiara
 			}
+		}
+	}
+	if err := s.propReviewVM(ctx, ref, u, &vm, member); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la revisión", err.Error())
+		return
+	}
+	if open && vm.MergeWhy == "" {
+		if why := vm.Rev.State.Missing(false); why != "" {
+			vm.MergeWhy, vm.PorRevision = why, true
+		} else {
+			vm.PideMotivo = vm.Rev.State.Blocking // no frenan «Unir» a mano, pero hay que decir por qué
 		}
 	}
 	if tab == "resumen" {
 		s.autoMergeVM(ctx, ref.Project, u, &vm, member)
+		s.backportVM(ctx, ref, u, &vm, member)
 	}
 	if vm.CV.TitlesHref, err = s.propTitlesHref(ctx, r, ref, u, pr.Number, x.Conv.Entries); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la propuesta", err.Error())
@@ -910,6 +1126,21 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		change(&vm)
 	}
 	s.render(w, r, status, propPageView(vm))
+}
+
+// propAsker es quien pide la lista de lo que falta, con los mismos permisos que se usan para unir.
+func (s *Server) propAsker(ctx context.Context, ref ProjectRef, u *store.User, member, canLand bool) proposals.Asker {
+	who := proposals.Asker{Member: member}
+	if u == nil {
+		return who
+	}
+	who.User, who.CanLand = *u, canLand
+	if canLand && s.exch != nil {
+		if v := s.exch.PuedeEntrar(ctx, actorOf(u), ref.Project); v != nil {
+			who.Gate = v.Motivo
+		}
+	}
+	return who
 }
 
 // propClashes enseña la página con los archivos por los que no se unió o no se puso al día, y qué hacer.
@@ -948,6 +1179,10 @@ func (s *Server) propDiffJSON(w http.ResponseWriter, r *http.Request, ref Projec
 	}
 	if r.URL.Query().Get("imagen") != "" { // antes y después (comparar_imagenes.go)
 		s.propImageJSON(w, r, ref, u, pr)
+		return
+	}
+	if r.URL.Query().Get("entero") != "" { // el archivo como queda (entero.go)
+		s.propWholeFile(w, r, ref, u, pr)
 		return
 	}
 	if r.URL.Query().Get("celdas") != "" { // por celdas (comparar_celdas.go)
@@ -1033,12 +1268,15 @@ func (s *Server) writeBuiltJSON(ctx context.Context, w http.ResponseWriter, v an
 
 // propIslandFile es un archivo de la propuesta con el contrato de la isla del diff.
 func propIslandFile(c proposals.Change) islandFile {
-	f := islandFile{Path: c.Path, OldPath: c.OldPath, Op: c.Op, Added: c.Added, Removed: c.Removed, Diff: c.Diff, Binary: c.Binary}
+	f := islandFile{Path: c.Path, OldPath: c.OldPath, Op: c.Op, Added: c.Added, Removed: c.Removed, Diff: c.Diff, Binary: c.Binary, Hash: proposals.FileHash(c), Generated: isGenerated(c.Path)}
 	if c.Binary {
 		f.Note = "archivo binario"
 	}
 	if c.NotCompared() {
 		f.Truncated, f.Note = true, proposals.NotComparedNote
+	}
+	if c.ModeOnly() {
+		f.Note = proposals.ModeNote(c.Executable)
 	}
 	if c.Missing != "" {
 		f.Gone, f.Note = true, c.Missing
@@ -1111,6 +1349,28 @@ func (s *Server) propComment(w http.ResponseWriter, r *http.Request, ref Project
 			return
 		}
 		ci.ThreadID = &id
+	} else if in.Cell != 0 { // sobre una celda o una fila (proposals.CellAnchor)
+		if in.Line != 0 || in.Start != 0 {
+			s.commentFail(w, r, ref, conv.ErrBadCell)
+			return
+		}
+		a, err := s.props.CellAnchor(ctx, ref.Project, pr, in.Path, in.Side, in.Cell)
+		if err != nil {
+			s.commentFail(w, r, ref, err)
+			return
+		}
+		ci.Anchor = a
+	} else if in.wholeFile() {
+		// Sin pedirle nada a jig: para comentar el archivo basta con que esté en la versión actual.
+		_, there, err := s.props.File(ctx, ref.Project, pr, in.Path, false)
+		if err == nil && !there {
+			err = conv.ErrNotInChange
+		}
+		if err != nil {
+			s.commentFail(w, r, ref, err)
+			return
+		}
+		ci.Anchor = conv.FileAnchor(uint64(pr.Rev), in.Path)
 	} else if in.Path != "" {
 		diff, there, err := s.props.FileDiff(ctx, ref.Project, pr, in.Path)
 		if err != nil {
@@ -1160,12 +1420,15 @@ func (s *Server) propThreadJSON(ctx context.Context, ref ProjectRef, pr proposal
 
 // propLines sitúa los hilos por línea en el diff de la versión actual: uno escrito sobre otra versión va donde esté ahora su
 // línea y, si ya no está, sale marcado como de una versión anterior (Outdated), aparte de las líneas. Si el diff no se puede leer sin
-// pedírselo a jig, se deja donde estaba.
+// pedírselo a jig, se deja donde estaba. El de un archivo entero no tiene línea que recolocar.
 func (s *Server) propLines(ctx context.Context, ref ProjectRef, pr proposals.Proposal, lines []conv.Thread) []conv.Thread {
 	diffs := map[string]string{}
 	var out []conv.Thread
 	for _, t := range lines {
-		if a := t.Root.Anchor; a != nil && a.Tx != uint64(pr.Rev) {
+		// Una celda no se recoloca por sus líneas: sobre otra versión, el hilo sale aparte con lo que comentaba.
+		if a := t.Root.Anchor; a != nil && a.Cell() > 0 {
+			t.Outdated = a.Tx != uint64(pr.Rev)
+		} else if a != nil && !a.WholeFile() && a.Tx != uint64(pr.Rev) {
 			diff, seen := diffs[a.Path]
 			if !seen {
 				if c, _, err := s.props.File(ctx, ref.Project, pr, a.Path, false); err == nil {
@@ -1342,7 +1605,7 @@ func (s *Server) propMerge(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			confirmados = append(confirmados, issues.Confirmado{Project: c.ProjectID, Number: c.Number})
 		}
 	}
-	res, err := s.props.MergeSeen(audit.WithIP(r.Context(), clientIP(r)), ref.Project, ref.Base(), u, pr.Number, version, r.FormValue("titulo"), confirmados...)
+	res, err := s.props.MergeSeen(proposals.WithOverride(audit.WithIP(r.Context(), clientIP(r)), r.FormValue("motivo")), ref.Project, ref.Base(), u, pr.Number, version, r.FormValue("titulo"), confirmados...)
 	if err != nil {
 		var need *proposals.ErrNeedsUpdate
 		var moved *proposals.ErrVersionChanged
@@ -1428,6 +1691,24 @@ func (s *Server) propClose(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
 }
 
+// propSpam cierra como spam una propuesta ajena: moderar es de personas.
+func (s *Server) propSpam(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	pr, ok := s.propLoad(w, r, ref)
+	if !ok {
+		return
+	}
+	if !s.canModerate(r.Context(), &u, ref) {
+		s.deny(w, r, ref)
+		return
+	}
+	if err := s.props.CloseAsSpam(r.Context(), ref.Project, u, pr.Number, ""); err != nil {
+		s.propActionFail(w, r, ref, u, pr, err)
+		return
+	}
+	s.setFlash(w, "prop-spam")
+	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
+}
+
 // withdrawToClose retira la versión que espera una zona para que quien propuso pueda cerrar la propuesta. Si otra persona decidió
 // antes, manda lo suyo; false es que ya respondió.
 func (s *Server) withdrawToClose(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, pr proposals.Proposal) bool {
@@ -1510,6 +1791,35 @@ func (s *Server) propApproveChecks(w http.ResponseWriter, r *http.Request, ref P
 	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
 }
 
+// propUnstack quita de la cadena una propuesta cuya de abajo se cerró sin entrar.
+func (s *Server) propUnstack(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
+	pr, ok := s.propLoad(w, r, ref)
+	if !ok {
+		return
+	}
+	if !s.canEditProp(r.Context(), ref, u, pr) {
+		s.deny(w, r, ref)
+		return
+	}
+	version, _ := strconv.Atoi(r.FormValue("version"))
+	if _, err := s.props.Unstack(r.Context(), ref.Project, u, pr.Number, version); err != nil {
+		var need *proposals.ErrNeedsUpdate
+		if errors.As(err, &need) {
+			s.propClashes(w, r, ref, u, pr, "No se quitó de la cadena", need)
+			return
+		}
+		if proposals.IsUserError(err) {
+			s.propPage(w, r, ref, &u, pr, "resumen", err.Error(), limitStatus(w, r, err, statusRejected))
+			return
+		}
+		s.logErr(r, err)
+		s.jigdFail(w, r, err)
+		return
+	}
+	s.setFlash(w, "prop-actualizada")
+	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
+}
+
 func (s *Server) propRebase(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
 	pr, ok := s.propLoad(w, r, ref)
 	if !ok {
@@ -1560,6 +1870,7 @@ func (s *Server) propEditForm(w http.ResponseWriter, r *http.Request, ref Projec
 	}
 	vm := PropFormVM{Page: pg, Update: &pr, Title: pr.Title, TitleSeen: pr.Title, Mode: "archivo"}
 	s.propForm(ctx, ref, u, &vm)
+	s.propDerivadoUpdate(&vm, pr)
 	// La conversación va antes de reservar: pinta comentario a comentario y puede tardar.
 	if d, err := s.conv.Description(ctx, propSubject(s, ctx, ref, pr.Number)); err == nil {
 		vm.Body = d.Raw

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strconv"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -31,6 +33,7 @@ templ settingsTabs(active string) {
 		{Key: "sesiones", Label: "Sesiones", Href: "/ajustes/sesiones"},
 		{Key: "registro", Label: "Registro de seguridad", Href: "/ajustes/registro"},
 		{Key: "tokens", Label: "Tokens", Href: "/ajustes/tokens"},
+		{Key: "accesos", Label: "Mis accesos", Href: "/ajustes/accesos"},
 		{Key: "sso", Label: "SSO y tokens", Href: "/ajustes/sso"},
 		{Key: "espacio", Label: "Espacio", Href: "/ajustes/espacio"},
 		{Key: "agentes", Label: "Agentes", Href: "/ajustes/agentes"},
@@ -298,6 +301,9 @@ templ tokenList(vm TokensVM) {
 										{ joinList(t.Projects) }
 									}
 								</small>
+								if len(t.Environments) > 0 {
+									<small>Despliega solo en { joinList(t.Environments) }</small>
+								}
 							</div>
 						</div>
 						<div class="fila-datos">
@@ -368,6 +374,7 @@ templ tokenForm(vm TokensVM, title string) {
 					}
 				</div>
 			</fieldset>
+			@ui.TextInput(ui.FieldProps{ID: "t-entornos", Name: "entornos", Label: "Solo desplegar en estos entornos", Optional: true, Placeholder: "pruebas", Hint: "Nombres separados por espacios; pide el permiso project.deploy. Vacío: en cualquiera. Solo resta: no da permiso sobre ninguno."})
 			<div class="form-acciones">
 				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear token", Type: "submit"})
 			</div>
@@ -387,10 +394,24 @@ templ agentsPage(vm AgentsVM) {
 				</div>
 			</header>
 			@settingsTabs("agentes")
+			@incomingAgentsSection(vm.Incoming)
 			@agentList(vm)
 			@agentCreateForm(vm)
 		</div>
 	}
+}
+
+// agentActivityForm deja a la dueña mirar lo que hizo en la organización un agente que no es de ella.
+templ agentActivityForm(org string) {
+	<section class="seccion" aria-labelledby="ag-act-t">
+		<h2 id="ag-act-t">Actividad de otro agente en la organización</h2>
+		<form class="form form-ancho" method="get" action={ templ.SafeURL("/orgs/" + org + "/actividad-de-agentes") }>
+			@ui.TextInput(ui.FieldProps{ID: "ag-act", Name: "agente", Label: "Usuario del agente", Required: true, Hint: "Solo para dueñas: se ve lo que hizo dentro de la organización."})
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver qué ha hecho", Type: "submit"})
+			</div>
+		</form>
+	</section>
 }
 
 templ agentList(vm AgentsVM) {
@@ -402,11 +423,32 @@ templ agentList(vm AgentsVM) {
 				Tus agentes
 			}
 		</h2>
+		if vm.Org == nil {
+			<p><a href="/ajustes/agentes-lote">Crear varios a la vez</a></p>
+		} else if vm.CanCreate {
+			<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/agentes-lote") }>Crear varios a la vez</a></p>
+		}
+		if anyManaged(vm.Agents) {
+			<p><a href={ templ.SafeURL(vm.Base + "-varios") }>Configurar varios</a>: copiar topes y horario, darles un proyecto, renovar o cortar sus tokens.</p>
+		}
+		if anyStoppable(vm.Agents) {
+			<form method="post" action={ templ.SafeURL(vm.Base + "/pausar-todos") }>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pausar todos", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "Ninguno podrá nada hasta que quites su pausa, uno a uno. ¿Pausar todos?"}})
+			</form>
+		}
+		if vm.Org == nil {
+			@agentsHaltForm(vm)
+		}
+		if vm.OnlyNeeds {
+			<p>{ plural(vm.Needs, "agente pide", "agentes piden") } atención. <a href={ templ.SafeURL(vm.Base) }>Ver todos</a></p>
+		} else if vm.Needs > 0 {
+			<p><a href={ templ.SafeURL(vm.Base + "?ver=atencion") }>{ plural(vm.Needs, "agente pide", "agentes piden") } atención</a></p>
+		}
 		if len(vm.Agents) == 0 {
 			<p class="mut">Todavía no hay agentes.</p>
 		} else {
 			<ul class="filas" role="list">
-				for _, a := range vm.Agents {
+				for _, a := range vm.Shown() {
 					<li class="fila">
 						<div class="fila-id">
 							@ui.AvatarCuenta(a.User.Handle, true)
@@ -422,6 +464,21 @@ templ agentList(vm AgentsVM) {
 								if a.User.Bio != "" {
 									<small>{ a.User.Bio }</small>
 								}
+								if a.Summary != nil {
+									<small>{ agentUseText(a.Summary) }</small>
+									if reach := agentReachText(a.Summary); reach != "" {
+										<small>{ reach }</small>
+									}
+									if transfer := agentTransferText(a.Summary); transfer != "" {
+										<small><b>{ transfer }</b></small>
+									}
+									if pending := agentPendingText(a.Summary); pending != "" {
+										<small>{ pending }</small>
+									}
+								}
+								if a.Day != nil {
+									@agentDayLines(a.Day)
+								}
 							</div>
 						</div>
 						<div class="fila-datos">
@@ -432,6 +489,16 @@ templ agentList(vm AgentsVM) {
 							</span>
 							if a.User.DisabledAt.Valid {
 								@ui.Pill("peligro", "desactivado")
+							} else if a.User.HaltedAt.Valid {
+								@ui.Pill("peligro", "parado")
+							} else if a.User.PausedAt.Valid {
+								@ui.Pill("aviso", "en pausa")
+							}
+							if a.Day != nil && len(a.Day.Stops) > 0 {
+								@ui.Pill("peligro", "frenado")
+							}
+							if a.Day != nil && a.Day.OffHours {
+								@ui.Pill("neutro", "fuera de horario")
 							}
 						</div>
 					</li>
@@ -439,6 +506,25 @@ templ agentList(vm AgentsVM) {
 			</ul>
 		}
 	</section>
+}
+
+// agentDayLines es lo de hoy de un agente: primero lo que pide atención y luego su último cambio.
+templ agentDayLines(d *AgentDay) {
+	for _, stop := range d.Stops {
+		<small><b>{ stop }</b></small>
+	}
+	if d.TokenWarn != "" {
+		<small><b>{ d.TokenWarn }</b></small>
+	}
+	if d.LastTx > 0 && d.LastProject != "" {
+		<small>
+			Último cambio: <a href={ templ.SafeURL("/" + d.LastProject + "/cambio/" + strconv.FormatInt(d.LastTx, 10)) }>{ "@" + strconv.FormatInt(d.LastTx, 10) + " en " + d.LastProject }</a>
+			{ " · " + fechaHora(d.LastAt) }
+		</small>
+	} else {
+		<small>Sin cambios en 7 días.</small>
+	}
+	<small>{ agentDayLine(d) }</small>
 }
 
 // responsableTexto es el nombre del responsable de un agente, con enlace a él cuando quien mira puede abrirlo.
@@ -494,11 +580,14 @@ templ agentPage(vm AgentVM) {
 							@responsableTexto(vm.Agent.Handle, vm.Resp)
 							if vm.Agent.DisabledAt.Valid {
 								@ui.Pill("peligro", "desactivado")
+							} else if vm.Agent.PausedAt.Valid {
+								@ui.Pill("aviso", "en pausa")
 							}
 						</p>
 					</div>
 				</div>
 				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Qué ha hecho", Href: vm.Base + "/actividad"})
 					<form method="post" action={ templ.SafeURL(vm.Base + "/estado") }>
 						if vm.Agent.DisabledAt.Valid {
 							<input type="hidden" name="estado" value="activar"/>
@@ -515,6 +604,22 @@ templ agentPage(vm AgentVM) {
 			}
 			if vm.OrgBound {
 				<p class="mut">Responde por una organización privada: solo actúa dentro de ella. Para participar en otros proyectos hace falta otro agente con un responsable público. <a href="/ajustes/agentes">Crear un agente público</a></p>
+			}
+			if vm.Agent.HaltedAt.Valid {
+				@agentHaltSection(vm.Base, vm.Agent.Handle, vm.Agent.HaltReason, fechaHora(vm.Agent.HaltedAt.Time))
+			}
+			if !vm.Agent.DisabledAt.Valid {
+				@agentPauseSection(vm)
+			}
+			<section class="seccion" aria-labelledby="cortar-t">
+				<h2 id="cortar-t">Cortar todas sus credenciales</h2>
+				<p class="mut">Revoca de una vez sus tokens, sesiones, permisos de jig, runners y políticas de CI. El agente sigue activo y sus accesos no cambian: para que vuelva a entrar hay que crearle credenciales nuevas.</p>
+				<form method="post" action={ templ.SafeURL(vm.Base + "/cortar") }>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cortar credenciales", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "No se puede deshacer. ¿Cortar todas las credenciales de este agente?"}})
+				</form>
+			</section>
+			if vm.Transferable {
+				@agentTransferSection(vm)
 			}
 			@photoEditor(vm.Base+"/foto", vm.Agent.Handle, true, vm.PhotoHash)
 			@agentLimitsSection(vm.Base, vm.Limits)
@@ -559,6 +664,7 @@ templ agentPage(vm AgentVM) {
 			</section>
 			@agentHoursSection(vm.Base, vm.Hours)
 			@agentTrunksSection(vm.Base, vm.Trunks)
+			@agentQueueRulesSection(vm.Base, vm.Queue)
 			@tokenList(vm.Tokens)
 			@tokenForm(vm.Tokens, "Crear un token para el agente")
 		</div>
@@ -672,8 +778,12 @@ func orgTabs(vm OrgVM) []ui.TabItem {
 		{Key: "agentes", Label: "Agentes", Href: base + "/agentes"},
 		{Key: "paquetes", Label: "Paquetes", Href: base + "/paquetes"},
 	}
+	if vm.CanManage || vm.HasDuty {
+		t = append(t, ui.TabItem{Key: "cargos", Label: "Cargos", Href: base + "/cargos"})
+	}
 	if vm.CanManage {
 		t = slices.Insert(t, 2, ui.TabItem{Key: "externos", Label: "Colaboradores externos", Href: base + "/externos"})
+		t = slices.Insert(t, 3, ui.TabItem{Key: "accesos", Label: "Quién puede qué", Href: base + "/accesos"})
 	}
 	if vm.CanBilling {
 		t = append(t, ui.TabItem{Key: "facturacion", Label: "Plan y facturación", Href: base + "/facturacion"})
@@ -681,6 +791,7 @@ func orgTabs(vm OrgVM) []ui.TabItem {
 	if vm.CanManage {
 		t = append(t, ui.TabItem{Key: "tipos", Label: "Tipos de issue", Href: base + "/tipos-de-issue"})
 		t = append(t, ui.TabItem{Key: "propiedades", Label: "Propiedades", Href: base + "/propiedades"})
+		t = append(t, ui.TabItem{Key: "roles", Label: "Roles propios", Href: base + "/roles"})
 		t = append(t, ui.TabItem{Key: "referencias", Label: "Referencias", Href: base + "/referencias"})
 		t = append(t, ui.TabItem{Key: "webhooks", Label: "Webhooks", Href: base + "/webhooks"})
 		t = append(t, ui.TabItem{Key: "aplicaciones", Label: "Aplicaciones", Href: base + "/aplicaciones"})
@@ -701,6 +812,9 @@ templ orgProjectsPage(vm OrgVM) {
 		<div class="pagina">
 			@orgHeader(vm, "Proyectos", "Los proyectos de jig de esta organización que puedes ver.")
 			@orgPropertyFilterForm(vm.Org.Slug, vm.Filter)
+			if vm.CanManage {
+				<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/exportar.json") } hx-boost="false">Descargar los datos de la organización</a></p>
+			}
 			if vm.CanCopySettings {
 				<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/copiar-ajustes") }>Copiar los ajustes de un proyecto a otros</a></p>
 			}
@@ -710,7 +824,7 @@ templ orgProjectsPage(vm OrgVM) {
 				} else if codeClosed(ctx) {
 					@ui.EmptyState("No hay proyectos que ver", closedPhrase, nil)
 				} else if vm.CanNewProject {
-					@ui.EmptyState("No hay proyectos que ver", newProjectHint("Crea uno desde cero o trae un repositorio de git con su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo?org=" + vm.Org.Slug, Icon: "plus"}))
+					@ui.EmptyState("No hay proyectos que ver", newProjectHint(ctx, "Crea uno desde cero o trae un repositorio de git con su historia."), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo proyecto", Href: "/nuevo?org=" + vm.Org.Slug, Icon: "plus"}))
 					<p class="mut"><a href="/ayuda/crear-proyecto">Cómo crear o traer un proyecto</a></p>
 				} else {
 					@ui.EmptyState("No ves ningún proyecto aquí", "Los proyectos privados solo los ven quienes tienen acceso. Pide acceso al dueño del proyecto.", nil)
@@ -765,6 +879,52 @@ templ orgProjectsPage(vm OrgVM) {
 }
 
 // orgRoleIsNotAccess se dice antes de invitar: el acceso a un proyecto privado se da aparte, proyecto por proyecto.
+// orgMemberFilterForm busca y acota la lista: en una organización grande no se recorre a ojo.
+templ orgMemberFilterForm(vm OrgVM) {
+	<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros") } role="search" aria-label="Filtrar los miembros">
+		<div class="filtros-fila">
+			@ui.TextInput(ui.FieldProps{ID: "mi-q", Name: "q", Type: "search", Label: "Buscar", Value: vm.MemberFilter.Text, Placeholder: "nombre o usuario"})
+			@ui.Field(ui.FieldProps{ID: "mi-rol", Label: "Rol"}) {
+				<select class="entrada" id="mi-rol" name="rol">
+					<option value="">Todos</option>
+					for _, r := range vm.Roles {
+						<option value={ string(r) } selected?={ vm.MemberFilter.Role == string(r) }>{ r.Label() }</option>
+					}
+				</select>
+			}
+			@ui.Field(ui.FieldProps{ID: "mi-tipo", Label: "Tipo"}) {
+				<select class="entrada" id="mi-tipo" name="tipo">
+					<option value="">Personas y agentes</option>
+					<option value="person" selected?={ vm.MemberFilter.Kind == "person" }>Personas</option>
+					<option value="agent" selected?={ vm.MemberFilter.Kind == "agent" }>Agentes</option>
+				</select>
+			}
+		</div>
+		<div class="filtros-acciones">
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+			if vm.MemberFilter.Active() {
+				<span class="mut">{ strconv.Itoa(len(vm.Members)) } de { strconv.Itoa(vm.MemberTotal) }</span>
+				<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros") }>Quitar el filtro</a>
+			}
+		</div>
+	</form>
+}
+
+// teamEditForm cambia el nombre y la descripción sin tener que borrar el equipo y perder sus accesos.
+templ teamEditForm(vm OrgVM) {
+	<details class="seccion">
+		<summary>Cambiar el nombre o la descripción</summary>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + vm.Team.Team.Slug + "/editar") } novalidate>
+			@ui.TextInput(ui.FieldProps{ID: "eq-ed-nombre", Name: "nombre", Label: "Nombre", Value: vm.Team.Team.Name, Required: true})
+			@ui.TextInput(ui.FieldProps{ID: "eq-ed-desc", Name: "descripcion", Label: "Descripción", Value: vm.Team.Team.Description, Optional: true})
+			<p class="mut">El nombre corto, { vm.Team.Team.Slug }, no cambia: por él se menciona al equipo.</p>
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+			</div>
+		</form>
+	</details>
+}
+
 templ orgRoleIsNotAccess(org string) {
 	<p class="mut">Salvo el de dueño, el rol no da acceso a los proyectos privados. Después, dáselo en cada uno de los <a href={ templ.SafeURL("/orgs/" + org + "/proyectos") }>proyectos</a> que elijas: Ajustes, Acceso.</p>
 }
@@ -790,10 +950,24 @@ templ orgMembersPage(vm OrgVM) {
 				@newLinkBox(vm.NewInvite, vm.LinkSignup)
 			}
 			<section class="seccion" aria-label="Miembros">
+			if vm.MemberTotal > 10 || vm.MemberFilter.Active() {
+				@orgMemberFilterForm(vm)
+			}
+			if len(vm.Members) > 0 {
+				<p>
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar CSV", Icon: "arrow-down", Small: true, Href: membersCSVHref(vm), Attrs: templ.Attributes{"hx-boost": "false"}})
+				</p>
+			}
+			if len(vm.Members) == 0 {
+				@ui.EmptyState("Nadie cumple ese filtro", "Cambia la búsqueda o quítala.", nil)
+			}
 			<ul class="filas" role="list">
 				for _, m := range vm.Members {
 					<li class="fila">
 						<div class="fila-id">
+							if canMarkMembers(vm) {
+								<input type="checkbox" name="cuenta" value={ m.UserID.String() } form="miembros-lote" checked?={ vm.MarkAll } aria-label={ "Marcar a @" + m.Handle }/>
+							}
 							@ui.AvatarCuenta(m.Handle, m.Kind == "agent")
 							<div>
 								<b>{ m.Name }</b>
@@ -826,7 +1000,7 @@ templ orgMembersPage(vm OrgVM) {
 							} else if vm.CanManage || m.Self {
 								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/quitar") }>
 									if m.Self {
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Salir", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Salir de la organización?"}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Salir", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Salir de la organización? Pierdes el acceso a sus proyectos privados y lo que hiciste se queda. Para volver hace falta otra invitación. Si quieres una copia de algo, bájala antes."}})
 									} else {
 										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": removeMemberConfirm(m.Handle, m.Kind)}})
 									}
@@ -836,6 +1010,9 @@ templ orgMembersPage(vm OrgVM) {
 					</li>
 				}
 			</ul>
+			if canMarkMembers(vm) && len(vm.Members) > 0 {
+				@orgMembersBulkForm(vm)
+			}
 			</section>
 			if vm.CanManage {
 				<section class="seccion" aria-labelledby="add-t">
@@ -857,6 +1034,7 @@ templ orgMembersPage(vm OrgVM) {
 							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Añadir", Type: "submit"})
 						}
 					</form>
+					@orgMembersAddManyForm(vm)
 				</section>
 				@sentInvites(vm.Pending, "/orgs/"+vm.Org.Slug+"/invitados")
 				@linkInvites("/orgs/"+vm.Org.Slug+"/invitaciones", vm.Roles[:3], vm.Invites, vm.LinkSignup, false) {
@@ -865,6 +1043,96 @@ templ orgMembersPage(vm OrgVM) {
 			}
 		</div>
 	}
+}
+
+templ orgMembersAddManyForm(vm OrgVM) {
+	<details class="editor">
+		<summary>
+			if vm.ByInvite {
+				Invitar a varios a la vez
+			} else {
+				Añadir a varios a la vez
+			}
+		</summary>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/varios") } novalidate>
+			@ui.TextArea(ui.FieldProps{ID: "varios-usuarios", Name: "usuarios", Label: "Usuarios", Rows: 5, Required: true, Hint: "Nombres de cuentas que ya existen, separados por líneas, espacios o comas. Hasta 100."})
+			@ui.Field(ui.FieldProps{ID: "varios-rol", Label: "Rol"}) {
+				@roleSelect("varios-rol", "rol", authz.RoleContributor, vm.Roles[:3])
+			}
+			<div class="form-acciones">
+				if vm.ByInvite {
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Invitar a todos", Type: "submit"})
+				} else {
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Añadir a todos", Type: "submit"})
+				}
+			</div>
+		</form>
+	</details>
+}
+
+// teamProjectsForm reparte al equipo el acceso a varios de los proyectos que administra quien mira.
+templ teamProjectsForm(vm OrgVM) {
+	<details class="editor">
+		<summary>Cambiar el acceso a varios proyectos</summary>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + vm.Team.Team.Slug + "/proyectos") }>
+			<fieldset>
+				<legend>Proyectos que administras</legend>
+				for _, p := range vm.Team.Manageable {
+					<label class="marca-fila">
+						<input type="checkbox" name="proyecto" value={ p.Project.ID.String() }/>
+						<span>
+							{ p.Project.Name }
+							if p.Role != "" {
+								<small class="mut">ahora: { p.Role.Label() }</small>
+							}
+						</span>
+					</label>
+				}
+			</fieldset>
+			@ui.Field(ui.FieldProps{ID: "eq-pr-rol", Label: "Con los marcados"}) {
+				<select class="entrada" id="eq-pr-rol" name="rol" required>
+					<option value="">Elige</option>
+					for _, r := range []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer} {
+						<option value={ string(r) }>Dar el rol: { r.Label() }</option>
+					}
+					<option value="quitar">Quitar el acceso dado al equipo</option>
+				</select>
+			}
+			<div class="form-acciones">
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Aplicar", Type: "submit"})
+			</div>
+		</form>
+	</details>
+}
+
+// orgMembersBulkForm actúa sobre las casillas de la lista, que le pertenecen por su atributo form.
+templ orgMembersBulkForm(vm OrgVM) {
+	<form id="miembros-lote" class="en-linea" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/lote") }>
+		<a href={ templ.SafeURL(membersMarkAllHref(vm)) }>Marcar los { strconv.Itoa(len(vm.Members)) } de la lista</a>
+		@ui.Field(ui.FieldProps{ID: "lote-accion", Label: "Con los marcados"}) {
+			<select class="entrada" id="lote-accion" name="accion" required>
+				<option value="">Elige</option>
+				if vm.CanManage {
+					for _, r := range vm.Roles {
+						if r != authz.RoleOwner {
+							<option value={ "rol:" + string(r) }>Poner rol: { r.Label() }</option>
+						}
+					}
+				}
+				for _, t := range vm.BulkTeams {
+					<option value={ "sumar:" + t.ID.String() }>Sumar al equipo { t.Slug }</option>
+					<option value={ "sacar:" + t.ID.String() }>Sacar del equipo { t.Slug }</option>
+				}
+				if vm.CanManage {
+					<option value="quitar">Quitar de la organización</option>
+				}
+			</select>
+		}
+		if vm.CanManage {
+			<label class="marca-fila"><input type="checkbox" name="seguro" value="si"/> <span>Sí, quitar a los marcados</span></label>
+		}
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Aplicar", Type: "submit"})
+	</form>
 }
 
 templ orgTeamsPage(vm OrgVM) {
@@ -952,6 +1220,9 @@ templ orgTeamPage(vm OrgVM) {
 			</header>
 			@teamAsk(vm)
 			@teamRequests(vm)
+			if vm.CanTeams {
+				@teamEditForm(vm)
+			}
 			<section class="seccion" aria-labelledby="eq-acc-t">
 				<h2 id="eq-acc-t">Proyectos a los que llega</h2>
 				<p class="mut">Solo aparecen los que puedes ver.</p>
@@ -978,7 +1249,11 @@ templ orgTeamPage(vm OrgVM) {
 						<li class="fila-vacia">Ningún proyecto. Se le da acceso desde los ajustes de cada proyecto, en Acceso.</li>
 					}
 				</ul>
+				if len(vm.Team.Manageable) > 0 {
+					@teamProjectsForm(vm)
+				}
 			</section>
+			@teamReviewRule(vm)
 			<section class="seccion" aria-labelledby="eq-miembros-t">
 			<h2 id="eq-miembros-t">Miembros</h2>
 			if vm.CanTeams {
@@ -1137,6 +1412,36 @@ templ orgTeamPage(vm OrgVM) {
 	}
 }
 
+// teamReviewRule es el reparto de lo que se le pide revisar al equipo: lo cambia quien puede cambiar quién está en él; los
+// demás solo lo ven si está encendido.
+templ teamReviewRule(vm OrgVM) {
+	if vm.Team.CanMembers || vm.Team.ReviewRule.On() {
+		<section class="seccion" aria-labelledby="eq-rep-t">
+			<h2 id="eq-rep-t">Reparto de revisiones</h2>
+			<p class="mut">Cuando se le pide una revisión a { vm.Org.Slug + "/" + vm.Team.Team.Slug }. No cambia quién puede revisar, aprobar ni unir, y nunca le toca a quien escribió el cambio.</p>
+			if vm.Team.CanMembers {
+				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/equipos/" + vm.Team.Team.Slug + "/reparto") } novalidate>
+					@ui.Field(ui.FieldProps{ID: "eq-reparto", Label: "A quién llega"}) {
+						<select class="entrada entrada-corta" id="eq-reparto" name="reparto">
+							<option value="" selected?={ !vm.Team.ReviewRule.On() }>A todo el equipo</option>
+							<option value={ store.ReviewByTurn } selected?={ vm.Team.ReviewRule.Method == store.ReviewByTurn }>Por turno</option>
+							<option value={ store.ReviewByLoad } selected?={ vm.Team.ReviewRule.Method == store.ReviewByLoad }>A quien menos tiene pendiente</option>
+						</select>
+					}
+					@ui.TextInput(ui.FieldProps{ID: "eq-cuantos", Name: "cuantos", Label: "Cuántas personas", Type: "number", Value: strconv.Itoa(max(1, vm.Team.ReviewRule.Count)), Hint: "De 1 a 10. Solo cuenta si repartes por turno o por pendientes."})
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar el reparto", Type: "submit"})
+					</div>
+				</form>
+			} else if vm.Team.ReviewRule.Method == store.ReviewByTurn {
+				<p>Se reparte por turno, a { strconv.Itoa(vm.Team.ReviewRule.Count) }.</p>
+			} else {
+				<p>Se reparte a quien menos tiene pendiente, a { strconv.Itoa(vm.Team.ReviewRule.Count) }.</p>
+			}
+		</section>
+	}
+}
+
 // teamMaintainerForm nombra o quita como mantenedor; path es «org/equipos/equipo».
 templ teamMaintainerForm(path string, m store.ListTeamMembersRow) {
 	<form method="post" action={ templ.SafeURL("/orgs/" + path + "/miembros/" + m.ID.String() + "/mantenedor") }>
@@ -1188,6 +1493,9 @@ templ teamRequests(vm OrgVM) {
 								<b>{ q.DisplayName }</b>
 								@nameMark(q.DisplayName)
 								<small><span class="mono">{ "@" + q.Handle }</span> · { fecha(q.CreatedAt.Time) }</small>
+								if q.AskedBy != "" {
+									<small>Lo pidió <span class="mono">{ "@" + q.AskedBy }</span></small>
+								}
 							</div>
 						</div>
 						<div class="fila-acciones">
@@ -1211,6 +1519,7 @@ templ orgAgentsPage(vm OrgVM) {
 			@orgHeader(vm, "Agentes", "Agentes a cargo de la organización: entran con el rol que se les dé y los gestionan sus mantenedores.")
 			@agentList(vm.Agents)
 			if vm.CanManage {
+				@agentActivityForm(vm.Org.Slug)
 				<p class="mut">Los trabajos de CI pueden entrar como uno de estos agentes sin guardar ningún secreto: <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/identidad-ci") }>Identidad de CI</a>.</p>
 			}
 			if vm.CanTeams {
@@ -1232,11 +1541,14 @@ templ projSettingsTabs(vm ProjectSettingsVM) {
 		{Key: "presentacion", Label: "Presentación", Href: vm.Ref.Base() + "/ajustes/presentacion"},
 		{Key: "secciones", Label: "Secciones", Href: vm.Ref.Base() + "/ajustes/secciones"},
 		{Key: "discusiones", Label: "Discusiones", Href: vm.Ref.Base() + "/ajustes/discusiones"},
+		{Key: "preguntas", Label: "Preguntas", Href: vm.Ref.Base() + "/ajustes/preguntas"},
+		{Key: "cola", Label: "Cola de agentes", Href: vm.Ref.Base() + "/ajustes/cola"},
+		{Key: "alertas", Label: "Alertas de atasco", Href: vm.Ref.Base() + "/ajustes/alertas"},
+		{Key: "espacio", Label: "Espacio", Href: vm.Ref.Base() + "/ajustes/espacio"},
 		{Key: "avanzado", Label: "Avanzado", Href: vm.Ref.Base() + "/ajustes/avanzado"},
 		{Key: "borrado", Label: "Texto eliminado", Href: vm.Ref.Base() + "/ajustes/borrado"},
 		{Key: "webhooks", Label: "Webhooks", Href: vm.Ref.Base() + "/ajustes/webhooks"},
 		{Key: "entornos", Label: "Entornos", Href: vm.Ref.Base() + "/ajustes/entornos"},
-		{Key: "espejo", Label: "Espejo", Href: vm.Ref.Base() + "/ajustes/espejo"},
 		{Key: "ci", Label: "Identidad de CI", Href: vm.Ref.Base() + "/ajustes/ci"},
 		{Key: "automatizaciones", Label: "Automatizaciones", Href: vm.Ref.Base() + "/ajustes/automatizaciones"},
 		{Key: "notas", Label: "Notas de versión", Href: vm.Ref.Base() + "/ajustes/notas-de-version"},
@@ -1316,6 +1628,10 @@ templ projAccessPage(vm ProjectSettingsVM) {
 				</div>
 			</header>
 			@projSettingsTabs(vm)
+			if vm.CanAccess {
+				<p class="mut"><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/quien-puede") }>Quién puede qué aquí y de dónde le viene</a>, también para descargar.</p>
+				<p class="mut"><a href={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso") }>Peticiones de acceso</a> que esperan respuesta.</p>
+			}
 			if vm.NewLink != "" {
 				@newLinkBox(vm.NewLink, vm.LinkSignup)
 			}
@@ -1358,6 +1674,9 @@ templ projAccessPage(vm ProjectSettingsVM) {
 							</div>
 							<div class="fila-acciones">
 								@rolePill(x.Role)
+								if x.Custom != "" {
+									@ui.Pill("neutro", x.Custom)
+								}
 								if vm.CanAccess {
 									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/" + x.ID.String() + "/quitar") }>
 										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit"})
@@ -1394,6 +1713,7 @@ templ projAccessPage(vm ProjectSettingsVM) {
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dar acceso", Type: "submit"})
 					</form>
 				</section>
+				@projCustomRoleForms(vm)
 				@sentInvites(vm.Pending, vm.Ref.Base()+"/ajustes/acceso/invitacion")
 				if vm.Ref.Project.ArchivedAt.Valid {
 					<p class="mut">El proyecto está archivado: no se invita por enlace y los que había sin usar quedaron anulados.</p>
@@ -1517,7 +1837,7 @@ templ newLinkBox(link, signup string) {
 templ linkInvites(base string, roles []authz.Role, rows []InviteRow, signup string, dated bool) {
 	<section class="seccion" aria-labelledby="inv-t">
 		<h2 id="inv-t">Invitar por enlace</h2>
-		<p class="mut">Un enlace de un solo uso, válido 7 días. Cópialo y mándalo por donde quieras: jighub no lo envía. Quien lo abre tiene el rol que elijas cuando lo acepta.</p>
+		<p class="mut">Un enlace de un uso y 7 días si no dices otra cosa; con más usos, quien entre tiene que tener ya cuenta. Cópialo y mándalo por donde quieras: jighub no lo envía. Quien lo abre tiene el rol que elijas cuando lo acepta.</p>
 		if signup == "" {
 			<p class="mut">Si todavía no tiene cuenta, la crea desde el mismo enlace.</p>
 		} else {
@@ -1529,6 +1849,8 @@ templ linkInvites(base string, roles []authz.Role, rows []InviteRow, signup stri
 				@roleSelect("inv-rol", "rol", authz.RoleContributor, roles)
 			}
 			@ui.TextInput(ui.FieldProps{ID: "inv-nota", Name: "nota", Label: "Nota", Optional: true, Placeholder: "Para Ana, del equipo de pagos"})
+			@ui.TextInput(ui.FieldProps{ID: "inv-usos", Name: "usos", Type: "number", Label: "Usos", Optional: true, Placeholder: "1"})
+			@ui.TextInput(ui.FieldProps{ID: "inv-dias", Name: "dias", Type: "number", Label: "Días que vale", Optional: true, Placeholder: "7"})
 			if dated {
 				@ui.TextInput(ui.FieldProps{ID: "inv-caduca", Name: "caduca", Type: "date", Label: "El acceso caduca el", Optional: true, Hint: "La fecha del acceso, no la del enlace."})
 			}
@@ -1551,6 +1873,12 @@ templ linkInvites(base string, roles []authz.Role, rows []InviteRow, signup stri
 									{ "De @" + i.By + ". " }
 								}
 								Vence { fecha(i.Expires) }.
+								if i.Uses > 1 {
+									{ fmt.Sprintf(" %d de %d usos.", i.Used, i.Uses) }
+								}
+								if len(i.Joined) > 0 {
+									{ " Entraron: " + mentions(i.Joined) + "." }
+								}
 								if i.AccessUntil != "" {
 									{ " El acceso caducará el " + i.AccessUntil + "." }
 								}

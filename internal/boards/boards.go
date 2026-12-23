@@ -24,6 +24,7 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/politica"
 	"jighub/internal/store"
 )
 
@@ -34,7 +35,8 @@ var (
 	ErrVisibility   = errors.New("visibilidad desconocida: private, internal o public")
 	ErrPrivateOrg   = errors.New("esta organización es privada: no puede tener tableros públicos")
 	ErrClosed       = errors.New("el tablero está cerrado: reábrelo para cambiarlo")
-	ErrItem         = errors.New("ese ítem no existe en el tablero")
+	ErrAboveCap     = errors.New("esta instalación no admite tableros con esa visibilidad")
+	ErrItem         = errors.New("ese ítem no existe en el tablero (vale su id o, si es un issue sin archivar, proyecto#12)")
 	ErrIssue        = errors.New("no encontré ese issue")
 	ErrAlready      = errors.New("ese issue ya está en el tablero")
 	ErrDraftTitle   = errors.New("el título del borrador debe tener entre 1 y 200 caracteres")
@@ -55,7 +57,7 @@ var (
 	ErrValue        = errors.New("ese valor no sirve para este campo")
 	ErrView         = errors.New("esa vista no existe")
 	ErrViewName     = errors.New("el nombre de la vista debe tener entre 1 y 40 caracteres")
-	ErrMyViewLimit  = errors.New("llegaste al máximo de vistas propias: borra alguna")
+	ErrMyViewLimit  = errors.New("llegaste al máximo de vistas propias (" + strconv.Itoa(MaxMyViews) + " por tablero y " + strconv.Itoa(MaxMyViewsOrg) + " en la organización): borra alguna")
 	ErrViewTooBig   = errors.New("la vista guarda demasiado: acorta el filtro o elige menos columnas")
 	ErrLayout       = errors.New("tipo de vista desconocido: table, board o roadmap")
 	ErrRule         = errors.New("esa regla necesita un campo de selección y una de sus opciones")
@@ -114,6 +116,8 @@ type Board struct {
 	UpdatedAt     time.Time
 	ClosedAt      *time.Time
 	Items         int // solo en la lista
+	// ArchiveAfterDays: archiva solo lo cerrado hace más de estos días; 0, no (archivar_solo.go).
+	ArchiveAfterDays int
 }
 
 // Closed dice si está cerrado.
@@ -127,7 +131,8 @@ func (b Board) Path(orgSlug string) string {
 func boardOf(r store.Board) Board {
 	b := Board{
 		ID: r.ID, OrgID: r.OrgID, Number: int(r.Number), Title: r.Title, Description: r.Description, Visibility: r.Visibility,
-		CreatedBy: r.CreatedBy, CreatedByName: r.CreatedByName, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
+		ArchiveAfterDays: int(r.ArchiveAfterDays),
+		CreatedBy:        r.CreatedBy, CreatedByName: r.CreatedByName, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
 	if r.ClosedAt.Valid {
 		t := r.ClosedAt.Time
@@ -178,6 +183,15 @@ func (s *Service) inTx(ctx context.Context, f func(ctx context.Context, q *store
 
 // checkPublic rechaza un tablero público en una organización privada.
 func checkPublic(ctx context.Context, q store.Querier, orgID uuid.UUID, visibility string) error {
+	if visibility != authz.VisPrivate { // el tope de toda la instalación (internal/politica)
+		most, err := politica.MaxVisibility(ctx, q)
+		if err != nil {
+			return err
+		}
+		if !(politica.Limits{MaxVisibility: most}).Allows(visibility) {
+			return ErrAboveCap
+		}
+	}
 	if visibility != authz.VisPublic {
 		return nil
 	}
@@ -280,6 +294,14 @@ func (s *Service) List(ctx context.Context, orgID uuid.UUID, readable func(proje
 	return out, nil
 }
 
+type seenKey struct{}
+
+// WithSeen ata a Update el título y la descripción que tenía delante quien edita: si ya son otros, devuelve conv.ErrStale y
+// no escribe nada.
+func WithSeen(ctx context.Context, title, description string) context.Context {
+	return context.WithValue(ctx, seenKey{}, [2]string{title, description})
+}
+
 // Update cambia título, descripción y visibilidad.
 func (s *Service) Update(ctx context.Context, b Board, in BoardInput) (Board, error) {
 	if b.Closed() {
@@ -292,7 +314,28 @@ func (s *Service) Update(ctx context.Context, b Board, in BoardInput) (Board, er
 	if err := checkPublic(ctx, s.q, b.OrgID, in.Visibility); err != nil {
 		return b, err
 	}
-	r, err := s.q.UpdateBoard(ctx, store.UpdateBoardParams{ID: b.ID, Title: in.Title, Description: in.Description, Visibility: in.Visibility})
+	up := store.UpdateBoardParams{ID: b.ID, Title: in.Title, Description: in.Description, Visibility: in.Visibility}
+	seen, ok := ctx.Value(seenKey{}).([2]string)
+	if !ok {
+		r, err := s.q.UpdateBoard(ctx, up)
+		return boardOf(r), err
+	}
+	var r store.Board
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		// Con la fila bloqueada: otra edición no se cuela entre mirar y escribir.
+		if _, err := q.LockBoardRow(ctx, b.ID); err != nil {
+			return err
+		}
+		now, err := q.GetBoard(ctx, store.GetBoardParams{OrgID: b.OrgID, Number: int32(b.Number)})
+		if err != nil {
+			return err
+		}
+		if seen != [2]string{now.Title, now.Description} {
+			return conv.ErrStale
+		}
+		r, err = q.UpdateBoard(ctx, up)
+		return err
+	})
 	return boardOf(r), err
 }
 

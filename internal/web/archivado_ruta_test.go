@@ -57,6 +57,7 @@ func TestArchivadoNoSeAbreConLaDireccion(t *testing.T) {
 		{"/issues/exportar", url.Values{}},
 		{run + "/cancelar", url.Values{}},
 		{run + "/borrar", url.Values{}},
+		{"/ajustes/espacio/liberar", url.Values{}},
 		{"/dejar", url.Values{}},
 		{"/ajustes/archivar", url.Values{"accion": {"reabrir"}}},
 		{"/ajustes/borrar", url.Values{"confirmar": {"otro"}}},

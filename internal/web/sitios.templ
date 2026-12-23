@@ -25,7 +25,7 @@ templ siteSettingsPage(vm SiteSettingsVM) {
 						La administración de la instalación apagó este sitio y no se puede volver a encender hasta que lo permita. Motivo: { vm.BlockedReason }
 					</p>
 				} else if !vm.Person {
-					<p class="mut">Lo enciende y lo cambia una persona, no un agente.</p>
+					<p class="mut">En la web lo enciende y lo cambia una persona. Un agente lo hace por la API, MCP o jh.</p>
 				} else {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/sitio") } novalidate>
 						@ui.TextInput(ui.FieldProps{ID: "sitio-carpeta", Name: "carpeta", Label: "Carpeta del tronco", Value: vm.Folder, Optional: true, Error: vm.FolderError, Hint: "Por ejemplo docs/sitio. Vacía, se publica la raíz del tronco."})
@@ -146,7 +146,7 @@ templ adminSitesPage(vm AdminSitesVM) {
 							<div class="fila-acciones">
 								if row.BlockedAt.Valid {
 									<form method="post" action={ templ.SafeURL("/admin/sitios/" + row.ProjectID.String() + "/permitir") }>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Permitir de nuevo", Small: true, Type: "submit"})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Permitir de nuevo", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El sitio volverá a poder publicarse. ¿Permitirlo?"}})
 									</form>
 								} else {
 									<form class="form" method="post" action={ templ.SafeURL("/admin/sitios/" + row.ProjectID.String() + "/apagar") }>

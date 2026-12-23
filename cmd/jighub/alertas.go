@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"syscall"
 	"time"
@@ -8,30 +9,54 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/config"
-	"jighub/internal/jobs"
+	"jighub/internal/jigd"
 	"jighub/internal/notify"
+	"jighub/internal/salud"
 	"jighub/internal/store"
 	"jighub/internal/web"
 )
 
-// adminAlerts arma los correos a la administración cuando algo falla. Sin correo no hay ninguno, y con JIGHUB_ALERT_EMAIL
-// tampoco: ahí avisa el vigilante del servidor (deploy/linux/ayudas.py), también cuando jighub está caído.
-func adminAlerts(cfg config.Config, pool *pgxpool.Pool, q store.Querier, mailer *notify.Mailer, srv *web.Server) jobs.Option {
-	// Con tope de instalación del disco avisa internal/espacio, una vez y aunque no haya correo («Para mirar»).
-	if srv.Space().Total > 0 && os.Getenv("JIGHUB_ALERT_EMAIL") == "" {
-		srv.Space().DiskUsed = func() (int, error) { return diskUsed(cfg.DataDir) }
+// newHealth arma la vigilancia de la instalación. El correo no sale sin SMTP ni con JIGHUB_ALERT_EMAIL (ahí avisa el
+// vigilante del servidor, deploy/linux/ayudas.py, también cuando jighub está caído); el webhook, si está puesto, siempre.
+func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, mailer *notify.Mailer, srv *web.Server, queueUp func() bool) *salud.Vigia {
+	watched := os.Getenv("JIGHUB_ALERT_EMAIL") != ""
+	disk := func() (int, error) { return diskUsed(cfg.DataDir) }
+	v := &salud.Vigia{Pool: pool, Q: q, BaseURL: cfg.BaseURL, ColaViva: queueUp, Disco: disk, Memoria: salud.MemoriaLibre,
+		Certificado: salud.CertificadoDe(cfg.BaseURL), Vigilante: watched,
+		Jigd: func(ctx context.Context) error { return jd.Call(ctx, "ping", nil, nil) },
+		Respaldos: func(now time.Time) salud.Respaldo {
+			vm := web.ReadBackups(now)
+			return salud.Respaldo{Known: vm.Known, Last: vm.Last, Late: vm.Late, Failed: vm.Failed, RestoreFailed: vm.RestoreFailed,
+				OffsiteFailed: vm.OffsiteFailed, Room: vm.Room}
+		}}
+	// Con tope de instalación el correo del disco lo manda internal/espacio, una vez y aunque no haya correo («Para mirar»).
+	if srv.Space().Total > 0 && !watched {
+		srv.Space().DiskUsed = disk
+		v.DiscoAjeno = true
+		srv.Space().DiskPolicy = v.PoliticaDisco
 	}
-	if !mailer.Cfg.Enabled() || os.Getenv("JIGHUB_ALERT_EMAIL") != "" {
-		return jobs.WithAdminAlerts(nil)
+	// El de jigd, si los clientes le hablan por https, y el comodín de los sitios, que suele renovarse aparte.
+	if fn := salud.CertificadoDe(cfg.JigdPublicURL); fn != nil && cfg.JigdPublicURL != cfg.BaseURL {
+		v.Otros = append(v.Otros, salud.OtroCertificado{Clave: salud.CertificadoJigd, Nombre: "Certificado de jigd", Vence: fn})
 	}
-	a := &jobs.AdminAlerts{Pool: pool, Q: q, Mail: mailer, BaseURL: cfg.BaseURL, Backups: func(now time.Time) jobs.BackupState {
-		vm := web.ReadBackups(now)
-		return jobs.BackupState{Known: vm.Known, Last: vm.Last, Late: vm.Late, Failed: vm.Failed, RestoreFailed: vm.RestoreFailed}
-	}}
-	if srv.Space().Total <= 0 { // con tope de instalación ya avisa internal/espacio (arriba)
-		a.DiskUsed = func() (int, error) { return diskUsed(cfg.DataDir) }
+	if cfg.SitesDomain != "" && cfg.PublicTLS() {
+		if fn := salud.CertificadoDe("https://certificado." + cfg.SitesDomain); fn != nil {
+			v.Otros = append(v.Otros, salud.OtroCertificado{Clave: salud.CertificadoSitios, Nombre: "Certificado de los sitios", Vence: fn})
+		}
 	}
-	return jobs.WithAdminAlerts(a)
+	if mailer.Cfg.Enabled() {
+		v.CorreoFallos = mailer.Failing
+		if !watched {
+			v.Mail = mailer
+		}
+	}
+	if cfg.AlertWebhookURL != "" {
+		v.Webhook = salud.Webhook(cfg.AlertWebhookURL)
+	}
+	if cfg.HeartbeatURL != "" {
+		v.Latido = salud.Latido(cfg.HeartbeatURL)
+	}
+	return v
 }
 
 // diskUsed es el porcentaje ocupado del disco donde está path, como lo cuenta `df`.

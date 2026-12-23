@@ -105,7 +105,36 @@ func (s *Service) UnblockUser(ctx context.Context, blocker store.User, target uu
 
 // BlockedInProject dice si quien mantiene el proyecto bloqueó a esta cuenta (o a su responsable) ahí.
 func (s *Service) BlockedInProject(ctx context.Context, projectID uuid.UUID, u store.User) (bool, error) {
-	return s.q.IsBlockedInProject(ctx, store.IsBlockedInProjectParams{ProjectID: projectID, Roots: []uuid.UUID{Root(u), u.ID}})
+	roots := []uuid.UUID{Root(u), u.ID}
+	if orgAgent(u) {
+		if p, err := s.q.GetProjectByID(ctx, projectID); err == nil {
+			roots = append(roots, s.siblingAgents(ctx, p.OrgID, *u.ResponsibleOrgID)...)
+		}
+	}
+	return s.q.IsBlockedInProject(ctx, store.IsBlockedInProjectParams{ProjectID: projectID, Roots: roots})
+}
+
+// orgAgent dice si es un agente del que responde una organización, no una persona.
+func orgAgent(u store.User) bool {
+	return u.Kind == "agent" && u.ResponsibleUserID == nil && u.ResponsibleOrgID != nil
+}
+
+// siblingAgents son los agentes de una organización de fuera: responde por todos la misma, así que bloquear a uno los
+// bloquea a todos (COMUNIDAD §3). Los de la organización que bloquea (host) no se juntan. Si no se pueden leer, quedan las
+// raíces de la propia cuenta: quien llama trata un error como «no bloqueada».
+func (s *Service) siblingAgents(ctx context.Context, host, org uuid.UUID) []uuid.UUID {
+	if host == org {
+		return nil
+	}
+	agents, err := s.q.ListAgentsOfOrg(ctx, &org)
+	if err != nil {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(agents))
+	for i, a := range agents {
+		ids[i] = a.ID
+	}
+	return ids
 }
 
 // BlockInProject bloquea a la raíz de la cuenta en el proyecto: es la sanción «bloqueo» de la escala (sanctions.go), con su nota.
@@ -122,7 +151,7 @@ func (s *Service) BlockInProject(ctx context.Context, by store.User, projectID u
 // ReportInput es lo que pide un reporte.
 type ReportInput struct {
 	Reporter   store.User
-	Kind       string // user | project | discussion | comment | issue | proposal | org | app | attachment | url | snippet | snippet-comment | package
+	Kind       string // user | project | discussion | comment | issue | proposal | org | app | attachment | url | snippet | snippet-comment | package | list | collection | wiki-image | wiki-suggestion
 	TargetID   string
 	Label      string     // cómo se llama lo reportado, para la cola
 	Href       string     // dónde está
@@ -162,7 +191,7 @@ func (s *Service) Escalates(ctx context.Context, projectID uuid.UUID, target *uu
 // ReportKind dice si es un tipo de cosa reportable.
 func ReportKind(k string) bool {
 	switch k {
-	case "user", "project", "discussion", "comment", "issue", "proposal", "org", "app", "attachment", "url", "snippet", "snippet-comment", "package":
+	case "user", "project", "discussion", "comment", "issue", "proposal", "org", "app", "attachment", "url", "snippet", "snippet-comment", "package", "list", "collection", "wiki-image", "help-offer", "wiki-suggestion":
 		return true
 	}
 	return false

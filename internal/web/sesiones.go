@@ -59,9 +59,10 @@ type SessionsVM struct {
 	Others   int // sesiones que no son la de esta petición
 	NewCount int // accesos desde dispositivos nuevos que todavía no habías visto
 	Owned    auth.Owned
+	Devices  []DeviceGroup // máquinas, aplicaciones y tokens (aparatos.go)
 }
 
-func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
+func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
 	vm := SessionsVM{Page: s.pageFor(w, r, u, "Sesiones", "ajustes", Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, Crumb{Label: "Sesiones"})}
 	list, err := s.auth.ListSessions(ctx, u.ID, sessionToken(r))
@@ -83,6 +84,10 @@ func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	if vm.Owned, err = s.auth.Revocable(ctx, u.ID); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens y máquinas", err.Error())
+		return
+	}
+	if vm.Devices, err = s.deviceGroups(ctx, s.devicesViewer(r, c)); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus máquinas y tokens", err.Error())
 		return
 	}
 	// Al abrir esta pantalla desde jighub los accesos nuevos quedan vistos y el aviso del shell deja de salir. Por un enlace de

@@ -34,6 +34,7 @@ func (a *API) SetPackages(t PackageTools) {
 	b := "/api/v1/projects/{org}/{project}/packages"
 	one := b + "/{format}/{name}"
 	a.handle("GET "+b, a.any(a.pkgList))
+	a.handle("GET "+b+"/setup", a.any(a.pkgSetup))
 	a.handle("GET /api/v1/orgs/{org}/packages", a.any(a.pkgOrgList))
 	a.handle("GET "+one, a.any(a.pkgGet))
 	a.handle("PATCH "+one, a.need(a.pkgSettings))
@@ -60,6 +61,7 @@ type packageVersionJSON struct {
 	PublishedBy string     `json:"published_by"`
 	PublishedAt time.Time  `json:"published_at"`
 	RetractedAt *time.Time `json:"retracted_at,omitempty"` // con fecha: ya no hay contenido
+	TrashedAt   *time.Time `json:"trashed_at,omitempty"`   // con fecha: en la papelera del proyecto, aún se baja
 	Downloads   int64      `json:"downloads"`
 	File        string     `json:"file,omitempty"`
 	Size        int64      `json:"size,omitempty"`
@@ -70,6 +72,7 @@ type packageVersionJSON struct {
 type packageDetailJSON struct {
 	packageJSON
 	Versions []packageVersionJSON `json:"versions"`
+	Install  *packageInstallJSON  `json:"install,omitempty"` // cómo instalar la de latest en esta instalación
 }
 
 type packagePatch struct {
@@ -218,6 +221,9 @@ func (a *API) writePackage(w http.ResponseWriter, r *http.Request, org store.Org
 		} else if v.File != nil {
 			j.File, j.Size, j.SHA256, j.DownloadURL = v.File.Name, v.File.Size, v.File.SHA256, base+v.Version
 		}
+		if !v.Trashed.IsZero() {
+			j.TrashedAt = &v.Trashed
+		}
 		for _, t := range v.Tags {
 			if t == "latest" {
 				out.LatestVersion = v.Version
@@ -225,6 +231,7 @@ func (a *API) writePackage(w http.ResponseWriter, r *http.Request, org store.Org
 		}
 		out.Versions = append(out.Versions, j)
 	}
+	out.Install = a.pkgInstall(org, p, pkg, vs)
 	ok(w, out)
 }
 
@@ -250,11 +257,14 @@ func (a *API) pkgSettings(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	var in packagePatch
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in) != nil || in.KeepVersions == nil {
+	if !readBody(w, r, &in, bodyRules{max: 1 << 10}) {
+		return
+	}
+	if in.KeepVersions == nil {
 		fail(w, http.StatusBadRequest, "invalid_request", "Manda `keep_versions`.")
 		return
 	}
-	if err := a.pkg.Pkgs.SetKeep(r.Context(), p, pkg, *in.KeepVersions, c.actor.Handle); err != nil {
+	if err := a.pkg.Pkgs.SetKeep(r.Context(), p, pkg, *in.KeepVersions, c.actor); err != nil {
 		pkgFail(w, err)
 		return
 	}
@@ -270,7 +280,7 @@ func (a *API) pkgRetract(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	err := a.pkg.MayRetract(r.Context(), c.actor, p)
 	if err == nil {
-		err = a.pkg.Pkgs.Retract(r.Context(), p, pkg, r.PathValue("version"), c.actor.Handle)
+		err = a.pkg.Pkgs.Retract(r.Context(), p, pkg, r.PathValue("version"), c.actor)
 	}
 	if err != nil {
 		pkgFail(w, err)
@@ -282,15 +292,23 @@ func (a *API) pkgRetract(w http.ResponseWriter, r *http.Request, c caller) {
 func (a *API) pkgTag(w http.ResponseWriter, r *http.Request, c caller) {
 	var in packageTagIn
 	a.retag(w, r, c, func(ctx context.Context, pkg packages.Package, tag string) error {
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in) != nil || in.Version == "" {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+		pos := &posReader{r: r.Body}
+		if err := json.NewDecoder(pos).Decode(&in); err != nil {
+			status, code, msg, _ := explainBody(r, &in, err, bodyRules{}, pos)
+			return &packages.Error{Status: status, Code: code, Msg: msg}
+		}
+		if in.Version == "" {
 			return &packages.Error{Status: http.StatusBadRequest, Code: "invalid_request", Msg: "Manda `version`."}
 		}
-		return a.pkg.Pkgs.SetTag(ctx, pkg, tag, in.Version)
+		return a.pkg.Pkgs.SetTag(ctx, pkg, tag, in.Version, c.actor)
 	})
 }
 
 func (a *API) pkgUntag(w http.ResponseWriter, r *http.Request, c caller) {
-	a.retag(w, r, c, a.pkg.Pkgs.DeleteTag)
+	a.retag(w, r, c, func(ctx context.Context, pkg packages.Package, tag string) error {
+		return a.pkg.Pkgs.DeleteTag(ctx, pkg, tag, c.actor)
+	})
 }
 
 func (a *API) retag(w http.ResponseWriter, r *http.Request, c caller, do func(context.Context, packages.Package, string) error) {

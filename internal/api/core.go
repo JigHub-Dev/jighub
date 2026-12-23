@@ -34,9 +34,16 @@ type bufWriter struct {
 	extra    []func()        // lo sumado con more, mientras se armaba
 	held     context.Context // el de la reserva propia, para encogerla a lo que quede cuando la respuesta está armada
 	reserved int64
-	turn     bool // ya tiene el turno de lectura sin sesión
+	turn     bool   // ya tiene el turno de lectura sin sesión
+	shared   []byte // el cuerpo de una petición idéntica (freno_codigo.go): se manda en vez de body y no se toca
 
 	sent bool // direct: la ruta escribe ella en la conexión
+
+	// Dónde mirar si un proyecto o una organización no está, según quién llama (errores_accionables.go).
+	noProjectHint, noOrgHint string
+	policy                   func() (string, *policyDetails) // la política que dejó fuera (politicas_noes.go)
+	agent                    bool                            // quien llama es un agente: un cupo lleno se le pide a su responsable
+	ask                      func() *askHow                  // cómo dejarle la petición a quien responde, si aquí puede
 }
 
 // direct entrega la conexión a una ruta que manda un archivo demasiado grande para juntarlo en memoria: desde aquí no se
@@ -157,6 +164,13 @@ func (b *bufWriter) flush(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 	body := b.body.Bytes()
+	if b.shared != nil {
+		body = b.shared
+	}
+	// Todo 429 dice cuándo volver: la ruta que sabe la hora exacta ya la puso; las demás, en un minuto.
+	if status == http.StatusTooManyRequests && h.Get("Retry-After") == "" {
+		h.Set("Retry-After", "60")
+	}
 	// El mux contesta 405 en texto plano: se dice igual que los demás errores.
 	if status == http.StatusMethodNotAllowed && !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
 		body, _ = json.Marshal(errorBody(h.Get("X-Request-Id"), "method_not_allowed", "Ese método no existe en esta ruta."))

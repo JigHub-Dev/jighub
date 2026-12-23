@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
@@ -72,18 +73,30 @@ func (a *API) relSocial(ctx context.Context, c caller, p store.Project, cp conv.
 	}
 }
 
-// relDiscuss abre la discusión de anuncio. Como en la web, es de quien mantiene el proyecto y es una persona.
+// relDiscuss abre la discusión de anuncio. La abre una persona que mantiene el proyecto, o un agente si él y quien responde
+// por él pueden publicar versiones (project.land).
 func (a *API) relDiscuss(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, cp, good := a.discussionsIn(w, r, c)
 	if !good {
 		return
 	}
-	if !a.can(r.Context(), c, authz.ProjectSettings, p) {
-		a.deny(w, r, c, authz.ProjectSettings, "project", p.ID.String())
+	agent := c.actor.Kind == "agent"
+	perm := authz.ProjectSettings
+	if agent {
+		perm = authz.ProjectLand
+	}
+	if !a.can(r.Context(), c, perm, p) {
+		a.deny(w, r, c, perm, "project", p.ID.String())
 		return
 	}
-	if !a.discussionModerator(r.Context(), c, p) {
-		fail(w, http.StatusForbidden, "forbidden", "La discusión de una versión la abre quien mantiene el proyecto. Los agentes no la abren.")
+	may := false
+	if agent {
+		may = a.d.Authz.CanBacked(r.Context(), c.actor, authz.ProjectLand, authz.ProjectRes(p))
+	} else {
+		may = a.discussionModerator(r.Context(), c, p)
+	}
+	if !may {
+		fail(w, http.StatusForbidden, "forbidden", "La discusión de una versión la abre quien mantiene el proyecto, o un agente si él y quien responde por él pueden publicar versiones.")
 		return
 	}
 	if r, good = a.gateWrite(w, r, c, p, community.ActDiscussion); !good {
@@ -106,7 +119,7 @@ func (a *API) relDiscuss(w http.ResponseWriter, r *http.Request, c caller) {
 	d, err := a.com.Com.OpenReleaseDiscussion(ctx, community.NewDiscussion{Project: p, Author: u, Title: community.ReleaseDiscussionTitle(rel.Title, rel.Tag),
 		IsMaintainer: true, BodyBytes: len(community.ReleaseDiscussionText), Release: rel.ID})
 	if errors.Is(err, community.ErrReleaseDiscussed) {
-		fail(w, http.StatusConflict, "conflict", err.Error()+".")
+		failConflict(w, "conflict", err)
 		return
 	}
 	if err != nil {
@@ -122,6 +135,9 @@ func (a *API) relDiscuss(w http.ResponseWriter, r *http.Request, c caller) {
 	if err := a.iss.Conv.SetDescription(conv.Charged(ctx), sub, c.convActor(), community.ReleaseDiscussionText); err != nil {
 		slog.ErrorContext(ctx, "api: la discusión de la versión se abrió sin texto", "número", d.Number, "error", err)
 	}
+	a.iss.Conv.Announce(ctx, sub, c.convActor(), conv.OccurredDiscussionOpened)
+	a.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: "discussion.release.open", ResourceKind: "discussion", ResourceID: p.ID.String() + ":" + sub.Key,
+		IP: c.ip, Detail: map[string]any{"version": rel.Tag}}.By(c.actor))
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(releaseDiscussionJSON{Number: int(d.Number), URL: a.discussionURL(org, p, d.Number)})
 }
@@ -180,6 +196,9 @@ func (a *API) relReaction(w http.ResponseWriter, r *http.Request, c caller, emoj
 		a.failReleaseReaction(w, err)
 		return
 	}
+	if changed {
+		a.auditReaction(r, c, target, emoji, on)
+	}
 	counts, err := a.iss.Conv.ReactionCounts(ctx, target)
 	if err != nil {
 		a.failReleaseReaction(w, err)
@@ -195,7 +214,7 @@ func (a *API) relReaction(w http.ResponseWriter, r *http.Request, c caller, emoj
 func (a *API) failReleaseReaction(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, conv.ErrBadEmoji):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	case errors.Is(err, conv.ErrNotFound): // oculta por moderación: como si no estuviera
 		fail(w, http.StatusNotFound, "not_found", "No existe esa versión.")
 	default:
@@ -206,7 +225,7 @@ func (a *API) failReleaseReaction(w http.ResponseWriter, err error) {
 func init() {
 	for k, v := range map[string]opDoc{
 		"POST " + projectGroup + "/releases/{tag}/discussion": {Tag: tVers, Summary: "Abrir la discusión de una versión", Perm: authz.ProjectSettings, Resp: releaseDiscussionJSON{}, Status: 201,
-			Desc: "Abre la discusión de anuncio de una versión publicada, con las reglas de la web: la abre **una persona que mantiene** el proyecto (un agente recibe 403 `forbidden`), con las discusiones encendidas (si no, 404) y en una categoría de anuncios sin archivar. Una por versión: si ya la tiene, 409 `conflict` (la ficha de la versión dice cuál es, en `discussion`). Un borrador responde 422."},
+			Desc: "Abre la discusión de anuncio de una versión publicada: una persona que mantiene el proyecto, o un agente si él y quien responde por él pueden publicar versiones (`project.land`). Con las discusiones encendidas (si no, 404) y en una categoría de anuncios sin archivar. Una por versión: si ya la tiene, 409 `conflict`. Un borrador responde 422."},
 		"POST " + projectGroup + "/releases/{tag}/reactions": {Tag: tVers, Summary: "Reaccionar a una versión", Perm: authz.ProjectComment, Body: releaseReactionIn{}, Resp: reactionOut{},
 			Desc: "`emoji`: `+1`, `-1`, `risa`, `celebrar`, `confuso`, `corazon`, `cohete` u `ojos`. Es idempotente: repetir la reacción no la quita (`changed` dice si algo cambió). Pasa por la misma puerta que comentar. Un borrador responde 404. Responde con las cuentas de la versión."},
 		"DELETE " + projectGroup + "/releases/{tag}/reactions": {Tag: tVers, Summary: "Quitar una reacción de una versión", Perm: authz.ProjectComment, Resp: reactionOut{},

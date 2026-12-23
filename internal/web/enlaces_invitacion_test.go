@@ -76,7 +76,12 @@ func TestEnlaceDeProyectoEnLaWeb(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/equipo/jig/" || rol() != "contributor" {
 		t.Fatalf("aceptar: %d %s, rol %q", w.Code, w.Header().Get("Location"), rol())
 	}
-	expect(t, e.get(t, path), 404, "Esa invitación ya no sirve")
+	// La portada dice que ya tienes acceso y enlaza cómo empezar.
+	expect(t, e.getAfter(t, "/equipo/jig/", w), 200, "Ya tienes acceso a jig.", `href="/equipo/jig/primeros-pasos"`, "Cómo empezar a trabajar en él.")
+	// El enlace gastado dice por dónde se sale, con sesión y sin ella.
+	expect(t, e.get(t, path), 404, "Esa invitación ya no sirve", "está en Proyectos")
+	e.cookie = nil
+	expect(t, e.get(t, path), 404, "Esa invitación ya no sirve", "entra con tu cuenta")
 	e.cookie = owner
 	expect(t, e.get(t, "/equipo/jig/ajustes/acceso"), 200, "No hay enlaces sin usar.")
 }
@@ -151,7 +156,7 @@ func TestEnlaceConSesionDeSSO(t *testing.T) {
 	if err := e.pl.QueryRow(ctx, `SELECT now() + interval '1 day'`).Scan(&vence); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.q.CreateInvitation(ctx, store.CreateInvitationParams{OrgID: otra.ID, Role: "reader", TokenHash: secret.Hash(token), CreatedBy: &ana.ID, ExpiresAt: vence}); err != nil {
+	if _, err := e.q.CreateInvitation(ctx, store.CreateInvitationParams{OrgID: otra.ID, Role: "reader", TokenHash: secret.Hash(token), CreatedBy: &ana.ID, ExpiresAt: vence, MaxUses: 1}); err != nil {
 		t.Fatal(err)
 	}
 

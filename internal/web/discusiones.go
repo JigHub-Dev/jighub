@@ -10,11 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/codesearch"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
@@ -28,8 +31,9 @@ import (
 // edición con historial, reacciones y menciones que el resto.
 
 func (s *Server) registerDiscusiones(p *http.ServeMux) {
-	p.HandleFunc("GET /{org}/{proj}/discusiones", s.project(s.discussionList))
+	p.HandleFunc("GET /{org}/{proj}/discusiones", s.textGate(s.project(s.discussionList)))
 	p.HandleFunc("GET /{org}/{proj}/discusiones/nueva", s.project(s.discussionNew))
+	p.HandleFunc("GET /{org}/{proj}/discusiones/parecidas", s.project(s.duplicateDiscussions)) // duplicados.go
 	p.HandleFunc("POST /{org}/{proj}/discusiones", s.project(s.writer(authz.ProjectComment, s.discussionCreate)))
 	p.HandleFunc("GET /{org}/{proj}/discusiones/{n}", s.project(s.discussionView))
 	p.HandleFunc("GET /{org}/{proj}/vivo/discussion/{n}", s.project(s.liveObject("discussion")))
@@ -40,6 +44,9 @@ func (s *Server) registerDiscusiones(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/reportar", s.project(s.reportDiscussionPost))
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/suscripcion", s.project(s.writer(authz.ProjectRead, s.discussionSubscription)))
 	p.HandleFunc("POST /{org}/{proj}/discusiones/{n}/etiquetas", s.project(s.writer(authz.ProjectLand, s.discussionLabel))) // discusiones_etiquetas.go
+	p.HandleFunc("POST /{org}/{proj}/discusiones-seguir", s.project(s.writer(authz.ProjectRead, s.discussionFollowTopic)))  // discusiones_temas.go
+	p.HandleFunc("POST /{org}/{proj}/para-despues", s.project(s.writer(authz.ProjectRead, s.savedLaterDo)))                 // para_despues.go
+	p.HandleFunc("POST /{org}/{proj}/discusiones-leidas", s.project(s.writer(authz.ProjectRead, s.discussionsMarkRead)))    // visitas.go
 	s.registerDiscusionesAvanzadas(p)
 }
 
@@ -120,6 +127,8 @@ type DiscRow struct {
 	At          time.Time
 	Labels      []labels.Label
 	Reason      string // motivo de cierre como se lee; "" abierta o sin motivo
+	Snippet     string // al buscar: el trozo del texto o de una respuesta que coincide
+	Unseen      int    // comentarios nuevos desde tu última visita
 }
 
 // closeReasons son los motivos de cierre como van en los formularios y en la dirección, en el orden en que se ofrecen.
@@ -161,12 +170,21 @@ type DiscussionsVM struct {
 	LoggedIn    bool
 	CanModerate bool
 	CanSettings bool
+	HasUnseen   bool          // alguna discusión ya visitada tiene comentarios nuevos
 	Sort        string        // "" (recientes) o "votos"
 	FeedHref    string        // feed Atom; solo proyectos públicos
 	AgentFilter AgentFilterVM // chip «Ocultar agentes»: oculta las discusiones de autores agentes (agentes_filtro.go)
 	Label       string        // etiqueta por la que se filtra; "" todas
 	AllLabels   []labels.Label
 	Reason      string // motivo de cierre por el que se filtra, como va en la dirección; "" todos
+	Answer      string // «sin» o «con» respuesta aceptada (solo preguntas); "" todas
+	Questions   bool   // el proyecto tiene alguna categoría de preguntas
+	Author      string // solo las que abrió esa cuenta; "" todas
+	Me          string // quien mira, para «Mías»; "" sin sesión
+	FollowsCat  bool   // quien mira sigue la categoría activa (discusiones_temas.go)
+	FollowsTag  bool   // y la etiqueta por la que filtra
+	Problem     string // por qué no se pudo buscar con lo escrito (discusiones_filtros.go)
+	Saved       SavedSearchesVM
 }
 
 // withLabel es la misma lista filtrando por la etiqueta name ("" la quita), para armar sus enlaces.
@@ -180,6 +198,9 @@ const discPageSize = 25
 func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx := r.Context()
 	vm := DiscussionsVM{Ref: ref, LoggedIn: u != nil, Active: r.URL.Query().Get("categoria"), State: r.URL.Query().Get("estado"), Text: strings.TrimSpace(r.URL.Query().Get("q")), Sort: r.URL.Query().Get("orden"), AgentFilter: agentFilterOf(r)}
+	if utf8.RuneCountInString(vm.Text) > orgAllDiscText { // el mismo largo que en la lista de la organización
+		vm.Text = string([]rune(vm.Text)[:orgAllDiscText])
+	}
 	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusiones", Crumb{Label: "Discusiones"})
 	vm.CanModerate = s.canModerate(ctx, u, ref)
 	vm.CanSettings = vm.Page.CanSettings
@@ -189,13 +210,25 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	if vm.Sort != "votos" {
 		vm.Sort = ""
 	}
+	vm.Author = strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("autor")), "@")
+	if u != nil {
+		vm.Me = u.Handle
+	}
+	answered := ""
+	switch r.URL.Query().Get("respuesta") {
+	case "sin":
+		vm.Answer, answered = "sin", "no"
+	case "con":
+		vm.Answer, answered = "con", "si"
+	}
+	s.com.SweepInactive(ctx, ref.Project, s.conv, convProject(ref)) // avisa y cierra las que llevan tiempo quietas, antes de listar
 	reason := closeReasonCode(r.URL.Query().Get("motivo"))
 	if community.CloseReasonLabel(reason) == "" {
 		reason = ""
 	} else { // solo las cerradas tienen motivo
 		vm.Reason, vm.State = r.URL.Query().Get("motivo"), "cerrada"
 	}
-	if ref.Project.Visibility == authz.VisPublic {
+	if ref.Project.Visibility == authz.VisPublic && s.announceFeeds(ctx) {
 		vm.FeedHref = ref.Base() + "/discusiones.atom"
 	}
 	cats, err := s.com.Categories(ctx, ref.Project.ID)
@@ -206,6 +239,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	known := map[string]bool{}
 	for _, c := range cats {
 		known[c.Slug] = true
+		vm.Questions = vm.Questions || c.Kind == community.CatQuestion
 		if c.Archived && c.Slug != vm.Active { // una archivada solo sale en la barra mientras se mira
 			continue
 		}
@@ -214,6 +248,17 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	if !known[vm.Active] {
 		vm.Active = ""
 	}
+	if vm.FeedHref != "" && vm.Active != "" { // mirando una categoría, su canal
+		vm.FeedHref += "?categoria=" + url.QueryEscape(vm.Active)
+	}
+	for _, c := range cats {
+		if u != nil && c.Slug == vm.Active {
+			if vm.FollowsCat, err = s.conv.FollowsCategory(ctx, c.ID, u.ID); err != nil {
+				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+				return
+			}
+		}
+	}
 	if vm.AllLabels, err = s.labels.Effective(ctx, convProject(ref)); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
 		return
@@ -221,15 +266,38 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	if name := strings.TrimSpace(r.URL.Query().Get("etiqueta")); name != "" {
 		vm.Label = currentLabelName(vm.AllLabels, name)
 	}
+	if u != nil && vm.Label != "" {
+		followed, err := s.conv.FollowedLabels(ctx, ref.Project.ID, u.ID)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+			return
+		}
+		for _, l := range vm.AllLabels {
+			vm.FollowsTag = vm.FollowsTag || strings.EqualFold(l.Name, vm.Label) && followed[l.ID]
+		}
+	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
 	page = max(page, 1)
-	rows, err := s.q.ListDiscussions(ctx, store.ListDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), Sort: vm.Sort, HideAgents: vm.AgentFilter.On, Label: vm.Label, Reason: reason, Limit: discPageSize, Offset: int32((page - 1) * discPageSize)})
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las discusiones", err.Error())
-		return
+	filter, parseErr := codesearch.ParseDiscussionQuery(vm.Text)
+	var rows []store.ListDiscussionsRow
+	if parseErr == nil && !filter.Qualified { // texto a secas: la consulta de siempre
+		rows, err = s.q.ListDiscussions(ctx, store.ListDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), Sort: vm.Sort, HideAgents: vm.AgentFilter.On, Label: vm.Label, Reason: reason, Answered: answered, Author: vm.Author, Needle: vm.Text, Limit: discPageSize, Offset: int32((page - 1) * discPageSize)})
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las discusiones", err.Error())
+			return
+		}
+		total, _ := s.q.CountDiscussions(ctx, store.CountDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), HideAgents: vm.AgentFilter.On, Label: vm.Label, Reason: reason, Answered: answered, Author: vm.Author})
+		vm.Total = int(total)
+	} else {
+		rows, vm.Total, vm.Problem = s.filteredDiscussions(ctx, ref, u, filter, parseErr, codesearch.DiscussionParams{State: vm.State, Answered: answered,
+			Author: vm.Author, Category: vm.Active, Label: vm.Label, Reason: reason, HideAgents: vm.AgentFilter.On, ByVotes: vm.Sort == "votos"}, page)
 	}
-	total, _ := s.q.CountDiscussions(ctx, store.CountDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), HideAgents: vm.AgentFilter.On, Label: vm.Label, Reason: reason})
-	vm.Total = int(total)
+	if parseErr == nil {
+		vm.Saved = s.savedViewsBar(r, u, issues.ViewDiscussions, discSavedSearch(vm, filter))
+	}
+	if kind, text := s.takeFlash(w, r); text != "" {
+		vm.Page.Flash, vm.Page.FlashKind = text, kind
+	}
 	keys := make([]string, len(rows))
 	for i, d := range rows {
 		keys[i] = strconv.Itoa(int(d.Number))
@@ -242,12 +310,17 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	}
 	for i, d := range rows {
 		vm.Rows = append(vm.Rows, DiscRow{Number: d.Number, Title: d.Title, Href: ref.Base() + "/discusiones/" + keys[i], Category: d.CategoryName, Author: d.AuthorName, AuthorAgent: s.esAgente(ctx, d.AuthorName), AuthorID: d.AuthorID,
-			Comments: counts[keys[i]], Answered: d.AnswerCommentID != nil, Closed: d.State == "cerrada", Locked: d.Locked, Pinned: d.Pinned, Hidden: d.Hidden,
+			Comments: counts[keys[i]], Answered: d.Answered, Closed: d.State == "cerrada", Locked: d.Locked, Pinned: d.Pinned, Hidden: d.Hidden,
 			Question: d.CategoryKind == community.CatQuestion, Votes: int(d.Votes), Poll: d.Poll, At: d.LastActivityAt.Time, Labels: applied[keys[i]],
-			Reason: closeReasonOf(d.State, d.CloseReason)})
+			Reason: closeReasonOf(d.State, d.CloseReason), Snippet: d.Snippet})
 		if d.ConvertedIssue != nil {
 			vm.Rows[len(vm.Rows)-1].Issue = int(*d.ConvertedIssue)
 		}
+	}
+	unseen := s.unseenIn(ctx, ref, u, "discussion")
+	vm.HasUnseen = len(unseen) > 0
+	for i := range vm.Rows {
+		vm.Rows[i].Unseen = unseen[int(vm.Rows[i].Number)]
 	}
 	link := func(p int) string {
 		q := []string{}
@@ -259,6 +332,12 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 		}
 		if vm.Reason != "" {
 			q = append(q, "motivo="+vm.Reason)
+		}
+		if vm.Answer != "" {
+			q = append(q, "respuesta="+vm.Answer)
+		}
+		if vm.Author != "" {
+			q = append(q, "autor="+url.QueryEscape(vm.Author))
 		}
 		if vm.Text != "" {
 			q = append(q, "q="+url.QueryEscape(vm.Text))
@@ -286,11 +365,8 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref Proj
 	if page*discPageSize < vm.Total {
 		vm.Next = link(page + 1)
 	}
-	if vm.Text == "" && vm.State == "" && vm.Label == "" {
-		pathq := ref.Base() + "/discusiones"
-		if page > 1 {
-			pathq += "?pagina=" + strconv.Itoa(page)
-		}
+	if vm.Text == "" && vm.State == "" && vm.Label == "" && vm.Answer == "" && vm.Author == "" {
+		pathq := listCanonical(ref.Base()+"/discusiones", r.URL.Query())
 		full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 		vm.Meta = s.metaProject(ref, u, "website", "Discusiones de "+full, "Preguntas, ideas y anuncios de "+full+", en jighub.", pathq)
 	}
@@ -313,6 +389,8 @@ type DiscussionFormVM struct {
 	Title    string
 	Body     string
 	Options  string // opciones de la encuesta, una por línea
+	Closes   string // fecha de cierre de la encuesta, como la manda el campo
+	Multiple bool   // la encuesta admite varias respuestas
 	Alert    string // por qué no se abrió
 	// Plantillas por categoría (discusiones_plantillas.go).
 	Templates       []community.DiscussionTemplate
@@ -320,6 +398,7 @@ type DiscussionFormVM struct {
 	TemplateNotice  string           // por qué no se cambió el texto
 	TemplateOffered string           // la plantilla de la categoría, cuando el texto ya tenía otra cosa
 	Warnings        []issues.Warning // plantillas que no valen; solo para quien modera
+	Welcome         *Welcome         // saludo del proyecto a quien todavía no escribió aquí (saludo.go)
 }
 
 func (s *Server) discussionNew(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -328,11 +407,14 @@ func (s *Server) discussionNew(w http.ResponseWriter, r *http.Request, ref Proje
 		s.toLogin(w, r)
 		return
 	}
-	if !ref.Project.DiscussionsOn || !s.can(ctx, u, authz.ProjectComment, ref) {
-		s.fail(w, r, http.StatusForbidden, "No puedes abrir discusiones aquí", "El proyecto las tiene apagadas o tu rol no permite participar.")
+	if !ref.Project.DiscussionsOn || discussionsLocked(ref.Project) || !s.can(ctx, u, authz.ProjectComment, ref) {
+		s.fail(w, r, http.StatusForbidden, "No puedes abrir discusiones aquí", "El proyecto las tiene apagadas o en solo lectura, o tu rol no permite participar.")
 		return
 	}
 	vm := s.discussionFormVM(w, r, ref, u, r.URL.Query().Get("categoria"))
+	// Lo que llega escrito en la dirección («Abrir discusión» desde unas líneas); abrirla sigue pidiendo enviar el formulario.
+	q := r.URL.Query()
+	vm.Title, vm.Body = q.Get("titulo"), q.Get("cuerpo")
 	vm.preloadTemplate()
 	s.render(w, r, http.StatusOK, discussionFormView(vm))
 }
@@ -371,6 +453,7 @@ func (s *Server) discussionFormVM(w http.ResponseWriter, r *http.Request, ref Pr
 			}
 		}
 	}
+	vm.Welcome = s.welcomeFor(ctx, ref, u, "", "", false)
 	vm.Page = s.lite(w, r, ref, u, "discusiones", "Nueva discusión", Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, Crumb{Label: "Nueva"})
 	return vm
 }
@@ -405,7 +488,11 @@ func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref Pr
 		s.discussionFormFail(w, r, ref, u, err)
 		return
 	}
-	d, err := s.com.OpenDiscussion(ctx, community.NewDiscussion{Project: ref.Project, Author: u, Category: formVal(r, "categoria"), Title: r.PostFormValue("titulo"), IsMaintainer: s.canModerate(ctx, &u, ref), PollOptions: strings.Split(r.PostFormValue("opciones"), "\n"), BodyBytes: len(body)})
+	d, err := s.com.OpenDiscussion(ctx, community.NewDiscussion{Project: ref.Project, Author: u, Category: formVal(r, "categoria"), Title: r.PostFormValue("titulo"), IsMaintainer: s.canModerate(ctx, &u, ref), PollOptions: strings.Split(r.PostFormValue("opciones"), "\n"), PollCloses: r.PostFormValue("cierra"), PollMultiple: r.PostFormValue("varias") != "", BodyBytes: len(body), Body: body})
+	if conv.IsHeld(err) { // primeras.go: espera a que la aprueben
+		s.answerHeld(w, r, err)
+		return
+	}
 	if err != nil {
 		s.discussionFormFail(w, r, ref, u, comErr(err))
 		return
@@ -420,6 +507,7 @@ func (s *Server) discussionCreate(w http.ResponseWriter, r *http.Request, ref Pr
 			errString("La discusión #"+strconv.Itoa(int(d.Number))+" se abrió, pero su texto no se guardó. No la abras otra vez: copia tu texto y ponlo en ella."), "")
 		return
 	}
+	s.conv.Announce(ctx, discussionSubject(ref, d.Number), convActor(u), conv.OccurredDiscussionOpened)
 	http.Redirect(w, r, ref.Base()+"/discusiones/"+strconv.Itoa(int(d.Number)), http.StatusSeeOther)
 }
 
@@ -458,6 +546,10 @@ type DiscussionVM struct {
 	CanConvert    bool
 	CanReopen     bool   // false: bloqueada, o la cerró otra persona (D36)
 	Sub           string // conv.SubSubscribed, conv.SubMuted o "" (discusiones_seguir.go)
+	SubWhy        []string
+	FollowsCat    bool // sigue las discusiones nuevas de su categoría (discusiones_temas.go)
+	FollowsLabels map[uuid.UUID]bool
+	Saved         bool // quien mira la tiene guardada para después (para_despues.go)
 	// Etiquetas (discusiones_etiquetas.go).
 	Labels    []labels.Label // puestas a esta discusión
 	Available []labels.Label // las que se pueden poner todavía
@@ -471,6 +563,10 @@ type DiscussionVM struct {
 	CloseReason             string // motivo de cierre como se lee; "" abierta o sin motivo
 	// La original de una duplicada; vacíos si quien mira no la puede ver.
 	OriginalName, OriginalHref string
+	// Traslado a otro proyecto (discusiones_trasladar.go).
+	Transfer issues.TransferInfo
+	Targets  []TransferTarget
+	Welcome  *Welcome // solo para quien abrió esta, si es lo primero suyo (saludo.go)
 }
 
 func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -486,11 +582,14 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		s.notFound(w, r)
 		return
 	}
+	if s.redirectMovedDiscussion(w, r, ref, n) {
+		return
+	}
 	base := ref.Base() + "/discusiones/" + strconv.Itoa(int(n))
 	vm := DiscussionVM{Ref: ref, D: d, Cat: cat, Base: base, LoggedIn: u != nil, CanModerate: mod, IsQuestion: cat.Kind == community.CatQuestion, Locked: d.Locked, Closed: d.State == "cerrada", Back: base}
 	vm.Page = s.lite(w, r, ref, u, "discusiones", "Discusión "+strconv.Itoa(int(n)), Crumb{Label: "Discusiones", Href: ref.Base() + "/discusiones"}, Crumb{Label: "#" + strconv.Itoa(int(n))})
-	vm.CanReply = u != nil && !d.Locked && s.can(ctx, u, authz.ProjectComment, ref)
-	vm.CanManage = u != nil && (mod || (d.AuthorID != nil && *d.AuthorID == u.ID))
+	vm.CanReply = u != nil && !d.Locked && !discussionsLocked(ref.Project) && s.can(ctx, u, authz.ProjectComment, ref)
+	vm.CanManage = u != nil && !discussionsLocked(ref.Project) && (mod || (d.AuthorID != nil && *d.AuthorID == u.ID))
 	if d.AuthorID != nil {
 		if a, err := s.q.GetUser(ctx, *d.AuthorID); err == nil {
 			vm.AuthorAgent = a.Kind == "agent"
@@ -499,8 +598,13 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 			}
 		}
 	}
-	if d.AnswerCommentID != nil {
-		vm.AnswerID = d.AnswerCommentID.String()
+	answer, err := s.com.AcceptedAnswer(ctx, d)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la respuesta marcada", err.Error())
+		return
+	}
+	if answer != nil {
+		vm.AnswerID = answer.String()
 	}
 	if vm.CloseReason = closeReasonOf(d.State, d.CloseReason); vm.CloseReason != "" {
 		original, visible, err := s.com.Original(ctx, ref.Project.ID, d.DuplicateOf, mod)
@@ -521,8 +625,8 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		viewer.FixedComments = s.discussionRefusal(ctx, ref, *u, d, false) != nil
 	}
 	req := convRequest(r)
-	if d.AnswerCommentID != nil { // la respuesta marcada sale aunque quede en medio
-		req.Keep = []uuid.UUID{*d.AnswerCommentID}
+	if answer != nil { // la respuesta marcada sale aunque quede en medio
+		req.Keep = []uuid.UUID{*answer}
 	}
 	cv, err := s.conv.LoadPage(ctx, discussionSubject(ref, n), viewer, req)
 	if err != nil {
@@ -530,19 +634,39 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	if u != nil {
-		if vm.Sub, err = s.conv.SubscriptionOf(ctx, discussionSubject(ref, n), u.ID); err != nil {
+		if vm.Sub, vm.SubWhy, err = s.conv.WhyNotified(ctx, discussionSubject(ref, n), u.ID); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+			return
+		}
+		if vm.FollowsCat, err = s.conv.FollowsCategory(ctx, cat.ID, u.ID); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+			return
+		}
+		vm.Saved = s.savedLater(ctx, ref, u, conv.SavedDiscussion, strconv.Itoa(int(n)))
+		if vm.FollowsLabels, err = s.conv.FollowedLabels(ctx, ref.Project.ID, u.ID); err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
 			return
 		}
 	}
 	vm.DescHTML, vm.DescRaw = cv.Description.HTML, cv.Description.Raw
-	desc := vm.DescRaw
-	if strings.TrimSpace(desc) == "" || cv.Description.Hidden != nil {
-		desc = "Discusión " + strconv.Itoa(int(n)) + " en " + cat.Name + " de " + ui.FullName(ref.Org.Slug, ref.Project.Slug) + "."
+	raw := vm.DescRaw
+	if cv.Description.Hidden != nil { // lo oculto por moderación no sale en la tarjeta
+		raw = ""
 	}
-	vm.Meta = s.metaProject(ref, u, "article", d.Title+" · "+ui.FullName(ref.Org.Slug, ref.Project.Slug), desc, base)
+	desc := shareText(raw, "Discusión "+strconv.Itoa(int(n))+" en "+cat.Name+" de "+ui.FullName(ref.Org.Slug, ref.Project.Slug)+".")
+	if !d.Hidden {
+		vm.Meta = s.metaProject(ref, u, "article", d.Title+" · "+ui.FullName(ref.Org.Slug, ref.Project.Slug), desc, base)
+	}
 	vm.CV = ChangeVM{Page: vm.Page, Base: base, X: ChangeConv{Conv: cv, CanComment: vm.CanReply, Emojis: conv.Emojis}}
 	vm.CV.X.Relaciones = s.relaciones(ctx, ref, u, discussionSubject(ref, n), cv, d.AuthorID)
+	if u != nil && d.AuthorID != nil && *d.AuthorID == u.ID {
+		vm.Welcome = s.welcomeFor(ctx, ref, u, "discussion", strconv.Itoa(int(n)), true)
+	}
+	vm.CV.AgentSummary = s.summaryVM(ctx, ref, u, discussionSubject(ref, n), base, cv)
+	vm.CV.Unseen = s.visit(ctx, u, discussionSubject(ref, n), &vm.CV.X.Conv)
+	s.pinned(ctx, ref, u, discussionSubject(ref, n), &vm.CV, base)
+	vm.CV.Participants = s.participants(ctx, discussionSubject(ref, n))
+	vm.CV.Reminder = s.reminderVM(ctx, ref, u, discussionSubject(ref, n), base)
 	if err := s.loadDiscussionExtras(ctx, &vm, u); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los votos", err.Error())
 		return
@@ -556,6 +680,10 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	s.loadDiscussionRelease(r, &vm, u)
+	if err := s.loadDiscussionTransfer(ctx, &vm, u); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el traslado", err.Error())
+		return
+	}
 	s.render(w, r, http.StatusOK, discussionView_(vm))
 }
 
@@ -638,6 +766,14 @@ func (s *Server) discussionState(w http.ResponseWriter, r *http.Request, ref Pro
 				return
 			}
 			author = &u.ID
+		}
+		if author != nil && d.State != "abierta" { // reabrir lo propio ocupa sitio en el tope de abiertas
+			if rerr := s.com.ReopenRoom(ctx, ref.Project, u); rerr != nil {
+				if !s.overLimit(w, r, rerr) {
+					s.finish(w, r, base, rerr, "")
+				}
+				return
+			}
 		}
 		if act == "reabrir" && d.ConvertedIssue != nil {
 			s.finish(w, r, base, errString("Esta discusión se convirtió en un issue: el trabajo sigue allí."), "")
@@ -727,6 +863,7 @@ func (s *Server) discussionState(w http.ResponseWriter, r *http.Request, ref Pro
 	}
 	if err == nil {
 		s.auditDiscussionState(r, ref, u, d, r.PostFormValue("accion"))
+		s.announceDiscussionState(ctx, ref, u, d, r.PostFormValue("accion"))
 	}
 	s.finish(w, r, base, err, msg)
 }
@@ -749,14 +886,38 @@ func (s *Server) discussionAnswer(w http.ResponseWriter, r *http.Request, ref Pr
 	var answer *uuid.UUID
 	if r.PostFormValue("quitar") == "" {
 		id, err := uuid.Parse(r.PostFormValue("comentario"))
-		c, cerr := s.conv.Comment(ctx, id)
-		if err != nil || cerr != nil || c.ProjectID != d.ProjectID || c.SubjectKind != "discussion" || c.SubjectKey != strconv.Itoa(int(d.Number)) || c.Role != "comment" || c.DeletedAt.Valid {
-			s.finish(w, r, base, errString("Ese comentario no es de esta discusión."), "")
+		valid := false
+		if err == nil {
+			if valid, err = s.com.AnswerVisible(ctx, d, id); err != nil {
+				s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar la respuesta", err.Error())
+				return
+			}
+		}
+		if !valid {
+			s.finish(w, r, base, errString("La respuesta es un comentario directo de esta discusión, a la vista."), "")
 			return
 		}
 		answer = &id
 	}
 	err := s.q.SetDiscussionAnswer(ctx, store.SetDiscussionAnswerParams{ProjectID: d.ProjectID, Number: d.Number, AnswerCommentID: answer})
+	if event := community.AnswerEvent(d.AnswerCommentID, answer); err == nil && event != "" {
+		var data map[string]any
+		if answer != nil {
+			data = map[string]any{"comment_id": answer.String()}
+		}
+		if werr := s.conv.RecordEvent(ctx, discussionSubject(ref, d.Number), convActor(u), event, data); werr != nil {
+			slog.WarnContext(ctx, "la respuesta marcada quedó sin entrada en la línea de tiempo", "número", d.Number, "error", werr)
+		}
+		if event == community.EventAnswerMarked && !d.Hidden {
+			if werr := s.conv.NotifyAnswerAccepted(ctx, discussionSubject(ref, d.Number), convActor(u), *answer); werr != nil {
+				slog.WarnContext(ctx, "no se pudo avisar a quien respondió", "número", d.Number, "error", werr)
+			}
+		}
+		if d.AuthorID == nil || *d.AuthorID != u.ID {
+			s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "discussion.answer", ResourceKind: "discussion", ResourceID: discussionReportID(ref, d.Number), IP: clientIP(r),
+				Detail: map[string]any{"marcada": answer != nil}}.By(authz.ActorOf(u)))
+		}
+	}
 	msg := "Marcada como la respuesta."
 	if answer == nil {
 		msg = "Quitaste la respuesta marcada."

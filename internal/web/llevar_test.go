@@ -22,6 +22,9 @@ type edTroncos struct {
 	sent    []map[string]any
 	pending []any            // aprobaciones que esperan en v1
 	decided []map[string]any // los `approve` y `reject` recibidos
+	born    int              // si >0, hay un v1.1 nacido de v1@born
+	// reverted: si >0, ese @K de v1 se revirtió allí.
+	reverted int
 }
 
 // conV1 da al juguete un tronco v1 nacido de @1.
@@ -49,12 +52,23 @@ func (j *edToy) troncoOp(op string, args map[string]any) (any, *jigd.Error) {
 		return nil, &jigd.Error{Code: "InvalidArgument", Message: "operación desconocida: " + op}
 	}
 	switch op {
+	case "log": // las reversiones de v1
+		out := []any{}
+		if v1.reverted > 0 {
+			out = append(out, map[string]any{"tx": v1.reverted + 1, "kind": map[string]any{"type": "revert", "of": v1.reverted}})
+		}
+		return map[string]any{"records": out}, nil
 	case "trunks":
-		return map[string]any{"project": "jig", "open": 1, "max": 8, "trunks": []any{
+		list := []any{
 			map[string]any{"name": "principal", "state": "abierto", "origin": nil, "tip": j.tip()},
 			map[string]any{"name": "v1", "state": "abierto", "purpose": "arreglos de la 1.0", "origin": map[string]any{"trunk": "principal", "tx": 1}, "tip": v1.tip,
 				"pending_graft": map[string]any{"to": "principal", "ranges": []any{}, "count": 0}},
-		}}, nil
+		}
+		if v1.born > 0 {
+			list = append(list, map[string]any{"name": "v1.1", "state": "abierto", "origin": map[string]any{"trunk": "v1", "tx": v1.born}, "tip": 1,
+				"pending_graft": map[string]any{"to": "v1", "ranges": []any{}, "count": 0}})
+		}
+		return map[string]any{"project": "jig", "open": 1, "max": 8, "trunks": list}, nil
 	case "approvals":
 		if args["trunk"] == "v1" {
 			return map[string]any{"approvals": v1.pending}, nil
@@ -187,6 +201,36 @@ func TestLlevarUnCambioAUnaVersion(t *testing.T) {
 		t.Error("si ya está no hay formulario")
 	}
 	expect(t, e.get(t, carryPageURL+"?destino=v9"), http.StatusNotFound, "No hay un tronco abierto")
+}
+
+// Revertido allí, ni la cabecera ni el diálogo lo dan por llevado; vuelto a llevar, sí.
+func TestLlevarRevertidoEnElTronco(t *testing.T) {
+	e, toy := newEdEnv(t)
+	v1 := toy.conV1()
+	edRedirect(t, e.postForm(t, carryPageURL, carryForm("la 1.0 lo necesita")), "/equipo/jig/cambio/2")
+	toy.mu.Lock()
+	v1.reverted = v1.tip
+	v1.tip++
+	toy.mu.Unlock()
+
+	w := e.get(t, "/equipo/jig/cambio/2")
+	expect(t, w, 200, "ya no está allí")
+	if strings.Contains(w.Body.String(), "También en") {
+		t.Error("revertido en v1, la cabecera no dice que está allí")
+	}
+	expect(t, e.get(t, carryToV1), 200, "y allí se deshizo. Si lo quieres de nuevo", "--again")
+}
+
+// El diálogo sigue la cadena: un tronco nacido de la versión que ya tenía el cambio también lo trae.
+func TestLlevarSigueLaCadena(t *testing.T) {
+	e, toy := newEdEnv(t)
+	v1 := toy.conV1()
+	edRedirect(t, e.postForm(t, carryPageURL, carryForm("la 1.0 lo necesita")), "/equipo/jig/cambio/2")
+	toy.mu.Lock()
+	v1.born = v1.tip
+	toy.mu.Unlock()
+
+	expect(t, e.get(t, carryPageURL+"?destino=v1.1"), 200, "Este tronco nació de", "v1@2", "No hay nada que llevar")
 }
 
 func TestLlevarUnCambioQueChoca(t *testing.T) {

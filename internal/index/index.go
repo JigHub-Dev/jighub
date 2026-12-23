@@ -27,17 +27,24 @@ func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project stor
 		return 0, 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
 	}
 	tip = head.Tip
-	state, err := q.GetIndexState(ctx, project.ID)
-	var done int64
-	switch {
-	case err == nil:
-		done = state.IndexedTip
-	case !errors.Is(err, pgx.ErrNoRows): // empezar de cero por un fallo de lectura haría retroceder el avance guardado
-		return 0, tip, fmt.Errorf("índice de %s: %w", project.Slug, err)
+	done, err := indexedTip(ctx, q, project)
+	if err != nil {
+		return 0, tip, err
 	}
 	if int64(tip) <= done {
 		return 0, tip, nil
 	}
+	turn := turnOf(turnLog, project.ID)
+	if !tryTurn(turn) {
+		if err := waitTurn(ctx, turn); err != nil {
+			return 0, tip, fmt.Errorf("índice de %s: %w", project.Slug, err)
+		}
+		if done, err = indexedTip(ctx, q, project); err != nil || int64(tip) <= done { // lo hizo quien tenía el turno
+			<-turn
+			return 0, tip, err
+		}
+	}
+	defer func() { <-turn }()
 	// Con mucho atraso, antes los más nuevos: la lista del tronco los enseña mientras se pone al día el resto. No cuentan como
 	// avance ni como añadidos; su tanda los vuelve a guardar.
 	if tip-uint64(done) > batch {
@@ -57,6 +64,19 @@ func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project stor
 		}
 	}
 	return added, tip, nil
+}
+
+// indexedTip es hasta qué @N llega el índice (0 si todavía no hay).
+func indexedTip(ctx context.Context, q store.Querier, project store.Project) (int64, error) {
+	state, err := q.GetIndexState(ctx, project.ID)
+	switch {
+	case err == nil:
+		return state.IndexedTip, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return 0, nil
+	}
+	// empezar de cero por un fallo de lectura haría retroceder el avance guardado
+	return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
 }
 
 // indexRange guarda los registros de @from a @to y devuelve cuántos fueron. jig los da del más nuevo al más viejo.

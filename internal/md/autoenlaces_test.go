@@ -57,7 +57,7 @@ func TestAutoenlaceEnUnComentario(t *testing.T) {
 	}
 	for _, src := range []string{
 		"`JIRA-1`", "```\nJIRA-1\n```", "    JIRA-1", "[JIRA-1](https://otro.example/)", "[ver JIRA-1](https://otro.example/)", "![JIRA-1](x.png)",
-		"https://otro.example/JIRA-1", "<https://otro.example/?t=JIRA-1>", "XJIRA-1", "éJIRA-1", "jira-1", "JIRA-1a", "JIRA-1.2", "JIRA-", `JIRA\-1`,
+		"https://otro.example/JIRA-1", "<https://otro.example/?t=JIRA-1>", "XJIRA-1", "éJIRA-1", "JIRA-1a", "JIRA-1.2", "JIRA-", `JIRA\-1`,
 		"a/JIRA-1", "a.JIRA-1", "JIRA-1234567890123456789",
 	} {
 		out, err := RenderRich([]byte(src), jira)
@@ -67,6 +67,10 @@ func TestAutoenlaceEnUnComentario(t *testing.T) {
 		if strings.Contains(out, "ref-externa") {
 			t.Errorf("%q no debía enlazar: %s", src, out)
 		}
+	}
+	// El prefijo no mira mayúsculas; el texto queda como se escribió.
+	if out, err := RenderRich([]byte("jira-123"), jira); err != nil || !strings.Contains(out, `href="https://ejemplo.atlassian.net/browse/JIRA-123">jira-123</a>`) {
+		t.Errorf("jira-123: %v %s", err, out)
 	}
 	// Un prefijo con guion bajo, que goldmark parte en trozos.
 	out, err := RenderRich([]byte("Arregla BUG_12 ya"), conReglas{{Prefix: "BUG_", URL: "https://b.example/<num>"}})
@@ -133,5 +137,19 @@ func TestReferenciasAutomaticasEnNotasDeVersion(t *testing.T) {
 	}
 	if out, err = RenderReadme(src, HTMLOptions{}); err != nil || strings.Contains(out, "browse/") {
 		t.Fatalf("sin reglas no enlaza: %v %s", err, out)
+	}
+}
+
+// «jira-7» enlaza como «JIRA-7», con el texto tal como se escribió; entre dos reglas que solo cambian en eso gana la igual.
+func TestAutoenlaceSinMirarMayusculas(t *testing.T) {
+	rules := []Autolink{{Prefix: "JIRA-", URL: "https://a.example/<num>"}, {Prefix: "jira-", URL: "https://b.example/<num>"}}
+	if out := AutolinkText("Jira-7", rules[:1]); !strings.Contains(out, `href="https://a.example/7">Jira-7</a>`) {
+		t.Errorf("sin mirar mayúsculas: %s", out)
+	}
+	if out := AutolinkText("jira-7", rules); !strings.Contains(out, "https://b.example/7") {
+		t.Errorf("la escrita igual gana: %s", out)
+	}
+	if got := MergeAutolinks(rules[:1], rules[1:]); len(got) != 1 {
+		t.Errorf("la del proyecto gana a la de la organización: %v", got)
 	}
 }

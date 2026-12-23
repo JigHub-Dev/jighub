@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"jighub/internal/conv"
 	"jighub/internal/horario"
 	"jighub/internal/issues"
 	"jighub/internal/store"
@@ -30,9 +33,18 @@ func TestQueueRespectsAgentHours(t *testing.T) {
 		t.Fatal(err)
 	}
 	var closed *horario.Closed
+	var told []time.Time
+	e.svc.OnOffHours = func(_ context.Context, _ conv.Project, agent uuid.UUID, until time.Time) {
+		if agent == bot.ID {
+			told = append(told, until)
+		}
+	}
 	_, err = e.svc.Take(ctx, e.cp, e.taker(t, "nocturno"))
 	if !errors.As(err, &closed) || !closed.Until.Equal(time.Date(2026, 12, 21, 22, 0, 0, 0, time.UTC)) {
 		t.Fatalf("fuera de horario: %v", err)
+	}
+	if len(told) != 1 || !told[0].Equal(closed.Until) {
+		t.Fatalf("OnOffHours: %v", told)
 	}
 	now = closed.Until
 	var got *issues.Taken

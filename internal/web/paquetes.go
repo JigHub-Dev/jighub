@@ -26,6 +26,7 @@ func init() {
 	flashTexts["paquete-ajustes"] = [2]string{"ok", "Ajuste guardado."}
 	auditLabels["package.published"] = "Publicó un paquete"
 	auditLabels["package.retracted"] = "Retiró una versión de un paquete"
+	auditLabels["package.restored"] = "Sacó de la papelera una versión de un paquete"
 	auditLabels["package.tagged"] = "Cambió las etiquetas de un paquete"
 	auditLabels["package.settings"] = "Cambió cuántas versiones conserva un paquete"
 }
@@ -286,23 +287,15 @@ func (s *Server) pkgHelp(ref ProjectRef, pkg packages.Package, v packages.Versio
 	base := strings.TrimRight(s.cfg.BaseURL, "/")
 	private := ref.Project.Visibility != authz.VisPublic
 	if pkg.Format == packages.NPM {
-		setup = "@" + ref.Org.Slug + ":registry=" + base + npmRegistryPath
-		if private {
-			_, host, _ := strings.Cut(base, "//") // .npmrc nombra el registro sin el esquema
-			setup += "\n//" + host + npmRegistryPath + ":_authToken=${JIGHUB_TOKEN}"
-		}
+		setup = packages.NPMRC(base, ref.Org.Slug, private)
 		if v.Version != "" {
 			install = "npm install @" + ref.Org.Slug + "/" + pkg.Name + "@" + v.Version
 		}
 		return setup, install
 	}
 	if v.File != nil {
-		install = "curl -fL -o " + shellQuote(v.File.Name)
-		if private {
-			install += ` -H "Authorization: Bearer $JIGHUB_TOKEN"`
-		}
-		install += " " + shellQuote(base+genericPrefix+ref.Org.Slug+"/"+ref.Project.Slug+"/"+pkg.Name+"/"+v.Version+"/"+url.PathEscape(v.File.Name)) +
-			"\necho " + shellQuote(v.File.SHA256+"  "+v.File.Name) + " | sha256sum -c"
+		install = packages.DownloadCommand(packages.GenericURL(base, ref.Org.Slug, ref.Project.Slug, pkg.Name, v.Version, v.File.Name),
+			v.File.Name, v.File.SHA256, private)
 	}
 	return "", install
 }
@@ -343,7 +336,7 @@ func (s *Server) pkgRetract(w http.ResponseWriter, r *http.Request, ref ProjectR
 	}
 	err := s.mayRetract(r.Context(), actorOf(&u), ref.Project)
 	if err == nil {
-		err = s.pkgs.Retract(r.Context(), ref.Project, pkg, r.PostFormValue("version"), u.Handle)
+		err = s.pkgs.Retract(r.Context(), ref.Project, pkg, r.PostFormValue("version"), actorOf(&u))
 	}
 	if err != nil {
 		s.pkgFail(w, r, err)
@@ -370,7 +363,7 @@ func (s *Server) pkgKeep(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 		err = s.mayRetract(r.Context(), actorOf(&u), ref.Project)
 	}
 	if err == nil {
-		err = s.pkgs.SetKeep(r.Context(), ref.Project, pkg, keep, u.Handle)
+		err = s.pkgs.SetKeep(r.Context(), ref.Project, pkg, keep, actorOf(&u))
 	}
 	if err != nil {
 		s.pkgFail(w, r, err)

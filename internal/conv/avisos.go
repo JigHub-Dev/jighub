@@ -3,6 +3,7 @@ package conv
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/antes"
+	"jighub/internal/autoria"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -118,13 +120,25 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 		}
 		to = []store.User{u}
 	} else if n.RecipientAgent != nil {
-		us, err := antes.Users(ctx, q, []string{*n.RecipientAgent}) // el nombre de jig puede ser el de antes de la cuenta
+		u, found, err := agentAccount(ctx, q, n.ProjectID, *n.RecipientAgent)
 		if err != nil {
 			return false, err
 		}
-		for _, u := range us {
+		if found {
 			to = append(to, u)
 		}
+	}
+	// Lo que un agente hace no le avisa a él mismo (tomar de la cola, anotar un reparo en su cambio).
+	if ownNotice(actor, to, n.RecipientAgent) {
+		return false, nil
+	}
+	// Dirigido a un agente por su nombre de jig: si hay una cuenta de agente con ese nombre que es del proyecto, el aviso va
+	// también a ella. Sin esto no lo lee nadie: «mis avisos» (API, MCP, jh) busca por la cuenta.
+	named := false
+	if n.RecipientUserID == nil && len(to) > 0 && to[0].Kind == "agent" && s.reads(ctx, to[0].ID, n.ProjectID) &&
+		(s.Member == nil || s.Member(ctx, to[0].ID, n.ProjectID)) {
+		id := to[0].ID
+		n.RecipientUserID, named = &id, true
 	}
 	if actor.UserID != nil {
 		silenced, err := notify.Silenced(ctx, q, *actor.UserID, to)
@@ -145,7 +159,8 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 			return false, err
 		}
 		for _, r := range sent {
-			if same(r.RecipientUserID, n.RecipientUserID) && same(r.RecipientAgent, n.RecipientAgent) {
+			// Una cuenta recibe uno por comentario, la nombren por la cuenta o por su nombre de jig.
+			if same(r.RecipientUserID, n.RecipientUserID) && (n.RecipientUserID != nil || same(r.RecipientAgent, n.RecipientAgent)) {
 				return false, nil
 			}
 		}
@@ -154,6 +169,10 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 		// Cerrar y reabrir, o quitar y volver a asignar, no apila avisos iguales sin leer.
 		unread, err := q.HasUnreadNotice(ctx, store.HasUnreadNoticeParams{ProjectID: n.ProjectID, SubjectKind: n.SubjectKind,
 			SubjectKey: n.SubjectKey, Kind: n.Kind, FromName: n.FromName, RecipientUserID: n.RecipientUserID, RecipientAgent: n.RecipientAgent})
+		if err == nil && !unread && named { // o ya le llegó a su cuenta, sin nombre
+			unread, err = q.HasUnreadNotice(ctx, store.HasUnreadNoticeParams{ProjectID: n.ProjectID, SubjectKind: n.SubjectKind,
+				SubjectKey: n.SubjectKey, Kind: n.Kind, FromName: n.FromName, RecipientUserID: n.RecipientUserID})
+		}
 		if err != nil || unread && n.Kind != "review" && n.Kind != "review_ok" {
 			return false, err
 		}
@@ -172,6 +191,40 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 		})
 	}
 	return true, q.InsertNotice(ctx, n.InsertNoticeParams)
+}
+
+// agentAccount es la cuenta de un nombre de jig: la que la organización vinculó a ese nombre (autoria) o, sin vínculo, la que
+// se llama así o se llamaba. Una «sesión/subagente» es la cuenta de la sesión.
+func agentAccount(ctx context.Context, q *store.Queries, project uuid.UUID, name string) (store.User, bool, error) {
+	p, err := q.GetProjectByID(ctx, project)
+	if err != nil {
+		return store.User{}, false, err
+	}
+	id, err := autoria.CuentaDeNombre(ctx, q, p.OrgID, name, "")
+	if err != nil {
+		return store.User{}, false, err
+	}
+	if id != nil {
+		u, err := q.GetUser(ctx, *id)
+		return u, err == nil, err
+	}
+	session, _, _ := strings.Cut(name, "/")
+	us, err := antes.Users(ctx, q, []string{session})
+	if err != nil {
+		return store.User{}, false, err
+	}
+	for _, u := range us {
+		return u, true, nil
+	}
+	return store.User{}, false, nil
+}
+
+// ownNotice dice si quien recibe es el mismo agente que hizo lo que se avisa; to son las cuentas del destinatario.
+func ownNotice(actor Actor, to []store.User, agent *string) bool {
+	if actor.UserID != nil && len(to) > 0 && to[0].Kind == "agent" && to[0].ID == *actor.UserID {
+		return true
+	}
+	return actor.Kind == "agent" && agent != nil && strings.EqualFold(actor.Name, *agent)
 }
 
 func same[T comparable](a, b *T) bool {

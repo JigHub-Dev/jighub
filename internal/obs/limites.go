@@ -19,9 +19,10 @@ const (
 	LimiterDescargas   = "descargas"    // descargas simultáneas por proyecto
 	LimiterReportes    = "reportes"     // reportes sin cuenta por IP (/reportar)
 	LimiterCSV         = "csv"          // descargas en CSV de issues y tableros, por persona
+	LimiterCodigo      = "codigo"       // consultas pesadas de código a la vez, por cuenta y en total (internal/sobrecarga)
 )
 
-var limiterNames = []string{LimiterGlobal, LimiterCeremonias, LimiterCodigos, LimiterBloqueo, LimiterToken, LimiterAPI, LimiterCuotaIssues, LimiterEdicion, LimiterDescargas, LimiterReportes, LimiterCSV}
+var limiterNames = []string{LimiterGlobal, LimiterCeremonias, LimiterCodigos, LimiterBloqueo, LimiterToken, LimiterAPI, LimiterCuotaIssues, LimiterEdicion, LimiterDescargas, LimiterReportes, LimiterCSV, LimiterCodigo}
 
 // RateLimited cuenta las respuestas 429 por límite de uso, por limitador. Es la cifra exacta: jighub_http_requests_total{code="4xx"}
 // mezcla los 429 con todos los demás 4xx.
@@ -36,7 +37,16 @@ func init() {
 	}
 	Default.Register(RateLimited)
 	Default.Register(BodyTooLarge)
+	Default.Register(HeavyTimeouts)
+	Default.Register(HeavyShared)
 }
+
+// HeavyTimeouts cuenta las consultas pesadas de código que pasaron su plazo, y HeavyShared las que se contestaron con la
+// respuesta de otra idéntica en marcha (internal/sobrecarga).
+var (
+	HeavyTimeouts = &Counter{name: "jighub_code_query_timeouts_total", help: "Consultas pesadas de código cortadas por su plazo."}
+	HeavyShared   = &Counter{name: "jighub_code_query_shared_total", help: "Consultas pesadas de código contestadas con la respuesta de otra idéntica."}
+)
 
 // CountRateLimited anota un 429 del limitador dado (una de las constantes Limiter…).
 func CountRateLimited(limiter string) { RateLimited.Inc(limiter) }

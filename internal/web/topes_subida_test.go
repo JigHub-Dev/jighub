@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -40,12 +41,47 @@ func TestTopesDeSubidaSalenDeLaInstalacion(t *testing.T) {
 			svc, _ := auth.New(pool, q, cfg.BaseURL, false)
 			e := &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: pool}
 			e.login(t)
+			// Los primeros pasos dicen los topes que anuncia el jigd de la prueba; si no los anuncia (303), los de la
+			// configuración, que es lo que dice siempre la ayuda.
+			l, err := jigd.New(jd.Socket).UploadLimits(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, path := range []string{"/equipo/vacio/", "/ayuda/traer-repositorio"} {
-				b := expect(t, e.get(t, path), 200, c.want)
-				if strings.Contains(b, "256 MB") || strings.Contains(b, "{{topes}}") {
+				wants := []string{c.want}
+				if path == "/equipo/vacio/" && l != nil {
+					wants = []string{fmt.Sprintf("%d MB por subida", l.LandMaxBytes>>20),
+						fmt.Sprintf("Los archivos de más de %d MB no entran", l.MaxFileBytes>>20)}
+					if l.FilesPerProject > 0 {
+						wants = append(wants, milesTope(l.FilesPerProject)+" archivos por proyecto")
+					}
+				}
+				b := expect(t, e.get(t, path), 200, wants[0])
+				for _, want := range wants[1:] {
+					if !strings.Contains(b, want) {
+						t.Errorf("%s: no dice %q", path, want)
+					}
+				}
+				if path == "/equipo/vacio/" {
+					for _, want := range []string{"Si la subida falla", "git fetch --unshallow", "blocked by security rules", "no es un avance directo del tronco"} {
+						if !strings.Contains(b, want) {
+							t.Errorf("los primeros pasos no dicen %q", want)
+						}
+					}
+				}
+				announced := path == "/equipo/vacio/" && l != nil
+				if (!announced && strings.Contains(b, "256 MB")) || strings.Contains(b, "{{topes}}") {
 					t.Errorf("%s: queda un tope escrito a mano o sin rellenar", path)
 				}
 			}
 		})
 	}
+}
+
+// milesTope escribe 1000000 como la pantalla: «1 000 000».
+func milesTope(n int64) string {
+	if n < 1000 {
+		return fmt.Sprint(n)
+	}
+	return fmt.Sprintf("%s %03d", milesTope(n/1000), n%1000)
 }

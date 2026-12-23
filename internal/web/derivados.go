@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"jighub/internal/espacio"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
+	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -39,6 +41,7 @@ type ForksVM struct {
 	Forks     []CardVM
 	CanDerive bool
 	Total     int
+	UpToDate  int // derivados que no le deben ningún cambio al original
 }
 
 func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -61,8 +64,55 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	// Las tarjetas son de los que ya pasaron authz, cada uno en su organización.
 	cards, _ := s.com.CardsOf(rls.Maintenance(ctx, "derivados: tarjetas de los que quien mira puede ver"), ids)
 	vm.Forks = cardVMs(cards)
+	s.forkNetwork(ctx, &vm, cards, rows, ref.Project)
 	vm.CanDerive = true
 	s.render(w, r, http.StatusOK, forksPageView(vm))
+}
+
+// forkNetwork dice en cada tarjeta cuántos cambios del original le faltan a ese derivado. cards ya pasaron authz y van en el
+// orden de vm.Forks. Si algo falla, la lista sale sin la frase.
+func (s *Server) forkNetwork(ctx context.Context, vm *ForksVM, cards []community.Card, rows []store.ListForksAcrossOrgsRow, origin store.Project) {
+	if len(cards) == 0 || s.props == nil {
+		return
+	}
+	lr, err := s.jd.Log(ctx, origin.JigdProject, 0, 0, 1)
+	if err != nil {
+		slog.WarnContext(ctx, "derivados: no se pudo leer la punta del original", "proyecto", origin.ID, "error", err)
+		return
+	}
+	byID := map[uuid.UUID]store.ListForksAcrossOrgsRow{}
+	for _, f := range rows {
+		byID[f.ID] = f
+	}
+	for i, c := range cards {
+		if i == proposals.NetworkMax {
+			break
+		}
+		f, ok := byID[c.Project.ID]
+		if !ok {
+			continue
+		}
+		fork := store.Project{ID: f.ID, OrgID: f.OrgID, OriginTx: f.OriginTx, Visibility: f.Visibility}
+		n, known, err := s.props.Behind(rls.WithOrgs(ctx, f.OrgID, origin.OrgID), fork, origin, lr.Tip)
+		if err != nil {
+			slog.WarnContext(ctx, "derivados: no se pudo saber si uno está al día", "proyecto", f.ID, "error", err)
+			continue
+		}
+		if !known {
+			continue
+		}
+		if n == 0 {
+			vm.UpToDate++
+		}
+		vm.Forks[i].Upstream = upstreamText(n)
+	}
+}
+
+func upstreamText(behind int) string {
+	if behind == 0 {
+		return "Al día"
+	}
+	return "Le faltan " + plural(behind, "cambio", "cambios")
 }
 
 // ForkFormVM es el formulario «Derivar».
@@ -100,19 +150,16 @@ func (s *Server) visibleOrigin(ctx context.Context, p store.Project, u *store.Us
 func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organization {
 	s.ensureSpace(ctx, u)
 	var out []store.Organization
-	all, err := s.q.ListAllOrgs(ctx)
+	// Solo donde la cuenta es miembro, también si administra la instalación: crear lo pide siempre, y preguntar por cada
+	// organización del sitio costaba segundos por página.
+	mine, err := s.q.ListMemberOrgs(rls.Maintenance(ctx, "crear y derivar: las organizaciones de la cuenta"), u.ID)
 	if err != nil {
+		slog.ErrorContext(ctx, "no se pudieron leer las organizaciones de la cuenta", "usuario", u.Handle, "error", err)
 		return nil
 	}
 	actor := authz.ActorOf(u)
-	for _, o := range all {
+	for _, o := range mine {
 		// Cada organización se mira con su propio contexto: con el del origen la RLS oculta las demás membresías.
-		// Administrar la instalación permite crear en cualquiera; aquí solo se ofrece donde la cuenta es miembro.
-		if actor.Admin {
-			if _, err := s.q.GetOrgMemberRole(rls.WithOrg(ctx, o.ID), store.GetOrgMemberRoleParams{OrgID: o.ID, UserID: u.ID}); err != nil {
-				continue
-			}
-		}
 		if s.authz.Can(rls.WithOrg(ctx, o.ID), actor, authz.OrgProjectCreate, authz.OrgRes(o.ID)) {
 			out = append(out, o)
 		}
@@ -121,11 +168,7 @@ func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organi
 }
 
 func (s *Server) canDerive(ctx context.Context, u store.User, ref ProjectRef) bool {
-	act := authz.ProjectRead
-	if ref.Project.Visibility != authz.VisPublic {
-		act = authz.ProjectLand // derivar de un proyecto no público exige permiso de escritura
-	}
-	return s.can(ctx, &u, act, ref)
+	return s.can(ctx, &u, community.DeriveAction(ref.Project), ref)
 }
 
 func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {

@@ -100,6 +100,9 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 	if !strings.Contains(src, `"`+o.Package+`"`) && !strings.Contains(src, "`"+o.Package+"`") {
 		return File{}, false
 	}
+	if isTempl(file) {
+		return templUses(o, mod, src)
+	}
 	fset := token.NewFileSet()
 	// Con la resolución de objetos del analizador: un identificador declarado en el archivo tapa al paquete del mismo nombre.
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
@@ -126,7 +129,7 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 		if spec != o.Package {
 			continue
 		}
-		res.imported(fset.Position(im.Pos()).Line)
+		res.imported(fset.PositionFor(im.Pos(), false).Line)
 		switch local {
 		case "_":
 		case ".":
@@ -148,7 +151,7 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 			}
 			x, plain := n.X.(*ast.Ident)
 			pkg := plain && x.Obj == nil && packages[x.Name]
-			line := fset.Position(n.Sel.Pos()).Line
+			line := fset.PositionFor(n.Sel.Pos(), false).Line
 			switch {
 			case o.Member:
 				if !pkg {
@@ -160,7 +163,7 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 		case *ast.Ident:
 			if dot && !o.Member && n.Name == o.Name && n.Obj == nil && !selected[n] {
 				res.doubt("lo importa con punto: el nombre suelto puede ser de otra cosa")
-				res.maybe = append(res.maybe, fset.Position(n.Pos()).Line)
+				res.maybe = append(res.maybe, fset.PositionFor(n.Pos(), false).Line)
 			}
 		}
 		return true
@@ -168,6 +171,11 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 	if o.Member {
 		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
 	}
+	return goResult(res, o, mod)
+}
+
+// goResult cierra el análisis de un archivo Go o templ con lo que dice su go.mod.
+func goResult(res *found, o *Origin, mod goMod) (File, bool) {
 	declared := ""
 	if mod.Requires[o.goModule] {
 		declared = mod.Path

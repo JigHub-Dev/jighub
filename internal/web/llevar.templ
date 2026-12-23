@@ -80,15 +80,25 @@ templ carryTargets(vm LlevarVM) {
 							<span class="mut">{ t.Purpose }</span>
 						}
 					</span>
-					if t.As > 0 {
+					if t.Undone {
+						<span class="llevar-esta">
+							@ui.Icon("undo-2")
+							<span>Entró como <a class="mono" href={ templ.SafeURL(vm.on(t.Trunk, t.As)) }>{ txs(t.As) }</a> y allí se deshizo</span>
+						</span>
+					} else if t.As > 0 {
 						<span class="llevar-esta">
 							@ui.Icon("circle-check")
 							<span>Ya está, como <a class="mono" href={ templ.SafeURL(vm.on(t.Trunk, t.As)) }>{ txs(t.As) }</a></span>
 						</span>
+					} else if t.CameFrom {
+						<span class="llevar-esta">
+							@ui.Icon("circle-check")
+							<span>El cambio salió de aquí</span>
+						</span>
 					} else if t.BornFrom > 0 {
 						<span class="llevar-esta">
 							@ui.Icon("circle-check")
-							<span>Ya lo trae: nació de <span class="mono">principal{ txs(t.BornFrom) }</span></span>
+							<span>Ya lo trae: nació de <span class="mono">{ t.BornOn() }{ txs(t.BornFrom) }</span></span>
 						</span>
 					} else if t.Trunk == vm.Selected.Trunk {
 						<span class="mut">Elegido</span>
@@ -105,15 +115,25 @@ templ carryTargets(vm LlevarVM) {
 templ carryResult(vm LlevarVM) {
 	<section class="llevar-resultado" aria-labelledby="llevar-resultado-t">
 		<h2 id="llevar-resultado-t">En <span class="mono">{ vm.Selected.Trunk }</span></h2>
-		if vm.Preview.As > 0 {
+		if vm.Preview.Undone {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("undo-2")
+				<span>Entró como <a class="mono" href={ templ.SafeURL(vm.on(vm.Selected.Trunk, vm.Preview.As)) }>{ txs(vm.Preview.As) }</a> y allí se deshizo. Si lo quieres de nuevo, desde una máquina con jig: <code>jig graft principal{ txs(vm.Tx) } "por qué" --again</code>.</span>
+			</p>
+		} else if vm.Preview.As > 0 {
 			<p class="prop-aviso" role="status">
 				@ui.Icon("circle-check")
 				<span>Ya está como <a class="mono" href={ templ.SafeURL(vm.on(vm.Selected.Trunk, vm.Preview.As)) }>{ txs(vm.Preview.As) }</a>. No se aplica otra vez. Si allí se deshizo y lo quieres de nuevo, desde una máquina con jig: <code>jig graft principal{ txs(vm.Tx) } "por qué" --again</code>.</span>
 			</p>
+		} else if vm.Preview.CameFrom {
+			<p class="prop-aviso" role="status">
+				@ui.Icon("circle-check")
+				<span>{ txs(vm.Tx) } llegó a principal desde este tronco. No hay nada que llevar.</span>
+			</p>
 		} else if vm.Preview.BornFrom > 0 {
 			<p class="prop-aviso" role="status">
 				@ui.Icon("circle-check")
-				<span>Este tronco nació de <span class="mono">principal{ txs(vm.Preview.BornFrom) }</span>, que ya incluye { txs(vm.Tx) }. No hay nada que llevar.</span>
+				<span>Este tronco nació de <span class="mono">{ vm.Preview.BornOn() }{ txs(vm.Preview.BornFrom) }</span>, que ya incluye { txs(vm.Tx) }. No hay nada que llevar.</span>
 			</p>
 		} else if vm.Preview.Nothing {
 			<p class="prop-aviso" role="status">

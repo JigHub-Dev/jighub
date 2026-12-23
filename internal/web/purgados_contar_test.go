@@ -42,8 +42,12 @@ func snapshot(t *testing.T, w *wikiEnv, dir string) map[string]string {
 		if name == "instance_settings" {
 			where = ` WHERE key <> 'purga.sin_aplicar'`
 		}
-		// La marca de cuarentena es lo único que puede cambiar en una fila.
+		// La marca de cuarentena es lo único que puede cambiar en una fila. En la cola de lo que jig tiene que cerrar, además,
+		// si el apunte es un cierre de verdad y su versión: la prueba lo exige aparte.
 		row := `(to_jsonb(fila) - 'quarantined_at')::text`
+		if name == "jig_pending_closes" {
+			row = `(to_jsonb(fila) - 'confirm_only' - 'version')::text`
+		}
 		out["tabla "+name] = w.text(t, `SELECT count(*)::text || ' ' || coalesce(md5(string_agg(`+row+`, E'\n' ORDER BY `+row+`)), '') FROM `+
 			pgx.Identifier{name}.Sanitize()+` fila`+where)
 	}
@@ -79,7 +83,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	img, mdImg := w.subida(t)
 	otraImg, mdOtra := w.subida(t)
 	expect(t, w.cpost(t, issuesDeJig, url.Values{"titulo": {"zztituloqueda"}, "body": {mdImg + "\n" + mdOtra}}), http.StatusSeeOther)
-	expect(t, w.cpost(t, issuesDeJig, url.Values{"titulo": {"zztituloanotado"}, "body": {"cuerpo"}}), http.StatusSeeOther)
+	expect(t, w.cpost(t, issuesDeJig, url.Values{"titulo": {"zzanotado"}, "body": {"cuerpo"}}), http.StatusSeeOther)
 	for _, text := range []string{"zzcomentarioanotado", "zzcomentarioqueda"} {
 		expect(t, w.cpost(t, issuesDeJig+"/1/comentarios", url.Values{"body": {text}}), http.StatusSeeOther)
 	}
@@ -109,14 +113,32 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Apartar un comentario mueve su texto y sus copias a quarantine_stash: ninguna fila se va, y al soltar la línea todo es
+	// igual que antes.
+	moved := map[string]bool{}
+	for _, name := range []string{"conv_comments", "conv_revisions", "conv_notices", "notifications", "events", "webhook_deliveries"} {
+		moved["tabla "+name] = true
+	}
+	rowsOf := func(v string) string { n, _, _ := strings.Cut(v, " "); return n }
 	after := snapshot(t, w, dir)
 	for what, was := range before {
-		if after[what] != was {
+		switch {
+		case what == "tabla quarantine_stash":
+		case moved[what]:
+			if rowsOf(after[what]) != rowsOf(was) {
+				t.Errorf("con contar faltan o sobran filas en %s: %s → %s", what, was, after[what])
+			}
+		case after[what] != was:
 			t.Errorf("con contar cambió %s: %s → %s", what, was, after[what])
 		}
 	}
 	if len(after) != len(before) {
 		t.Errorf("con contar aparecieron o faltan tablas o archivos: %d → %d", len(before), len(after))
+	}
+	// Apartar un proyecto público lo cierra también en jig: el apunte que lo pide se escribe contando, o lo eliminado que
+	// volvió se seguiría leyendo por jig sin cuenta. No borra nada y al soltar jig vuelve a lo que diga el proyecto.
+	if n := w.count(t, `SELECT count(*) FROM jig_pending_closes WHERE jigd_project = $1 AND NOT confirm_only`, w.project.JigdProject); n != 1 {
+		t.Errorf("cierres apuntados para jig con el proyecto apartado: %d, se esperaba 1", n)
 	}
 	notice := w.text(t, `SELECT value FROM instance_settings WHERE key = 'purga.sin_aplicar'`)
 	for _, want := range []string{"comentario: 1", "imagen: 1", "titulo-issue: 1", "fragmento: 1"} {
@@ -139,6 +161,23 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		}
 	}
 
+	writeList := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, purgados.FileName), []byte(text), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.srv.ReapplyPurged(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeList("")
+	released := snapshot(t, w, dir)
+	for what, was := range before {
+		if !strings.HasPrefix(what, "archivo ") && released[what] != was {
+			t.Errorf("al soltar no volvió igual %s: %s → %s", what, was, released[what])
+		}
+	}
+	writeList(list)
 	// Con la purga encendida: lo anotado, y solo eso.
 	w.srv.Conversation().PurgeEnabled = true
 	if err := w.srv.ReapplyPurged(ctx); err != nil {
@@ -150,7 +189,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	}{
 		"el comentario anotado":   {`SELECT count(*) FROM conv_comments WHERE body = 'zzcomentarioanotado'`, 0},
 		"el otro comentario":      {`SELECT count(*) FROM conv_comments WHERE body = 'zzcomentarioqueda' AND deleted_at IS NULL`, 1},
-		"el título anotado":       {`SELECT count(*) FROM issues WHERE title = 'zztituloanotado'`, 0},
+		"el título anotado":       {`SELECT count(*) FROM issues WHERE title = 'zzanotado'`, 0},
 		"el otro título":          {`SELECT count(*) FROM issues WHERE title = 'zztituloqueda'`, 1},
 		"el fragmento anotado":    {`SELECT count(*) FROM snippets WHERE description = 'zzfragmentoanotado'`, 0},
 		"el otro fragmento":       {`SELECT count(*) FROM snippets WHERE description = 'zzfragmentoqueda'`, 1},

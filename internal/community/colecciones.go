@@ -84,7 +84,7 @@ type Collection struct {
 
 const collectionSelect = `
 SELECT c.id, c.slug, c.title, c.description, c.org_id, coalesce(o.slug, ''), coalesce(o.name, ''), c.updated_at,
-       (SELECT count(*) FROM collection_items i JOIN projects p ON p.id = i.project_id WHERE i.collection_id = c.id AND p.visibility = 'public' AND p.listed),
+       (SELECT count(*) FROM collection_items i JOIN projects p ON p.id = i.project_id WHERE i.collection_id = c.id AND ` + listedProject + `),
        (SELECT count(*) FROM collection_items i WHERE i.collection_id = c.id)
 FROM collections c LEFT JOIN organizations o ON o.id = c.org_id`
 
@@ -125,7 +125,7 @@ func (s *Service) CollectionBySlug(ctx context.Context, slug string) (Collection
 func (s *Service) CollectionProjects(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.project_id FROM collection_items i JOIN projects p ON p.id = i.project_id
-		WHERE i.collection_id = $1 AND p.visibility = 'public' AND p.listed ORDER BY i.position`, id)
+		WHERE i.collection_id = $1 AND `+listedProject+` ORDER BY i.position`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, 
 		var id uuid.UUID
 		err := s.pool.QueryRow(ctx, `
 			SELECT p.id FROM projects p JOIN organizations o ON o.id = p.org_id
-			WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2) AND p.visibility = 'public' AND p.listed`, org, proj).Scan(&id)
+			WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2) AND `+listedProject, org, proj).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, userError("«" + ref + "» no existe o no es un proyecto público que aparezca en el inicio")
 		}

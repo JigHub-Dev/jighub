@@ -10,8 +10,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -213,12 +216,28 @@ func (s *Service) UpdateType(ctx context.Context, org, id uuid.UUID, name, color
 }
 
 // DeleteType borra un tipo: sus issues quedan sin tipo.
-func (s *Service) DeleteType(ctx context.Context, org, id uuid.UUID) error {
-	n, err := s.q.DeleteIssueType(ctx, store.DeleteIssueTypeParams{ID: id, OrgID: org})
-	if err == nil && n == 0 {
+func (s *Service) DeleteType(ctx context.Context, org uuid.UUID, by authz.Actor, id uuid.UUID) error {
+	del := func(ctx context.Context, q store.Querier) error {
+		n, err := q.DeleteIssueType(ctx, store.DeleteIssueTypeParams{ID: id, OrgID: org})
+		if err == nil && n == 0 {
+			return ErrType
+		}
+		return err
+	}
+	if by.IsHuman() {
+		return del(ctx, s.q)
+	}
+	// Solo lo de esta organización entra en su papelera.
+	types, err := s.q.ListIssueTypes(ctx, org)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(types, func(t store.ListIssueTypesRow) bool { return t.ID == id }) {
 		return ErrType
 	}
-	return err
+	return papelera.Delete(ctx, s.pool, by, papelera.What{Kind: papelera.IssueType, ID: id, Org: org}, func(ctx context.Context, tx pgx.Tx) error {
+		return del(ctx, store.New(tx))
+	})
 }
 
 // SetType pone el tipo de un issue por su nombre; vacío lo quita.

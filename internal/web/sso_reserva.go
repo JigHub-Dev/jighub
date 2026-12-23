@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"jighub/internal/secretbox"
 	"jighub/internal/store"
 )
 
@@ -20,8 +21,10 @@ import (
 
 // ssoEntryKey es la clave de la dirección de entrada de una organización: un HMAC de su identificador y de la generación de la
 // clave, sin secreto que guardar.
-func (s *Server) ssoEntryKey(org store.Organization) string {
-	m := hmac.New(sha256.New, s.ssoKey)
+func (s *Server) ssoEntryKey(org store.Organization) string { return ssoEntryKeyWith(s.ssoKey, org) }
+
+func ssoEntryKeyWith(key []byte, org store.Organization) string {
+	m := hmac.New(sha256.New, key)
 	fmt.Fprintf(m, "jighub sso entrada:%s:%d", org.ID, org.SsoKeyGen)
 	return hex.EncodeToString(m.Sum(nil)[:16])
 }
@@ -31,8 +34,13 @@ func (s *Server) ssoExposed(r *http.Request, org store.Organization) bool {
 	if !org.Private {
 		return true
 	}
-	if key := r.URL.Query().Get("clave"); key != "" && hmac.Equal([]byte(key), []byte(s.ssoEntryKey(org))) {
-		return true
+	if key := r.URL.Query().Get("clave"); key != "" {
+		// Mientras se rota la clave de la instalación, la dirección repartida antes sigue abriendo.
+		for _, master := range secretbox.Claves(s.ssoKey) {
+			if hmac.Equal([]byte(key), []byte(ssoEntryKeyWith(master, org))) {
+				return true
+			}
+		}
 	}
 	u, ok := s.currentUser(r)
 	return ok && s.ssoKnows(r.Context(), org, u)

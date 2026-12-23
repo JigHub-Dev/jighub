@@ -38,14 +38,14 @@ func (s *Server) pushOffered(ctx context.Context, ref ProjectRef) bool {
 	return ok && err == nil
 }
 
-// withPushTab añade la pestaña «Envío a git» detrás de «Espejo» donde hay envío.
+// withPushTab añade la pestaña «Envío a git» detrás de «Entornos» donde hay envío.
 func withPushTab(vm ProjectSettingsVM, tabs []ui.TabItem) []ui.TabItem {
 	if !vm.CanPush {
 		return tabs
 	}
 	at := len(tabs)
 	for i, t := range tabs {
-		if t.Key == "espejo" {
+		if t.Key == "entornos" {
 			at = i + 1
 		}
 	}
@@ -141,7 +141,7 @@ func (s *Server) pushPage(w http.ResponseWriter, r *http.Request, ref ProjectRef
 
 func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
-	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) || !s.requireConfirmed(w, r, *u) {
+	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
 	m, err := s.onb.EnablePushMirror(r.Context(), c, onboarding.PushMirrorRequest{Project: ref.Project, URL: formVal(r, "url"), Branch: formVal(r, "rama"),
@@ -155,7 +155,7 @@ func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref ProjectR
 
 func (s *Server) pushRetry(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
-	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) || !s.requireConfirmed(w, r, *u) {
+	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
 	err := s.onb.RetryPushMirror(r.Context(), c, ref.Project, formVal(r, "token"))

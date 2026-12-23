@@ -113,7 +113,9 @@ func TestCommitsAPI(t *testing.T) {
 		{"borrar lo que cambió", one("4", `{"path":"docs/guia.md","delete":true}`), 409, "conflict"},
 		{"se borró después", one("3", `{"path":"viejo.txt","content":"a"}`), 409, "conflict"},
 		{"uno bien y uno en conflicto", one("4", `{"path":"a","content":"a"},{"path":"docs/guia.md","content":"a"}`), 409, "conflict"},
-		{"secreto sin confirmar", one("5", `{"path":".env","content":"A=1"}`), 422, "possible_secret"},
+		{"secreto sin confirmar", one("5", `{"path":"secrets.json","content":"A=1"}`), 422, "possible_secret"},
+		{"archivo de claves", one("5", `{"path":".env","content":"A=1"}`), 422, "invalid_paths"},
+		{"archivo de claves confirmado", `{"base_tx":5,"motive":"ejemplo","allow_secrets":[".env"],"files":[{"path":".env","content":"A=1"}]}`, 422, "invalid_paths"},
 		{"cuerpo de más de 12 MiB", one("5", `{"path":"a","content":"`+strings.Repeat("a", 12<<20)+`"}`), 413, "too_large"},
 	} {
 		if code, o, _ := f.send("POST", commitsURL, tok, c.body); code != c.status || errCode(o) != c.code {
@@ -146,7 +148,7 @@ func TestCommitsAPI(t *testing.T) {
 	}
 
 	sent = nil
-	if code, o, _ := f.send("POST", commitsURL, tok, `{"base_tx":5,"motive":"ejemplo","allow_secrets":[".env"],"files":[{"path":".env","content":"A=1"}]}`); code != 201 {
+	if code, o, _ := f.send("POST", commitsURL, tok, `{"base_tx":5,"motive":"ejemplo","allow_secrets":["secrets.json"],"files":[{"path":"secrets.json","content":"A=1"}]}`); code != 201 {
 		t.Fatalf("secreto confirmado: %d %v", code, o)
 	}
 }

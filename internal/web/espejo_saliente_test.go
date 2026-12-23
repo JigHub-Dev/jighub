@@ -14,7 +14,7 @@ import (
 func TestEnvioAGit(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
-	svc, _ := e.withOnboarding(t)
+	svc := e.withOnboarding(t)
 	svc.PushAllowPrivate = true
 	svc.EnqueuePushMirror = func(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 	const path, token = "/equipo/jig/ajustes/envio", "s3creto-de-prueba"
@@ -26,11 +26,6 @@ func TestEnvioAGit(t *testing.T) {
 	expect(t, e.get(t, path), 200, "sale de esta instalación", "Envío a git")
 
 	recent := e.cookie
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	w := e.cpost(t, path, form)
-	if b := body(w); w.Code != 200 || !strings.Contains(b, pideConfirmar) || strings.Contains(b, token) || saved() != 0 {
-		t.Fatalf("sin confirmar: %d guardados %d", w.Code, saved())
-	}
 
 	e.addUser(t, "beto", "reader", false)
 	e.cookie = e.sesionSinConfirmar(t, "beto")

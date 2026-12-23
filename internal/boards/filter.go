@@ -164,16 +164,20 @@ func (f Filter) Mine(me string) Filter {
 func (f Filter) Empty() bool {
 	q := f.Query
 	return len(f.Projects) == 0 && f.Drafts == "" && len(f.Fields) == 0 && q.State == "" && q.Reason == "" && q.Kind == "" && q.TypeName == "" && q.Status == "" &&
-		q.Author == "" && q.AuthorKind == "" && q.Assignee == "" && q.AssigneeKind == "" && q.Milestone == "" && len(q.Labels) == 0 && len(q.NotLabels) == 0 && !q.NoLabel && q.Text == "" && q.Commenter == "" && q.Involves == "" &&
+		q.Author == "" && q.AuthorKind == "" && q.Assignee == "" && q.AssigneeKind == "" && q.Milestone == "" && len(q.Labels) == 0 && len(q.NotLabels) == 0 && !q.NoLabel && q.Text == "" && q.Commenter == "" && q.Involves == "" && q.Response == "" && q.Queued == "" && !q.Accepted &&
 		len(q.AnyLabels)+len(q.Authors)+len(q.Assignees)+len(q.NotAuthors)+len(q.NotAssignees)+len(q.NotMilestones) == 0 &&
+		len(q.Estimate) == 0 && q.Estimated == "" && !q.UsesDue() &&
 		q.Created.IsZero() && q.Updated.IsZero() && q.Closed.IsZero()
 }
 
 // Match dice si el ítem pasa el filtro. today sirve para `@actual`, `@anterior` y `@siguiente` en las iteraciones.
 func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 	q := f.Query
-	// El tablero no lee los comentarios: `comenta:` y `participa:` no encuentran nada, mejor que no filtrar.
-	if q.Commenter != "" || q.Involves != "" {
+	// El tablero no lee los comentarios: `comenta:`, `participa:` y `respuesta:` no encuentran nada, mejor que no filtrar.
+	if q.Commenter != "" || q.Involves != "" || q.Response != "" || q.Queued != "" { // ni la cola: `cola:`
+		return false
+	}
+	if !q.MatchEstimate(it.Estimate) || !q.MatchDue(it.Due, it.State == "open", today) {
 		return false
 	}
 	if it.Draft {
@@ -181,7 +185,7 @@ func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 			return false
 		}
 		// Un borrador no tiene nada de lo que filtra un issue salvo el texto, «abierto», «sin asignado/hito/etiqueta» y sus campos propios.
-		if q.State == "closed" || q.Reason != "" || q.Kind != "" || q.Status != "" || q.Author != "" || q.AuthorKind != "" || q.AssigneeKind != "" ||
+		if q.State == "closed" || q.Accepted || q.Reason != "" || q.Kind != "" || q.Status != "" || q.Author != "" || q.AuthorKind != "" || q.AssigneeKind != "" ||
 			len(q.Labels) > 0 || len(f.Projects) > 0 || len(q.AnyLabels) > 0 || len(q.Authors) > 0 || len(q.Assignees) > 0 ||
 			!q.Created.IsZero() || !q.Updated.IsZero() || !q.Closed.IsZero() {
 			return false
@@ -207,6 +211,9 @@ func (f Filter) Match(d *Data, it Item, today time.Time) bool {
 		return false
 	}
 	if q.Reason != "" && it.CloseReason != q.Reason {
+		return false
+	}
+	if q.Accepted && !it.Accepted {
 		return false
 	}
 	if q.Kind != "" && it.Kind != q.Kind {
@@ -654,27 +661,69 @@ func (d *Data) EffortField() (Field, bool) {
 
 // loadOf cuenta la carga de un grupo de ítems.
 func (d *Data) loadOf(items []Item) *Load {
-	l := &Load{}
-	ef, hasEffort := d.EffortField()
-	if hasEffort {
-		l.EffortName = ef.Name
-	}
+	l := &Load{EffortName: d.EffortName(items)}
 	for _, it := range items {
 		if !it.Open() {
 			l.Closed++
 			continue
 		}
 		l.Open++
-		if !hasEffort {
+		if l.EffortName == "" || it.Draft && !d.hasEffortField() {
 			continue
 		}
-		if v, ok := it.Values[ef.ID]; ok {
-			l.Effort += v.Number
+		if v, ok := d.EffortOf(it); ok {
+			l.Effort += v
 		} else {
 			l.Unestimated++
 		}
 	}
 	return l
+}
+
+// PointsName es cómo se llama el esfuerzo cuando sale de la estimación de los issues y no de un campo del tablero.
+const PointsName = "Puntos"
+
+func (d *Data) hasEffortField() bool {
+	_, ok := d.EffortField()
+	return ok
+}
+
+// EffortOf es el esfuerzo de un ítem: el del campo numérico del tablero si lo tiene, y si no, la estimación de su issue.
+func (d *Data) EffortOf(it Item) (float64, bool) {
+	if f, ok := d.EffortField(); ok {
+		v, has := it.Values[f.ID]
+		return v.Number, has
+	}
+	if it.Estimate == nil {
+		return 0, false
+	}
+	return float64(*it.Estimate), true
+}
+
+// EffortName es el nombre de lo que se suma en estos ítems; vacío si no hay nada que sumar (ni campo ni estimaciones).
+func (d *Data) EffortName(items []Item) string {
+	if f, ok := d.EffortField(); ok {
+		return f.Name
+	}
+	for _, it := range items {
+		if it.Estimate != nil {
+			return PointsName
+		}
+	}
+	return ""
+}
+
+// SumEffort suma el esfuerzo de unos ítems y, de él, lo de los cerrados.
+func (d *Data) SumEffort(items []Item) (total, done float64) {
+	for _, it := range items {
+		if v, ok := d.EffortOf(it); ok {
+			total += v
+			if !it.Open() {
+				done += v
+			}
+		}
+	}
+	return total, done
 }
 
 // GroupBy reparte los ítems en grupos por una columna. Un ítem con varias etiquetas va al grupo de la primera. Al agrupar por

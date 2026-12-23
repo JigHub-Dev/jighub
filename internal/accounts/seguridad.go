@@ -25,7 +25,8 @@ func (m MemberFactor) Complies() bool { return m.HasPasskey || m.HasTOTP }
 type StrongAuthReport struct {
 	Required  bool
 	Members   []MemberFactor // personas (los agentes cuelgan de su responsable)
-	Missing   int            // personas que no cumplen
+	Outside   []MemberFactor // colaboradores externos (externos.go); Role va vacío
+	Missing   int            // personas que no cumplen, miembros y externos
 	Agents    int            // agentes bloqueados porque su responsable no cumple
 	CallerOK  bool           // quien mira cumple (puede encender la política)
 	CallerHas bool
@@ -52,6 +53,20 @@ func (s *Service) StrongAuthReport(ctx context.Context, c Caller, org store.Orga
 		}
 		rep.Members = append(rep.Members, m)
 		if !m.Unknown && !m.Complies() {
+			rep.Missing++
+		}
+		if r.ID == c.Actor.ID {
+			rep.CallerOK, rep.CallerHas = m.Complies(), true
+		}
+	}
+	outside, err := s.q.ListOrgOutsideFactors(ctx, org.ID)
+	if err != nil {
+		return StrongAuthReport{}, err
+	}
+	for _, r := range outside {
+		m := MemberFactor{User: store.User{ID: r.ID, Handle: r.Handle, DisplayName: r.DisplayName}, HasPasskey: r.HasPasskey, HasTOTP: r.HasTotp}
+		rep.Outside = append(rep.Outside, m)
+		if !m.Complies() {
 			rep.Missing++
 		}
 		if r.ID == c.Actor.ID {

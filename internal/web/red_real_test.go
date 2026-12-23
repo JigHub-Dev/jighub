@@ -73,6 +73,8 @@ type redEnv struct {
 	net       *jigd.Client
 	ana, beto store.User
 	cookies   map[string]*http.Cookie
+	// La dirección de red de jigd, su certificado y la carpeta de datos de jighub.
+	public, cert, dir string
 }
 
 // redJigd arranca un jigd que solo escucha por HTTPS y admite los tokens firmados con keySet.
@@ -153,7 +155,8 @@ func newRedEnv(t *testing.T) *redEnv {
 	}
 	srv.Bootstrap(ctx)
 	svc, _ := auth.New(pool, q, cfg.BaseURL, false)
-	e := &redEnv{env: &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: pool}, jd: jd, net: nc, cookies: map[string]*http.Cookie{}}
+	e := &redEnv{env: &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: pool}, jd: jd, net: nc, cookies: map[string]*http.Cookie{},
+		public: public, cert: cert, dir: cfg.DataDir}
 	// Los dos proyectos son públicos: lo ajeno se ve, así que lo que se prueba es escribir.
 	if _, err := pool.Exec(ctx, `UPDATE projects SET visibility = 'public'`); err != nil {
 		t.Fatal(err)

@@ -1,8 +1,9 @@
 package api
 
 // Llevarse y traer los issues de un proyecto en un archivo (docs/diseno/EXPORTAR-ISSUES.md). El trabajo y sus reglas son los
-// de la web: internal/issueexport e internal/issueload. Aquí solo se decide qué credencial vale: un token personal con el
-// permiso propio (authz.IssuesExport o authz.IssuesImport) de una persona que además podría hacerlo en la web.
+// de la web: internal/issueexport e internal/issueload. Aquí solo se decide qué credencial vale: un token personal, el de un
+// agente o la sesión de `jh` (ownToken) con el permiso propio (authz.IssuesExport o authz.IssuesImport) de quien podría
+// hacerlo, o del agente de quien podría.
 
 import (
 	"context"
@@ -144,10 +145,10 @@ func (a *API) issueArchive(w http.ResponseWriter, r *http.Request, c caller, act
 	missing := func() {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 	}
-	if !personalToken(r, c) {
+	if !a.ownToken(r, c) {
 		a.au.Log(r.Context(), audit.Event{Action: audit.AccessDenied, ResourceKind: "api", Result: audit.Denied, IP: c.ip,
 			Detail: map[string]any{"acción": string(act), "origen": "api"}}.By(c.actor))
-		fail(w, http.StatusForbidden, "forbidden", "Esto solo admite un token personal de quien mantiene el proyecto.")
+		fail(w, http.StatusForbidden, "forbidden", "Esto admite un token personal o de agente, o la sesión de jh, con el permiso marcado.")
 		return org, p, u, false
 	}
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
@@ -209,19 +210,19 @@ func failIssueFile(w http.ResponseWriter, err error) {
 	case errors.Is(err, issueexport.ErrNotFound), errors.Is(err, issueload.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, issueexport.ErrBusy), errors.Is(err, issueload.ErrBusy):
-		fail(w, http.StatusConflict, "busy", err.Error())
+		failConflict(w, "busy", err)
 	case errors.Is(err, issueexport.ErrNotReady), errors.Is(err, issueload.ErrNotReady):
-		fail(w, http.StatusConflict, "not_ready", err.Error())
+		failConflict(w, "not_ready", err)
 	case errors.Is(err, issueload.ErrNotEmpty):
-		fail(w, http.StatusConflict, "not_empty", err.Error())
+		failConflict(w, "not_empty", err)
 	case errors.As(err, &tooBig):
-		fail(w, http.StatusRequestEntityTooLarge, "too_large", "El archivo es demasiado grande.")
+		failTooBig(w, "El archivo pasa de "+sizeText(tooBig.Limit)+", que es lo que admite una carga.", "issue_archive", tooBig.Limit)
 	case errors.Is(err, issuefile.ErrInvalid):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	case errors.Is(err, authz.ErrDiskFull):
 		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 	case errors.As(err, &full):
-		fail(w, http.StatusPaymentRequired, "quota_exceeded", full.Error())
+		failQuota(w, full, full.Error())
 	default:
 		slog.Error("api: archivo de issues", "error", err)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
@@ -384,8 +385,7 @@ func (a *API) issueImportUpload(w http.ResponseWriter, r *http.Request, c caller
 	defer done()
 	free, good := a.files.Slot(u.ID, org.ID, c.ip)
 	if !good {
-		w.Header().Set("Retry-After", "10")
-		fail(w, http.StatusTooManyRequests, "too_many_uploads", subidas.Full)
+		failUploads(w)
 		return
 	}
 	defer free()

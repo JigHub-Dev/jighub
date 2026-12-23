@@ -18,8 +18,9 @@ import (
 	"unicode/utf8"
 )
 
-// maxCarpeta es lo que pueden pesar en total los archivos que se suben desde una carpeta.
-const maxCarpeta = 8 << 20
+// maxCarpeta es lo que pueden pesar en total los archivos que se suben desde una carpeta: el máximo al que una instalación puede
+// subir sus propuestas. El tope que rige (8 MiB de fábrica) lo pone el servidor y lo dice al rechazar.
+const maxCarpeta = 32 << 20
 
 // ejecutarJig corre el `jig` de la persona en la carpeta y devuelve lo que escribe, también cuando sale mal: con --json el
 // motivo va dentro.

@@ -42,6 +42,10 @@ func hostile(t *testing.T, serve func(w http.ResponseWriter, r *http.Request, pa
 		case "/api/v4/projects/acme%2Fapp/issues_statistics":
 			_, _ = w.Write([]byte(`{}`))
 		default:
+			if strings.HasSuffix(r.URL.Path, "/links") {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
 			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 			serve(w, r, max(page, 1))
 		}

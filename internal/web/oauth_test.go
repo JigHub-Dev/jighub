@@ -202,3 +202,32 @@ func TestOAuthConsentMarksThirdPartyApps(t *testing.T) {
 		}
 	}
 }
+
+// Sin proyectos propios, el consentimiento de una aplicación no trae marcado «Todo»; con uno, como siempre.
+func TestOAuthSinProyectosNoPremarcaTodo(t *testing.T) {
+	e, req := oauthSetup(t)
+	nueva, err := e.q.CreateUser(context.Background(), store.CreateUserParams{Handle: "nueva", DisplayName: "nueva"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sessionFor(t, nueva.ID)
+	pantalla := func() string {
+		return expect(t, e.get(t, "/oauth/authorize?"+req.Encode()), http.StatusOK, "Lo que podrá hacer")
+	}
+	if b := pantalla(); marcado(b, "alcance", "todo") || !marcado(b, "alcance", "algunos") || len(marcados(b)) != 0 {
+		t.Error("sin proyectos, «Todo» o algún permiso viene marcado")
+	}
+	org, err := e.q.CreateOrg(context.Background(), store.CreateOrgParams{Slug: "suya", Name: "Suya"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.AddOrgMember(context.Background(), store.AddOrgMemberParams{OrgID: org.ID, UserID: nueva.ID, Role: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.q.CreateProject(context.Background(), store.CreateProjectParams{OrgID: org.ID, Slug: "mio", Name: "mio", JigdProject: "mio", Visibility: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	if b := pantalla(); !marcado(b, "alcance", "todo") {
+		t.Error("con un proyecto, «Todo» sigue marcado como antes")
+	}
+}

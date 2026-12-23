@@ -1,0 +1,122 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Quién usa fuera lo que toca un cambio (impacto.go).
+
+templ symImpactPage(vm SymImpactVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>Quién usa fuera lo que toca <span class="mono">{ vm.What }</span></h1>
+					<p><a href={ templ.SafeURL(vm.BackHref) }>{ vm.Project } · { vm.What }</a>. Solo se miran los proyectos que puedes ver.</p>
+				</div>
+			</header>
+			if vm.Err != "" {
+				<p class="sim-nota" role="alert">{ vm.Err }</p>
+			} else if vm.Note != "" {
+				<p class="sim-nota">{ vm.Note }</p>
+			} else {
+				<p class="sim-estado" role="status">{ vm.Headline }</p>
+				<ul class="sim-defs">
+					for _, d := range vm.Symbols {
+						<li class="sim-def">
+							<a class="sim-def-ruta mono" href={ templ.SafeURL(d.Href) }>{ d.Where }</a>
+							<span class={ "sim-tipo", "sim-tipo-" + d.Kind }>{ d.KindLabel }</span>
+							<span class="mono">{ d.Name }</span>
+							<span class="sim-tipo">{ d.What }</span>
+							if d.NewSig != "" {
+								<p class="sim-nota">Antes <code>{ d.Sig }</code></p>
+								<p class="sim-nota">Ahora <code>{ d.NewSig }</code></p>
+							} else if d.Sig != "" {
+								<code class="sim-sig">{ d.Sig }</code>
+							}
+							if d.MovedTo != "" {
+								<p class="sim-nota">Ahora en <code>{ d.MovedTo }</code>.</p>
+							}
+							if len(d.Projects) == 0 {
+								<p class="sim-nota">Sin usos fuera.</p>
+							}
+							for _, p := range d.Projects {
+								@symUsesProject(p)
+							}
+						</li>
+					}
+				</ul>
+				if vm.Left != "" {
+					<p class="sim-nota" role="note">@ui.Icon("info") { vm.Left }.</p>
+				}
+				if vm.Stopped != "" {
+					<p class="sim-nota" role="note">@ui.Icon("info") { vm.Stopped }</p>
+				}
+				if len(vm.Unsearched) > 0 {
+					<h3 class="sim-sub">Sin mirar</h3>
+					<ul class="sim-ref-archivos">
+						for _, x := range vm.Unsearched {
+							<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a> <span class="mut">{ x.Why }</span></li>
+						}
+					</ul>
+				}
+				if vm.NextURL != "" {
+					<p><a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>Seguir en los siguientes proyectos</a></p>
+				}
+				if vm.FirstURL != "" {
+					<p><a href={ templ.SafeURL(vm.FirstURL) }>Volver a los primeros</a></p>
+				}
+			}
+			<p class="sim-nota">
+				Compara las definiciones antes y después del cambio, sin compilar. Seguro: el otro proyecto declara la dependencia e
+				importa el módulo que publica el nombre. Lo añadido no sale: nadie lo usa todavía.
+			</p>
+		</div>
+	}
+}
+
+// symImpactPanel es lo mismo dentro de la página de la propuesta: quién usa qué, sin las líneas, que están en la página entera.
+// Cabe en la columna de al lado y solo se pide cuando se pulsa (propAfectados).
+templ symImpactPanel(vm SymImpactVM) {
+	if vm.Err != "" {
+		<p class="sim-nota" role="alert">{ vm.Err }</p>
+		<p><a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vm.URL) } hx-get={ vm.URL + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">Volver a intentarlo</a></p>
+	} else if vm.Note != "" {
+		<p class="sim-nota" role="status">{ vm.Note }</p>
+	} else {
+		<p class="sim-estado" role="status">{ vm.Headline }</p>
+		<ul class="sim-defs">
+			for _, d := range vm.Symbols {
+				if len(d.Projects) > 0 {
+					<li class="sim-def">
+						<a class="mono" href={ templ.SafeURL(d.Href) }>{ d.Name }</a>
+						<span class="sim-tipo">{ d.What }</span>
+						<ul class="sim-ref-archivos">
+							for _, p := range d.Projects {
+								<li>
+									<a href={ templ.SafeURL(p.Href) }>{ p.Name }</a>
+									<span class="mut">{ impactPanelFiles(p) }</span>
+								</li>
+							}
+						</ul>
+					</li>
+				}
+			}
+		</ul>
+		if vm.Left != "" {
+			<p class="sim-nota" role="note">{ vm.Left }.</p>
+		}
+		if vm.Stopped != "" {
+			<p class="sim-nota" role="note">{ vm.Stopped }</p>
+		}
+		if len(vm.Unsearched) > 0 {
+			<p class="sim-nota" role="note">Sin mirar del todo: { impactPanelSkipped(vm.Unsearched) }.</p>
+		}
+		<p class="sim-nota">Sobre la versión { strconv.Itoa(vm.Version) }. <a href={ templ.SafeURL(vm.URL) }>Ver las líneas</a></p>
+		if vm.NextURL != "" {
+			<p><a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vm.NextURL) } hx-get={ vm.NextURL + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">Seguir en los siguientes proyectos</a></p>
+		}
+	}
+}

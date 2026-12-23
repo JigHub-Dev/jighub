@@ -31,6 +31,8 @@ var (
 // política la admite (un GitLab propio con su almacén dentro).
 func (c *Core) AllowPrivateRedirects() { c.Hop = netguard.Transport(true) }
 
+func (c *Core) useHop(rt http.RoundTripper) { c.Hop = rt }
+
 // sizedBody es un cuerpo que dice cuánto declara traer (-1: no se sabe).
 type sizedBody struct {
 	io.Reader

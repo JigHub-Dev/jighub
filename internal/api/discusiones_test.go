@@ -28,7 +28,7 @@ func TestAPIVotosDeDiscusion(t *testing.T) {
 	agent := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment)
 	notices := func() int {
 		var n int
-		if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM events) + (SELECT count(*) FROM notifications)`).Scan(&n); err != nil {
+		if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM events) + (SELECT count(*) FROM notifications WHERE kind <> 'retirada')` /* ocultar, más abajo, sí avisa al autor */).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

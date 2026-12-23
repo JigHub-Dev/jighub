@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,7 +46,7 @@ func correr(dir string, args ...string) (int, string, string) {
 func conSesion(t *testing.T, base string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "cfg")
-	if err := (almacen{dir}).guardar(sesion{Servidor: base, Clase: claseToken, Token: tokenAgente}); err != nil {
+	if err := (almacen{dir}).de(base).guardar(sesion{Servidor: base, Clase: claseToken, Token: tokenAgente}); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -100,7 +101,9 @@ func respuestasHostiles() http.Handler {
 			"fixes": []any{map[string]any{"number": 2, "project": h, "title": h}}},
 		b + "/proposals/1/diff":     map[string]any{"number": 1, "diff": h, "omitted": []string{h}},
 		b + "/proposals/1/comments": list(map[string]any{"id": h, "comments": []any{cm}}),
-		b + "/changes":              list(map[string]any{"tx": 1, "agent": h, "motive": h, "review": h}),
+		b + "/proposals/1/verdicts": map[string]any{"required": true, "approvals": 1, "blocking": []string{h}, "missing": h,
+			"verdicts": []any{map[string]any{"id": h, "reviewer": quien, "version": 1, "verdict": h, "why": h}}},
+		b + "/changes": list(map[string]any{"tx": 1, "agent": h, "motive": h, "review": h}),
 		b + "/changes/1": map[string]any{"tx": 1, "kind": h, "agent_says": map[string]any{"motive": h, "task": h, "notes": h}, "server_saw": map[string]any{"agent": h},
 			"changed_files": []any{map[string]any{"path": h, "op": h}}},
 		b + "/changes/1/diff":    map[string]any{"files": []any{map[string]any{"path": h, "op": h, "note": h, "diff": h}}},
@@ -243,7 +246,7 @@ func TestSesionGuardadaSoloParaSuDueno(t *testing.T) {
 	if code != 0 || strings.Contains(out+errs, tokenAgente) || !strings.Contains(out, "@bot") {
 		t.Fatalf("entrar: %d %s %s", code, out, errs)
 	}
-	file := filepath.Join(dir, "sesion.json")
+	file := (almacen{dir}).de(srv.URL).archivo()
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -366,6 +369,11 @@ func TestEditarYListas(t *testing.T) {
 		{[]string{"propuesta", "etiquetas", "o/p", "1", "--poner", "mal fallo", "--quitar", "a/b"},
 			[]string{"DELETE " + p + "/proposals/1/labels/a%2Fb", "PUT " + p + "/proposals/1/labels/mal%20fallo", "GET " + p + "/proposals/1"}},
 		{[]string{"propuesta", "borrador", "o/p", "1"}, []string{"POST " + p + "/proposals/1/draft"}},
+		{[]string{"propuesta", "desencadenar", "o/p", "1", "--de", "2"}, []string{"POST " + p + `/proposals/1/unstack {"version":2}`}},
+		{[]string{"propuesta", "aprobar-pruebas", "o/p", "1", "--version", "2"}, []string{"POST " + p + `/proposals/1/approve-run {"version":2}`}},
+		{[]string{"propuesta", "repartir", "o/p", "1"}, []string{"GET " + p + "/proposals/1/split"}},
+		{[]string{"propuesta", "repartir", "o/p", "1", "--de", "2", "--grupo", "Docs: docs/, a.md; Motor: b.go", "--encadenadas"},
+			[]string{"POST " + p + `/proposals/1/split {"chained":true,"groups":[{"title":"Docs","paths":["docs/","a.md"]},{"title":"Motor","paths":["b.go"]}],"version":2}`}},
 		{[]string{"propuesta", "listo", "o/p", "1"}, []string{"POST " + p + "/proposals/1/ready"}},
 		{[]string{"propuesta", "seguir", "o/p", "1"}, []string{"PUT " + p + `/proposals/1/subscription {"state":"subscribed"}`}},
 		{[]string{"propuesta", "silenciar", "o/p", "1", "--todo"}, []string{"PUT " + p + `/proposals/1/subscription {"state":"muted_all"}`}},
@@ -416,7 +424,7 @@ func TestElRefrescoSeGastaUnaVez(t *testing.T) {
 	defer srv.Close()
 	dir := filepath.Join(t.TempDir(), "cfg")
 	seed := bytes.Repeat([]byte{7}, ed25519.SeedSize)
-	if err := (almacen{dir}).guardar(sesion{Servidor: srv.URL, Clase: claseDispositivo, Token: "jh_oat_" + strings.Repeat("v", 40), Refresco: viejoR,
+	if err := (almacen{dir}).de(srv.URL).guardar(sesion{Servidor: srv.URL, Clase: claseDispositivo, Token: "jh_oat_" + strings.Repeat("v", 40), Refresco: viejoR,
 		Vence: time.Now().Add(-time.Minute), Clave: seed}); err != nil {
 		t.Fatal(err)
 	}
@@ -432,14 +440,14 @@ func TestElRefrescoSeGastaUnaVez(t *testing.T) {
 	if n := refrescos.Load(); n != 1 {
 		t.Errorf("refrescos: %d", n)
 	}
-	s, err := (almacen{dir}).leer()
+	s, err := (almacen{dir}).de(srv.URL).leer()
 	if err != nil || s.Token != nuevo || s.Refresco != nuevoR {
 		t.Errorf("no se guardó el par nuevo: %v %v", s.Servidor, err)
 	}
 }
 
 func TestAyudaDelPrograma(t *testing.T) {
-	code, out, _ := correr(t.TempDir(), "ayuda")
+	code, out, _ := correr(t.TempDir(), "ayuda", "--todo")
 	if code != 0 {
 		t.Fatal(code)
 	}
@@ -456,6 +464,37 @@ func TestAyudaDelPrograma(t *testing.T) {
 			t.Errorf("%q: sin rayas largas ni flechas", o.ruta)
 		}
 	}
+	// A secas, un grupo por línea: nombra todas las órdenes sin sus opciones y ocupa una fracción de la lista entera.
+	for _, args := range [][]string{nil, {"ayuda"}, {"help"}, {"--help"}} {
+		code, corta, errs := correr(t.TempDir(), args...)
+		if code != 0 || len(corta)*4 > len(out) {
+			t.Fatalf("%v: ayuda corta: %d, %d bytes de %d %s", args, code, len(corta), len(out), errs)
+		}
+		lineas := strings.Split(corta, "\n")
+		for _, o := range ordenes() {
+			grupo, resto, mas := strings.Cut(o.ruta, " ")
+			prefijo, nombre := "Órdenes de una palabra: ", grupo
+			if mas {
+				prefijo, nombre = "  "+grupo+": ", resto
+			}
+			i := slices.IndexFunc(lineas, func(l string) bool { return strings.HasPrefix(l, prefijo) })
+			if i < 0 || !slices.Contains(strings.Split(strings.TrimSuffix(strings.TrimPrefix(lineas[i], prefijo), "."), ", "), nombre) {
+				t.Errorf("%v: la ayuda corta no nombra %q", args, o.ruta)
+			}
+		}
+	}
+	if code, larga, _ := correr(t.TempDir(), "help", "--todo"); code != 0 || larga != out {
+		t.Errorf("help --todo no es ayuda --todo: %d", code)
+	}
+	if _, grupo, _ := correr(t.TempDir(), "ayuda", "--todo", "issue"); !strings.Contains(grupo, "jh issue ver") || strings.Contains(grupo, "jh salir") {
+		t.Error("con un grupo, --todo no trae la lista entera")
+	}
+	var datos struct {
+		Commands []ordenJSON `json:"commands"`
+	}
+	if code, crudo, _ := correr(t.TempDir(), "ayuda", "--todo", "--json"); code != 0 || json.Unmarshal([]byte(crudo), &datos) != nil || len(datos.Commands) != len(ordenes()) {
+		t.Errorf("--todo --json: %d, %d órdenes", code, len(datos.Commands))
+	}
 	if code, out, _ := correr(t.TempDir(), "issue", "ver", "--help"); code != 0 || !strings.Contains(out, "issue ver <org/proyecto>") {
 		t.Errorf("ayuda de una orden: %d %s", code, out)
 	}
@@ -464,5 +503,25 @@ func TestAyudaDelPrograma(t *testing.T) {
 	}
 	if code, _, errs := correr(filepath.Join(t.TempDir(), "nada"), "issues", "o/p"); code != salidaSesion || !strings.Contains(errs, "entrar") {
 		t.Errorf("sin sesión: %d %s", code, errs)
+	}
+}
+
+// Al entrar, a una persona se le dice cómo subir lo que ya tiene; a un agente, cómo seguir con su trabajo.
+func TestEntrarDiceComoSeguir(t *testing.T) {
+	for kind, want := range map[string]string{"person": "jh subir .", "agent": "jh retomar"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"handle": "ana", "kind": kind})
+		}))
+		code, out, errs := correrCon(filepath.Join(t.TempDir(), "cfg"), tokenAgente+"\n", false, "entrar", srv.URL, "--con-token")
+		srv.Close()
+		if code != 0 || !strings.Contains(out+errs, want) {
+			t.Errorf("%s: %d %s %s", kind, code, out, errs)
+		}
+		if kind == "person" && !strings.Contains(out+errs, "jh proyecto primeros-pasos") {
+			t.Errorf("a quien llega invitado se le dice cómo traer el proyecto: %s %s", out, errs)
+		}
+		if kind == "agent" && strings.Contains(out, "jh subir .") {
+			t.Errorf("a un agente no se le manda subir: %s", out)
+		}
 	}
 }

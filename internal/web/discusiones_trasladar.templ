@@ -1,0 +1,50 @@
+package web
+
+import "jighub/internal/web/ui"
+
+// discussionTransferBanner dice de dónde vino una discusión trasladada y a dónde fue el original.
+templ discussionTransferBanner(vm DiscussionVM) {
+	if t := vm.Transfer.From; t != nil {
+		<p class="iss-aviso iss-aviso-espera">
+			@ui.Icon("arrow-right")
+			if t.Hidden {
+				<span>Trasladada desde otro proyecto por { t.By }.</span>
+			} else {
+				<span>Trasladada desde <a class="mono" href={ templ.SafeURL(discussionMovedHref(vm.Ref, t.Project, t.Number) + "?original") }>{ itemLabel(t.Project, t.Number) }</a> por { t.By }.</span>
+			}
+		</p>
+	}
+	if t := vm.Transfer.To; t != nil {
+		<p class="iss-aviso iss-aviso-espera">
+			@ui.Icon("arrow-right")
+			if t.Hidden {
+				<span>Trasladada a otro proyecto por { t.By }.</span>
+			} else {
+				<span>Trasladada a <a class="mono" href={ templ.SafeURL(discussionMovedHref(vm.Ref, t.Project, t.Number)) }>{ itemLabel(t.Project, t.Number) }</a> por { t.By }.</span>
+			}
+		</p>
+	}
+}
+
+// discussionTransferForm: «Trasladar…», para quien mantiene este proyecto y el de destino.
+templ discussionTransferForm(vm DiscussionVM) {
+	if len(vm.Targets) > 0 {
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("arrow-right")<span>Trasladar…</span></summary>
+			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/trasladar") }>
+				<label for="trasladar-proyecto">Proyecto de destino</label>
+				<select class="entrada" id="trasladar-proyecto" name="proyecto" required>
+					<option value="">Elige…</option>
+					for _, t := range vm.Targets {
+						<option value={ t.Slug }>{ t.Slug + " (" + visibilityEs(t.Visibility) + ")" }</option>
+					}
+				</select>
+				<label for="trasladar-categoria">Categoría allí (opcional, su nombre corto)</label>
+				<input class="entrada" id="trasladar-categoria" name="categoria" type="text" maxlength="39"/>
+				<label><input type="checkbox" name="publicar" value="si"/> Si el destino lo lee más gente, acepto que vea todo lo escrito aquí</label>
+				<p class="mut">Pasan las respuestas, reacciones, votos y seguidores. Lo oculto y lo borrado no. No se puede deshacer.</p>
+				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Trasladar discusión</button></div>
+			</form>
+		</details>
+	}
+}

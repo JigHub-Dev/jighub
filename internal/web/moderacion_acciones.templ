@@ -24,7 +24,7 @@ templ moderationActionsSection(vm ModerationVM) {
 						</div>
 						<div class="fila-acciones">
 							<form method="post" action={ templ.SafeURL("/moderacion/acciones/" + a.ID.String() + "/deshacer") }>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Deshacer", Small: true, Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Deshacer", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Lo que se retiró vuelve a verse. ¿Deshacerlo?"}})
 							</form>
 						</div>
 					</li>
@@ -38,9 +38,35 @@ templ moderationActionsSection(vm ModerationVM) {
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/ocultar-proyecto">
 				@ui.TextInput(ui.FieldProps{ID: "oc-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.OcultarProyecto, Placeholder: "organización/proyecto", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "oc-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Queda en la auditoría junto a tu nombre."})
+				@ui.TextArea(ui.FieldProps{ID: "oc-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Queda en la auditoría junto a tu nombre. La persona afectada lee este motivo."})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Ocultar el proyecto", Type: "submit"})
+				</div>
+			</form>
+		</details>
+		<details class="editor" open?={ vm.RetirarTextos != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("eye-off")
+				<span>Retirar la descripción y los temas de un proyecto</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/retirar-textos-proyecto">
+				@ui.TextInput(ui.FieldProps{ID: "rt-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.RetirarTextos, Placeholder: "organización/proyecto", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "rt-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita la descripción, los temas y el sitio; el proyecto sigue a la vista. No se pueden poner otros hasta que lo deshagas. La persona afectada lee este motivo."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar los textos", Type: "submit"})
+				</div>
+			</form>
+		</details>
+		<details class="editor" open?={ vm.RetirarLista != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("eye-off")
+				<span>Retirar el nombre de una lista o colección</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/retirar-lista">
+				@ui.TextInput(ui.FieldProps{ID: "rl-direccion", Name: "direccion", Label: "Dirección", Value: vm.RetirarLista, Placeholder: "/u/cuenta/listas/nombre o /colecciones/nombre", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "rl-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita el nombre y la descripción, y cambia la dirección; los proyectos que reúne se quedan. La persona afectada lee este motivo."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar los textos", Type: "submit"})
 				</div>
 			</form>
 		</details>
@@ -51,7 +77,7 @@ templ moderationActionsSection(vm ModerationVM) {
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-perfil">
 				@ui.TextInput(ui.FieldProps{ID: "va-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.VaciarPerfil, Placeholder: "nombre de usuario", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "va-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita nombre visible, presentación, enlaces, foto, estado y diseño del perfil."})
+				@ui.TextArea(ui.FieldProps{ID: "va-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita nombre visible, presentación, enlaces, foto, estado y diseño del perfil. La persona afectada lee este motivo."})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Vaciar el perfil", Type: "submit"})
 				</div>
@@ -64,9 +90,22 @@ templ moderationActionsSection(vm ModerationVM) {
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-diseno">
 				@ui.TextInput(ui.FieldProps{ID: "vd-org", Name: "organizacion", Label: "Organización", Value: vm.VaciarDisenoOrg, Placeholder: "nombre de la organización", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "vd-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "La página vuelve al diseño normal y sus dueños no pueden publicar otro hasta que lo deshagas."})
+				@ui.TextArea(ui.FieldProps{ID: "vd-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "La página vuelve al diseño normal y sus dueños no pueden publicar otro hasta que lo deshagas. La persona afectada lee este motivo."})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar el diseño", Type: "submit"})
+				</div>
+			</form>
+		</details>
+		<details class="editor" open?={ vm.VaciarPaginaOrg != "" }>
+			<summary class="btn btn-fantasma btn-pequeno">
+				@ui.Icon("eye-off")
+				<span>Retirar la imagen y los textos de una organización</span>
+			</summary>
+			<form class="mod-form" method="post" action="/moderacion/vaciar-pagina-org">
+				@ui.TextInput(ui.FieldProps{ID: "vp-org", Name: "organizacion", Label: "Organización", Value: vm.VaciarPaginaOrg, Placeholder: "nombre de la organización", Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "vp-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita la imagen, el nombre visible, la descripción, el sitio, los enlaces, las presentaciones, el contacto y el aviso a sus miembros; el nombre corto se queda. Sus dueños no pueden poner otros hasta que lo deshagas. La persona afectada lee este motivo."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar imagen y textos", Type: "submit"})
 				</div>
 			</form>
 		</details>

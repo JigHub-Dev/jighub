@@ -66,6 +66,9 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 			}
 			@relacionAutor(vm.X.Relaciones.Comment(c.Author.ID, c.CreatedAt))
 			<a class="com-hora" href={ templ.SafeURL("#c-" + idStr(c)) }>@ui.TimeEl(c.CreatedAt)</a>
+			if c.Unseen {
+				@ui.PillIcon("accion", "circle-dot", "Nuevo")
+			}
 			if !c.Deleted && c.EditedAt != nil && (c.Hidden == nil || vm.X.Conv.Moderator) {
 				if c.CanHistory {
 					<a class="com-editado" href={ templ.SafeURL(commentURL(vm, c, "historial")) } title="Ver las versiones anteriores">editado</a>
@@ -97,7 +100,7 @@ templ commentView(vm ChangeVM, c conv.Comment, reply bool) {
 		} else if c.Hidden != nil && !vm.X.Conv.Moderator {
 			<p class="com-cuerpo mut com-oculto-aviso">@ui.Icon("eye-off")<span>Comentario oculto por moderación.</span></p>
 			if c.Mine {
-				<p><a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a></p>
+				<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a> · <a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a></p>
 			}
 		} else if c.Hidden != nil {
 			@hiddenForModerator(vm, c, "Comentario oculto por moderación")
@@ -162,6 +165,13 @@ templ commentMenu(vm ChangeVM, c conv.Comment, label, anchor string) {
 		<summary class="boton-icono" aria-label={ "Más acciones " + label }>@ui.Icon("ellipsis")</summary>
 		<div class="menu-mas-cuerpo">
 			<button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={ returnTo(vm) + anchor }>@ui.Icon("link")<span>Copiar enlace</span></button>
+			if vm.CanPin && anchor != "#descripcion" && !c.Deleted && !c.Pending && c.Hidden == nil {
+				<form method="post" action={ templ.SafeURL(vm.Base + "/fijado") }>
+					<input type="hidden" name="volver" value={ returnTo(vm) }/>
+					<input type="hidden" name="comentario" value={ idStr(c) }/>
+					<button type="submit" class="btn btn-fantasma btn-pequeno">@ui.Icon("pin")<span>Fijar arriba</span></button>
+				</form>
+			}
 			if vm.X.CanComment && citableView(c) {
 				<button type="button" class="btn btn-fantasma btn-pequeno" data-citar={ commentURL(vm, c, "cita") }>@ui.Icon("corner-down-right")<span>Citar en la respuesta</span></button>
 				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues/nuevo?desde=" + idStr(c)) }>@ui.Icon("circle-dot")<span>Abrir un issue con la cita</span></a>
@@ -196,7 +206,7 @@ templ hiddenDescription(vm ChangeVM, d conv.Comment) {
 	} else {
 		<p class="mut com-oculto-aviso">@ui.Icon("eye-off")<span>Descripción oculta por moderación.</span></p>
 		if d.Mine {
-			<p><a href={ templ.SafeURL(commentURL(vm, d, "reportar")) }>Reportar</a></p>
+			<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a> · <a href={ templ.SafeURL(commentURL(vm, d, "reportar")) }>Reportar</a></p>
 		}
 	}
 }
@@ -324,6 +334,7 @@ templ threadView(vm ChangeVM, t conv.Thread) {
 						<textarea class="entrada" id={ "hilo-resp-" + idStr(t.Root) } name="body" rows="3" required maxlength="40000" data-enviar-con-cmd aria-label="Tu respuesta" placeholder="Responde en este hilo"></textarea>
 						<div class="form-acciones">
 							<button class="btn btn-primario btn-pequeno" type="submit">Responder</button>
+							@savedRepliesControl(replyPickerURL(vm.Proj.Base(), vm.Base, vm.X.Conv.Description.Author.Name))
 							@previewButton(vm.Proj.Base(), true)
 						</div>
 						@previewArea()
@@ -350,22 +361,27 @@ templ threadView(vm ChangeVM, t conv.Thread) {
 templ lineContext(vm ChangeVM, t conv.Thread) {
 	<div class="ctx">
 		<div class="ctx-cab">
-			<a class="mono" href={ templ.SafeURL(ctxHref(vm.Base, t.Root.Anchor)) } title="Abrir el diff en estas líneas">{ t.Root.Anchor.Path }</a>
+			<a class="mono" href={ templ.SafeURL(ctxHref(vm.Base, t.Root.Anchor)) } title={ ctxTitle(t.Root.Anchor) }>{ t.Root.Anchor.Path }</a>
 			<span class="mut">{ lineSide(t.Root.Anchor) }</span>
 			if t.Resolved {
 				@ui.PillIcon("ok", "circle-check", "resuelto")
 			}
 		</div>
-		<pre class="ctx-cod" tabindex="0" role="region" aria-label={ ctxLabel(t.Root.Anchor) }>
-			for _, l := range t.Root.Anchor.Ctx {
-				<span class={ "ctx-l", ctxClass(l) }><span class="ctx-n">{ ctxNum(l) }</span><span class="ctx-s">{ ctxSign(l) }</span><span class="ctx-t">{ l.Text }</span></span>
-			}
-		</pre>
+		if !t.Root.Anchor.WholeFile() {
+			<pre class="ctx-cod" tabindex="0" role="region" aria-label={ ctxLabel(t.Root.Anchor) }>
+				for _, l := range t.Root.Anchor.Ctx {
+					<span class={ "ctx-l", ctxClass(l) }><span class="ctx-n">{ ctxNum(l) }</span><span class="ctx-s">{ ctxSign(l) }</span><span class="ctx-t">{ l.Text }</span></span>
+				}
+			</pre>
+		}
 	</div>
 }
 
 // ctxHref abre «Archivos» en las líneas comentadas, con el fragmento de los enlaces a líneas (web/src/js/enlace-linea.js).
 func ctxHref(base string, a *conv.CommentAnchor) string {
+	if a.WholeFile() {
+		return base + "/archivos#" + url.Values{"archivo": {a.Path}}.Encode()
+	}
 	side := "n"
 	if a.Side == "old" {
 		side = "o"
@@ -377,9 +393,21 @@ func ctxHref(base string, a *conv.CommentAnchor) string {
 	return base + "/archivos#" + url.Values{"archivo": {a.Path}, "linea": {linea}}.Encode()
 }
 
+func ctxTitle(a *conv.CommentAnchor) string {
+	if a.WholeFile() {
+		return "Abrir el diff de este archivo"
+	}
+	return "Abrir el diff en estas líneas"
+}
+
 func lineSide(a *conv.CommentAnchor) string {
+	if a.WholeFile() {
+		return "archivo entero"
+	}
 	where := "línea " + strconv.Itoa(a.Line)
-	if a.First() < a.Line {
+	if c := a.CellName(); c != "" {
+		where = c
+	} else if a.First() < a.Line {
 		where = "líneas " + strconv.Itoa(a.First()) + "–" + strconv.Itoa(a.Line)
 	}
 	if a.Side == "old" {
@@ -389,6 +417,9 @@ func lineSide(a *conv.CommentAnchor) string {
 }
 
 func ctxLabel(a *conv.CommentAnchor) string {
+	if c := a.CellName(); c != "" {
+		return "Comienzo de la " + c
+	}
 	if a.First() < a.Line {
 		return "Contexto de las líneas comentadas"
 	}
@@ -481,6 +512,14 @@ templ eventView(vm ChangeVM, e conv.Event) {
 				}
 			}
 			{ eventText(e) }
+			for _, n := range eventProposals(e) {
+				<a href={ templ.SafeURL(vm.Proj.Base() + "/propuestas/" + n) }>#{ n }</a>
+			}
+			if e.Kind == "proposal_split_from" {
+				if who := eventList(e.Data["changes_requested_by"]); who != "" {
+					<span class="mut">siguen pendientes los cambios que pidió { who }</span>
+				}
+			}
 			if e.Kind == "renamed" && vm.TitlesHref != "" && str(e.Data["from"]) != "" {
 				<a href={ templ.SafeURL(vm.TitlesHref) }>Eliminar un título anterior</a>
 			}
@@ -531,38 +570,68 @@ func str(v any) string {
 
 func eventIcon(kind string) string {
 	switch kind {
+	case "discussion_stale", "discussion_stale_closed":
+		return "clock"
 	case "labeled", "unlabeled":
 		return "tag"
 	case "described":
 		return "pencil"
 	case "linked", "unlinked":
 		return "link"
+	case "milestoned", "demilestoned":
+		return "clock"
 	case "reviewed":
 		return "clipboard-check"
+	case "review_withdrawn":
+		return "circle-x"
 	case "review_submitted":
 		return "messages-square"
 	case "review_requested", "review_request_withdrawn":
 		return "eye"
 	case "concern":
 		return "triangle-alert"
-	case "concern_resolved", "thread_resolved":
+	case "concern_resolved", "thread_resolved", "answer_marked":
 		return "circle-check"
 	case "thread_reopened":
 		return "refresh-cw"
+	case "proposal_depends_on":
+		return "clock"
+	case "proposal_depends_off":
+		return "circle-x"
 	case "proposal_drafted":
 		return "circle-dashed"
 	case "proposal_ready", "proposal_merged":
 		return "circle-check"
 	case "proposal_merge_pending":
 		return "shield-check"
+	case "proposal_verdict":
+		return "eye"
+	case "proposal_verdict_withdrawn", "proposal_verdict_dismissed":
+		return "circle-x"
+	case "proposal_merge_override":
+		return "triangle-alert"
 	case "proposal_automerge_on":
 		return "clock"
 	case "proposal_automerge_off":
 		return "circle-x"
-	case "proposal_merge_rejected", "proposal_merge_blocked":
+	case "proposal_backport_on":
+		return "clock"
+	case "proposal_backport_off":
+		return "circle-x"
+	case "proposal_backport_done":
+		return "circle-check"
+	case "proposal_backport_held":
+		return "shield-check"
+	case "proposal_backport_waiting":
+		return "clock"
+	case "proposal_backport_failed":
+		return "triangle-alert"
+	case "proposal_merge_rejected", "proposal_merge_blocked", "proposal_restack_failed":
 		return "triangle-alert"
 	case "proposal_closed":
 		return "circle-x"
+	case "proposal_split", "proposal_split_from":
+		return "corner-down-right"
 	case "renamed":
 		return "pencil"
 	case "locked", "unlocked":
@@ -592,8 +661,49 @@ func eventNum(v any) float64 {
 	return f
 }
 
+// eventProposals son las propuestas que un reparto enlaza (proposals/repartir.go).
+func eventProposals(e conv.Event) []string {
+	var out []string
+	switch e.Kind {
+	case "proposal_split":
+		list, _ := e.Data["into"].([]any)
+		for _, v := range list {
+			out = append(out, strconv.FormatUint(eventUint(v), 10))
+		}
+	case "proposal_split_from":
+		out = append(out, strconv.FormatUint(eventUint(e.Data["from"]), 10))
+	}
+	return out
+}
+
+func eventList(v any) string {
+	list, _ := v.([]any)
+	var out []string
+	for _, x := range list {
+		if s := str(x); s != "" {
+			out = append(out, "@"+s)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 func eventText(e conv.Event) string {
 	switch e.Kind {
+	case "answer_marked":
+		return "marcó la respuesta"
+	case "answer_unmarked":
+		return "quitó la respuesta marcada"
+	case "proposal_split":
+		if closed, _ := e.Data["closed"].(bool); closed {
+			return "repartió la propuesta entera en"
+		}
+		return "repartió parte de la propuesta en"
+	case "proposal_split_from":
+		return "creó esta propuesta repartiendo la"
+	case "proposal_depends_on":
+		return "la hizo depender de #" + strconv.FormatUint(eventUint(e.Data["on"]), 10) + ": no entra antes"
+	case "proposal_depends_off":
+		return "quitó la dependencia de #" + strconv.FormatUint(eventUint(e.Data["on"]), 10)
 	case "labeled":
 		return "puso la etiqueta"
 	case "unlabeled":
@@ -613,12 +723,22 @@ func eventText(e conv.Event) string {
 		return "quitó un enlace (" + strings.ToLower(relVerb(str(e.Data["rel"]), false)) + ")"
 	case "reviewed":
 		return "marcó el cambio como revisado"
+	case "review_withdrawn":
+		return "retiró su visto bueno"
 	case "review_submitted":
 		return "envió una revisión con " + comentariosTexto(int(eventNum(e.Data["count"])))
 	case "concern":
 		return "dejó un reparo:"
 	case "concern_resolved":
 		return "resolvió un reparo"
+	case "milestoned":
+		return "puso en el hito «" + str(e.Data["title"]) + "»"
+	case "demilestoned":
+		return "sacó del hito «" + str(e.Data["title"]) + "»"
+	case "assigned":
+		return "asignó a " + str(e.Data["who"])
+	case "unassigned":
+		return "quitó a " + str(e.Data["who"])
 	case "review_requested":
 		return "pidió revisión a " + str(e.Data["who"])
 	case "review_request_withdrawn":
@@ -640,6 +760,8 @@ func eventText(e conv.Event) string {
 			return "subió una versión nueva: " + n
 		}
 		return "subió una versión nueva"
+	case "proposal_restack_failed":
+		return "No se pudo poner al día sola con #" + strconv.FormatUint(eventUint(e.Data["below"]), 10) + ": " + str(e.Data["reason"])
 	case "proposal_drafted":
 		if b, _ := e.Data["created"].(bool); b {
 			return "subió la propuesta como borrador"
@@ -669,6 +791,39 @@ func eventText(e conv.Event) string {
 			return "Quedó pedido unirla cuando pase la verificación de la versión " + v
 		}
 		return "pidió unirla cuando pase la verificación de la versión " + v
+	case "proposal_backport_on":
+		if e.Actor.Name == "" { // quién lo pidió es de los miembros
+			return "Quedó pedido llevarla también a " + str(e.Data["trunk"])
+		}
+		return "pidió llevarla también a " + str(e.Data["trunk"])
+	case "proposal_backport_off":
+		if e.Actor.Name == "" {
+			return "Se quitó lo pedido para " + str(e.Data["trunk"])
+		}
+		return "quitó lo pedido para " + str(e.Data["trunk"])
+	case "proposal_backport_done":
+		t := "la llevó a " + str(e.Data["trunk"])
+		if already, _ := e.Data["already"].(bool); already {
+			t = "vio que " + str(e.Data["trunk"]) + " ya la traía"
+		}
+		if n := eventUint(e.Data["as"]); n > 0 {
+			t += " como @" + strconv.FormatUint(n, 10)
+		}
+		return t
+	case "proposal_backport_held":
+		return "intentó llevarla a " + str(e.Data["trunk"]) + " y una zona protegida la retuvo: entra cuando se apruebe"
+	case "proposal_backport_waiting":
+		t := "todavía no la llevó a " + str(e.Data["trunk"]) + " y volverá a probar"
+		if why := str(e.Data["reason"]); why != "" {
+			t += ": " + why
+		}
+		return t
+	case "proposal_backport_failed":
+		t := "no la llevó a " + str(e.Data["trunk"])
+		if why := str(e.Data["reason"]); why != "" {
+			t += ": " + why
+		}
+		return t
 	case "proposal_automerge_off":
 		why := str(e.Data["reason"])
 		if why == "cancelada" {
@@ -682,6 +837,21 @@ func eventText(e conv.Event) string {
 			t += ": " + why
 		}
 		return t
+	case "proposal_verdict":
+		v := strconv.FormatUint(eventUint(e.Data["version"]), 10)
+		switch str(e.Data["verdict"]) {
+		case "approve":
+			return "dio el visto bueno a la versión " + v
+		case "request_changes":
+			return "pidió cambios en la versión " + v
+		}
+		return "comentó al revisar la versión " + v
+	case "proposal_verdict_withdrawn":
+		return "retiró su veredicto"
+	case "proposal_verdict_dismissed":
+		return "descartó el veredicto de " + str(e.Data["who"]) + ": " + str(e.Data["reason"])
+	case "proposal_merge_override":
+		return "la unió con cambios pedidos por " + str(e.Data["who"]) + ": " + str(e.Data["reason"])
 	case "proposal_merge_pending":
 		if e.Actor.Name == "" { // quién pidió la unión es de los miembros
 			return "Una zona protegida retuvo la unión: entra cuando se apruebe"
@@ -727,6 +897,10 @@ func eventText(e conv.Event) string {
 		return "reabrió la propuesta"
 	case "proposal_checks_approved":
 		return "aprobó correr las pruebas previas"
+	case "discussion_stale":
+		return "avisó de que la discusión lleva " + strconv.Itoa(int(eventNum(e.Data["idle_days"]))) + " días sin actividad: si nadie escribe en " + strconv.Itoa(int(eventNum(e.Data["close_in_days"]))) + " días, se cierra"
+	case "discussion_stale_closed":
+		return "cerró la discusión como desactualizada por falta de actividad; se puede reabrir"
 	case "proposal_stale":
 		return "avisó de que la propuesta lleva " + strconv.Itoa(int(eventNum(e.Data["idle_days"]))) + " días sin movimiento"
 	case "proposal_purged":
@@ -740,6 +914,9 @@ func eventText(e conv.Event) string {
 	case "proposal_closed":
 		if str(e.Data["reason"]) == "stale" {
 			return "cerró la propuesta por falta de movimiento"
+		}
+		if str(e.Data["reason"]) == "spam" {
+			return "cerró la propuesta como spam"
 		}
 		return "cerró la propuesta"
 	case "locked":
@@ -842,7 +1019,7 @@ templ composer(vm ChangeVM) {
 			<textarea class="entrada" id="nuevo-comentario" name="body" rows="4" required maxlength="40000" data-enviar-con-cmd placeholder="Comenta este cambio. Markdown; @nombre avisa a alguien, @12 y #7 enlazan."></textarea>
 			<div class="form-acciones">
 				<button class="btn btn-primario" type="submit">Comentar</button>
-				@savedRepliesControl()
+				@savedRepliesControl(replyPickerURL(vm.Proj.Base(), vm.Base, vm.X.Conv.Description.Author.Name))
 				<button class="btn btn-fantasma" type="button" hx-post={ vm.Proj.Base() + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">Vista previa</button>
 				<span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía</span>
 			</div>
@@ -1186,6 +1363,7 @@ templ reviewTab(vm ChangeVM) {
 										Guardar revisión
 									}
 								</button>
+								@savedRepliesControl(replyPickerURL(vm.Proj.Base(), vm.Base, vm.X.Conv.Description.Author.Name))
 								@previewButton(vm.Proj.Base(), false)
 							</div>
 							@previewArea()
@@ -1244,7 +1422,9 @@ templ reviewItem(vm ChangeVM, it review.Item) {
 			if it.AgentKind {
 				@ui.AgenteDeCuenta(it.Reviewer, it.ReviewerID)
 			}
-			if it.State == "ok" {
+			if it.WithdrawnAt != nil {
+				@ui.PillIcon("neutro", "circle-x", "visto bueno retirado")
+			} else if it.State == "ok" {
 				@ui.PillIcon("ok", "clipboard-check", "revisó")
 			} else if it.Open {
 				@ui.PillIcon("aviso", "triangle-alert", "reparo abierto")
@@ -1455,7 +1635,7 @@ templ labelsPageView(vm LabelsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Etiquetas</h1>
-					<p>Clasifican issues, propuestas y cambios. Cada proyecto define las suyas y hereda el juego de { vm.OrgName }; una etiqueta del proyecto con el mismo nombre tapa a la heredada. Se filtran con <code>etiqueta:nombre</code>.</p>
+					<p>Clasifican issues, propuestas y cambios. Cada proyecto define las suyas y hereda el juego de { vm.OrgName }; una etiqueta del proyecto con el mismo nombre tapa a la heredada. Se filtran con <code>etiqueta:nombre</code>. De las que se llaman <code>grupo::valor</code> se lleva una por grupo: poner otra quita la anterior.</p>
 					if vm.CanEditOrg {
 						<p><a href={ templ.SafeURL("/orgs/" + vm.Proj.Org.Slug + "/tipos-de-issue") }>Tipos de issue</a></p>
 					}
@@ -1486,14 +1666,14 @@ templ labelsPageView(vm LabelsVM) {
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + qs("etiqueta:"+quoteIf(l.Name))) }>Ver cambios</a>
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/discusiones?etiqueta=" + qs(l.Name)) }>Ver discusiones</a>
 							</div>
-							if vm.CanEdit && (!l.Inherited || vm.CanEditOrg) {
+							if l.Inherited && vm.CanEditOrg && vm.CanEdit || !l.Inherited && vm.CanAdd {
 								<details class="editor etq-edit">
 									<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Editar</span></summary>
 									@labelForm(vm, "/etiquetas/"+l.ID.String()+"/editar", l.Name, l.Color, l.Description, "Guardar", false)
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/borrar") }>
 										<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ "¿Borrar «" + l.Name + "»? Se quita de todo lo que la tenía." }>@ui.Icon("trash-2")<span>Borrar</span></button>
 									</form>
-									if !l.Inherited && len(vm.Labels) > 1 {
+									if vm.CanEdit && !l.Inherited && len(vm.Labels) > 1 {
 										<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/fusionar") }>Fusionar en otra</a>
 									}
 								</details>
@@ -1504,7 +1684,7 @@ templ labelsPageView(vm LabelsVM) {
 					}
 				</ul>
 			}
-			if vm.CanEdit {
+			if vm.CanAdd {
 				<section class="caja etq-nueva" id="nueva">
 					<header class="caja-cab"><h2>Nueva etiqueta</h2></header>
 					<div class="caja-cuerpo">
@@ -1512,7 +1692,7 @@ templ labelsPageView(vm LabelsVM) {
 					</div>
 				</section>
 			} else {
-				<p class="mut">Solo quien mantiene el proyecto puede crear o cambiar etiquetas.</p>
+				<p class="mut">Solo quien colabora en el proyecto puede crear o cambiar etiquetas.</p>
 			}
 		</div>
 	}

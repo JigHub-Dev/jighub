@@ -22,7 +22,7 @@ templ suspensionSection(vm ModerationVM) {
 						</div>
 						<div class="fila-acciones">
 							<form method="post" action={ templ.SafeURL("/moderacion/suspensiones/" + x.Handle + "/levantar") }>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar", Small: true, Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La cuenta volverá a poder entrar. ¿Levantar la suspensión?"}})
 							</form>
 						</div>
 					</li>
@@ -37,7 +37,7 @@ templ suspensionSection(vm ModerationVM) {
 			<form class="mod-form" method="post" action="/moderacion/suspender">
 				@ui.TextInput(ui.FieldProps{ID: "su-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.Suspend, Placeholder: "nombre de usuario", Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "su-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Queda en la auditoría. No se le envía a la persona."})
-				<p class="mut">Sus webhooks y espejos se pausan, y vuelven al levantar la suspensión.</p>
+				<p class="mut">Sus webhooks y envíos a git se pausan, y vuelven al levantar la suspensión.</p>
 				<label class="opcion">
 					<input type="checkbox" name="ocultar_textos" value="1"/>
 					<span>Ocultar lo que escribió en proyectos ajenos<small>Comentarios, descripciones y discusiones, suyos y de sus agentes. No se eliminan, y vuelven al levantar la suspensión. Los títulos de issues se quedan.</small></span>

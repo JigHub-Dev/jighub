@@ -141,6 +141,24 @@ func TestBusquedaDeIssuesYPropuestasAPI(t *testing.T) {
 		}
 	}
 
+	// De una propuesta también cuenta la conversación, no solo la descripción.
+	f.exec(t, `INSERT INTO conv_comments (project_id, subject_kind, subject_key, author_kind, author_name, body)
+		SELECT project_id, 'proposal', number::text, 'user', 'ana', 'zzhablado en la revisión' FROM proposals ORDER BY created_at, id LIMIT 1`)
+	if items, _, raw, _ = search(ana, "zzhablado", ""); len(items) != 1 {
+		t.Fatalf("el comentario de una propuesta: %s", raw)
+	}
+	// Y en la lista de propuestas del proyecto, con las mismas reservas.
+	f.exec(t, `INSERT INTO conv_comments (project_id, subject_kind, subject_key, author_kind, author_name, body)
+		SELECT project_id, 'proposal', number::text, 'user', 'ana', 'zzcallado en la revisión' FROM proposals ORDER BY created_at, id LIMIT 1`)
+	f.exec(t, `INSERT INTO conv_moderation (project_id, subject_kind, subject_key, kind, comment_id, by_name)
+		SELECT project_id, subject_kind, subject_key, 'hidden', id, 'ana' FROM conv_comments WHERE body = 'zzcallado en la revisión'`)
+	for word, want := range map[string]int{"zzhablado": 1, "zzcallado": 0} {
+		code, obj, _, _ := f.get("/api/v1/projects/acme/abierto/proposals?q="+word, ana)
+		if items, _ := obj["data"].([]any); code != 200 || len(items) != want {
+			t.Fatalf("lista de propuestas con %q: %d %v", word, code, obj)
+		}
+	}
+
 	for _, bad := range []string{"", "hito:v1", "is:issue is:propuesta", "desde:ayer", strings.Repeat("a", 400)} {
 		if code, obj, _, _ := f.get("/api/v1/search/issues?q="+url.QueryEscape(bad), ana); code != 422 || errCode(obj) != "invalid_query" {
 			t.Errorf("%q: %d %v", bad, code, obj)

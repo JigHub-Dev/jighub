@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
@@ -131,7 +132,7 @@ func TestPollOptionsAndVotes(t *testing.T) {
 	long := strings.Repeat("x", 101)
 	for name, opts := range map[string][]string{
 		"una sola opción":        {"Solo esta"},
-		"siete opciones":         {"a", "b", "c", "d", "e", "f", "g"},
+		"nueve opciones":         {"a", "b", "c", "d", "e", "f", "g", "h", "i"},
 		"repetidas":              {"Sí", " sí "},
 		"opción demasiado larga": {"ok", long},
 	} {
@@ -294,6 +295,25 @@ func TestDosReplicasNoCreanDosIssues(t *testing.T) {
 	}
 }
 
+// Una categoría propia con formato encuesta solo admite discusiones con opciones, al abrir y al cambiar de categoría.
+func TestCategoriaConFormatoEncuesta(t *testing.T) {
+	e := newEnv(t)
+	c, err := e.svc.CreateCategory(e.ctx, e.proj.ID, "Votaciones", "Lo que se decide votando.", community.CatPoll)
+	if err != nil || c.Kind != community.CatPoll || !community.RequiresPoll(c) {
+		t.Fatalf("crear: %+v %v", c, err)
+	}
+	if _, err := e.svc.OpenDiscussion(e.ctx, community.NewDiscussion{Project: e.proj, Author: e.ana, Category: c.Slug, Title: "Sin opciones", IsMaintainer: true}); err == nil || !community.IsUser(err) {
+		t.Fatalf("sin opciones debe rechazarse, dio %v", err)
+	}
+	if d := e.openDisc(t, e.ana, c.Slug, "Con opciones", "Sí", "No"); !d.Poll {
+		t.Fatal("la discusión no quedó como encuesta")
+	}
+	suelta := e.openDisc(t, e.ana, "general", "Charla suelta")
+	if _, _, err := e.svc.ChangeCategory(e.ctx, e.proj.ID, suelta.Number, c.Slug, true); err == nil || !community.IsUser(err) {
+		t.Fatalf("una sin opciones no entra en una categoría de encuestas, dio %v", err)
+	}
+}
+
 func TestEditableCategories(t *testing.T) {
 	e := newEnv(t)
 	pid := e.proj.ID
@@ -402,14 +422,14 @@ func TestEditableCategories(t *testing.T) {
 	}
 
 	// Borrar: las de origen nunca; las propias solo vacías.
-	if err := e.svc.DeleteCategory(e.ctx, pid, "general"); err == nil || !community.IsUser(err) {
+	if err := e.svc.DeleteCategory(e.ctx, pid, authz.Actor{ID: uuid.New(), Kind: "person"}, "general"); err == nil || !community.IsUser(err) {
 		t.Errorf("las de origen no se borran, dio %v", err)
 	}
 	e.openDisc(t, e.ana, "diseno-y-ux", "Paleta")
-	if err := e.svc.DeleteCategory(e.ctx, pid, "diseno-y-ux"); err == nil || !community.IsUser(err) {
+	if err := e.svc.DeleteCategory(e.ctx, pid, authz.Actor{ID: uuid.New(), Kind: "person"}, "diseno-y-ux"); err == nil || !community.IsUser(err) {
 		t.Errorf("una categoría con discusiones no se borra, dio %v", err)
 	}
-	if err := e.svc.DeleteCategory(e.ctx, pid, "diseno-y-ux-2"); err != nil {
+	if err := e.svc.DeleteCategory(e.ctx, pid, authz.Actor{ID: uuid.New(), Kind: "person"}, "diseno-y-ux-2"); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range order() {
@@ -417,7 +437,7 @@ func TestEditableCategories(t *testing.T) {
 			t.Error("la categoría borrada sigue en la lista")
 		}
 	}
-	if err := e.svc.DeleteCategory(e.ctx, pid, "diseno-y-ux-2"); !errors.Is(err, community.ErrNotFound) {
+	if err := e.svc.DeleteCategory(e.ctx, pid, authz.Actor{ID: uuid.New(), Kind: "person"}, "diseno-y-ux-2"); !errors.Is(err, community.ErrNotFound) {
 		t.Errorf("borrar dos veces, dio %v", err)
 	}
 }

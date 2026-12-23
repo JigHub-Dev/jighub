@@ -31,6 +31,10 @@ FROM (
         FROM conv_refs r LEFT JOIN conv_comments rc ON rc.id = r.comment_id
         WHERE r.target_project_id = sqlc.arg(project_id)::uuid AND r.target_kind = sqlc.arg(subject_kind)::text AND r.target_key = sqlc.arg(subject_key)::text
           AND (rc.id IS NULL OR (rc.deleted_at IS NULL AND rc.pending_by IS NULL))
+          AND r.project_id = ANY(sqlc.arg(sources)::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = r.comment_id AND h.kind = 'hidden')
+          AND NOT (r.source_kind = 'discussion' AND EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = r.project_id AND d.number::text = r.source_key AND d.hidden))
+          AND jighub_asunto_abierto(r.project_id, r.source_kind)
     ) t
 ) x
 WHERE x.pos <= sqlc.arg(head)::bigint OR x.pos > x.total - sqlc.arg(tail)::bigint
@@ -51,7 +55,11 @@ SELECT ((SELECT count(*) FROM conv_comments c
           AND e.created_at < sqlc.arg(at)::timestamptz)
     + (SELECT count(*) FROM conv_refs r LEFT JOIN conv_comments rc ON rc.id = r.comment_id
         WHERE r.target_project_id = sqlc.arg(project_id)::uuid AND r.target_kind = sqlc.arg(subject_kind)::text AND r.target_key = sqlc.arg(subject_key)::text
-          AND (rc.id IS NULL OR (rc.deleted_at IS NULL AND rc.pending_by IS NULL)) AND r.created_at < sqlc.arg(at)::timestamptz))::bigint AS n;
+          AND (rc.id IS NULL OR (rc.deleted_at IS NULL AND rc.pending_by IS NULL)) AND r.created_at < sqlc.arg(at)::timestamptz
+          AND r.project_id = ANY(sqlc.arg(sources)::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = r.comment_id AND h.kind = 'hidden')
+          AND NOT (r.source_kind = 'discussion' AND EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = r.project_id AND d.number::text = r.source_key AND d.hidden))
+          AND jighub_asunto_abierto(r.project_id, r.source_kind)))::bigint AS n;
 
 -- name: PageReplyIDs :many
 -- De unos hilos, qué respuestas se leen: las primeras (head), las últimas (tail) y, del hilo focus, el tramo (skip, skip+span].
@@ -92,9 +100,11 @@ ORDER BY id;
 
 -- name: PageRefs :many
 -- Las columnas de ListRefsTo, en su orden.
-SELECT r.id, r.project_id, r.source_kind, r.source_key, r.comment_id, r.created_at, p.slug AS source_slug, p.name AS source_name
+SELECT r.id, r.project_id, r.source_kind, r.source_key, r.comment_id, r.created_at, p.slug AS source_slug, p.name AS source_name,
+    p.org_id AS source_org_id, o.slug AS source_org
 FROM conv_refs r
 JOIN projects p ON p.id = r.project_id
+JOIN organizations o ON o.id = p.org_id
 WHERE r.target_project_id = sqlc.arg(project_id)::uuid AND r.target_kind = sqlc.arg(subject_kind)::text AND r.target_key = sqlc.arg(subject_key)::text
   AND r.id = ANY(sqlc.arg(ids)::bigint[])
 ORDER BY r.created_at, r.id;
@@ -160,9 +170,10 @@ LIMIT sqlc.arg(n)::int;
 SELECT c.id::uuid AS id, h.id::uuid AS root,
     (octet_length(c.body) + COALESCE(octet_length(c.anchor_ctx::text), 0))::bigint AS bytes
 FROM conv_comments c
-JOIN conv_comments h ON h.id = COALESCE(c.thread_id, c.id)
+-- CASE y no COALESCE: con la RLS, `id = COALESCE(…)` no usa el índice.
+JOIN conv_comments h ON h.id = CASE WHEN c.thread_id IS NULL THEN c.id ELSE c.thread_id END
 LEFT JOIN conv_comments a ON a.id = sqlc.narg(after)::uuid
-LEFT JOIN conv_comments ah ON ah.id = COALESCE(a.thread_id, a.id)
+LEFT JOIN conv_comments ah ON ah.id = CASE WHEN a.thread_id IS NULL THEN a.id ELSE a.thread_id END
 WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.subject_kind = sqlc.arg(subject_kind)::text AND c.subject_key = sqlc.arg(subject_key)::text
   AND c.role = 'comment' AND c.deleted_at IS NULL AND c.pending_by IS NULL
   AND (a.id IS NULL

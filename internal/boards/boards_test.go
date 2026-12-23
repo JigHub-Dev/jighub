@@ -296,13 +296,13 @@ func TestFieldsAndValues(t *testing.T) {
 		t.Fatal("vacío quita el valor")
 	}
 	// Borrar una opción deja al ítem sin valor en ese campo; borrar el campo borra sus valores.
-	if err := e.svc.DeleteOption(ctx, e.board, prio.Options[0].ID); err != nil {
+	if err := e.svc.DeleteOption(ctx, e.board, authz.ActorOf(e.ana), prio.Options[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := e.load(t).Items[0].Values[prio.ID]; ok {
 		t.Fatal("borrar la opción quita el valor")
 	}
-	if err := e.svc.DeleteField(ctx, e.board, note.ID); err != nil {
+	if err := e.svc.DeleteField(ctx, e.board, authz.ActorOf(e.ana), note.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := e.load(t).Items[0].Values[note.ID]; ok {
@@ -343,7 +343,7 @@ func TestIterations(t *testing.T) {
 	if _, err := e.svc.UpdateIteration(ctx, e.board, fl.Iterations[0].ID, "Sprint 1", start, 7); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.DeleteIteration(ctx, e.board, fl.Iterations[2].ID); err != nil {
+	if err := e.svc.DeleteIteration(ctx, e.board, authz.ActorOf(e.ana), fl.Iterations[2].ID); err != nil {
 		t.Fatal(err)
 	}
 	fl2, _ := e.load(t).FieldByName("Iteración")
@@ -499,8 +499,21 @@ func TestConvertDraftAndSearch(t *testing.T) {
 	if ms, _ = e.svc.SearchIssues(ctx, projects, "http://localhost:8080/ajena/jighub/issues/1", 10); len(ms) != 0 {
 		t.Fatalf("la dirección de otra organización nombró un issue de esta: %+v", ms)
 	}
+	ms, _ = e.svc.SearchIssues(ctx, projects, "equipo/acuario#1", 10)
+	if len(ms) != 1 || ms[0].ProjectSlug != "acuario" {
+		t.Fatalf("organización/proyecto#n = %+v", ms)
+	}
+	if ms, _ = e.svc.SearchIssues(ctx, projects, "ajena/acuario#1", 10); len(ms) != 0 {
+		t.Fatalf("la referencia a otra organización nombró un issue de esta: %+v", ms)
+	}
 	if ms, _ = e.svc.SearchIssues(ctx, []store.Project{e.p1}, "jighub#1", 10); len(ms) != 0 {
 		t.Fatalf("un proyecto que no puedes leer no sale: %+v", ms)
+	}
+	if got := e.svc.LocalRef(ctx, e.board, "equipo/acuario#1"); got != "acuario#1" {
+		t.Fatalf("la organización del tablero sobra: %q", got)
+	}
+	if got := e.svc.LocalRef(ctx, e.board, "ajena/acuario#1"); got != "ajena/acuario#1" {
+		t.Fatalf("la de otra organización no se quita: %q", got)
 	}
 	found, problems, err := e.svc.ResolveRefs(ctx, projects, "acuario#1, #1 jighub#1 jighub#9 texto")
 	if err != nil || len(found) != 2 || len(problems) != 3 {
@@ -520,17 +533,17 @@ func TestClosedBoardAndDelete(t *testing.T) {
 	if _, err := e.svc.AddDraft(ctx, b, "x", "", e.actor); err != boards.ErrClosed {
 		t.Fatalf("añadir a uno cerrado: %v", err)
 	}
-	if err := e.svc.Remove(ctx, b, it); err != boards.ErrClosed {
+	if err := e.svc.Remove(ctx, b, authz.ActorOf(e.ana), it); err != boards.ErrClosed {
 		t.Fatalf("quitar en uno cerrado: %v", err)
 	}
 	if _, err := e.svc.Load(ctx, b, nil); err != nil {
 		t.Fatalf("un cerrado se lee: %v", err)
 	}
 	b, _ = e.svc.SetClosed(ctx, b, false)
-	if err := e.svc.Remove(ctx, b, it); err != nil {
+	if err := e.svc.Remove(ctx, b, authz.ActorOf(e.ana), it); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Remove(ctx, b, it); err != boards.ErrItem {
+	if err := e.svc.Remove(ctx, b, authz.ActorOf(e.ana), it); err != boards.ErrItem {
 		t.Fatalf("quitar dos veces: %v", err)
 	}
 	if got, err := e.iss.Get(ctx, e.cp, a.Number); err != nil || !got.Open() {
@@ -565,11 +578,11 @@ func TestViewsAndRules(t *testing.T) {
 		t.Fatalf("vista guardada = %+v", got)
 	}
 	for _, vv := range d.Views[:2] {
-		if err := e.svc.DeleteView(ctx, e.board, vv.ID); err != nil {
+		if err := e.svc.DeleteView(ctx, e.board, authz.ActorOf(e.ana), vv.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := e.svc.DeleteView(ctx, e.board, v.ID); err == nil {
+	if err := e.svc.DeleteView(ctx, e.board, authz.ActorOf(e.ana), v.ID); err == nil {
 		t.Fatal("la última vista no se borra")
 	}
 	// Reglas: la opción debe ser de un campo de selección del tablero.

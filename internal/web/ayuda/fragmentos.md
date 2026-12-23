@@ -17,7 +17,11 @@ Puedes cambiarlo cuando quieras. Si el enlace de un secreto llegó a quien no de
 
 ## Ver, descargar y copiar
 
-El código sale coloreado, y Markdown, CSV, TSV, JSON y los cuadernos se ven con la misma vista que en un proyecto. Cada archivo tiene **Crudo** y **Descargar**, y el fragmento entero baja en un zip. En el fragmento de otra persona, **Copiar como mío** guarda una copia tuya, secreta, que dice de quién era el original.
+El código sale coloreado, y Markdown, CSV, TSV, JSON y los cuadernos se ven con la misma vista que en un proyecto. Cada archivo tiene **Copiar**, **Crudo** y **Descargar**, y el fragmento entero baja en un zip. En el fragmento de otra persona, **Copiar como mío** guarda una copia tuya, secreta, que dice de quién era el original.
+
+## Buscar
+
+Para encontrar un fragmento por lo que lleva dentro: `jh fragmentos --buscar "texto"`, `list_snippets` con `query` en MCP o `?q=` en la API. Mira la descripción, los nombres de los archivos y su contenido actual, sin distinguir mayúsculas. Sale lo mismo que en la lista sin buscar: los tuyos (un agente, los que creó), la papelera con `--papelera` o los públicos de una persona con `--de`.
 
 ## Historia
 
@@ -29,7 +33,7 @@ Quien ve un fragmento y tiene cuenta puede comentarlo. Te llega un aviso. Borras
 
 ## Agentes
 
-Un agente guarda en el espacio de la persona que responde por él, con la herramienta `save_snippet` de [MCP](/ayuda/agentes) o con la API, y devuelve el enlace. Solo cambia y lista los que creó él, y no puede publicar en tu perfil ni ampliar quién ve uno. Un agente de una organización no tiene fragmentos. El token necesita el permiso `user.snippets`.
+Un agente guarda en el espacio de la persona que responde por él, con `jh fragmento crear`, con la herramienta `save_snippet` de [MCP](/ayuda/agentes) o con la API, y devuelve el enlace. Lo que un agente borra, y lo que se borra con `jh`, va a una papelera de la que se recupera con `jh fragmento restaurar`; un agente no elimina comentarios. Solo cambia y lista los que creó él, y no puede publicar en tu perfil ni ampliar quién ve uno. Un agente de una organización no tiene fragmentos. El token necesita el permiso `user.snippets`.
 
 ## Límites
 

@@ -4,17 +4,24 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 )
 
-// Sub-issues y dependencias en la API de issues (docs/ISSUES.md, «Sub-issues y dependencias»). Todo es del mismo proyecto.
+// Sub-issues y dependencias en la API de issues (docs/ISSUES.md, «Sub-issues y dependencias»). Todo lo de aquí es del mismo
+// proyecto; lo de otros proyectos, en issues_cross.go.
 //
 //	GET   .../issues            cada issue trae parent (número, 0 = sin padre), sub_issues_total, sub_issues_closed y blocked
 //	GET   .../issues/{n}        además sub_issues, blocked_by y blocking: [{number, title, state, state_reason}]
 //	PATCH .../issues/{n}        parent (número; 0 lo quita), sub_issues, blocked_by, blocking (listas de números que reemplazan
-//	                            a las actuales). Piden project.land. Cerrar un padre con sub-issues abiertos responde `warnings`.
+//	                            a las actuales) y add_blocked_by, remove_blocked_by (ponen y quitan). Piden project.land. Cerrar un
+//	                            padre con sub-issues abiertos responde `warnings`. sub_issues_order ordena los hijos.
+//	GET   .../issue-map         las dependencias abiertas por pasos, del proyecto o de un hito (?milestone=)
+//	GET   .../issues/{n}/sub-issues  el árbol entero, en preorden: cada uno con parent, depth y el avance de lo que le cuelga
 
 type refJSON struct {
 	Number      int    `json:"number"`
@@ -40,11 +47,115 @@ func (a *API) relationsInto(ctx context.Context, cp conv.Project, n int, j *issu
 	}
 	j.SubIssues, j.BlockedBy, j.Blocking = refsView(rel.Children), refsView(rel.BlockedBy), refsView(rel.Blocking)
 	j.Duplicates = refsView(rel.Duplicates)
-	return nil
+	return a.crossInto(ctx, cp, n, j)
+}
+
+type subNodeJSON struct {
+	refJSON
+	Project         string `json:"project,omitempty"`        // slug, si es de otro proyecto de la organización
+	Parent          int    `json:"parent"`                   // número de su padre
+	ParentProject   string `json:"parent_project,omitempty"` // slug del proyecto del padre, si no es el del issue pedido
+	Depth           int    `json:"depth"`
+	SubIssuesTotal  int    `json:"sub_issues_total"` // a cualquier nivel por debajo
+	SubIssuesClosed int    `json:"sub_issues_closed"`
+}
+
+type subTreeJSON struct {
+	Total     int           `json:"total"`
+	Closed    int           `json:"closed"`
+	Truncated bool          `json:"truncated,omitempty"` // hay más y las cuentas se quedan cortas
+	SubIssues []subNodeJSON `json:"sub_issues"`
+}
+
+func (a *API) issueTree(w http.ResponseWriter, r *http.Request, c caller) {
+	_, _, cp, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	n, good := a.issueNumber(w, r)
+	if !good {
+		return
+	}
+	tree, err := a.iss.Issues.Tree(r.Context(), cp, n)
+	if err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	out := subTreeJSON{Total: tree.Total, Closed: tree.Closed, Truncated: tree.More, SubIssues: []subNodeJSON{}}
+	for _, x := range tree.Flat() {
+		out.SubIssues = append(out.SubIssues, subNodeJSON{
+			refJSON: refJSON{Number: x.Number, Title: x.Title, HiddenText: hiddenLines(x.Title), State: x.State, StateReason: x.CloseReason},
+			Project: x.Project, Parent: x.Parent, ParentProject: x.ParentProject, Depth: x.Depth, SubIssuesTotal: x.Total, SubIssuesClosed: x.Closed,
+		})
+	}
+	ok(w, out)
+}
+
+type mapNodeJSON struct {
+	Project       string   `json:"project,omitempty"` // slug, si es de otro proyecto de la organización
+	Number        int      `json:"number"`
+	Title         string   `json:"title"`
+	HiddenText    bool     `json:"hidden_text,omitempty"`
+	Step          int      `json:"step"` // 1: se puede empezar ya
+	InMilestone   bool     `json:"in_milestone,omitempty"`
+	WaitsFor      []int    `json:"waits_for"`                 // números del proyecto del mapa
+	WaitsForOther []string `json:"waits_for_other,omitempty"` // los de otros proyectos, como `otro#7`
+	Unblocks      []int    `json:"unblocks"`
+	UnblocksOther []string `json:"unblocks_other,omitempty"`
+}
+
+type issueMapJSON struct {
+	Milestone string        `json:"milestone,omitempty"`
+	Steps     int           `json:"steps"`
+	Truncated bool          `json:"truncated,omitempty"`
+	Issues    []mapNodeJSON `json:"issues"` // por paso, proyecto y número
+}
+
+func (a *API) issueMap(w http.ResponseWriter, r *http.Request, c caller) {
+	_, _, cp, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	var milestone *uuid.UUID
+	title := ""
+	if t := strings.TrimSpace(r.URL.Query().Get("milestone")); t != "" {
+		m, err := a.milestoneByTitle(r.Context(), cp, t)
+		if err != nil {
+			a.failIssue(w, err)
+			return
+		}
+		milestone, title = &m.ID, m.Title
+	}
+	dm, err := a.iss.Issues.DepMap(r.Context(), cp, milestone)
+	if err != nil {
+		a.failIssue(w, err)
+		return
+	}
+	out := issueMapJSON{Milestone: title, Steps: len(dm.Steps), Truncated: dm.More, Issues: []mapNodeJSON{}}
+	for _, n := range dm.Nodes() {
+		waits, otherWaits := splitRefs(n.WaitsFor)
+		unblocks, otherUnblocks := splitRefs(n.Unblocks)
+		out.Issues = append(out.Issues, mapNodeJSON{Project: n.Project, Number: n.Number, Title: n.Title, HiddenText: hiddenLines(n.Title), Step: n.Step,
+			InMilestone: n.In, WaitsFor: waits, WaitsForOther: otherWaits, Unblocks: unblocks, UnblocksOther: otherUnblocks})
+	}
+	ok(w, out)
+}
+
+// splitRefs separa los números del proyecto del mapa de las referencias a otros.
+func splitRefs(refs []issues.MapRef) (own []int, other []string) {
+	own = []int{}
+	for _, r := range refs {
+		if r.Project == "" {
+			own = append(own, r.Number)
+		} else {
+			other = append(other, r.String())
+		}
+	}
+	return own, other
 }
 
 func (in issueIn) touchesRelations() bool {
-	return in.Parent != nil || in.SubIssues != nil || in.BlockedBy != nil || in.Blocking != nil
+	return in.SubIssuesOrder != nil || in.Parent != nil || in.SubIssues != nil || in.BlockedBy != nil || in.Blocking != nil || in.AddBlockedBy != nil || in.RemoveBlockedBy != nil
 }
 
 // patchRelations aplica los campos de relaciones de un PATCH; false si ya respondió con un error.
@@ -86,6 +197,10 @@ func (a *API) patchRelations(w http.ResponseWriter, ctx context.Context, cp conv
 			}
 		}
 	}
+	// Después de sub_issues: ordena los que quedan.
+	if in.SubIssuesOrder != nil && !fail(svc.OrderChildren(ctx, cp, n, *in.SubIssuesOrder)) {
+		return false
+	}
 	if in.BlockedBy != nil {
 		want := toSet(*in.BlockedBy)
 		for _, b := range rel.BlockedBy {
@@ -112,6 +227,20 @@ func (a *API) patchRelations(w http.ResponseWriter, ctx context.Context, cp conv
 			}
 		}
 	}
+	if in.RemoveBlockedBy != nil {
+		for _, b := range *in.RemoveBlockedBy {
+			if !fail(svc.RemoveBlocker(ctx, cp, n, actor, b)) {
+				return false
+			}
+		}
+	}
+	if in.AddBlockedBy != nil {
+		for _, b := range *in.AddBlockedBy {
+			if !fail(svc.AddBlocker(ctx, cp, n, actor, b)) {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -126,8 +255,17 @@ func toSet(ns []int) map[int]bool {
 // openChildrenWarning es el aviso al cerrar un padre con sub-issues abiertos (cierra igual).
 func (a *API) openChildrenWarning(ctx context.Context, cp conv.Project, n int) string {
 	rel, err := a.iss.Issues.Relations(ctx, cp, n)
-	if err != nil || rel.OpenChildren() == 0 {
+	if err != nil {
 		return ""
 	}
-	return "tiene " + strconv.Itoa(rel.OpenChildren()) + " sub-issues abiertos"
+	// Los de otros proyectos solo cuentan si quien cierra los puede leer.
+	out, err := a.iss.Issues.Cross(ctx, cp, n)
+	if err != nil {
+		return ""
+	}
+	open := rel.OpenChildren() + out.OpenSubIssues()
+	if open == 0 {
+		return ""
+	}
+	return "tiene " + strconv.Itoa(open) + " sub-issues abiertos"
 }

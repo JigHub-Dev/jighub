@@ -60,6 +60,8 @@ type Limits struct {
 	AttachmentBytes  int64 // cada adjunto
 	AttachmentsBytes int64 // todos juntos
 	WikiImagesBytes  int64
+	WikiVersions     int   // versiones de la historia de la wiki, entre todas las páginas
+	WikiHistoryBytes int64 // el texto de todas ellas
 	HistoryBytes     int64 // el bundle con la historia del código: entero o nada
 	Discussions      int
 	Boards           int // tableros de los que salen tarjetas
@@ -69,6 +71,7 @@ type Limits struct {
 var DefaultLimits = Limits{
 	ArchiveBytes: 2 << 30, Proposals: 5000, DiffBytes: 64 << 20, Releases: 1000,
 	AttachmentBytes: 100 << 20, AttachmentsBytes: 512 << 20, WikiImagesBytes: 100 << 20,
+	WikiVersions: 5000, WikiHistoryBytes: 64 << 20,
 	HistoryBytes: 1 << 30, Discussions: 5000, Boards: 100,
 }
 
@@ -87,7 +90,11 @@ type Service struct {
 	Code CodeSource
 	// History trae la historia del código; la pone la web, como Code.
 	History HistorySource
+	// Markers trae los marcadores, que guarda jig; la pone la web.
+	Markers MarkerSource
 	Dir     string // JIGHUB_DATA_DIR
+	// Remote es la dirección de jigd para `jig login` desde otra máquina; vacía si no está expuesto.
+	Remote string
 	// Enqueue encola la preparación.
 	Enqueue func(ctx context.Context, id uuid.UUID) error
 	// Max son los topes del archivo; el cero son los de DefaultLimits.
@@ -113,9 +120,13 @@ func (s *Service) dir() string { return filepath.Join(append([]string{s.Dir}, di
 
 func (s *Service) path(id uuid.UUID) string { return filepath.Join(s.dir(), id.String()+".zip") }
 
-// Allowed es la regla de quién exporta: el dueño del proyecto, y una persona.
+// Allowed es la regla de quién exporta: el dueño del proyecto, o su agente con authz.ProjectExport marcado en un token y esa
+// persona pudiendo hoy.
 func (s *Service) Allowed(ctx context.Context, p store.Project, u store.User) bool {
-	return u.Kind != "agent" && s.Authz.Can(ctx, authz.ActorOf(u), authz.ProjectExport, authz.ProjectRes(p))
+	if u.Kind == "agent" {
+		return s.Authz.RecheckBacked(ctx, &u.ID, authz.ProjectExport, authz.ProjectRes(p)) == nil
+	}
+	return s.Authz.Can(ctx, authz.ActorOf(u), authz.ProjectExport, authz.ProjectRes(p))
 }
 
 func (s *Service) log(ctx context.Context, p store.Project, a authz.Actor, action, result, ip string, detail map[string]any) {
@@ -138,7 +149,8 @@ func ShownState(x store.ProjectExport, now time.Time) string {
 // Request anota el pedido y lo encola. history pide además la historia del código, con las firmas de sus confirmaciones.
 func (s *Service) Request(ctx context.Context, p store.Project, u store.User, history bool, ip string) (store.ProjectExport, error) {
 	var none store.ProjectExport
-	if !s.Allowed(ctx, p, u) {
+	// La historia del código (firmas y todo lo que alguna vez entró, claves incluidas) no se la lleva un agente.
+	if !s.Allowed(ctx, p, u) || history && u.Kind == "agent" {
 		s.log(ctx, p, authz.ActorIn(ctx, u), audit.ProjectExportRequested, audit.Denied, ip, nil)
 		return none, ErrNotAllowed
 	}
@@ -200,10 +212,10 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 		return nil
 	}
 	recheck := func() (bool, error) {
-		if u.Kind == "agent" {
+		if u.Kind == "agent" && row.WithHistory {
 			return false, deny(ErrNotAllowed.Error())
 		}
-		err := s.Authz.Recheck(ctx, &u.ID, authz.ProjectExport, authz.ProjectRes(p))
+		err := s.Authz.RecheckBacked(ctx, &u.ID, authz.ProjectExport, authz.ProjectRes(p))
 		if errors.Is(err, authz.ErrRevoked) {
 			return false, deny(err.Error())
 		}

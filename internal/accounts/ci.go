@@ -165,6 +165,9 @@ func (s *Service) CreateCITrust(ctx context.Context, c Caller, t CITarget, in CI
 	if isUnique(err) {
 		return store.TrustPolicy{}, conflict("Ya hay una política llamada «%s» en esta organización.", in.Name)
 	}
+	if err == nil {
+		MailPendingApproval(ctx, s.q, pol.ID)
+	}
 	return pol, err
 }
 
@@ -336,7 +339,7 @@ func (s *Service) ConfirmCITrust(ctx context.Context, c Caller, t CITarget, id u
 	if _, err := s.ciAgent(ctx, c, at, agent.Handle); err != nil {
 		return err
 	}
-	return s.locked(ctx, t.Org.ID, s.ciPermit(c, t), receivers(agent), func(ctx context.Context, q *store.Queries) error {
+	err = s.locked(ctx, t.Org.ID, s.ciPermit(c, t), receivers(agent), func(ctx context.Context, q *store.Queries) error {
 		if err := stillEnabled(ctx, q, agent.ID); err != nil {
 			return err
 		}
@@ -347,6 +350,11 @@ func (s *Service) ConfirmCITrust(ctx context.Context, c Caller, t CITarget, id u
 		return audit.Write(ctx, q, audit.Event{OrgID: &t.Org.ID, Action: audit.CITrustConfirmed, ResourceKind: "trust_policy", ResourceID: pol.ID.String(), IP: c.IP,
 			Detail: map[string]any{"nombre": pol.Name, "agente": agent.Handle}}.By(c.Actor))
 	})
+	// Confirmar cambia quién responde por ella: la de un dueño que confirma otra persona puede pasar a esperar.
+	if err == nil {
+		MailPendingApproval(ctx, s.q, pol.ID)
+	}
+	return err
 }
 
 // DeleteCITrust borra una política: los trabajos de CI que la usaban dejan de poder cambiar su token.

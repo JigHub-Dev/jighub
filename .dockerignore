@@ -11,6 +11,7 @@ motor
 docs/*
 !docs/docs.go
 !docs/GUIA-DE-GITHUB-A-JIGHUB.md
+!docs/GUIA-AGENTE-JH.md
 bin
 tmp
 data

@@ -24,7 +24,6 @@ func TestFrozenDeJigSaleComoNegativaLegible(t *testing.T) {
 		{"land", map[string]any{"project": "app", "files": []map[string]any{{"path": "a"}}}},
 		{"graft", map[string]any{"project": "app"}},
 		{"revert", map[string]any{"project": "app", "tx": 2}},
-		{"git_push", map[string]any{"project": "app"}},
 		{"approve", map[string]any{"project": "app", "id": "A1"}},
 	} {
 		err := c.Call(ctx, k.op, k.args, nil)

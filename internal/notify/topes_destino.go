@@ -86,6 +86,38 @@ func (m *Mailer) take(ctx context.Context, caps ...capKey) (devolver func(), ok 
 	return devolver, true, nil
 }
 
+// NoticesPerHour es cuántos correos de avisos recibe como mucho una persona en una hora (MailConfig.PerHour).
+const NoticesPerHour = 4
+
+// hourSlot aparta uno de los correos de avisos de la hora de una persona; el último se guarda para lo que le pide algo (asks).
+// top dice que con este queda a lo sumo uno. A diferencia de los demás topes vale también sin tope diario. ok falso: no sale
+// ahora y no se cuenta.
+func (m *Mailer) hourSlot(ctx context.Context, user uuid.UUID, asks bool) (devolver func(), top, ok bool, err error) {
+	devolver = func() {}
+	limit := m.Cfg.PerHour
+	if limit <= 0 {
+		return devolver, false, true, nil
+	}
+	if !asks && limit > 1 {
+		limit--
+	}
+	key := "correo:hora:" + user.String()
+	row, err := m.Q.HitThrottle(ctx, store.HitThrottleParams{Key: key, WindowSeconds: time.Hour.Seconds()})
+	if err != nil {
+		return nil, false, false, err
+	}
+	devolver = func() {
+		back, cancel := anotar(ctx)
+		defer cancel()
+		_ = m.Q.ReturnThrottle(back, key) // si no se puede, el tope queda una unidad más estricto hasta que venza
+	}
+	if int(row.Hits) > limit {
+		devolver()
+		return func() {}, false, false, nil
+	}
+	return devolver, int(row.Hits) >= m.Cfg.PerHour-1, true, nil
+}
+
 // holdSecurity deja de los avisos de una cuenta a una dirección los que pueden salir ahora: los de los tipos (títulos) que
 // no llegaron a su tope, y ninguno si la cuenta ya gastó los correos del día.
 func (m *Mailer) holdSecurity(ctx context.Context, user uuid.UUID, email string, list []store.ListPendingSecurityEmailRow) (out []store.ListPendingSecurityEmailRow, devolver func(), err error) {

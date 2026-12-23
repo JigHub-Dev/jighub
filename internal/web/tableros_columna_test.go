@@ -81,7 +81,8 @@ func TestBoardColumnsWeb(t *testing.T) {
 	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET archived_at = now() WHERE id = $1`, old.ID); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(page(), `"viejo"`) {
+	// Solo la lista de dónde abrir: «añadir por búsqueda» sí lo ofrece, que de un archivado se puede leer.
+	if !strings.Contains(page(), `"proyectos":["jig"]`) {
 		t.Fatal("un archivado no se ofrece")
 	}
 	e.post(t, base+"/columna", add("En el archivado", "viejo"), nil)

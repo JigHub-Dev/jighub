@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/diferido"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
@@ -48,6 +50,12 @@ const (
 
 // ErrInvalidToken se devuelve ante un token desconocido, vencido, revocado o de una cuenta desactivada. No dice cuál.
 var ErrInvalidToken = errors.New("token no válido")
+
+// ErrAgentPaused es un token bueno de un agente en pausa. Envuelve ErrInvalidToken: quien no lo distingue lo rechaza igual.
+var ErrAgentPaused = fmt.Errorf("%w: el agente está en pausa", ErrInvalidToken)
+
+// PausedMessage es lo que se le dice: que no pida otro token.
+const PausedMessage = "Este agente está en pausa. La quita quien responde por él, en la web; no hace falta un token nuevo. No reintentes: para y dilo a quien te lanzó."
 
 // Service administra los tokens largos.
 type Service struct {
@@ -84,6 +92,36 @@ type CreateInput struct {
 	Permissions []authz.Action
 	ProjectIDs  []uuid.UUID // vacío: todos los proyectos a los que el titular tiene acceso
 	TTL         time.Duration
+	// Environments limita en qué entornos puede desplegar (nombres); vacío: en todos. Pide project.deploy entre los permisos.
+	Environments []string
+}
+
+// maxEnvironments son los entornos a los que se limita un token como mucho.
+const maxEnvironments = 10
+
+var environmentName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+
+// limitedEnvironments lee a qué entornos se limita un token; nil si a ninguno. No mira que existan: un nombre que no hay solo
+// resta.
+func limitedEnvironments(written []string, perms []string) ([]string, error) {
+	var out []string
+	for _, w := range written {
+		w = strings.ToLower(strings.TrimSpace(w))
+		if w == "" || slices.Contains(out, w) {
+			continue
+		}
+		if !environmentName.MatchString(w) {
+			return nil, bad("«%s» no es el nombre de un entorno.", w)
+		}
+		out = append(out, w)
+	}
+	if len(out) > maxEnvironments {
+		return nil, bad("Un token se limita a %d entornos como mucho.", maxEnvironments)
+	}
+	if len(out) > 0 && !slices.Contains(perms, string(authz.ProjectDeploy)) {
+		return nil, bad("Limitar entornos va con el permiso de apuntar despliegues: márcalo o deja los entornos vacíos.")
+	}
+	return out, nil
 }
 
 func prefixFor(u store.User) string {
@@ -124,6 +162,10 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput)
 	if err != nil {
 		return "", store.ApiToken{}, err
 	}
+	environments, err := limitedEnvironments(in.Environments, perms)
+	if err != nil {
+		return "", store.ApiToken{}, err
+	}
 	ttl, err := s.createTTL(ctx, in.Owner, in.ProjectIDs, in.TTL)
 	if err != nil {
 		return "", store.ApiToken{}, err
@@ -147,11 +189,11 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput)
 			return "", store.ApiToken{}, bad("Uno de los proyectos elegidos no existe o no tienes acceso a él.")
 		}
 	}
-	raw, tok, err := s.insert(ctx, c, in.Owner, name, perms, in.ProjectIDs, ttl, nil, 0, audit.TokenCreated)
+	raw, tok, err := s.insert(ctx, c, in.Owner, name, perms, in.ProjectIDs, environments, ttl, nil, 0, audit.TokenCreated)
 	return raw, tok, err
 }
 
-func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.User, name string, perms []string, projects []uuid.UUID, ttl time.Duration, rotatedFrom *uuid.UUID, grace time.Duration, action string) (string, store.ApiToken, error) {
+func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.User, name string, perms []string, projects []uuid.UUID, environments []string, ttl time.Duration, rotatedFrom *uuid.UUID, grace time.Duration, action string) (string, store.ApiToken, error) {
 	if err := ownPersonal(c, owner, perms); err != nil {
 		return "", store.ApiToken{}, err
 	}
@@ -195,6 +237,7 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 		if tok, err = q.CreateToken(ctx, store.CreateTokenParams{
 			UserID: owner.ID, Name: name, Prefix: raw[:len(prefixFor(owner))+4], TokenHash: secret.Hash(raw), Permissions: perms, ProjectIds: ids,
 			CreatedBy: &by, ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(ttl), Valid: true}, RotatedFrom: rotatedFrom,
+			DeployEnvironments: environments,
 		}); err != nil {
 			return err
 		}
@@ -204,7 +247,7 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 			}
 		}
 		if err := audit.Write(ctx, q, audit.Event{OrgID: owner.ResponsibleOrgID, Action: action, ResourceKind: "token", ResourceID: tok.ID.String(), IP: c.IP,
-			Detail: map[string]any{"titular": owner.Handle, "nombre": name, "permisos": perms, "proyectos": len(projects), "vence": tok.ExpiresAt.Time.Format(time.RFC3339)}}.By(c.Actor)); err != nil {
+			Detail: map[string]any{"titular": owner.Handle, "nombre": name, "permisos": perms, "proyectos": len(projects), "entornos": environments, "vence": tok.ExpiresAt.Time.Format(time.RFC3339)}}.By(c.Actor)); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -213,17 +256,20 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 		accounts.QuotaRejected(ctx, s.q, err, audit.Event{ResourceKind: "token", ResourceID: owner.Handle, IP: c.IP}.By(c.Actor))
 		return "", store.ApiToken{}, err
 	}
+	accounts.MailPendingApproval(ctx, s.q, tok.ID)
 	return raw, tok, nil
 }
 
 // agentReach es lo que un agente de organización tiene por sus roles: en proyectos (directo o de equipo) y el de miembro en cada
 // organización, que da los internos.
 type agentReach struct {
+	agent    uuid.UUID
 	projects []store.ListProjectAccessOfUserRow
 	orgs     []store.ListOrgsForUserRow
 }
 
 func readReach(ctx context.Context, q *store.Queries, agent uuid.UUID) (r agentReach, err error) {
+	r.agent = agent
 	if r.projects, err = q.ListProjectAccessOfUser(ctx, &agent); err != nil {
 		return r, err
 	}
@@ -290,6 +336,11 @@ func (r agentReach) within(ctx context.Context, az *authz.Authorizer, actor auth
 			return err
 		}
 		if !mine.AtLeast(authz.Role(g.Role)) {
+			return above
+		}
+		if ok, err := az.CoversCustom(ctx, actor, r.agent, authz.Resource{Kind: authz.KindProject, ProjectID: g.ProjectID}); err != nil {
+			return err
+		} else if !ok {
 			return above
 		}
 	}
@@ -384,7 +435,11 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 		if err != nil {
 			return nil, err
 		}
-		if !mine.AtLeast(theirs) {
+		covered, err := az.CoversCustom(ctx, c.Actor, owner.ID, res)
+		if err != nil {
+			return nil, err
+		}
+		if !mine.AtLeast(theirs) || !covered {
 			return nil, &accounts.Error{Kind: accounts.KindForbidden, Msg: "En uno de los proyectos elegidos ese agente tiene más rol que tú: quítalo de la lista o pide que emita el token un dueño de la organización."}
 		}
 	}
@@ -395,7 +450,7 @@ func normalizePerms(in []authz.Action) ([]string, error) {
 	seen := map[authz.Action]bool{}
 	var out []string
 	for _, a := range in {
-		if !authz.IsTokenGrantable(a) && !authz.IsPersonalOnly(a) {
+		if !authz.IsTokenGrantable(a) && !authz.IsPersonalOnly(a) && !authz.IsTokenMarked(a) {
 			return nil, bad("El permiso «%s» no puede ir en un token.", a)
 		}
 		if !seen[a] {
@@ -411,9 +466,19 @@ func normalizePerms(in []authz.Action) ([]string, error) {
 }
 
 // ownPersonal niega, al emitir y al rotar, los permisos de authz.PersonalOnly a todo lo que no sea una persona creando su
-// propio token: ni el de un agente, ni el que crea o rota la administración en nombre de otro (vería el secreto).
+// propio token: ni el de un agente, ni el que crea o rota la administración en nombre de otro (vería el secreto). Los de
+// authz.TokenMarked los pone además en el token de un agente solo quien responde por él, con su sesión.
 func ownPersonal(c accounts.Caller, owner store.User, perms []string) error {
 	for _, p := range perms {
+		if a := authz.Action(p); authz.IsTokenMarked(a) {
+			theirs := c.Actor.ID == owner.ID // token propio
+			if owner.Kind == "agent" {       // el de una organización: quien lo emite pasa a responder (authz.agentMarked)
+				theirs = owner.ResponsibleUserID == nil || *owner.ResponsibleUserID == c.Actor.ID
+			}
+			if !theirs || !c.Actor.IsHuman() || c.Actor.Token != nil {
+				return &accounts.Error{Kind: accounts.KindForbidden, Msg: fmt.Sprintf("El permiso «%s» solo lo marca, al crear el token, quien responde por él.", authz.ActionLabel(a))}
+			}
+		}
 		if a := authz.Action(p); authz.IsPersonalOnly(a) && (owner.Kind == "agent" || c.Actor.ID != owner.ID || c.Actor.Token != nil) {
 			return &accounts.Error{Kind: accounts.KindForbidden, Msg: fmt.Sprintf("El permiso «%s» solo puede llevarlo el token personal que creas para ti.", a)}
 		}
@@ -438,23 +503,7 @@ const (
 )
 
 // ScopeOf convierte la fila de un token en su alcance para authz.
-func ScopeOf(t store.ApiToken) authz.TokenScope {
-	issuer := uuid.Nil
-	if t.CreatedBy != nil {
-		issuer = *t.CreatedBy
-	}
-	sc := authz.TokenScope{ID: t.ID, Permissions: map[authz.Action]bool{}, Issuer: &issuer, Born: t.CreatedAt.Time, Expires: t.ExpiresAt.Time}
-	for _, p := range t.Permissions {
-		sc.Permissions[authz.Action(p)] = true
-	}
-	if len(t.ProjectIds) > 0 {
-		sc.ProjectIDs = map[uuid.UUID]bool{}
-		for _, id := range t.ProjectIds {
-			sc.ProjectIDs[id] = true
-		}
-	}
-	return sc
-}
+func ScopeOf(t store.ApiToken) authz.TokenScope { return diferido.ScopeOf(t) }
 
 // Authenticate valida un token para la API y el intercambio hacia jigd. No distingue entre desconocido, vencido, revocado,
 // de cuenta desactivada o emitido para otro recurso.
@@ -501,8 +550,21 @@ func (s *Service) authenticate(ctx context.Context, raw, ip string) (Principal, 
 		return Principal{}, ErrInvalidToken
 	}
 	tok := store.ApiToken{ID: row.ID, UserID: row.UserID, Name: row.Name, Prefix: row.Prefix, TokenHash: row.TokenHash, Permissions: row.Permissions,
-		ProjectIds: row.ProjectIds, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, LastUsedAt: row.LastUsedAt}
-	actor := authz.Actor{ID: row.UserID, Kind: row.OwnerKind, Handle: row.OwnerHandle, Admin: row.OwnerAdmin}.WithToken(ScopeOf(tok))
+		ProjectIds: row.ProjectIds, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, LastUsedAt: row.LastUsedAt, DeployEnvironments: row.DeployEnvironments}
+	scope := ScopeOf(tok)
+	if row.OwnerKind == "agent" {
+		owner, err := s.q.GetUser(ctx, row.UserID)
+		if err != nil {
+			return Principal{}, err
+		}
+		if owner.PausedAt.Valid {
+			return Principal{}, ErrAgentPaused
+		}
+		if scope.Responsible = owner.ResponsibleUserID; scope.Responsible == nil {
+			scope.Responsible = row.CreatedBy // el de una organización: responde quien lo emitió
+		}
+	}
+	actor := authz.Actor{ID: row.UserID, Kind: row.OwnerKind, Handle: row.OwnerHandle, Admin: row.OwnerAdmin}.WithToken(scope)
 	authz.Identify(ctx, actor.ID) // de quién es la petición, para las redes de cada organización (authz/redes.go)
 	if ok, err := s.az.Usable(ctx, actor); err != nil {
 		return Principal{}, err
@@ -577,5 +639,5 @@ func (s *Service) Rotate(ctx context.Context, c accounts.Caller, id uuid.UUID, g
 	} else if most > 0 {
 		ttl = min(ttl, most)
 	}
-	return s.insert(ctx, c, owner, old.Name, old.Permissions, old.ProjectIds, ttl, &old.ID, grace, audit.TokenRotated)
+	return s.insert(ctx, c, owner, old.Name, old.Permissions, old.ProjectIds, old.DeployEnvironments, ttl, &old.ID, grace, audit.TokenRotated)
 }

@@ -110,6 +110,7 @@ func (s *Server) openReleaseDiscussion(ctx context.Context, ref ProjectRef, u st
 	if err := s.conv.SetDescription(conv.Charged(ctx), discussionSubject(ref, d.Number), convActor(u), community.ReleaseDiscussionText); err != nil {
 		slog.ErrorContext(ctx, "la discusión de la versión se abrió sin texto", "número", d.Number, "error", err)
 	}
+	s.conv.Announce(ctx, discussionSubject(ref, d.Number), convActor(u), conv.OccurredDiscussionOpened)
 	return int(d.Number), nil
 }
 

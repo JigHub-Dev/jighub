@@ -140,6 +140,8 @@ SELECT p.jigd_project, p.id, min(x.since)::timestamptz AS since,
         WHEN EXISTS (SELECT 1 FROM org_origins o WHERE o.organization_id = p.org_id AND o.created_by IN (SELECT quien.id FROM quien)) THEN 0
         WHEN EXISTS (SELECT 1 FROM org_invitations i WHERE i.org_id = p.org_id AND i.used_by IN (SELECT quien.id FROM quien)
                 AND (i.project_id IS NULL OR i.project_id = p.id))
+            OR EXISTS (SELECT 1 FROM org_invitation_uses iu JOIN org_invitations i ON i.id = iu.invitation_id
+                WHERE i.org_id = p.org_id AND iu.user_id IN (SELECT quien.id FROM quien) AND (i.project_id IS NULL OR i.project_id = p.id))
             OR EXISTS (SELECT 1 FROM org_member_invites v WHERE v.org_id = p.org_id AND v.user_id IN (SELECT quien.id FROM quien)
                 AND v.outcome = 'accepted' AND (v.project_id IS NULL OR v.project_id = p.id))
             OR EXISTS (SELECT 1 FROM identities d JOIN sso_connections c ON d.provider = 'sso:' || c.id::text

@@ -50,7 +50,7 @@ SELECT COALESCE((SELECT n.last_number FROM project_numbers n WHERE n.project_id 
 -- name: ExportIssuesPage :many
 SELECT i.id, i.number, i.title, i.kind, i.state, i.close_reason, i.duplicate_of, i.status, i.accepted, i.author_kind, i.author_name,
        i.locked, i.lock_reason, i.pinned_at, i.created_at, i.updated_at, i.closed_at, i.closed_by, i.closed_by_tx, i.closed_by_project_id,
-       COALESCE(m.title, '')::text AS milestone_title, COALESCE(ty.name, '')::text AS type_name
+       i.estimate, i.due_on, COALESCE(m.title, '')::text AS milestone_title, COALESCE(ty.name, '')::text AS type_name
 FROM issues i JOIN projects p ON p.id = i.project_id
 LEFT JOIN milestones m ON m.id = i.milestone_id
 LEFT JOIN issue_types ty ON ty.id = i.type_id AND ty.org_id = p.org_id
@@ -73,7 +73,7 @@ WHERE l.project_id = sqlc.arg(project_id)::uuid
 ORDER BY lower(l.name), (l.project_id IS NULL) LIMIT sqlc.arg(max_rows);
 
 -- name: ExportParents :many
-SELECT ip.child_id, p.number AS parent_number FROM issue_parents ip
+SELECT ip.child_id, p.number AS parent_number, ip.position FROM issue_parents ip
 JOIN issues c ON c.id = ip.child_id JOIN issues p ON p.id = ip.parent_id
 WHERE ip.child_id = ANY (sqlc.arg(issue_ids)::uuid[]) AND p.project_id = c.project_id;
 

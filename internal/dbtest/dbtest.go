@@ -5,17 +5,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
@@ -40,25 +41,40 @@ func Pool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("conectando a la base de pruebas: %v", err)
 	}
 	defer admin.Close(ctx)
-	template, err := migrated(ctx, admin, url)
+	actual, err := plantillaActual()
 	if err != nil {
 		t.Fatalf("plantilla de la base de pruebas: %v", err)
 	}
-	// FILE_COPY (PostgreSQL 15 o posterior, como piden las migraciones): copiar los archivos de una plantilla ya migrada cuesta menos
-	// que pasarla entera por el WAL, que es lo que se hace por omisión.
-	// Lleva el nombre de la base que se dio: bateria.sh borra al empezar las copias de la suya, y no las de quien prueba en otra.
+	cleaning.Do(func() { go limpiarServidor(context.WithoutCancel(ctx), admin.Config(), actual) })
+	// Lleva el nombre de la base que se dio: bateria.sh borra al empezar las copias de la suya.
 	base := admin.Config().Database
-	name := base + "_t_" + strconv.FormatInt(time.Now().Unix(), 36) + "_" + uuid.NewString()[:8]
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+template+" STRATEGY FILE_COPY"); err != nil {
+	var name string
+	for intento := 1; ; intento++ {
+		template, err := migrated(ctx, admin, url)
+		if err != nil {
+			t.Fatalf("plantilla de la base de pruebas: %v", err)
+		}
+		sellar(ctx, admin, template)
+		// FILE_COPY (PostgreSQL 15 o posterior, como piden las migraciones): copiar los archivos de una plantilla ya migrada cuesta
+		// menos que pasarla entera por el WAL, que es lo que se hace por omisión.
+		name = base + "_t_" + strconv.FormatInt(time.Now().Unix(), 36) + "_" + uuid.NewString()[:8]
+		_, err = admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+template+" STRATEGY FILE_COPY")
+		if err == nil {
+			break
+		}
+		// La limpieza de otro proceso pudo quitar la plantilla entre medias (3D000: no existe): se vuelve a migrar.
+		var pg *pgconn.PgError
+		if intento < 3 && errors.As(err, &pg) && pg.Code == "3D000" {
+			continue
+		}
 		t.Fatalf("copiando la plantilla (¿el rol de pruebas tiene CREATEDB?): %v", err)
 	}
-	// En una batería en disco, la copia no se borra al terminar: PostgreSQL vacía todo lo pendiente a disco en cada borrado, y eso frena a todas las
-	// pruebas que corren a la vez. Cada proceso borra al empezar las viejas de su base.
-	cleaning.Do(func() { go dropOld(context.WithoutCancel(ctx), url, base) })
 	pool, err := open(ctx, url, name)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// En una batería en disco la copia no se borra al terminar: PostgreSQL vacía todo lo pendiente a disco en cada borrado, y eso
+	// frena a las pruebas que corren a la vez. La quita después la limpieza de otro proceso.
 	t.Cleanup(func() {
 		pool.Close()
 		if os.Getenv("JIGHUB_PRUEBAS_BORRAR") != "" { // en memoria, o en pruebas sueltas: ahí lo escaso es el sitio
@@ -69,33 +85,6 @@ func Pool(t *testing.T) *pgxpool.Pool {
 }
 
 var cleaning sync.Once
-
-// dropOld borra las copias de base con más de una hora: ninguna prueba dura tanto.
-func dropOld(ctx context.Context, url, base string) {
-	admin, err := pgx.Connect(ctx, url)
-	if err != nil {
-		return
-	}
-	defer admin.Close(ctx)
-	// Uno a la vez por base: cada DROP DATABASE obliga a un punto de control, y varios procesos con la misma lista los suman.
-	var mine bool
-	if err := admin.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtext($1))", "limpieza "+base).Scan(&mine); err != nil || !mine {
-		return
-	}
-	rows, err := admin.Query(ctx, "SELECT datname FROM pg_database WHERE starts_with(datname, $1)", base+"_t_")
-	if err != nil {
-		return
-	}
-	names, _ := pgx.CollectRows(rows, pgx.RowTo[string])
-	for _, name := range names {
-		stamp, _, _ := strings.Cut(strings.TrimPrefix(name, base+"_t_"), "_")
-		born, err := strconv.ParseInt(stamp, 36, 64)
-		if err != nil || time.Since(time.Unix(born, 0)) < time.Hour {
-			continue
-		}
-		_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	}
-}
 
 func drop(ctx context.Context, url, name string) {
 	admin, err := pgx.Connect(ctx, url)
@@ -118,9 +107,8 @@ func open(ctx context.Context, url, database string) (*pgxpool.Pool, error) {
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
-// migrated devuelve el nombre de la plantilla de estas migraciones, y la crea si falta. Se migra con otro nombre y se
-// renombra al terminar: una plantilla a medias, de una corrida cortada, nunca se copia.
-func migrated(ctx context.Context, admin *pgx.Conn, url string) (string, error) {
+// plantillaActual es el nombre de la plantilla de estas migraciones.
+func plantillaActual() (string, error) {
 	h := sha256.New()
 	files, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
@@ -133,7 +121,16 @@ func migrated(ctx context.Context, admin *pgx.Conn, url string) (string, error) 
 		}
 		fmt.Fprintf(h, "%s %d\n%s", f, len(b), b)
 	}
-	name := "jighub_plantilla_" + hex.EncodeToString(h.Sum(nil))[:16]
+	return "jighub_plantilla_" + hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+// migrated devuelve el nombre de la plantilla de estas migraciones, y la crea si falta. Se migra con otro nombre y se
+// renombra al terminar: una plantilla a medias, de una corrida cortada, nunca se copia.
+func migrated(ctx context.Context, admin *pgx.Conn, url string) (string, error) {
+	name, err := plantillaActual()
+	if err != nil {
+		return "", err
+	}
 	exists := func() (ok bool, err error) {
 		err = admin.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)", name).Scan(&ok)
 		return ok, err

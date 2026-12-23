@@ -134,7 +134,7 @@ func TestDiscusionesEncuestas(t *testing.T) {
 	expect(t, e.get(t, "/equipo/jig/discusiones/nueva"), 200, "Opciones de encuesta", `value="encuestas"`)
 
 	// Opciones que no valen: no se abre nada.
-	for name, opts := range map[string]string{"una sola": "Solo esta", "siete": "a\nb\nc\nd\ne\nf\ng", "repetidas": "Sí\nsí"} {
+	for name, opts := range map[string]string{"una sola": "Solo esta", "nueve": "a\nb\nc\nd\ne\nf\ng\nh\ni", "repetidas": "Sí\nsí"} {
 		w := e.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"ideas"}, "titulo": {"Mala " + name}, "texto": {"x"}, "opciones": {opts}})
 		if w.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: %d %s", name, w.Code, w.Header().Get("Location"))
@@ -300,7 +300,7 @@ func TestDiscusionesFeedAtom(t *testing.T) {
 	if strings.Contains(b, "Una oculta") || strings.Contains(b, "no se publica") {
 		t.Errorf("una discusión oculta no va en el feed: %s", b)
 	}
-	if w.Header().Get("Last-Modified") == "" || !strings.Contains(w.Header().Get("Cache-Control"), "public") {
+	if w.Header().Get("ETag") == "" || !strings.Contains(w.Header().Get("Cache-Control"), "public") {
 		t.Errorf("cabeceras: %v", w.Header())
 	}
 	// La lista lo anuncia a los lectores de feeds.

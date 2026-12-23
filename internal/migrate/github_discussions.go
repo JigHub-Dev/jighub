@@ -322,3 +322,59 @@ func (g *GitHub) Thread(ctx context.Context, d Discussion) (DiscussionThread, er
 		vars["after"] = out.Node.Comments.PageInfo.EndCursor
 	}
 }
+
+const ghDiscussionHTMLQuery = `query($id: ID!, $first: Int!, $replies: Int!, $after: String) {
+  node(id: $id) {
+    ... on Discussion {
+      bodyHTML
+      comments(first: $first, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { bodyHTML replies(first: $replies) { nodes { bodyHTML } } }
+      }
+    }
+  }
+}`
+
+// discussionHTML es el texto ya pintado de la discusión y sus respuestas: en un repositorio privado las imágenes solo se abren
+// con las direcciones firmadas que lleva. De las respuestas a un comentario solo se mira la primera página.
+func (g *GitHub) discussionHTML(ctx context.Context, id string) ([]string, error) {
+	type rendered struct {
+		HTML string `json:"bodyHTML"`
+	}
+	vars := map[string]any{"id": id, "first": ghCommentPage, "replies": ghReplyPage, "after": nil}
+	var pages []string
+	for n := 0; n < ghThreadPages; n++ {
+		var out struct {
+			Node *struct {
+				rendered
+				Comments struct {
+					PageInfo ghPageInfo `json:"pageInfo"`
+					Nodes    []struct {
+						rendered
+						Replies struct {
+							Nodes []rendered `json:"nodes"`
+						} `json:"replies"`
+					} `json:"nodes"`
+				} `json:"comments"`
+			} `json:"node"`
+		}
+		if err := g.query(ctx, ghDiscussionHTMLQuery, vars, &out, "first", "replies"); err != nil {
+			return pages, err
+		}
+		if out.Node == nil {
+			break
+		}
+		pages = append(pages, out.Node.HTML)
+		for _, c := range out.Node.Comments.Nodes {
+			pages = append(pages, c.HTML)
+			for _, reply := range c.Replies.Nodes {
+				pages = append(pages, reply.HTML)
+			}
+		}
+		if !out.Node.Comments.PageInfo.next(vars["after"]) {
+			break
+		}
+		vars["after"] = out.Node.Comments.PageInfo.EndCursor
+	}
+	return pages, nil
+}

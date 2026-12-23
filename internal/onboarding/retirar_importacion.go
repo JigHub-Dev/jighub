@@ -1,0 +1,209 @@
+package onboarding
+
+// El servidor ya no importa código ni trae espejos. Lo que una versión anterior dejó pendiente o a medias se cierra al
+// arrancar y se avisa a quien lo pidió, sin que haya que vaciar nada antes de actualizar. Las filas se quedan: cambian de
+// estado y se borran sus secretos (purgeInboundSecrets), también los de lo terminado. Todo va en una transacción y cada cambio
+// mira lo que cambia, así que arrancar otra vez, o dos instancias a la vez, no avisa dos veces.
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/rls"
+)
+
+const (
+	// KindImportRetired es el aviso de que algo de importar o del espejo entrante se canceló al actualizar.
+	KindImportRetired = "importacion-retirada"
+	retiredDetail     = "Cancelada al actualizar jighub: el servidor ya no trae código."
+)
+
+type retiredNotice struct {
+	user           *uuid.UUID
+	project        *uuid.UUID
+	subject, title string
+	body, href     string
+}
+
+// howToUpload dice cómo seguir. Sin jigdProject todavía no hay proyecto; sin remote jig no está abierto por red.
+func howToUpload(remote, jigdProject string) (body, href string) {
+	const gone = "El servidor de jighub ya no trae código. "
+	switch {
+	case remote == "":
+		return gone + "Para subirlo desde tu computadora con jig git upload, quien administra tiene que abrir jig por red.", "/ayuda"
+	case jigdProject == "":
+		return gone + "Crea el proyecto en /nuevo y súbelo desde tu computadora con jig git upload: al crearlo salen las órdenes con su nombre.", "/nuevo"
+	}
+	return gone + "Para traerlo, ejecuta dentro de tu repositorio (con jig login hecho): " + UploadStep(remote, jigdProject).Command, "/ayuda/traer-repositorio"
+}
+
+// RetireImports cancela lo pendiente de importar y de espejo entrante y deja el aviso. `remote` es la dirección de jigd para
+// otras máquinas (vacía si no está abierto).
+func (s *Service) RetireImports(ctx context.Context, remote string) error {
+	ctx = rls.Maintenance(ctx, "cerrar las importaciones y espejos entrantes que ya no siguen")
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var notices []retiredNotice
+
+	// Los trabajos de tipos que ya no existen: River los reintentaría sin nadie que los haga.
+	jobs, err := tx.Exec(ctx, `UPDATE river_job SET state = 'cancelled', finalized_at = now()
+		WHERE kind IN ('import_project', 'mirror_sync', 'mirror_tick', 'bring_account')
+		AND state IN ('available', 'pending', 'running', 'retryable', 'scheduled')`)
+	if err != nil {
+		return fmt.Errorf("trabajos: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `UPDATE project_imports SET state = 'canceled', detail = $1, error_code = 'retirada', cancel_requested = true,
+		finished_at = now(), updated_at = now()
+		WHERE state IN ('awaiting_key', 'queued', 'cloning', 'importing', 'registering')
+		RETURNING id, requested_by, project_id, jigd_project, name`, retiredDetail)
+	if err != nil {
+		return fmt.Errorf("importaciones: %w", err)
+	}
+	var id uuid.UUID
+	var user, project *uuid.UUID
+	var jigdProject, name string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &user, &project, &jigdProject, &name}, func() error {
+		upload := ""
+		if project != nil {
+			upload = jigdProject
+		}
+		body, href := howToUpload(remote, upload)
+		notices = append(notices, retiredNotice{user, project, "importacion:" + id.String(), "Importación cancelada: " + name, body, href})
+		return nil
+	}); err != nil {
+		return fmt.Errorf("importaciones: %w", err)
+	}
+
+	rows, err = tx.Query(ctx, `UPDATE account_imports SET state = 'canceled', detail = $1, updated_at = now()
+		WHERE state IN ('draft', 'running') RETURNING id, requested_by, account`, retiredDetail)
+	if err != nil {
+		return fmt.Errorf("cuentas: %w", err)
+	}
+	var batches []uuid.UUID
+	if _, err := pgx.ForEachRow(rows, []any{&id, &user, &name}, func() error {
+		batches = append(batches, id)
+		body, href := howToUpload(remote, "")
+		notices = append(notices, retiredNotice{user, nil, "cuenta:" + id.String(), "Traer la cuenta «" + name + "»: cancelado", body, href})
+		return nil
+	}); err != nil {
+		return fmt.Errorf("cuentas: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE account_import_repos SET state = 'canceled', updated_at = now()
+		WHERE batch_id = ANY($1) AND selected AND state IN ('pending', 'running')`, batches); err != nil {
+		return fmt.Errorf("repositorios de cuenta: %w", err)
+	}
+
+	// Las migraciones sin proyecto esperaban a que se importara el código. Si la importación o la tanda ya avisan, no se repite.
+	rows, err = tx.Query(ctx, `UPDATE migrations m SET state = 'canceled', detail = $1, error_code = 'retirada', cancel_requested = true, wait_until = NULL,
+		finished_at = now(), updated_at = now()
+		WHERE m.state IN ('queued', 'running', 'waiting') AND m.project_id IS NULL
+		RETURNING m.id, m.requested_by, m.name,
+			EXISTS (SELECT 1 FROM project_imports i WHERE i.id = m.import_id AND i.error_code = 'retirada')
+			OR EXISTS (SELECT 1 FROM account_import_repos r WHERE r.migration_id = m.id)`, retiredDetail)
+	if err != nil {
+		return fmt.Errorf("migraciones: %w", err)
+	}
+	var told bool
+	if _, err := pgx.ForEachRow(rows, []any{&id, &user, &name, &told}, func() error {
+		if told {
+			return nil
+		}
+		body, href := howToUpload(remote, "")
+		notices = append(notices, retiredNotice{user, nil, "migracion:" + id.String(), "Migración cancelada: " + name,
+			body + " Cuando el código esté subido, vuelve a migrar lo demás hacia ese proyecto.", href})
+		return nil
+	}); err != nil {
+		return fmt.Errorf("migraciones: %w", err)
+	}
+
+	// Un espejo no tiene estado «cancelado»: queda pausado con su motivo.
+	rows, err = tx.Query(ctx, `UPDATE project_mirrors m SET status = 'pausado', pause_reason = 'retirado', error = '', running_since = NULL, updated_at = now()
+		FROM projects p WHERE p.id = m.project_id AND m.pause_reason <> 'retirado'
+		RETURNING m.id, m.created_by, m.project_id, p.jigd_project, p.name`)
+	if err != nil {
+		return fmt.Errorf("espejos: %w", err)
+	}
+	if _, err := pgx.ForEachRow(rows, []any{&id, &user, &project, &jigdProject, &name}, func() error {
+		body, href := howToUpload(remote, jigdProject)
+		notices = append(notices, retiredNotice{user, project, "espejo:" + id.String(), "Espejo entrante cancelado: " + name,
+			"Ya no recibe cambios solo. " + body, href})
+		return nil
+	}); err != nil {
+		return fmt.Errorf("espejos: %w", err)
+	}
+
+	secrets, err := purgeInboundSecrets(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("secretos: %w", err)
+	}
+
+	for _, n := range notices {
+		if n.user == nil { // la cuenta que lo pidió ya no existe
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO notifications (user_id, project_id, kind, urgency, subject, title, body, href)
+			VALUES ($1, $2, $3, 'inmediata', $4, $5, $6, $7)`, *n.user, n.project, KindImportRetired, n.subject, n.title, n.body, n.href); err != nil {
+			return fmt.Errorf("aviso: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(notices) > 0 || jobs.RowsAffected() > 0 {
+		slog.Info("importaciones y espejos entrantes cancelados", "avisos", len(notices), "trabajos", jobs.RowsAffected())
+	}
+	if secrets > 0 { // solo cuántas: ni de quién ni cuáles
+		slog.Info("secretos de importaciones y espejos entrantes borrados", "filas", secrets)
+	}
+	return nil
+}
+
+// inboundSecrets borra lo cifrado que quedó de importar y de espejar hacia dentro, esté como esté la fila. Los envíos a fuera
+// (project_push_mirrors) no se tocan. La llave ssh de un proyecto (project_deploy_keys) la comparten: la importación la dejaba
+// ahí y el envío por ssh la usa. Solo se vacía la que consta que es de entrada y de la que no consta ningún envío por ssh,
+// encendido, pausado o apagado: apagar borra la fila del envío, y lo que queda es su alta en la auditoría (con el nombre de
+// entonces; los de antes están en project_redirects). Ante la duda se queda. Vacía vale como que no hay (GetDeployKey).
+var inboundSecrets = []string{
+	`UPDATE project_imports SET token_sealed = NULL, token_expires_at = NULL, ssh_key_sealed = NULL
+		WHERE token_sealed IS NOT NULL OR ssh_key_sealed IS NOT NULL`,
+	`UPDATE account_imports SET token_sealed = NULL, token_expires_at = NULL WHERE token_sealed IS NOT NULL`,
+	// Las migraciones vivas siguen trayendo issues y lo demás: conservan su token.
+	`UPDATE migrations SET token_sealed = NULL, token_expires_at = NULL
+		WHERE token_sealed IS NOT NULL AND state IN ('done', 'failed', 'canceled')`,
+	`UPDATE project_mirrors SET token_sealed = NULL, hook_sealed = NULL WHERE token_sealed IS NOT NULL OR hook_sealed IS NOT NULL`,
+	`WITH sshkey AS (
+			SELECT a.org_id, a.action, a.resource_id FROM audit_events a
+			WHERE a.action IN ('project.mirror.enabled', 'project.push_mirror.enabled') AND a.detail->>'con_llave' = 'true'),
+		names AS (
+			SELECT id AS project_id, slug FROM projects
+			UNION SELECT project_id, slug FROM project_redirects WHERE project_id IS NOT NULL),
+		used AS (
+			SELECT n.project_id, s.action FROM sshkey s JOIN names n ON n.slug = s.resource_id
+			JOIN projects p ON p.id = n.project_id AND p.org_id = s.org_id)
+		UPDATE project_deploy_keys k SET key_sealed = ''::bytea WHERE octet_length(k.key_sealed) > 0
+		AND (EXISTS (SELECT 1 FROM project_imports i WHERE i.project_id = k.project_id AND i.ssh_public_key = k.public_key)
+			OR EXISTS (SELECT 1 FROM project_mirrors m WHERE m.project_id = k.project_id AND m.url NOT LIKE 'http%')
+			OR EXISTS (SELECT 1 FROM used u WHERE u.project_id = k.project_id AND u.action = 'project.mirror.enabled'))
+		AND NOT EXISTS (SELECT 1 FROM project_push_mirrors e WHERE e.project_id = k.project_id AND e.url NOT LIKE 'http%')
+		AND NOT EXISTS (SELECT 1 FROM used u WHERE u.project_id = k.project_id AND u.action = 'project.push_mirror.enabled')`,
+}
+
+// purgeInboundSecrets devuelve cuántas filas limpió.
+func purgeInboundSecrets(ctx context.Context, tx pgx.Tx) (n int64, err error) {
+	for _, sql := range inboundSecrets {
+		tag, err := tx.Exec(ctx, sql)
+		if err != nil {
+			return 0, err
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
+}

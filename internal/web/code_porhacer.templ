@@ -1,0 +1,108 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+templ marksPage(vm MarksVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-busqueda">
+			<header class="pagina-cab">
+				<div>
+					<h1>TODO y FIXME</h1>
+					<p>
+						Lo que el código de { vm.Proj.Project.Name } deja apuntado en <span class="mono">{ vm.point(vm.Tx) }</span>, y quién lo
+						escribió.
+					</p>
+				</div>
+			</header>
+			<form class="hlin-form" action={ templ.SafeURL(vm.Base + "/por-hacer") } method="get">
+				if vm.Trunk != "" {
+					<input type="hidden" name="tronco" value={ vm.Trunk }/>
+				}
+				<label for="ph-ruta">Carpeta o archivo</label>
+				<input id="ph-ruta" class="entrada" name="ruta" value={ vm.Dir } autocomplete="off" spellcheck="false"/>
+				<label for="ph-marca">Marca</label>
+				<select id="ph-marca" class="entrada" name="marca">
+					<option value="" selected?={ vm.Tag == "" }>Las dos</option>
+					<option value="TODO" selected?={ vm.Tag == "TODO" }>TODO</option>
+					<option value="FIXME" selected?={ vm.Tag == "FIXME" }>FIXME</option>
+				</select>
+				<button type="submit" class="btn btn-pequeno">Ver</button>
+			</form>
+			switch  {
+				case vm.Problem != "":
+					@ui.Flash("aviso", vm.Problem)
+				case vm.Indexing:
+					<div hx-get={ vm.PollURL } hx-trigger="load delay:1500ms" hx-target="closest .pagina" hx-select=".pagina" hx-swap="outerHTML" hx-push-url="false" aria-busy="true">
+						<p class="mut" role="status">Preparando el índice de este cambio. La lista sale sola al terminar.</p>
+					</div>
+				case vm.Total == 0:
+					if vm.Partial {
+						@ui.EmptyState("Nada en lo que se miró", "No dio tiempo a mirar todos los archivos. Acota por carpeta.", nil)
+					} else {
+						@ui.EmptyState("No hay nada apuntado", "Ningún archivo de texto de aquí lleva TODO ni FIXME.", nil)
+					}
+				default:
+					<p class="mut">
+						if vm.More {
+							Las primeras { plural(vm.Total, "línea", "líneas") }: hay más, acota por carpeta.
+						} else {
+							{ plural(vm.Total, "línea", "líneas") }.
+						}
+						if vm.Partial {
+							No se miraron todos los archivos.
+						}
+						if vm.Unsigned {
+							De algunas no se pudo saber quién las escribió.
+						}
+					</p>
+					for _, f := range vm.Files {
+						<section class="caja ph-archivo" aria-label={ f.Path }>
+							<h2><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a></h2>
+							<ul>
+								for _, row := range f.Rows {
+									@markRow(vm, row)
+								}
+							</ul>
+						</section>
+					}
+					if vm.Pages > 1 {
+						<nav class="hlin-form" aria-label="Páginas">
+							if vm.PrevURL != "" {
+								<a class="btn btn-pequeno" href={ templ.SafeURL(vm.PrevURL) }>Anteriores</a>
+							}
+							<span class="mut">Página { strconv.Itoa(vm.Pg) } de { strconv.Itoa(vm.Pages) }</span>
+							if vm.NextURL != "" {
+								<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>Siguientes</a>
+							}
+						</nav>
+					}
+			}
+		</div>
+	}
+}
+
+templ markRow(vm MarksVM, row MarkRow) {
+	<li>
+		<a class="mono ph-linea" href={ templ.SafeURL(row.Href) }>línea { strconv.Itoa(row.Line) }</a>
+		<code class="ph-texto">{ row.Text }</code>
+		<span class="mut">
+			if row.Tx > 0 {
+				<a class="mono" href={ templ.SafeURL(row.Change) }>{ vm.point(row.Tx) }</a>
+				{ ui.NombreVisible(row.Agent) }
+				if row.Human != "" {
+					({ row.Human })
+				}
+				if !row.At.IsZero() {
+					@ui.TimeEl(row.At)
+				}
+			}
+		</span>
+		if row.OpenIssue != "" {
+			<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(row.OpenIssue) } hx-boost="false">Abrir issue</a>
+		}
+	</li>
+}

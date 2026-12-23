@@ -30,7 +30,8 @@ import (
 // DailyLimit (JIGHUB_MAIL_DAILY_LIMIT, config) es el tope de envíos al día; 0, sin tope. Reserve (JIGHUB_MAIL_RESERVE) es la
 // parte de ese tope que los correos de avisos no pueden gastar. Ver cupo.go.
 // Window (JIGHUB_MAIL_GROUP_MINUTES) es lo que se espera para juntar avisos cercanos en un correo, y lo mínimo entre dos
-// correos de avisos a la misma persona; 0, sin espera. UnsubKey firma los enlaces de baja (UnsubscribeKey): sin ella no sale
+// correos de avisos a la misma persona; 0, sin espera. PerHour es el tope de correos de avisos por persona y hora
+// (NoticesPerHour); 0, sin tope. UnsubKey firma los enlaces de baja (UnsubscribeKey): sin ella no sale
 // ningún correo de avisos, porque todos tienen que poder apagarse desde el propio correo.
 type MailConfig struct {
 	Addr, User, Pass, From string
@@ -38,6 +39,7 @@ type MailConfig struct {
 	DailyLimit             int
 	Reserve                int
 	Window                 time.Duration
+	PerHour                int
 	UnsubKey               []byte
 }
 
@@ -121,15 +123,20 @@ func anotar(ctx context.Context) (context.Context, context.CancelFunc) {
 // Mailer reparte por correo lo pendiente: lo de seguridad enseguida, a la dirección que regía cuando pasó el hecho, y los
 // avisos dirigidos a la persona agrupados en un correo (avisos.go). Lo llama un trabajo periódico de River.
 type Mailer struct {
-	Q         store.Querier
-	Cfg       MailConfig
-	Transport Sender
-	Now       func() time.Time
+	// Resummarize arma al enviarlo el correo de «Hoy», con lo que la persona lee entonces (resumen.go).
+	Resummarize Resummarize
+	Q           store.Querier
+	Cfg         MailConfig
+	Transport   Sender
+	Now         func() time.Time
 	// Subject nombra el asunto de una conversación («el issue #3») y da su ruta dentro del proyecto («/issues/3»). Lo pone
 	// la capa web, que es quien registra los tipos; sin él el correo enlaza a /avisos.
 	Subject func(kind, key string) (ref, path string)
 	// Status es la base de quienes siguen el estado del servicio (estado.go); sin ella no sale nada de eso.
 	Status estado.DB
+
+	salida salidaCorreo // fallos seguidos al enviar (salida.go), para avisar de que el correo no sale
+	origen *Mailer      // el de una copia: allí se anota lo que diga el envío
 }
 
 func (m *Mailer) now() time.Time {

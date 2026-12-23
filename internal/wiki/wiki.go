@@ -22,7 +22,9 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/hechos"
 	"jighub/internal/md"
+	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/udiff"
 )
@@ -57,6 +59,7 @@ var (
 	ErrForbidden   = &Error{http.StatusForbidden, "Editar la wiki es de quien tiene rol de escritura en el proyecto."}
 	ErrMaintainers = &Error{http.StatusForbidden, "En este proyecto solo editan la wiki quienes lo mantienen."}
 	ErrArchived    = &Error{http.StatusForbidden, "El proyecto está archivado: la wiki es de solo lectura."}
+	ErrReadOnly    = &Error{http.StatusForbidden, "La wiki de este proyecto está en solo lectura: se lee, no se escribe."}
 	ErrBlocked     = &Error{http.StatusForbidden, "Quien mantiene este proyecto limitó tu participación: puedes leer la wiki, no editarla."}
 	ErrStale       = &Error{http.StatusConflict, "Otra persona guardó esta página mientras la editabas. No se guardó nada."}
 	ErrTaken       = &Error{http.StatusConflict, "Ya hay una página con esa dirección. Elige otro título."}
@@ -114,7 +117,7 @@ type Access struct {
 // Access lee lo que puede hacer who en la wiki de p.
 func (s *Service) Access(ctx context.Context, p store.Project, who Who) (Access, error) {
 	a := Access{Moderator: s.moderator(ctx, p, who)}
-	a.Maintainer = a.Moderator && !p.ArchivedAt.Valid
+	a.Maintainer = a.Moderator && frozen(p) == nil
 	err := s.canEdit(ctx, p, who)
 	var we *Error
 	switch {
@@ -135,6 +138,17 @@ func (s *Service) canRead(ctx context.Context, p store.Project, who Who) error {
 	return nil
 }
 
+// frozen es por qué la wiki de p no admite escritura: el proyecto archivado o la sección en solo lectura. nil: la admite.
+func frozen(p store.Project) error {
+	if p.ArchivedAt.Valid {
+		return ErrArchived
+	}
+	if secciones.ReadOnly(p, secciones.Wiki) {
+		return ErrReadOnly
+	}
+	return nil
+}
+
 // canEdit es la única puerta de las escrituras: sin archivar, con cuenta, con rol de escritura (o de mantenedor, si el
 // proyecto lo pide) y sin un bloqueo. Se llama con lo recibido ya entero.
 func (s *Service) canEdit(ctx context.Context, p store.Project, who Who) error {
@@ -151,8 +165,8 @@ func (s *Service) canEdit(ctx context.Context, p store.Project, who Who) error {
 	if who.Actor.IsAnonymous() || who.User.ID == uuid.Nil || who.User.ID != who.Actor.ID {
 		return ErrLogin
 	}
-	if fresh.ArchivedAt.Valid {
-		return ErrArchived
+	if err := frozen(fresh); err != nil {
+		return err
 	}
 	res := authz.ProjectRes(fresh)
 	if !s.authz.Can(ctx, who.Actor, authz.ProjectWiki, res) {
@@ -200,13 +214,17 @@ func (s *Service) MaintainersOnly(ctx context.Context, project uuid.UUID) (bool,
 	return set.MaintainersOnly, err
 }
 
-// SetMaintainersOnly cambia quién edita la wiki. Lo hace una persona que mantiene el proyecto.
+// SetMaintainersOnly cambia quién edita la wiki. Lo decide quien mantiene el proyecto; un agente con project.settings solo
+// puede cerrarla (encenderlo), no abrirla.
 func (s *Service) SetMaintainersOnly(ctx context.Context, p store.Project, who Who, only bool, ip string) error {
-	if !s.moderator(ctx, p, who) {
-		return &Error{http.StatusForbidden, "Quién edita la wiki lo decide una persona que mantiene el proyecto."}
+	if who.Actor.IsAnonymous() || !s.authz.Can(ctx, who.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
+		return &Error{http.StatusForbidden, "Quién edita la wiki lo decide quien mantiene el proyecto."}
 	}
-	if p.ArchivedAt.Valid {
-		return ErrArchived
+	if !only && !who.Actor.IsHuman() {
+		return &Error{http.StatusForbidden, "Un agente puede dejar la wiki solo para quien mantiene, no abrirla: eso lo hace una persona."}
+	}
+	if err := frozen(p); err != nil {
+		return err
 	}
 	return s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		if err := q.SetWikiMaintainersOnly(ctx, store.SetWikiMaintainersOnlyParams{ProjectID: p.ID, MaintainersOnly: only}); err != nil {
@@ -225,6 +243,8 @@ func sub(p store.Project, n int32) conv.Subject {
 // Draft es lo que se escribe de una página. Note es el porqué del cambio (opcional).
 type Draft struct {
 	Title, Body, Note string
+	// Source es el origen del que se trae la página (solo Import): quien la vuelve a traer puede completarla (Complete).
+	Source string
 }
 
 // oneLine deja un texto de una línea sin caracteres invisibles; ok dice si cabe en max.
@@ -286,8 +306,10 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Who, d Draft)
 	if err != nil {
 		return "", err
 	}
+	d.Body = s.conv.PinDoc(ctx, sub(p, 0), d.Body, "") // los enlaces a líneas sin @N se fijan al escribirlos
 	actor := who.conv()
 	var to string
+	var number int32
 	err = s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		n, err := q.NextWikiNumber(ctx, p.ID) // bloquea la fila del proyecto: las altas van de una en una
 		if err != nil {
@@ -300,6 +322,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Who, d Draft)
 		if have >= MaxPages {
 			return ErrTooMany
 		}
+		number = n
 		if to, err = s.slugFor(ctx, q, p, who, slug, uuid.Nil); err != nil {
 			return err
 		}
@@ -324,6 +347,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Who, d Draft)
 	if err != nil {
 		return "", err
 	}
+	s.avisar(ctx, p, who, hechos.WikiCreated, pageData(number, to, d.Title))
 	return to, nil
 }
 
@@ -346,8 +370,13 @@ func (s *Service) slugFor(ctx context.Context, q *store.Queries, p store.Project
 	} else if err != nil {
 		return "", err
 	}
+	return suffixed(slug), nil
+}
+
+// suffixed es slug con un final que ningún título produce por casualidad.
+func suffixed(slug string) string {
 	base := slug[:min(len(slug), 71)] // con el final, hasta los 80 de md.WikiSlug
-	return strings.TrimRight(base, "-") + "-" + uuid.NewString()[:8], nil
+	return strings.TrimRight(base, "-") + "-" + uuid.NewString()[:8]
 }
 
 // open lee la página que who puede tocar o mirar; una oculta solo la tiene quien modera, y para el resto no existe.
@@ -388,12 +417,14 @@ func (s *Service) Save(ctx context.Context, p store.Project, who Who, slug strin
 	if err != nil {
 		return "", err
 	}
-	page, _, _, err := s.open(ctx, p, who, slug)
+	page, before, hidden, err := s.open(ctx, p, who, slug)
 	if err != nil {
 		return "", err
 	}
+	d.Body = s.conv.PinDoc(ctx, sub(p, page.Number), d.Body, before.Body) // lo que ya estaba suelto se queda suelto
 	actor := who.conv()
 	to := page.Slug
+	changed := false
 	err = s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		cur, err := q.LockWikiPage(ctx, page.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -413,6 +444,7 @@ func (s *Service) Save(ctx context.Context, p store.Project, who Who, slug strin
 		if d.Title == cur.Title && now.Body == d.Body {
 			return nil // nada cambió: ni versión nueva ni cobro
 		}
+		changed = true
 		// La dirección solo cambia si el título pide otra que antes: cambiar mayúsculas o acentos no le quita a la página su
 		// final (slugFor).
 		if d.Title != cur.Title && fromTitle != md.WikiSlug(cur.Title) {
@@ -452,6 +484,9 @@ func (s *Service) Save(ctx context.Context, p store.Project, who Who, slug strin
 	if err != nil {
 		return "", err
 	}
+	if changed && !hidden {
+		s.avisar(ctx, p, who, hechos.WikiEdited, pageData(page.Number, to, d.Title))
+	}
 	return to, nil
 }
 
@@ -481,7 +516,7 @@ func (s *Service) Delete(ctx context.Context, p store.Project, who Who, slug str
 	if err := s.canEdit(ctx, p, who); err != nil {
 		return err
 	}
-	page, c, _, err := s.open(ctx, p, who, slug)
+	page, c, hidden, err := s.open(ctx, p, who, slug)
 	if err != nil {
 		return err
 	}
@@ -490,7 +525,7 @@ func (s *Service) Delete(ctx context.Context, p store.Project, who Who, slug str
 		return err
 	}
 	actor := who.conv()
-	return s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	err = s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		cur, err := q.LockWikiPage(ctx, page.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -511,6 +546,13 @@ func (s *Service) Delete(ctx context.Context, p store.Project, who Who, slug str
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.WikiPageDelete, ResourceKind: "project", ResourceID: p.ID.String(),
 			IP: ip, Detail: map[string]any{"page": cur.Number}}.By(who.Actor))
 	})
+	if err == nil {
+		hechos.Apuntar(ctx, s.q, p, hechos.WikiDeleted, who.Actor, nil) // sin el título
+		if !hidden {
+			s.avisar(ctx, p, who, hechos.WikiDeleted, map[string]any{"page": page.Number}) // tampoco aquí
+		}
+	}
+	return err
 }
 
 // sorted ordena las direcciones: la petición de pintado es la clave de su caché y md busca en ellas por mitades.

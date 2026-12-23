@@ -24,10 +24,28 @@ func TestTextoDelResumenDelDia(t *testing.T) {
 	}
 }
 
+func TestElResumenDelDiaNombraLoQueSiguioSinRespuesta(t *testing.T) {
+	title, body := notify.DayText(notify.DayCounts{Proceeded: 1, Unanswered: []string{"equipo/jig · robot: ¿cuál? · siguió con: SQLite"}}, nil)
+	if title != "Hoy: 1 pregunta que siguió sin respuesta" {
+		t.Errorf("título: %q", title)
+	}
+	if !strings.Contains(body, "Siguieron sin respuesta (nadie lo aprobó):\n• equipo/jig · robot: ¿cuál? · siguió con: SQLite") {
+		t.Errorf("cuerpo: %q", body)
+	}
+}
+
 func TestElResumenDelDiaSaleAlMomentoYSoloASuPersona(t *testing.T) {
 	u := uuid.New()
 	d := notify.Plan(notify.Event{Kind: notify.KindDayDigest, Targets: []uuid.UUID{u}}, notify.Who{})
 	if len(d) != 1 || d[0].User != u || d[0].Urgency != notify.Immediate {
 		t.Fatalf("reparto: %+v", d)
+	}
+}
+
+// Lo que espera respuesta de quien mantiene sale en una sola línea del semanal.
+func TestElSemanalDiceLoQueEsperaRespuesta(t *testing.T) {
+	_, body := notify.DayText(notify.DayCounts{Week: true, Awaiting: []string{"equipo/jig 2", "equipo/app 1"}}, nil)
+	if !strings.Contains(body, "Esperan tu respuesta desde hace más de una semana: equipo/jig 2, equipo/app 1.") {
+		t.Fatalf("cuerpo: %q", body)
 	}
 }

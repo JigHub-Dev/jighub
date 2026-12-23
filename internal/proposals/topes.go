@@ -23,9 +23,6 @@ const (
 	// MaxStored es lo que puede guardar una versión: los archivos como quedarían y sus diffs.
 	MaxStored = 16 << 20
 	MaxNote   = 4 << 10
-	// maxHeld es lo que una petición puede llegar a tener leído: lo nuevo más lo que había en la base.
-	maxHeld = MaxTotal + 16<<20
-
 	// Peticiones de propuesta o versión cada attemptWindow, contando las que se rechazan.
 	attemptWindow   = 10 * time.Minute
 	OutsideAttempts = 30
@@ -71,9 +68,9 @@ func (s *Service) uploaderOf(ctx context.Context, p store.Project, u store.User)
 func revisable(cur Proposal) error {
 	switch {
 	case cur.State != StateOpen:
-		return fail("La propuesta #%d ya está %s: no admite versiones nuevas.", cur.Number, stateWord(cur.State))
+		return fail("La propuesta #%d ya está %s: no admite versiones nuevas. Lo que falte va en una propuesta nueva.", cur.Number, stateWord(cur.State))
 	case cur.PendingApproval != "":
-		return fail("La propuesta #%d espera la aprobación de una zona protegida: no admite versiones nuevas hasta que jig la decida.", cur.Number)
+		return fail("La propuesta #%d espera la aprobación de una zona protegida: no admite versiones nuevas hasta que se decida. Para cambiarla antes, retira esa aprobación (en Aprobaciones) y vuelve a subirla.", cur.Number)
 	case cur.Rev >= MaxRevisions:
 		return tooManyRevisions(cur.Number)
 	}
@@ -109,10 +106,7 @@ func (s *Service) attempt(ctx context.Context, w uploader) error {
 	if w.admin {
 		return nil
 	}
-	most := OutsideAttempts
-	if w.member {
-		most = MemberAttempts
-	}
+	most := attemptsMost(w.member)
 	bounded, cancel := context.WithTimeout(ctx, lockedTimeout) // Create lo pide con la memoria ya apartada
 	defer cancel()
 	return busyAfter(ctx, bounded, s.inTx(bounded, func(ctx context.Context, q store.Querier) error {
@@ -137,6 +131,31 @@ func (s *Service) attempt(ctx context.Context, w uploader) error {
 	}))
 }
 
+// attemptsMost es cuántas peticiones caben cada attemptWindow.
+func attemptsMost(member bool) int {
+	if member {
+		return MemberAttempts
+	}
+	return OutsideAttempts
+}
+
+// revisionTimes es cuándo se guardaron, en las últimas 24 horas, las propuestas nuevas y las versiones que cuentan contra
+// account: dentro (outside false) o fuera de donde puede entrar cambios. Del más viejo al más nuevo.
+func revisionTimes(ctx context.Context, q store.Querier, account uuid.UUID, outside bool, now time.Time) (proposals, revisions []time.Time, err error) {
+	since := pgtype.Timestamptz{Time: now.Add(-24 * time.Hour), Valid: true}
+	rows, err := q.ListProposalRevisionsBy(ctx, store.ListProposalRevisionsByParams{Account: account, Outside: outside, Since: since})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		revisions = append(revisions, r.CreatedAt.Time)
+		if r.Rev == 1 {
+			proposals = append(proposals, r.CreatedAt.Time)
+		}
+	}
+	return proposals, revisions, nil
+}
+
 // capped pone los topes diarios delante de write, en su misma transacción: dos peticiones a la vez no se quedan con el mismo cupo.
 func (s *Service) capped(ctx context.Context, w uploader, isNew bool, write func(ctx context.Context, q store.Querier) error) func(ctx context.Context, q store.Querier) error {
 	return func(ctx context.Context, q store.Querier) error {
@@ -156,17 +175,9 @@ func (s *Service) fits(ctx context.Context, q store.Querier, w uploader, isNew b
 	}
 	const day = 24 * time.Hour
 	now := s.now()
-	since := pgtype.Timestamptz{Time: now.Add(-day), Valid: true}
-	rows, err := q.ListProposalRevisionsBy(ctx, store.ListProposalRevisionsByParams{Account: w.account, Outside: !w.member, Since: since})
+	proposals, revisions, err := revisionTimes(ctx, q, w.account, !w.member, now)
 	if err != nil {
 		return err
-	}
-	var proposals, revisions []time.Time // del más viejo al más nuevo
-	for _, r := range rows {
-		revisions = append(revisions, r.CreatedAt.Time)
-		if r.Rev == 1 {
-			proposals = append(proposals, r.CreatedAt.Time)
-		}
 	}
 	if isNew && len(proposals) >= w.proposalsDay {
 		return tooFast(untilRoom(proposals, w.proposalsDay, day, now), "Llegaste al máximo de %d propuestas nuevas en 24 horas (las de tus agentes cuentan).", w.proposalsDay)
@@ -192,11 +203,11 @@ type budget struct{ next, held int }
 func (b *budget) add(t target) error {
 	b.next += len(t.next)
 	b.held += len(t.next) + len(t.base)
-	if b.next > MaxTotal {
-		return fail("Una propuesta admite hasta %d MiB en total.", MaxTotal>>20)
+	if most := CurrentLimits().Total; b.next > most {
+		return fail("Una propuesta admite hasta %s en total y con lo revisado ya van %s (sobran al menos %s).", size(int64(most)), size(int64(b.next)), size(int64(b.next-most)))
 	}
-	if b.held > maxHeld {
-		return fail("Lo que toca esta propuesta suma más de %d MiB entre lo que hay y lo que quedaría: hazla por partes.", maxHeld>>20)
+	if most := maxHeld(); b.held > most {
+		return fail("Lo que toca una propuesta, entre lo que hay y lo que quedaría, no pasa de %s y esta ya suma %s más: hazla por partes.", size(int64(most)), size(int64(b.held-most)))
 	}
 	return nil
 }

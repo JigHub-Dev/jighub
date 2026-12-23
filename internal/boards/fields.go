@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"jighub/internal/authz"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -58,7 +60,8 @@ type Option struct {
 	Color       string
 	Description string
 	Position    int
-	Limit       int // elementos que caben en la columna antes de avisar; 0: sin límite
+	Limit       int  // elementos que caben en la columna antes de avisar; 0: sin límite
+	ClosesIssue bool // llegar a esta columna cierra el issue (llegada.go)
 }
 
 // Iteration es un tramo de tiempo de un campo de iteración.
@@ -139,7 +142,7 @@ func fieldOf(r store.BoardField) Field {
 }
 
 func optionOf(r store.BoardOption) Option {
-	return Option{ID: r.ID, FieldID: r.FieldID, Name: r.Name, Color: r.Color, Description: r.Description, Position: int(r.Position), Limit: limitOf(r.ItemLimit)}
+	return Option{ID: r.ID, FieldID: r.FieldID, Name: r.Name, Color: r.Color, Description: r.Description, Position: int(r.Position), Limit: limitOf(r.ItemLimit), ClosesIssue: r.ClosesIssue}
 }
 
 // limitOf es el límite de una columna; 0 si no tiene.
@@ -342,8 +345,8 @@ func (s *Service) RenameField(ctx context.Context, b Board, fieldID uuid.UUID, n
 	return err
 }
 
-// DeleteField borra un campo con todos sus valores (y las reglas que lo usaban).
-func (s *Service) DeleteField(ctx context.Context, b Board, fieldID uuid.UUID) error {
+// DeleteField borra un campo con todos sus valores (y las reglas que lo usaban). Lo de un agente queda en la papelera.
+func (s *Service) DeleteField(ctx context.Context, b Board, by authz.Actor, fieldID uuid.UUID) error {
 	if err := s.open(b); err != nil {
 		return err
 	}
@@ -351,7 +354,9 @@ func (s *Service) DeleteField(ctx context.Context, b Board, fieldID uuid.UUID) e
 		return ErrField
 	}
 	s.touch(ctx, b)
-	return s.q.DeleteBoardField(ctx, store.DeleteBoardFieldParams{BoardID: b.ID, ID: fieldID})
+	return s.discard(ctx, b, by, papelera.BoardField, fieldID, func(ctx context.Context, q *store.Queries) error {
+		return q.DeleteBoardField(ctx, store.DeleteBoardFieldParams{BoardID: b.ID, ID: fieldID})
+	})
 }
 
 // AddOption añade una opción a un campo de selección.
@@ -414,14 +419,16 @@ func (s *Service) UpdateOption(ctx context.Context, b Board, optionID uuid.UUID,
 }
 
 // DeleteOption borra una opción: los ítems que la tenían quedan sin valor en ese campo.
-func (s *Service) DeleteOption(ctx context.Context, b Board, optionID uuid.UUID) error {
+func (s *Service) DeleteOption(ctx context.Context, b Board, by authz.Actor, optionID uuid.UUID) error {
 	if err := s.open(b); err != nil {
 		return err
 	}
 	if _, err := s.q.GetBoardOption(ctx, store.GetBoardOptionParams{BoardID: b.ID, ID: optionID}); err != nil {
 		return ErrOption
 	}
-	return s.q.DeleteBoardOption(ctx, optionID)
+	return s.discard(ctx, b, by, papelera.BoardOption, optionID, func(ctx context.Context, q *store.Queries) error {
+		return q.DeleteBoardOption(ctx, optionID)
+	})
 }
 
 // AddIterations añade n iteraciones seguidas a continuación de la última (o desde el inicio del campo si no hay ninguna).
@@ -492,14 +499,16 @@ func (s *Service) UpdateIteration(ctx context.Context, b Board, id uuid.UUID, ti
 }
 
 // DeleteIteration borra una iteración: sus ítems quedan sin iteración.
-func (s *Service) DeleteIteration(ctx context.Context, b Board, id uuid.UUID) error {
+func (s *Service) DeleteIteration(ctx context.Context, b Board, by authz.Actor, id uuid.UUID) error {
 	if err := s.open(b); err != nil {
 		return err
 	}
 	if _, err := s.q.GetBoardIteration(ctx, store.GetBoardIterationParams{BoardID: b.ID, ID: id}); err != nil {
 		return ErrIteration
 	}
-	return s.q.DeleteBoardIteration(ctx, id)
+	return s.discard(ctx, b, by, papelera.BoardIteration, id, func(ctx context.Context, q *store.Queries) error {
+		return q.DeleteBoardIteration(ctx, id)
+	})
 }
 
 // ParseDate lee AAAA-MM-DD.

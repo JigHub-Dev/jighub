@@ -317,3 +317,52 @@ func TestStatsPersonasYChoquesSoloParaMiembros(t *testing.T) {
 		}
 	}
 }
+
+// La descarga en CSV pide lo mismo que la página: sin acceso no hay archivo, y sin ser miembro no hay personas.
+func TestStatsCSV(t *testing.T) {
+	e := newEstadisticasEnv(t, true)
+	if w := e.get(t, "/equipo/jig/estadisticas?formato=csv"); w.Code == 200 {
+		t.Fatal("un proyecto privado no se descarga sin sesión")
+	}
+	e.login(t)
+	w := e.get(t, "/equipo/jig/estadisticas?formato=csv&dias=30")
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/csv") || !strings.Contains(body(w), "agente,ana,") {
+		t.Fatalf("miembro: %d %s", w.Code, body(w))
+	}
+	ctx := context.Background()
+	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	p, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	if _, err := e.q.SetProjectVisibility(ctx, store.SetProjectVisibilityParams{ID: p.ID, Visibility: "public"}); err != nil {
+		t.Fatal(err)
+	}
+	anon := &env{h: e.h, q: e.q}
+	w = anon.get(t, "/equipo/jig/estadisticas?formato=csv")
+	if w.Code != 200 || strings.Contains(body(w), "persona,") {
+		t.Errorf("anónimo en público: %d %s", w.Code, body(w))
+	}
+}
+
+// Las de otro tronco salen de jig; un tronco que no existe es un no, y sin acceso al proyecto también.
+func TestStatsDeOtroTronco(t *testing.T) {
+	e := newTrunkEnv(t)
+	w := e.get(t, "/equipo/jig/estadisticas?tronco=v1&dias=90")
+	if w.Code != 200 || !strings.Contains(body(w), "Lands por día") || strings.Contains(body(w), "Cambios por carpeta") {
+		t.Fatalf("v1: %d", w.Code)
+	}
+	if w := e.get(t, "/equipo/jig/estadisticas?tronco=v1&formato=csv"); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/csv") {
+		t.Errorf("csv de v1: %d %s", w.Code, body(w))
+	}
+	if w := e.get(t, "/equipo/jig/estadisticas?tronco=no-hay&formato=csv"); w.Code != 404 {
+		t.Errorf("tronco que no existe: %d", w.Code)
+	}
+	ctx := context.Background()
+	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	p, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	if _, err := e.q.SetProjectVisibility(ctx, store.SetProjectVisibilityParams{ID: p.ID, Visibility: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	anon := &env{h: e.h, q: e.q}
+	if w := anon.get(t, "/equipo/jig/estadisticas?tronco=v1&formato=csv"); w.Code == 200 {
+		t.Error("un proyecto privado no se descarga sin sesión")
+	}
+}

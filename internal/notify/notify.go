@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/antes"
 	"jighub/internal/autoria"
 	"jighub/internal/store"
 )
@@ -62,6 +63,12 @@ const (
 	// tiempo su turno. Va a quienes administran y a quien responde por los agentes afectados (`Data["agents"]`, o `Actor`). Una sola
 	// vez por lote o por espera; se cierra cuando el lote termina o el land sale de la espera.
 	KindStuck Kind = "atascado"
+	// KindStall: el enjambre de un proyecto se atasca (internal/atasco): no entra nada, el tronco sigue en rojo, se revierte
+	// demasiado, un archivo o un issue falla una y otra vez o una tarea no encuentra máquina. Va a quienes administran y a quien responde por los agentes
+	// nombrados (`Data["agents"]`). Una sola vez por episodio.
+	KindStall Kind = "enjambre-atascado"
+	// KindStallOver: ese episodio pasó. Cierra su aviso y sale por webhook; no avisa a nadie.
+	KindStallOver Kind = "enjambre-destrabado"
 	// KindReport, KindAppeal: llegó un reporte o una apelación a la cola de moderación de un proyecto. Van a `Targets` (quien lo modera),
 	// inmediatas y una vez por reporte o apelación; se cierran cuando alguien las resuelve (moderación avanzada).
 	KindReport Kind = "reporte"
@@ -69,6 +76,11 @@ const (
 	// KindSanction, KindAppealResult: la persona sancionada lee la nota que le dejaron y, después, la respuesta a su apelación.
 	KindSanction     Kind = "sancion"
 	KindAppealResult Kind = "apelacion-resuelta"
+	// KindTakedown, KindTakedownResult, KindReportReviewed: se ocultó o retiró algo tuyo, qué pasó con tu apelación y que se
+	// revisó un reporte tuyo. Los escriben en la bandeja los disparadores de la migración 20261236700000, sin correo.
+	KindTakedown       Kind = "retirada"
+	KindTakedownResult Kind = "retirada-resuelta"
+	KindReportReviewed Kind = "reporte-revisado"
 	// KindOrgBlock: la organización bloqueó a una persona en todos sus proyectos; lee el motivo. Va solo a `Targets`, sin proyecto.
 	KindOrgBlock Kind = "bloqueo-org"
 	// KindSnippetComment: comentaron un fragmento suelto. Sin proyecto; va solo a `Targets`, que ya pueden verlo.
@@ -81,6 +93,12 @@ const (
 	// KindDeployment: un despliegue espera visto bueno o una vuelta atrás espera a quien la aplique (van a quienes aprueban), o
 	// se aprobó, rechazó o falló el que alguien pidió (va a `Targets`).
 	KindDeployment Kind = "despliegue"
+	// KindTaskHold: una tarea en runners espera aprobación (a quien administra) o se decidió (a quien la pidió). Va a `Targets`
+	// (internal/web/avisos_tareas.go).
+	KindTaskHold Kind = "tarea-espera"
+	// KindTaskFailed: una ejecución de una tarea falló, caducó o perdió su máquina. Va a `Targets`: quien la lanzó (o quien
+	// responde por el agente); si salió sola, quien la aceptó, una vez por racha.
+	KindTaskFailed Kind = "tarea-fallo"
 	// KindAccess: alguien le dio a una persona acceso a un proyecto o a una organización. Va solo a `Targets`.
 	KindAccess Kind = "acceso"
 	// KindLand: un land de un agente entró. Nunca avisa solo: se acumula en un resumen por tarea.
@@ -93,23 +111,43 @@ const (
 	// KindFollowDigest: el resumen semanal de lo que hicieron las cuentas que una persona sigue (COMUNIDAD §8). Va solo a
 	// `Targets`, una vez por semana, y solo si hubo algo que contar. Una estrella o un seguidor nuevo no tienen tipo: no avisan.
 	KindFollowDigest Kind = "digest-seguidos"
-	// KindDayDigest: el correo diario de «Hoy», solo para quien lo encendió (hoy.go). Va a `Targets`, una vez al día.
+	// KindDayDigest: el correo de «Hoy», solo para quien lo encendió (hoy.go). Va a `Targets`, una vez al día o a la semana.
 	KindDayDigest Kind = "resumen-dia"
 	// KindFilter: entraron issues en un filtro guardado con aviso (internal/jobs/filtros.go). Va solo a `Targets`, con el nombre del
 	// filtro y los números, sin títulos; a nadie más se le anuncia.
 	KindFilter Kind = "filtro"
+	// KindDue: un issue abierto está por vencer o acaba de hacerlo (internal/jobs/fecha_limite.go). Va solo a `Targets`: quienes lo
+	// tienen asignado o, si no hay ninguno, quien lo abrió.
+	KindDue Kind = "vence"
 	// KindQuestion: un agente pregunta y espera respuesta. No es un evento (ni webhook ni actividad, que ve más gente que los
 	// miembros): el aviso lo escribe internal/issues para quien responde por el agente y se cierra al responder, retirar o caducar.
 	KindQuestion Kind = "pregunta"
+	// KindQueue: un issue de la cola de agentes volvió sin terminarse o agotó sus intentos. Como KindQuestion, no es un evento (la
+	// cola la ven los miembros): lo escribe internal/issues para quien mantiene y quien lo puso, sin repetir avisos abiertos.
+	KindQueue Kind = "cola-agentes"
+	// KindClaim: alguien apartó una tarea para empezar (internal/community/apartar.go). No es un evento: un solo aviso abierto
+	// por persona y proyecto para quien mantiene, en los resúmenes.
+	KindClaim Kind = "apartada"
 	// KindAgentLimit: un agente quedó parado por un tope (internal/topesagente). Sin proyecto; va solo a `Targets`, quien
 	// responde por él.
 	KindAgentLimit Kind = "tope-agente"
+	// KindAgentStuck: un agente dice que está atascado. Como KindQueue, no es un evento (lo ven los miembros): lo escribe
+	// internal/issues para quien responde por él, sin su línea (docs/diseno/AVANCE-DE-AGENTES.md).
+	KindAgentStuck Kind = "agente-atascado"
+	// KindBudget: un presupuesto de tokens está cerca del tope o frenó (internal/presupuesto). Sin proyecto; va solo a `Targets`,
+	// quien mantiene el proyecto y, en el de un agente, quien responde por él.
+	KindBudget Kind = "presupuesto"
 	// KindRecurringOff: se apagó un issue que se repite porque quien lo puso ya no puede abrirlo. No es un evento: lo escribe
 	// internal/automations para quien mantiene el proyecto, una vez.
 	KindRecurringOff Kind = "repeticion"
+	// KindRuleOff: se apagó sola una automatización. Como KindRecurringOff: lo escribe internal/automations, una vez.
+	KindRuleOff Kind = "regla"
 	// KindExpiry: una credencial va a caducar o acaba de hacerlo (internal/caducidad). Sin proyecto; va solo a `Targets`, quien
 	// la administra.
 	KindExpiry Kind = "caducidad"
+	// KindVisibility: cambió quién puede ver un proyecto, su sitio o un tablero. No es un evento: lo escribe internal/hechos
+	// para quienes lo administran.
+	KindVisibility Kind = "visibilidad"
 	// KindDigest es el tipo de la notificación agrupada (no es un evento).
 	KindDigest Kind = "resumen-tarea"
 )
@@ -121,7 +159,7 @@ const StalledAfter = 2 * time.Hour
 const StuckAfter = 10 * time.Minute
 
 // MailKinds son los tipos de aviso inmediato de los que cada persona puede apagar el correo, en el orden de sus ajustes.
-var MailKinds = []Kind{KindApproval, KindIncident, KindRevert, KindRepair, KindStalled, KindStuck, KindProposal, KindAppRequest, KindDeployment, KindHistory}
+var MailKinds = []Kind{KindQuestion, KindApproval, KindIncident, KindRevert, KindRepair, KindStalled, KindStuck, KindStall, KindProposal, KindAppRequest, KindDeployment, KindTaskHold, KindTaskFailed, KindQueue, KindAgentLimit, KindAgentStuck, KindBudget, KindHistory, KindVisibility, KindHeld, KindRecurringOff, KindRuleOff}
 
 // Urgency dice cómo se entrega.
 type Urgency string
@@ -340,7 +378,7 @@ func Plan(ev Event, who Who) []Delivery {
 		out = append(out, Delivery{User: u, Urgency: urg, Group: group})
 	}
 	switch ev.Kind {
-	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess, KindDependency, KindFilter, KindLeak, KindSnippetComment, KindExpiry, KindAgentLimit:
+	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess, KindDependency, KindFilter, KindLeak, KindSnippetComment, KindExpiry, KindAgentLimit, KindBudget, KindTaskHold, KindTaskFailed, KindDue:
 		for _, u := range ev.Targets {
 			add(u, Immediate, "")
 		}
@@ -393,7 +431,7 @@ func Plan(ev Event, who Who) []Delivery {
 			}
 			add(u, Immediate, "")
 		}
-	case KindStuck:
+	case KindStuck, KindStall:
 		for _, u := range who.Approvers {
 			add(u, Immediate, "")
 		}
@@ -410,6 +448,11 @@ func Plan(ev Event, who Who) []Delivery {
 		}
 		for _, u := range targets {
 			add(u, Immediate, "")
+		}
+		if ev.Kind == KindRevert || ev.Kind == KindRepair { // el reparo ya le llega por la conversación
+			for _, u := range who.Author {
+				add(u, Immediate, "")
+			}
 		}
 	case KindHistory:
 		for _, u := range who.Approvers {
@@ -437,8 +480,10 @@ type Who struct {
 	Members     []uuid.UUID
 	Approvers   []uuid.UUID
 	Responsible []uuid.UUID
-	Level       map[uuid.UUID]Level
-	Muted       map[uuid.UUID]bool
+	// Author es la cuenta del agente que entró lo revertido o lo que hay que reparar, si tiene.
+	Author []uuid.UUID
+	Level  map[uuid.UUID]Level
+	Muted  map[uuid.UUID]bool
 }
 
 // GroupKey es la clave del resumen por tarea: una fila abierta por (proyecto, tarea). Sin tarea, por agente.
@@ -458,6 +503,7 @@ func (h *Hub) deliver(ctx context.Context, ev Event, row store.Event) error {
 	pid := row.ProjectID
 	readers := NewReader(h.q)
 	by, _ := ev.Data["by"].(string)
+	actorOf, byOf := h.answersFor(ctx, ev.Project, ev.Actor), h.answersFor(ctx, ev.Project, by)
 	// El fallo de una persona no deja sin aviso a las demás; a quien falte se le deja al repetir.
 	var failed []error
 	for _, d := range Plan(ev, who) {
@@ -474,13 +520,13 @@ func (h *Hub) deliver(ctx context.Context, ev Event, row store.Event) error {
 			}
 		}
 		if ev.Kind != KindMention && ev.Kind != KindApproval && ev.Actor != "" {
-			if muted, _ := h.q.IsAgentMuted(ctx, store.IsAgentMutedParams{UserID: d.User, Agent: ev.Actor}); muted {
+			if h.muted(ctx, d.User, ev.Actor, actorOf) {
 				continue
 			}
 		}
 		// En un reparo el actor es el autor del cambio; quien lo dejó también se puede silenciar.
 		if ev.Kind == KindConcern && by != "" {
-			if muted, _ := h.q.IsAgentMuted(ctx, store.IsAgentMutedParams{UserID: d.User, Agent: by}); muted {
+			if h.muted(ctx, d.User, by, byOf) {
 				continue
 			}
 		}
@@ -674,8 +720,13 @@ func (h *Hub) who(ctx context.Context, ev Event) (Who, error) {
 		}
 	}
 	switch ev.Kind {
-	case KindApproval, KindRevert, KindRepair, KindConcern, KindProposal, KindStalled, KindStuck, KindDeployment, KindIssueOpened, KindHistory:
+	case KindApproval, KindRevert, KindRepair, KindConcern, KindProposal, KindStalled, KindStuck, KindStall, KindDeployment, KindIssueOpened, KindHistory:
 		if w.Approvers, err = h.dir.Approvers(ctx, ev.Project); err != nil {
+			return w, err
+		}
+	}
+	if ev.Kind == KindRevert || ev.Kind == KindRepair {
+		if w.Author, err = h.authorAgent(ctx, ev); err != nil {
 			return w, err
 		}
 	}
@@ -701,8 +752,8 @@ func (h *Hub) who(ctx context.Context, ev Event) (Who, error) {
 				}
 			}
 		}
-	case KindStuck:
-		// Un lote atascado afecta a varios agentes: responde por cada uno su responsable.
+	case KindStuck, KindStall:
+		// Un atasco afecta a varios agentes: responde por cada uno su responsable.
 		agents := stringList(ev.Data["agents"])
 		if len(agents) == 0 && ev.Actor != "" {
 			agents = []string{ev.Actor}
@@ -722,6 +773,41 @@ func (h *Hub) who(ctx context.Context, ev Event) (Who, error) {
 		}
 	}
 	return w, nil
+}
+
+// authorAgent es la cuenta del agente que entró el cambio: a él le toca arreglarlo y sus avisos los lee por la API, MCP o jh.
+// La que la organización vinculó a su nombre de jig o, sin vínculo, la que se llama así si responde por ella alguien del
+// proyecto o su organización. Una «sesión/subagente» es la cuenta de la sesión.
+func (h *Hub) authorAgent(ctx context.Context, ev Event) ([]uuid.UUID, error) {
+	if ev.Actor == "" || ev.Project.OrgID == uuid.Nil {
+		return nil, nil
+	}
+	id, err := autoria.CuentaDeNombre(ctx, h.q, ev.Project.OrgID, ev.Actor, "")
+	if err != nil {
+		return nil, err
+	}
+	var u store.User
+	if id != nil {
+		u, err = h.q.GetUser(ctx, *id)
+	} else {
+		session, _, _ := strings.Cut(ev.Actor, "/")
+		u, err = antes.User(ctx, h.q, session)
+	}
+	if isNoRows(err) || err == nil && u.Kind != "agent" {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if id == nil && (u.ResponsibleOrgID == nil || *u.ResponsibleOrgID != ev.Project.OrgID) {
+		if u.ResponsibleUserID == nil {
+			return nil, nil
+		}
+		members, err := h.dir.Members(ctx, ev.Project)
+		if err != nil || !containsID(members, *u.ResponsibleUserID) {
+			return nil, err
+		}
+	}
+	return []uuid.UUID{u.ID}, nil
 }
 
 // responsible es quién responde por lo que pasó: el que jig comprobó con su token (P13, `Data["responsible"]`, «user:<uuid>» u

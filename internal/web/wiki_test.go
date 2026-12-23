@@ -247,6 +247,11 @@ func TestWikiEscribirHistoriaYRenombrar(t *testing.T) {
 	expect(t, w.get(t, wikiBase+"/despliegue/historia"), 200, "primera versión", "corrige", "Comparar con la vigente")
 	expect(t, w.get(t, wikiBase+"/despliegue/version/"+first), 200, "Volver a esta versión", "Claves")
 	expect(t, w.get(t, wikiBase+"/despliegue/comparar?de="+first+"&a="+second), 200, "Segunda")
+	// La historia enlaza lo que cambió cada guardado y deja elegir dos; sin parámetros se compara la última con la anterior.
+	expect(t, w.get(t, wikiBase+"/despliegue/historia"), 200, "Ver qué cambió", `name="de"`, `name="a"`,
+		wikiBase+"/despliegue/comparar?de="+first+"&amp;a="+second)
+	expect(t, w.get(t, wikiBase+"/despliegue/comparar"), 200, "Segunda")
+	expect(t, w.get(t, wikiBase+"/despliegue/comparar?de=x"), 404)
 	res = w.cpost(t, wikiBase+"/despliegue/volver", w.seen(t, "despliegue", url.Values{"rev": {second}}))
 	expect(t, res, http.StatusSeeOther)
 	if got := w.body(t, "despliegue"); got != "Segunda" {
@@ -423,5 +428,20 @@ func TestWikiBajaCambiaLaFirma(t *testing.T) {
 	}
 	if got := w.text(t, `SELECT uploaded_by_name FROM wiki_images`); got != "cuenta borrada" {
 		t.Errorf("la imagen sigue firmada: %q", got)
+	}
+}
+
+// Un enlace suelto a líneas sin @N se fija al guardar la página y no se mueve al editarla.
+func TestWikiFijaLosEnlacesALineas(t *testing.T) {
+	w := newWikiEnv(t)
+	const suelto = "<http://localhost:8080/equipo/jig/archivo/a.go#L1>"
+	w.create(t, "Citas", suelto, "")
+	got := w.body(t, "citas")
+	if !strings.Contains(got, "/equipo/jig/archivo/@") {
+		t.Fatalf("sin fijar: %q", got)
+	}
+	expect(t, w.cpost(t, wikiBase+"/citas", w.seen(t, "citas", url.Values{"titulo": {"Citas"}, "texto": {suelto + " y más"}})), http.StatusSeeOther)
+	if again := w.body(t, "citas"); again != got+" y más" {
+		t.Errorf("al editar se movió: %q", again)
 	}
 }

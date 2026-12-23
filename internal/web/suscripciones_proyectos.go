@@ -32,7 +32,11 @@ type MyWatchesVM struct {
 	Back           string
 	Hidden         int // observados que ahora no puede leer
 	CanClean       bool
+	Releases       []MyReleaseRow // versiones y marcadores que vigila, en lo que puede leer
 }
+
+// MyReleaseRow es un proyecto del que le avisan de versiones o marcadores.
+type MyReleaseRow struct{ Project, Href, What string }
 
 // MyWatchRow es una fila.
 type MyWatchRow struct{ Value, Project, Href, Level string }
@@ -72,6 +76,49 @@ func myWatchesHref(page int) string {
 		return myWatchesPath + "?pagina=" + strconv.Itoa(page)
 	}
 	return myWatchesPath
+}
+
+// myReleases son las versiones y marcadores que vigila en los proyectos que puede leer, por nombre de proyecto.
+func (s *Server) myReleases(ctx context.Context, u store.User) ([]MyReleaseRow, error) {
+	list, err := s.relWatches().Mine(ctx, u.ID)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(list))
+	for i, w := range list {
+		ids[i] = w.Project
+	}
+	visible, err := s.authz.VisibleAmong(ctx, actorOf(&u), ids)
+	if err != nil {
+		return nil, err
+	}
+	orgs, err := s.orgsOf(ctx, visible)
+	if err != nil {
+		return nil, err
+	}
+	refs := map[uuid.UUID]ProjectRef{}
+	for _, p := range visible {
+		if org, ok := orgs[p.OrgID]; ok {
+			refs[p.ID] = ProjectRef{Org: org, Project: p}
+		}
+	}
+	var rows []MyReleaseRow
+	for _, w := range list {
+		ref, ok := refs[w.Project]
+		if !ok {
+			continue
+		}
+		var what []string
+		if w.Releases {
+			what = append(what, "versiones nuevas")
+		}
+		for _, m := range w.Markers {
+			what = append(what, "@"+m)
+		}
+		rows = append(rows, MyReleaseRow{Project: ui.FullName(ref.Org.Slug, ref.Project.Slug), Href: ref.Base() + "/avisos-de-version", What: strings.Join(what, ", ")})
+	}
+	slices.SortFunc(rows, func(a, b MyReleaseRow) int { return cmp.Compare(a.Project, b.Project) })
+	return rows, nil
 }
 
 // myWatches separa lo que observa en lo que puede leer (por nombre) y los ids de lo que no.
@@ -122,6 +169,10 @@ func (s *Server) myWatchesPage(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	vm := MyWatchesVM{Total: len(rows), Hidden: len(gone)}
+	if vm.Releases, err = s.myReleases(r.Context(), u); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
+		return
+	}
 	vm.CanClean = vm.Hidden > 0 && !authz.Narrowed(r.Context(), u.ID)
 	vm.PageNum, _ = strconv.Atoi(r.URL.Query().Get("pagina"))
 	vm.PageNum = min(max(vm.PageNum, 1), conv.MySubsMaxPage)

@@ -524,7 +524,7 @@ func (s *Service) Rotate(ctx context.Context, sc Scope, id uuid.UUID, actor auth
 		return "", err
 	}
 	s.record(ctx, r, ActionSecret, audit.OK, actor, ip)
-	s.tellChanged(ctx, r, actor, "cambió la clave de firma de", "El receptor tiene que usar la nueva.")
+	s.tellChanged(ctx, r, actor, "cambió la clave de firma de", "El receptor tiene 24 horas para pasar a la nueva.")
 	return signing, nil
 }
 

@@ -1,0 +1,42 @@
+package web
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"jighub/internal/md"
+)
+
+// Los motivos de las listas enlazan las referencias automáticas y lo demás sigue escapado; sin reglas, el texto de siempre.
+func TestMotivosDeListaConReferencias(t *testing.T) {
+	rows := []TrunkRow{{Tx: 1, Motive: "Arregla JIRA-7 <b>"}}
+	if plain := trunkRows("/o/p", rows, TrunkExtra{}); plain[0].MotiveRich != nil {
+		t.Error("sin reglas no hace falta HTML")
+	}
+	got := trunkRows("/o/p", rows, TrunkExtra{Refs: []md.Autolink{{Prefix: "JIRA-", URL: "https://t.example/<num>"}}})
+	var b strings.Builder
+	if err := got[0].MotiveRich.Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`href="https://t.example/7"`, "&lt;b&gt;"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("falta %q en %q", want, b.String())
+		}
+	}
+}
+
+// Donde el texto ya es un enlace, las referencias van aparte, sin repetir.
+func TestReferenciasAlLadoDeUnEnlace(t *testing.T) {
+	rules := []md.Autolink{{Prefix: "JIRA-", URL: "https://jira.example/<num>"}}
+	if refsBeside("sin referencias 12", rules) != nil || refsBeside("JIRA-7", nil) != nil {
+		t.Error("sin referencias no hay nada que poner")
+	}
+	var b strings.Builder
+	if err := refsBeside("JIRA-7 y JIRA-7, también JIRA-8 <b>", rules).Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.String(); strings.Count(got, "<a ") != 2 || !strings.Contains(got, `href="https://jira.example/8"`) || strings.Contains(got, "<b>") {
+		t.Error(got)
+	}
+}

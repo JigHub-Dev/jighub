@@ -32,7 +32,7 @@ func TestImagenDelProyectoEnCabeceraYTarjeta(t *testing.T) {
 	own := anon.get(t, card)
 	isPNG(t, own)
 	etag := own.Header().Get("ETag")
-	if !strings.HasPrefix(etag, `"imagen-`) || own.Header().Get("Cache-Control") != "public, max-age=300" {
+	if !strings.HasPrefix(etag, `"imagen-`) || own.Header().Get("Cache-Control") != "public, no-cache" {
 		t.Errorf("cabeceras: etag=%q cc=%q", etag, own.Header().Get("Cache-Control"))
 	}
 	if bytes.Contains(own.Body.Bytes(), []byte("GPS-SECRETO")) {

@@ -65,10 +65,10 @@ func TestPaletaIrAUnArchivo(t *testing.T) {
 func TestCodigoBotonesDeTeclado(t *testing.T) {
 	eachJigd(t, func(t *testing.T, e *env) {
 		b := body(e.get(t, "/equipo/jig/archivo/a.go"))
-		mustContain(t, "archivo", b, `data-copiar-contenido="/equipo/jig/crudo/`, `data-ir-linea-abrir`, `data-ir-linea-form`, `data-atajo="e"`, `data-plegar-todo`)
+		mustContain(t, "archivo", b, `data-copiar-archivo="/equipo/jig/crudo/`, `data-ir-linea-abrir`, `data-ir-linea-form`, `data-atajo="e"`, `data-plegar-todo`)
 		// un Markdown que se ve como documento se puede copiar, pero no tiene líneas a las que ir
 		md := body(e.get(t, "/equipo/jig/archivo/README.md"))
-		mustContain(t, "markdown", md, `data-copiar-contenido=`)
+		mustContain(t, "markdown", md, `data-copiar-archivo=`)
 		if strings.Contains(md, `data-ir-linea-abrir`) {
 			t.Error("un documento no ofrece «Ir a línea»")
 		}

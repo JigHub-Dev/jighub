@@ -28,6 +28,8 @@ const (
 	lineRunes       = 4000
 	outputRunes     = 4000
 	lineContext     = 3
+	maxMarkdownSrc  = 64 << 10 // fuente de una celda de texto que se llega a pintar, por lado
+	maxAttachments  = 50
 )
 
 // NB es la comparación de dos cuadernos. Las cuentas son de todas las celdas aunque no todas se manden.
@@ -50,6 +52,14 @@ type NBCell struct {
 	Outputs bool   `json:"outputs,omitempty"`
 	Before  []Out  `json:"before,omitempty"`
 	After   []Out  `json:"after,omitempty"`
+	// MDBefore y MDAfter son el markdown de una celda de texto ya pintado y limpio. Los pone solo la web, a partir de la
+	// fuente y las imágenes pegadas de cada lado, que no viajan.
+	MDBefore  string            `json:"md_before,omitempty"`
+	MDAfter   string            `json:"md_after,omitempty"`
+	SrcBefore string            `json:"-"`
+	SrcAfter  string            `json:"-"`
+	AttBefore map[string]string `json:"-"`
+	AttAfter  map[string]string `json:"-"`
 }
 
 // Line es una línea del código o del texto de una celda. En un «gap», N son las líneas sin cambios; en un «more», las que no
@@ -99,6 +109,12 @@ func Notebooks(ctx context.Context, before, after []byte) Result {
 	if !ok {
 		return res
 	}
+	compareNotebooks(ctx, &res, old, cur)
+	return res
+}
+
+// compareNotebooks alinea las celdas de dos cuadernos ya leídos (o los bloques de dos documentos, documento.go).
+func compareNotebooks(ctx context.Context, res *Result, old, cur *notebook.Notebook) {
 	ids := intern{}
 	keys := func(cells []notebook.Cell) []int32 {
 		out := make([]int32, len(cells))
@@ -141,8 +157,9 @@ func Notebooks(ctx context.Context, before, after []byte) Result {
 	})
 	if err != nil {
 		res.Why = "Comparar estas celdas cuesta demasiado."
-		return res
+		return
 	}
+	document := res.Kind == "documento"
 
 	out := &NB{Cells: []NBCell{}}
 	res.Notebook = out
@@ -187,6 +204,12 @@ func Notebooks(ctx context.Context, before, after []byte) Result {
 			continue
 		}
 		flush()
+		if s.i >= 0 && x.Type == "markdown" {
+			cell.SrcBefore, cell.AttBefore = paintable(res, x)
+		}
+		if s.j >= 0 && y.Type == "markdown" {
+			cell.SrcAfter, cell.AttAfter = paintable(res, y)
+		}
 		switch {
 		case s.i < 0:
 			cell.Lines = budget.oneSide(y.Source, opAdd)
@@ -205,19 +228,26 @@ func Notebooks(ctx context.Context, before, after []byte) Result {
 	if !budget.cut {
 		flush()
 	}
+	whole, part, parts := "El cuaderno", "celdas", "De las celdas muy largas"
+	if document {
+		whole, part, parts = "El documento", "bloques", "De los bloques muy largos"
+	}
 	if budget.cut {
-		addNote(&res, "El cuaderno es demasiado grande para verlo entero: la comparación se corta antes del final. Hay "+strconv.Itoa(total)+" celdas con cambios; el resto está en Líneas.")
+		addNote(res, whole+" es demasiado grande para verlo entero: la comparación se corta antes del final. Hay "+strconv.Itoa(total)+" "+part+" con cambios; el resto está en Líneas.")
 	}
 	if budget.long {
-		addNote(&res, "De las celdas muy largas solo se ve el principio.")
+		addNote(res, parts+" solo se ve el principio.")
 	}
 	if hidden {
-		addNote(&res, "Las salidas en HTML u otros formatos y las imágenes omitidas no se comparan.")
+		addNote(res, "Las salidas en HTML u otros formatos y las imágenes omitidas no se comparan.")
 	}
-	if total == 0 {
-		addNote(&res, "No cambió el texto de ninguna celda ni ninguna salida. Lo distinto son números de ejecución, metadatos o formato: míralo en Líneas.")
+	switch {
+	case total > 0:
+	case document:
+		addNote(res, "No cambió ningún bloque: lo distinto son líneas en blanco o el formato. Míralo en Líneas.")
+	default:
+		addNote(res, "No cambió el texto de ninguna celda ni ninguna salida. Lo distinto son números de ejecución, metadatos o formato: míralo en Líneas.")
 	}
-	return res
 }
 
 func hasHidden(nb *notebook.Notebook) bool {
@@ -232,6 +262,32 @@ func hasHidden(nb *notebook.Notebook) bool {
 		}
 	}
 	return false
+}
+
+// paintable da lo que la web necesita para pintar una celda de texto: su fuente y las imágenes pegadas que se pueden medir.
+func paintable(res *Result, c notebook.Cell) (string, map[string]string) {
+	if len(c.Source) > maxMarkdownSrc {
+		note := "Las celdas de texto muy largas no se pintan: se ven sus líneas."
+		if res.Kind == "documento" {
+			note = "Los bloques muy largos no se pintan: se ven sus líneas."
+		}
+		addNote(res, note)
+		return "", nil
+	}
+	var att map[string]string
+	seen := 0
+	for name, uri := range c.Attachments {
+		if seen++; seen > maxAttachments {
+			break
+		}
+		if _, b64, ok := strings.Cut(uri, ";base64,"); ok && drawable(b64) {
+			if att == nil {
+				att = map[string]string{}
+			}
+			att[name] = uri
+		}
+	}
+	return c.Source, att
 }
 
 // sameOutput compara lo que se ve de dos salidas; el número de ejecución no cuenta.
@@ -389,6 +445,8 @@ func (b *nbBudget) outputs(x, y notebook.Cell) (before, after []Out) {
 				}
 			case notebook.OutImage:
 				switch {
+				case o.Mime == "image/svg+xml":
+					out = append(out, Out{Kind: "nota", Text: "Gráfico SVG: se ve al abrir el cuaderno."})
 				case !drawable(o.B64):
 					out = append(out, Out{Kind: "nota", Text: "Imagen omitida: no se pudo medir o es demasiado grande en píxeles."})
 				case b.images+len(o.B64) > maxImagesSent:

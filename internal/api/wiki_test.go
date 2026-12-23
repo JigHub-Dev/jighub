@@ -75,6 +75,13 @@ func TestWikiAPI(t *testing.T) {
 	if code, obj, arr, _ := f.get(wikiPub+"/search?q=mundo", ""); code != 200 || len(arr) != 1 {
 		t.Fatalf("buscar: %d %v", code, obj)
 	}
+	// Sin tildes, en cualquier orden y entre el título y el texto; una frase que no está así, no.
+	if code, obj, arr, _ := f.get(wikiPub+"/search?q=MUNDO+guia", ""); code != 200 || len(arr) != 1 {
+		t.Fatalf("buscar dos palabras: %d %v", code, obj)
+	}
+	if code, obj, arr, _ := f.get(wikiPub+"/search?q=%22mundo+hola%22", ""); code != 200 || len(arr) != 0 {
+		t.Fatalf("buscar una frase que no está: %d %v", code, obj)
+	}
 
 	// La versión base es obligatoria, y una vieja no pisa nada.
 	if code, obj, _ := f.send("PATCH", page, ana, `{"body":"sin base"}`); code != 422 || errCode(obj) != "base_required" {
@@ -105,6 +112,28 @@ func TestWikiAPI(t *testing.T) {
 	if code != 200 || !strings.Contains(obj["diff"].(string), "segunda") {
 		t.Fatalf("comparar: %d %v", code, obj)
 	}
+	// Sin decir cuáles: la vigente frente a la anterior. La primera no tiene anterior.
+	code, obj, _, _ = f.get(page+"/compare", "")
+	if code != 200 || int(obj["from"].(float64)) != first || int(obj["to"].(float64)) != second {
+		t.Fatalf("comparar sin versiones: %d %v", code, obj)
+	}
+	if code, obj, _, _ := f.get(page+"/compare?to="+strconv.Itoa(first), ""); code != 422 {
+		t.Fatalf("la anterior a la primera: %d %v", code, obj)
+	}
+	if code, obj, _, _ := f.get(page+"/compare?from=x", ""); code != 422 {
+		t.Fatalf("from que no es número: %d %v", code, obj)
+	}
+	if code, obj, _, _ := f.get(page+"/backlinks", ""); code != 200 || len(obj["links"].([]any)) != 0 || obj["slug"] != slug {
+		t.Fatalf("qué enlaza aquí: %d %v", code, obj)
+	}
+	code, obj, changes, _ := f.get(wikiPub+"/changes", "")
+	if code != 200 || len(changes) != 2 {
+		t.Fatalf("cambios recientes: %d %v", code, obj)
+	}
+	code, obj, _, _ = f.get(wikiPub+"/broken-links", "")
+	if code != 200 || len(obj["links"].([]any)) != 0 || obj["checked"].(float64) != 1 {
+		t.Fatalf("enlaces rotos: %d %v", code, obj)
+	}
 	code, obj, _ = f.send("POST", page+"/restore", ana, of+`"rev":`+strconv.Itoa(first)+`,"base_rev":`+strconv.Itoa(second)+`}`)
 	if code != 200 || obj["body"] != "Hola **mundo**" {
 		t.Fatalf("volver: %d %v", code, obj)
@@ -132,6 +161,24 @@ func TestWikiAPI(t *testing.T) {
 }
 
 // Renombrada una página, otra puede ocupar su dirección con el mismo `rev`: el `page_id` impide escribir en ella.
+func TestWikiAPIAnadeAlFinal(t *testing.T) {
+	f := setup(t)
+	f.withWiki()
+	ana := f.writerToken(t, f.ana)
+	code, obj, _ := f.send("POST", wikiPub+"/pages", ana, `{"title":"Bitácora","body":"primera línea\n"}`)
+	if code != 201 {
+		t.Fatalf("crear: %d %v", code, obj)
+	}
+	page, of := wikiPub+"/pages/"+obj["slug"].(string), `{"page_id":"`+obj["id"].(string)+`","base_rev":`+strconv.Itoa(int(obj["rev"].(float64)))
+	if code, obj, _ := f.send("PATCH", page, ana, of+`,"body":"x","append":"y"}`); code != 422 {
+		t.Fatalf("body y append a la vez: %d %v", code, obj)
+	}
+	code, obj, _ = f.send("PATCH", page, ana, of+`,"append":"segunda línea"}`)
+	if code != 200 || obj["body"] != "primera línea\n\nsegunda línea" {
+		t.Fatalf("añadir: %d %v", code, obj)
+	}
+}
+
 func TestWikiAPIDireccionDeOtraPagina(t *testing.T) {
 	f := setup(t)
 	f.withWiki()
@@ -196,7 +243,7 @@ func TestWikiAPIPermisos(t *testing.T) {
 	// Sin acceso, el privado es como si no existiera: ni leer, ni buscar, ni escribir.
 	for _, tok := range []string{"", beto, outsider} {
 		for _, path := range []string{wikiPriv + "/pages", priv, priv + "/history", priv + "/versions/" + strconv.Itoa(rev),
-			priv + "/compare?from=" + strconv.Itoa(rev) + "&to=" + strconv.Itoa(rev), wikiPriv + "/search?q=clave", wikiPriv + "/images"} {
+			wikiPriv + "/broken-links", wikiPriv + "/changes", priv + "/backlinks", priv + "/compare?from=" + strconv.Itoa(rev) + "&to=" + strconv.Itoa(rev), wikiPriv + "/search?q=clave", wikiPriv + "/images"} {
 			if code, obj, _, _ := f.get(path, tok); code != 404 {
 				t.Errorf("GET %s sin acceso: %d %v", path, code, obj)
 			}
@@ -353,7 +400,32 @@ func TestWikiAPIImagenes(t *testing.T) {
 	if code, _, _ := f.send("DELETE", wikiPriv+"/images/"+obj["id"].(string), ana, ""); code != 404 {
 		t.Fatalf("la imagen por la ruta de otro proyecto: %d", code)
 	}
+	// Borrarla no tiene vuelta: un agente no puede, ni la de otro ni la que subió él, aunque mantenga el proyecto.
+	for _, u := range []store.User{f.ana, f.bot} {
+		if err := f.q.SetProjectUserRole(context.Background(), store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: f.pub.ID, UserID: &u.ID, Role: "maintainer"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectLand)
+	code, obj, _ = f.send("POST", wikiPub+"/images", bot, string(in))
+	if code != 201 {
+		t.Fatalf("el agente sube: %d %v", code, obj)
+	}
+	delAgent := wikiPub + "/images/" + obj["id"].(string)
+	for _, path := range []string{img, delAgent} {
+		if code, obj, _ := f.send("DELETE", path, bot, ""); code != 403 || errCode(obj) != "people_only" {
+			t.Fatalf("un agente borra una imagen: %d %v", code, obj)
+		}
+	}
+	if code, obj, arr, _ := f.get(wikiPub+"/images", ""); code != 200 || len(arr) != 2 {
+		t.Fatalf("siguen las dos: %d %v", code, obj)
+	}
 	if code, obj, _ := f.send("DELETE", img, beto, ""); code != 204 {
 		t.Fatalf("borrar la propia: %d %v", code, obj)
+	}
+	// Borrar lo ajeno es moderar: el token tiene que llevar project.settings.
+	mantiene := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectSettings)
+	if code, obj, _ := f.send("DELETE", delAgent, mantiene, ""); code != 204 {
+		t.Fatalf("quien mantiene borra la del agente: %d %v", code, obj)
 	}
 }

@@ -6,10 +6,15 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/labels"
+	"jighub/internal/store"
 )
 
 // startersMax son las issues que se recorren por la API.
@@ -31,6 +36,19 @@ func (a *API) registerStarters() {
 	a.handle("GET /api/v1/starters", a.any(a.starterList))
 }
 
+// starterProject resuelve ?proyecto=org/proyecto. Sin lectura responde 404 igual que si no existiera.
+func (a *API) starterProject(w http.ResponseWriter, r *http.Request, c caller, name string) (uuid.UUID, bool) {
+	orgSlug, slug, _ := strings.Cut(name, "/")
+	ctx := r.Context()
+	if org, err := a.d.Q.GetOrgBySlug(ctx, orgSlug); err == nil {
+		if p, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slug}); err == nil && p.JigdDoubtMs == nil && a.can(ctx, c, authz.ProjectRead, p) {
+			return p.ID, true
+		}
+	}
+	fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
+	return uuid.Nil, false
+}
+
 func (a *API) starterList(w http.ResponseWriter, r *http.Request, c caller) {
 	com, good := a.community(w)
 	if !good {
@@ -43,12 +61,19 @@ func (a *API) starterList(w http.ResponseWriter, r *http.Request, c caller) {
 		audience = "agentes"
 	}
 	sq := community.StarterQuery{Label: labels.FirstChange, Language: community.CleanFilter(q.Get("lenguaje")), Limit: startersMax}
+	if name := q.Get("proyecto"); name != "" {
+		p, good := a.starterProject(w, r, c, name)
+		if !good {
+			return
+		}
+		sq.Project = &p
+	}
 	switch audience {
 	case "agentes":
 		sq.Label = labels.AgentReady
 	case "", "personas":
 	default:
-		fail(w, http.StatusBadRequest, "invalid_request", "para es «personas» o «agentes».")
+		failChoice(w, http.StatusBadRequest, "invalid_request", "para", []string{"personas", "agentes"})
 		return
 	}
 	if !c.actor.IsAnonymous() {

@@ -23,9 +23,9 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/externos", s.acct(s.outsideList))
 		g.HandleFunc("GET /orgs/{org}/externos.csv", s.acct(s.outsideCSV))
-		g.HandleFunc("POST /orgs/{org}/externos/{uid}/acceso/{rid}/quitar", s.acct(s.fresh(s.outsideRoleRemove)))
-		g.HandleFunc("POST /orgs/{org}/externos/{uid}/quitar", s.acct(s.fresh(s.outsideRemove)))
-		g.HandleFunc("POST /orgs/{org}/externos/{uid}/miembro", s.acct(s.fresh(s.outsideToMember)))
+		g.HandleFunc("POST /orgs/{org}/externos/{uid}/acceso/{rid}/quitar", s.acct(s.outsideRoleRemove))
+		g.HandleFunc("POST /orgs/{org}/externos/{uid}/quitar", s.acct(s.outsideRemove))
+		g.HandleFunc("POST /orgs/{org}/externos/{uid}/miembro", s.acct(s.outsideToMember))
 		g.HandleFunc("POST /orgs/{org}/externos/invitaciones/{id}/retirar", s.acct(s.outsideInviteRevoke))
 	})
 	auditLabels[audit.OutsideRemoved] = "Quitó todo el acceso a un colaborador externo"

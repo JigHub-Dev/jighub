@@ -112,7 +112,11 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 				return regCall{}, false
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-			regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: "El token no es válido, venció o se revocó."})
+			msg := "El token no es válido, venció o se revocó. El de CI dura minutos: canjéalo justo antes de usarlo. Si es personal o de agente, pide otro a una persona."
+			if !strings.EqualFold(scheme, "Bearer") {
+				msg = "El registro solo admite «Authorization: Bearer <token>»: en npm usa _authToken, no _auth ni usuario y contraseña."
+			}
+			regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: msg})
 			return regCall{}, false
 		}
 	}
@@ -151,6 +155,15 @@ func regError(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
 }
 
+// regRefuse es el «no» de antes de atender (tope de peticiones o de tamaño) con la forma del registro.
+func regRefuse(w http.ResponseWriter, status int, msg string) {
+	code := ""
+	if status == http.StatusRequestEntityTooLarge {
+		code = "too_large"
+	}
+	regError(w, &packages.Error{Status: status, Code: code, Msg: msg})
+}
+
 func regJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -159,6 +172,36 @@ func regJSON(w http.ResponseWriter, status int, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v)
+}
+
+const needToken = "Para publicar hace falta un token con package.publish: en npm va en .npmrc (//servidor" + npmRegistryPath +
+	":_authToken=${JIGHUB_TOKEN}); con curl, en la cabecera «Authorization: Bearer $JIGHUB_TOKEN»."
+
+// notSeen dice, a quien no trae token, que lo privado lo pide: lo mismo exista o no.
+func notSeen(actor authz.Actor, err error) error {
+	if actor.IsAnonymous() && errors.Is(err, packages.ErrNotFound) {
+		return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No existe ese paquete, o es privado y falta el token (en npm, _authToken en .npmrc; con curl, «Authorization: Bearer»)."}
+	}
+	return err
+}
+
+// noPublishThere es el «no» a publicar donde no se ve nada: igual exista o no, y con lo que hay que revisar.
+func noPublishThere(where string) error {
+	return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No puedes publicar en «" + where +
+		"»: o no existe aquí, o este token no llega. Revisa el nombre y usa un token con package.publish («Publicar y retirar paquetes») para ese proyecto; si no tienes uno, pídeselo a una persona."}
+}
+
+// badNPMPut explica una escritura de npm que no puede ser de ningún paquete. Es solo sintaxis: no dice nada de lo que hay.
+func badNPMPut(rest string, segs []string) error {
+	if strings.HasPrefix(rest, "-/") {
+		return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "Este registro no tiene cuentas: en vez de `npm login`, pon el token en .npmrc (//servidor" +
+			npmRegistryPath + ":_authToken=${JIGHUB_TOKEN})."}
+	}
+	if len(segs) < 2 || !strings.HasPrefix(segs[0], "@") || !packages.ValidName(packages.NPM, segs[1]) {
+		return &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid_name", Msg: "Ese nombre de paquete no vale: es @organización/nombre, con minúsculas, números y . _ -, " +
+			"que empiece por letra o número, sin «..» y de hasta 128. Cambia «name» en package.json."}
+	}
+	return nil
 }
 
 // ---------- quién puede ----------
@@ -214,20 +257,20 @@ func (s *Server) notSuspended(ctx context.Context, p store.Project) error {
 func (s *Server) mayPublish(ctx context.Context, actor authz.Actor, p store.Project) (store.User, error) {
 	res := authz.ProjectRes(p)
 	if actor.IsAnonymous() {
-		return store.User{}, &packages.Error{Status: http.StatusUnauthorized, Msg: "Para publicar hace falta un token."}
+		return store.User{}, &packages.Error{Status: http.StatusUnauthorized, Msg: needToken}
 	}
 	if !s.authz.Can(ctx, actor, authz.PackagePublish, res) {
 		if !s.authz.Can(ctx, actor, authz.PackageRead, res) {
 			return store.User{}, packages.ErrNotFound
 		}
-		return store.User{}, &packages.Error{Status: http.StatusForbidden, Msg: "El token o tu rol no permiten publicar paquetes en este proyecto (alcance package.publish)."}
+		return store.User{}, &packages.Error{Status: http.StatusForbidden, Msg: "El token o tu rol no permiten publicar paquetes en este proyecto (alcance package.publish). Usa un token con «Publicar y retirar paquetes» (en CI, una política con ese permiso); si no lo tienes, pídeselo a quien mantiene el proyecto."}
 	}
 	forbidden := func(msg string) error { return &packages.Error{Status: http.StatusForbidden, Msg: msg} }
 	if p.JigdDoubtMs != nil {
 		return store.User{}, forbidden("Un dueño tiene que decidir primero en la web qué proyecto es.")
 	}
 	if p.ArchivedAt.Valid {
-		return store.User{}, forbidden("Un proyecto archivado es de solo lectura.")
+		return store.User{}, forbidden("Un proyecto archivado es de solo lectura. Lo reabre quien es dueño, en Ajustes → Avanzado.")
 	}
 	if err := s.notSuspended(ctx, p); err != nil {
 		return store.User{}, err
@@ -356,6 +399,12 @@ func (s *Server) npmRoute(w http.ResponseWriter, c regCall, rest string) {
 		rest, tags = t, true
 	}
 	segs := strings.Split(rest, "/")
+	if r.Method == http.MethodPut && !tags {
+		if err := badNPMPut(rest, segs); err != nil {
+			regError(w, err)
+			return
+		}
+	}
 	if len(segs) < 2 {
 		regError(w, packages.ErrNotFound)
 		return
@@ -381,7 +430,7 @@ func (s *Server) npmRoute(w http.ResponseWriter, c regCall, rest string) {
 	}
 	found, err := s.visiblePackage(ctx, c.actor, org, packages.NPM, name)
 	if err != nil {
-		regError(w, err)
+		regError(w, notSeen(c.actor, err))
 		return
 	}
 	vs, err := s.pkgs.Versions(ctx, found.pkg.ID)
@@ -419,7 +468,7 @@ func (s *Server) npmRoute(w http.ResponseWriter, c regCall, rest string) {
 			return
 		}
 		if v.Retracted.IsZero() {
-			if err := s.pkgs.Retract(ctx, found.p, found.pkg, v.Version, c.actor.Handle); err != nil {
+			if err := s.pkgs.Retract(ctx, found.p, found.pkg, v.Version, c.actor); err != nil {
 				regError(w, err)
 				return
 			}
@@ -432,7 +481,7 @@ func (s *Server) npmRoute(w http.ResponseWriter, c regCall, rest string) {
 		}
 		for _, v := range vs {
 			if v.Retracted.IsZero() {
-				if err := s.pkgs.Retract(ctx, found.p, found.pkg, v.Version, c.actor.Handle); err != nil {
+				if err := s.pkgs.Retract(ctx, found.p, found.pkg, v.Version, c.actor); err != nil {
 					regError(w, err)
 					return
 				}
@@ -504,14 +553,18 @@ func (s *Server) packument(ctx context.Context, found pkgFound) ([]byte, error) 
 		if !v.Retracted.IsZero() || v.File == nil {
 			continue
 		}
-		head, err := json.Marshal(map[string]any{
+		m := map[string]any{
 			"name": full, "version": v.Version, "_id": full + "@" + v.Version,
 			"dist": map[string]string{
 				"tarball": s.npmURL(found.org.Slug, found.pkg.Name) + "/-/" + url.PathEscape(v.File.Name),
 				"shasum":  v.File.SHA1, "integrity": "sha512-" + v.File.SHA512,
 			},
 			"jighub": map[string]any{"project": found.org.Slug + "/" + found.p.Slug, "tx": v.Tx},
-		})
+		}
+		if !v.Trashed.IsZero() { // npm no la elige de nuevas si hay otra, y quien ya la usa la sigue instalando
+			m["deprecated"] = "Esta versión está en la papelera del proyecto."
+		}
+		head, err := json.Marshal(m)
 		if err != nil {
 			return nil, err
 		}
@@ -554,12 +607,12 @@ type npmPublishDoc struct {
 func (s *Server) npmPublish(w http.ResponseWriter, c regCall, orgSlug, name string) {
 	r, ctx := c.r, c.r.Context()
 	if c.actor.IsAnonymous() {
-		regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: "Para publicar hace falta un token."})
+		regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: needToken})
 		return
 	}
 	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
 	if err != nil || !s.publishesSomewhere(ctx, c.actor, org.ID) {
-		regError(w, packages.ErrNotFound)
+		regError(w, noPublishThere("@"+orgSlug))
 		return
 	}
 	body, leave, err := receive(w, c, npmBodyLimit)
@@ -662,7 +715,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, c regCall, orgSlug, name stri
 	}
 	pkg, _, err := s.pkgs.Publish(ctx, packages.Publication{
 		Project: p, Format: packages.NPM, Name: name, Version: version, Filename: name + "-" + version + ".tgz",
-		Tx: tx, TxDeclared: has, Manifest: manifest, Readme: tarball.Readme, Tags: tags, By: u.Handle, ByID: u.ID, File: file,
+		Tx: tx, TxDeclared: has, Manifest: manifest, Readme: tarball.Readme, Tags: tags, By: u.Handle, ByID: u.ID, ByAgent: u.Kind == "agent", File: file,
 	})
 	if err != nil {
 		regError(w, err)
@@ -714,10 +767,21 @@ func (s *Server) npmProject(ctx context.Context, actor authz.Actor, org store.Or
 		if err != nil {
 			return p, err
 		}
-		if !s.authz.Can(ctx, actor, authz.PackagePublish, authz.ProjectRes(p)) || slug != "" && slug != p.Slug {
-			return p, packages.ErrTaken
+		res := authz.ProjectRes(p)
+		publishes := s.authz.Can(ctx, actor, authz.PackagePublish, res)
+		if publishes && (slug == "" || slug == p.Slug) {
+			return p, nil
 		}
-		return p, nil
+		// De quién es solo lo sabe quien ya ve ese proyecto.
+		switch {
+		case !publishes && !s.authz.Can(ctx, actor, authz.PackageRead, res):
+			return p, packages.ErrTaken
+		case !publishes:
+			return p, &packages.Error{Status: http.StatusForbidden, Msg: "«@" + org.Slug + "/" + name + "» es del proyecto " + org.Slug + "/" + p.Slug +
+				" y este token no publica ahí: usa uno con package.publish para ese proyecto, o publica con otro nombre."}
+		}
+		return p, &packages.Error{Status: http.StatusConflict, Code: "name_taken", Msg: "«@" + org.Slug + "/" + name + "» ya es del proyecto " + org.Slug + "/" + p.Slug +
+			" y el package.json nombra otro: corrige «jighub.project» (o «repository»), o publica con otro nombre."}
 	case !errors.Is(err, packages.ErrNotFound):
 		return store.Project{}, err
 	}
@@ -760,7 +824,7 @@ func (s *Server) npmUnpublish(w http.ResponseWriter, c regCall, org, name, rev s
 	defer leave()
 	kept, err := packages.KeptVersions(body, known)
 	if err == nil {
-		err = s.pkgs.RetractOthers(ctx, found.p, found.pkg, rev, kept, c.actor.Handle)
+		err = s.pkgs.RetractOthers(ctx, found.p, found.pkg, rev, kept, c.actor)
 	}
 	if err != nil {
 		regError(w, err)
@@ -778,7 +842,7 @@ func (s *Server) npmTags(w http.ResponseWriter, c regCall, org, name string, tai
 	}
 	found, err := s.visiblePackage(ctx, c.actor, org, packages.NPM, name)
 	if err != nil {
-		regError(w, err)
+		regError(w, notSeen(c.actor, err))
 		return
 	}
 	switch {
@@ -811,9 +875,9 @@ func (s *Server) npmTags(w http.ResponseWriter, c regCall, org, name string, tai
 			regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "Falta la versión."})
 			return
 		}
-		err = s.pkgs.SetTag(ctx, found.pkg, tail[1], version)
+		err = s.pkgs.SetTag(ctx, found.pkg, tail[1], version, c.actor)
 	case http.MethodDelete:
-		err = s.pkgs.DeleteTag(ctx, found.pkg, tail[1])
+		err = s.pkgs.DeleteTag(ctx, found.pkg, tail[1], c.actor)
 	default:
 		err = packages.ErrNotFound
 	}
@@ -831,6 +895,15 @@ func (s *Server) npmTags(w http.ResponseWriter, c regCall, org, name string, tai
 func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 	r, ctx := c.r, c.r.Context()
 	segs := strings.Split(rest, "/")
+	if r.Method == http.MethodPost {
+		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
+		regError(w, &packages.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Msg: "Se publica con PUT y el archivo como cuerpo (curl -X PUT --data-binary @archivo), no con POST."})
+		return
+	}
+	if r.Method == http.MethodPut && len(segs) != 5 {
+		regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "La dirección para publicar es " + genericPrefix + "organización/proyecto/nombre/versión/archivo."})
+		return
+	}
 	if len(segs) != 4 && len(segs) != 5 {
 		regError(w, packages.ErrNotFound)
 		return
@@ -838,7 +911,7 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 	orgSlug, project, name, version := segs[0], segs[1], segs[2], segs[3]
 	// Antes de buscar nada: que un anónimo no distinga un proyecto privado de uno que no existe.
 	if r.Method == http.MethodPut && c.actor.IsAnonymous() {
-		regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: "Para publicar hace falta un token."})
+		regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: needToken})
 		return
 	}
 	if len(segs) == 5 && r.Method == http.MethodPut {
@@ -850,7 +923,7 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 		err = packages.ErrNotFound
 	}
 	if err != nil {
-		regError(w, err)
+		regError(w, notSeen(c.actor, err))
 		return
 	}
 	vs, err := s.pkgs.Versions(ctx, found.pkg.ID)
@@ -869,7 +942,7 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 			regError(w, err)
 			return
 		}
-		if err := s.pkgs.Retract(ctx, found.p, found.pkg, version, c.actor.Handle); err != nil {
+		if err := s.pkgs.Retract(ctx, found.p, found.pkg, version, c.actor); err != nil {
 			regError(w, err)
 			return
 		}
@@ -890,17 +963,22 @@ func (s *Server) genericPublish(w http.ResponseWriter, c regCall, orgSlug, proje
 	invalid := func(msg string) {
 		regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: msg})
 	}
+	// Que no exista y que no se vea contestan lo mismo.
+	missing := noPublishThere(orgSlug + "/" + project)
 	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
 	if err != nil {
-		regError(w, packages.ErrNotFound)
+		regError(w, missing)
 		return
 	}
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: project})
 	if err != nil {
-		regError(w, packages.ErrNotFound)
+		regError(w, missing)
 		return
 	}
 	u, err := s.mayPublish(ctx, c.actor, p)
+	if errors.Is(err, packages.ErrNotFound) {
+		err = missing
+	}
 	if err != nil {
 		regError(w, err)
 		return
@@ -953,7 +1031,7 @@ func (s *Server) genericPublish(w http.ResponseWriter, c regCall, orgSlug, proje
 	}
 	_, v, err := s.pkgs.Publish(ctx, packages.Publication{
 		Project: p, Format: packages.Generic, Name: name, Version: version, Filename: file,
-		Tx: tx, TxDeclared: has, By: u.Handle, ByID: u.ID, File: staged,
+		Tx: tx, TxDeclared: has, By: u.Handle, ByID: u.ID, ByAgent: u.Kind == "agent", File: staged,
 	})
 	if err != nil {
 		regError(w, err)

@@ -38,6 +38,8 @@ type autoWeb struct {
 	// trunks y grafts se tocan con lastJigd.mu tomado.
 	trunks map[string]*troncoWeb
 	grafts []string
+	// shows: contesta también la ficha de un cambio de principal y las aprobaciones (llevar al unirse las pide antes de injertar).
+	shows bool
 }
 
 // hook suma al jigd de juguete lo que hace falta para una verificación previa: troncos, su verde y el injerto.
@@ -123,6 +125,15 @@ func (a *autoWeb) hook(op string, args map[string]any) (any, *jigd.Error, bool) 
 			files = append(files, map[string]any{"path": path, "op": "add", "added": 1, "removed": 0})
 		}
 		return map[string]any{"label": map[string]any{"kind": "range"}, "matching": len(files), "shown": len(files), "next": nil, "files": files}, nil, true
+	case "show":
+		if a.shows && tr == nil {
+			return map[string]any{"tx": args["tx"], "parent": 3, "agent": "ana", "kind": map[string]any{"type": "land"}, "motive": "la unión", "files": 1,
+				"links": map[string]any{"in": []any{}, "out": []any{}}, "changes": []any{}}, nil, true
+		}
+	case "approvals":
+		if a.shows {
+			return map[string]any{"approvals": []any{}}, nil, true
+		}
 	case "graft":
 		if args["dry_run"] == true {
 			return map[string]any{"dry_run": true, "clean": true}, nil, true

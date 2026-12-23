@@ -13,6 +13,18 @@ const (
 	ProposalAutoMergeOff = "proposal.automerge_off"
 )
 
+// Los veredictos de una propuesta (visto bueno, pedir cambios o comentar), retirarlos, descartarlos y los ajustes de revisión del
+// proyecto.
+const (
+	ProposalVerdict          = "proposal.verdict"
+	ProposalVerdictWithdrawn = "proposal.verdict_withdrawn"
+	ProposalVerdictDismissed = "proposal.verdict_dismissed"
+	ProposalReviewSettings   = "proposal.review_settings"
+)
+
+// ReviewWithdrawn: alguien retiró su visto bueno de un cambio ya entrado.
+const ReviewWithdrawn = "review.withdrawn"
+
 type ipKey struct{}
 
 // WithIP deja en el contexto la dirección de la petición, para lo que un servicio anota por ella sin recibirla.

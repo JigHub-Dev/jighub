@@ -115,3 +115,34 @@ func TestBienvenidaYAviso(t *testing.T) {
 	}
 	expect(t, e.get(t, "/para-mirar"), 200, "Tu cuenta es nueva") // sin la cookie, sí
 }
+
+// Quien es dueña de una organización (quien instala jighub lo es) ve además la invitación al equipo y, con las carpetas de jig,
+// el primer proyecto; con otra persona dentro, la invitación queda hecha.
+func TestBienvenidaDeQuienEsDuena(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.login(t)
+	b := expect(t, e.get(t, "/bienvenida"), 200, "Tu equipo", "Invita a tu equipo", `href="/orgs/equipo/miembros"`, "Crea un proyecto")
+	if !strings.Contains(b, ">Invitar</a>") {
+		t.Error("sola en la organización, se ofrece invitar")
+	}
+	org, err := e.q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leo, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "leo", DisplayName: "Leo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: org.ID, UserID: leo.ID, Role: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(e.get(t, "/bienvenida")); strings.Contains(b, ">Invitar</a>") {
+		t.Error("con otra persona dentro, el paso queda hecho")
+	}
+	// Quien no es dueña de ninguna no ve el grupo.
+	e.sessionFor(t, leo.ID)
+	if b := body(e.get(t, "/bienvenida")); strings.Contains(b, "Invita a tu equipo") {
+		t.Error("a quien no es dueña no se le pide invitar")
+	}
+}

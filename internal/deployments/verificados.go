@@ -37,17 +37,17 @@ func (s *Service) checkVerified(ctx context.Context, p store.Project, env string
 		}
 	}
 	if green == 0 {
-		return invalid("%s solo admite @N ya verificados y todavía no hay ninguno.", env)
+		return atField(invalid("%s solo admite @N ya verificados y todavía no hay ninguno.", env), badTx)
 	}
 	if tx > green {
-		return invalid("%s solo admite @N ya verificados: el último es @%d.", env, green)
+		return atField(invalid("%s solo admite @N ya verificados: el último es @%d.", env, green), badTx)
 	}
 	change, revert, err := s.Broken(ctx, p, tx)
 	if err != nil {
 		return err
 	}
 	if change != 0 {
-		return invalid("@%d todavía incluye @%d, que el verificador revirtió en @%d. Despliega @%d o uno posterior que ya esté verificado.", tx, change, revert, revert)
+		return atField(invalid("@%d todavía incluye @%d, que el verificador revirtió en @%d. Despliega @%d o uno posterior que ya esté verificado.", tx, change, revert, revert), badTx)
 	}
 	return nil
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"jighub/internal/accounts"
+	"jighub/internal/api"
+	"jighub/internal/authz"
 	"jighub/internal/config"
 	"jighub/internal/store"
 )
@@ -44,6 +46,7 @@ type InstallNotice struct{ Pending []string }
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
+		s.api.SetSetupSteps(s.setupStepsAPI) // /api/v1/instance/setup
 		g.HandleFunc("GET /admin/primeros-pasos", s.adminOnly(s.adminInstallSteps))
 		g.HandleFunc("POST /admin/primeros-pasos", s.adminOnly(s.adminInstallStepsNotice))
 	})
@@ -105,6 +108,23 @@ func (s *Server) installSteps(ctx context.Context, u store.User, projects, perso
 		)
 	}
 	return steps
+}
+
+// setupStepsAPI es la misma lista para la API, que ya comprobó que quien pide administra la instalación.
+func (s *Server) setupStepsAPI(ctx context.Context, actor authz.Actor) ([]api.SetupStep, error) {
+	actor.Token = nil // accounts no deja administrar con token; la API ya miró el suyo
+	ov, err := s.accounts.AdminOverview(ctx, accounts.Caller{Actor: actor})
+	if err != nil {
+		return nil, err
+	}
+	_, _, engineOK, _ := s.pingBackends(ctx)
+	var out []api.SetupStep
+	for _, st := range s.installSteps(ctx, store.User{ID: actor.ID}, ov.Projects, ov.Persons, engineOK) {
+		x := api.SetupStep{Key: st.Key, Title: st.Title, Done: st.Done, Body: st.Body, Check: st.Check, Variables: []string{}, Path: st.Href}
+		x.Variables = append(x.Variables, st.Vars...)
+		out = append(out, x)
+	}
+	return out, nil
 }
 
 // installNotice es el aviso del panel, o nil si no falta nada o se ocultó en este navegador.

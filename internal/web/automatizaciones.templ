@@ -156,7 +156,7 @@ templ automationForm(vm AutomationsVM) {
 			</p>
 		}
 		switch  {
-			case (vm.Form.Kind == "asignar" || vm.Form.Kind == "mover") && len(vm.Labels) == 0:
+			case vm.Form.Kind == "etiquetar" && len(vm.Labels) == 0:
 				<p class="mut">Este proyecto no tiene etiquetas. <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/etiquetas") }>Crea la primera</a>.</p>
 			case (vm.Form.Kind == "mover" || vm.Form.Kind == "archivar") && !vm.CanBoards:
 				<p class="mut">Mover y archivar piden poder editar los tableros de la organización: lo tienen quienes la mantienen.</p>
@@ -166,17 +166,38 @@ templ automationForm(vm AutomationsVM) {
 				<form class="form form-ancho" method="get" action={ templ.SafeURL(vm.Base + "#nueva") }>
 					<input type="hidden" name="nueva" value={ vm.Form.Kind }/>
 					<input type="hidden" name="ver" value="1"/>
-					if vm.Form.Kind == "asignar" || vm.Form.Kind == "mover" {
+					if vm.Form.picksWhen() {
 						<div class="campo">
-							<label for="au-etiqueta">Cuando le pongan la etiqueta</label>
-							<select class="entrada" id="au-etiqueta" name="etiqueta">
-								for _, l := range vm.Labels {
-									<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+							<label for="au-cuando">Cuando un issue</label>
+							<select class="entrada" id="au-cuando" name="cuando">
+								for _, w := range autoWhens {
+									<option value={ w.Key } selected?={ vm.Form.trigger() == w.Key }>{ w.Text }</option>
 								}
 							</select>
 						</div>
+						if len(vm.Labels) > 0 {
+							<div class="campo">
+								<label for="au-etiqueta">Cuando le pongan la etiqueta</label>
+								<select class="entrada" id="au-etiqueta" name="etiqueta" aria-describedby="au-etiqueta-ayuda">
+									for _, l := range vm.Labels {
+										<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-etiqueta-ayuda">Solo cuenta si arriba elegiste «Le ponen una etiqueta».</p>
+							</div>
+						}
 					}
 					switch vm.Form.Kind {
+						case "etiquetar":
+							<div class="campo">
+								<label for="au-poner">Ponerle la etiqueta</label>
+								<select class="entrada" id="au-poner" name="poner" aria-describedby="au-poner-ayuda">
+									for _, l := range vm.Labels {
+										<option value={ l } selected?={ vm.Form.AddLabel == l }>{ l }</option>
+									}
+								</select>
+								<p class="campo-ayuda" id="au-poner-ayuda">La etiqueta que pone una regla no dispara otra regla.</p>
+							</div>
 						case "asignar":
 							<div class="campo">
 								<label for="au-asignar">Asignar a</label>
@@ -250,6 +271,8 @@ templ automationPreview(vm AutomationsVM, p automations.Preview) {
 		}
 		<form method="post" action={ templ.SafeURL(vm.Base) }>
 			<input type="hidden" name="nueva" value={ vm.Form.Kind }/>
+			<input type="hidden" name="cuando" value={ vm.Form.When }/>
+			<input type="hidden" name="poner" value={ vm.Form.AddLabel }/>
 			<input type="hidden" name="etiqueta" value={ vm.Form.Label }/>
 			<input type="hidden" name="asignar" value={ vm.Form.Assignee }/>
 			<input type="hidden" name="dias" value={ vm.Form.Days }/>

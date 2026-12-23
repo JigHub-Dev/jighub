@@ -23,11 +23,20 @@ import (
 const voteBase = "/api/v1/projects/{org}/{project}/discussions/{number}/vote"
 
 func (a *API) registerDiscussions() {
-	a.registerDiscussionReading() // discusiones_lectura.go
+	a.registerDiscussionReading()  // discusiones_lectura.go
+	a.registerDiscussionEditing()  // discusiones_editar.go
+	a.registerPolls()              // encuestas.go
+	a.registerDiscussionTransfer() // discusiones_trasladar.go
+	a.registerSavedLater()         // para_despues.go
 	a.handle("POST "+voteBase, a.need(a.discussionVote))
 	a.handle("DELETE "+voteBase, a.need(a.discussionUnvote))
 	a.handle("PUT "+discussionSubscriptionPath, a.need(a.discussionSubscribe)) // discusiones_seguir.go
 	a.handle("DELETE "+discussionSubscriptionPath, a.need(a.discussionUnsubscribe))
+	a.handle("PUT "+categoryFollowPath, a.need(a.categoryFollow)) // discusiones_temas.go
+	a.handle("DELETE "+categoryFollowPath, a.need(a.categoryUnfollow))
+	a.handle("GET "+discussionFollowsPath, a.need(a.discussionFollows))
+	a.handle("PUT "+labelFollowPath, a.need(a.labelFollow))
+	a.handle("DELETE "+labelFollowPath, a.need(a.labelUnfollow))
 	a.handle("PUT "+discussionLabelPath, a.need(a.discussionLabelPut)) // discusiones_etiquetas.go
 	a.handle("DELETE "+discussionLabelPath, a.need(a.discussionLabelDelete))
 }
@@ -145,7 +154,7 @@ func (a *API) failVote(w http.ResponseWriter, err error) {
 	case errors.Is(err, community.ErrBlocked):
 		fail(w, http.StatusForbidden, community.CodeBlockedInProject, blockedMessage)
 	case community.IsUser(err):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error()+".")
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error()+".", err)
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo guardar el voto.")
 	}

@@ -28,6 +28,10 @@ func init() {
 		g.HandleFunc("GET /moderacion/apelaciones", s.needUser(s.instanceAppeals))
 		g.HandleFunc("POST /moderacion/apelaciones/{id}/resolver", s.needUser(s.instanceAppealResolve))
 		g.HandleFunc("GET /orgs/{org}/moderacion", s.acct(s.orgModeration))
+		g.HandleFunc("POST /orgs/{org}/moderacion/primera-contribucion", s.acct(s.orgHeldSetting))
+		g.HandleFunc("POST /orgs/{org}/moderacion/limite", s.acct(s.orgLimitSet))
+		g.HandleFunc("POST /orgs/{org}/moderacion/limite/quitar", s.acct(s.orgLimitLift))
+		g.HandleFunc("POST /orgs/{org}/moderacion/topes", s.acct(s.orgOpenCapsSet)) // moderacion_topes_org.go
 		g.HandleFunc("POST /orgs/{org}/moderacion/bloqueos", s.acct(s.orgBlockPost))
 		g.HandleFunc("POST /orgs/{org}/moderacion/bloqueos/{uid}/quitar", s.acct(s.orgUnblockPost))
 	})
@@ -143,7 +147,14 @@ type OrgBlockRow struct {
 // OrgModerationVM es la pestaña de moderación de una organización.
 type OrgModerationVM struct {
 	OrgVM
-	Blocks []OrgBlockRow
+	Blocks         []OrgBlockRow
+	Limit          *LimitRow // el vigente de la organización
+	LimitHistory   []LimitRow
+	LimitKinds     []community.LimitKind
+	LimitDurations []community.LimitDuration
+	DefaultNewDays int
+	HoldOn         bool               // retener primeras contribuciones en todos sus proyectos (primeras.go)
+	Caps           community.OpenCaps // topes de abiertos de toda la organización (moderacion_topes_org.go)
 }
 
 // orgModerator dice si quien pide dirige la organización: el permiso de ajustes de la organización, solo para personas. Si no, responde 403.
@@ -169,7 +180,60 @@ func (s *Server) orgModeration(w http.ResponseWriter, r *http.Request, u store.U
 	for _, b := range blocks {
 		vm.Blocks = append(vm.Blocks, OrgBlockRow{ID: b.UserID.String(), Handle: b.Handle, Name: b.Name, Kind: b.Kind, Reason: b.Reason, By: b.By, At: b.At})
 	}
+	hist, err := s.com.OrgLimitHistory(r.Context(), org.ID, 8)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los límites", err.Error())
+		return
+	}
+	if vm.HoldOn, err = s.conv.OrgHoldEnabled(r.Context(), org.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la moderación", err.Error())
+		return
+	}
+	if vm.Caps, err = s.com.OrgOpenCapsOf(r.Context(), org.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los topes", err.Error())
+		return
+	}
+	vm.LimitKinds, vm.LimitDurations, vm.DefaultNewDays = community.LimitKinds, community.LimitDurations, community.DefaultNewDays
+	for _, l := range hist {
+		row := limitRow(l)
+		if l.Active(time.Now()) && vm.Limit == nil {
+			vm.Limit = &row
+			continue
+		}
+		vm.LimitHistory = append(vm.LimitHistory, row)
+	}
 	s.render(w, r, http.StatusOK, orgModerationPage(vm))
+}
+
+func (s *Server) orgLimitSet(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok || !s.orgModerator(w, r, c, org) || !s.formOrFail(w, r) {
+		return
+	}
+	ctx := r.Context()
+	days, _ := strconv.Atoi(formVal(r, "dias"))
+	l, err := s.com.SetOrgLimit(ctx, org.ID, u, formVal(r, "tipo"), formVal(r, "plazo"), days, formVal(r, "motivo"))
+	if err == nil {
+		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.limit.set", ResourceKind: "organization", ResourceID: org.ID.String(),
+			Detail: map[string]any{"tipo": l.Kind, "hasta": l.ExpiresAt.UTC().Format(time.RFC3339), "dias_cuenta_nueva": l.NewDays, "motivo": l.Reason}, IP: clientIP(r)}.By(authz.ActorOf(u)))
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/moderacion", comErr(err), "Límite puesto en todos los proyectos de "+org.Name+": "+community.LimitKindLabel(l.Kind)+" hasta "+community.UntilText(l.ExpiresAt)+".")
+}
+
+func (s *Server) orgLimitLift(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, _, ok := s.loadOrg(w, r, c)
+	if !ok || !s.orgModerator(w, r, c, org) || !s.formOrFail(w, r) {
+		return
+	}
+	ctx := r.Context()
+	had, err := s.com.LiftOrgLimit(ctx, org.ID, u)
+	if err == nil && !had {
+		err = errString("no hay un límite vigente")
+	}
+	if err == nil {
+		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.limit.lift", ResourceKind: "organization", ResourceID: org.ID.String(), IP: clientIP(r)}.By(authz.ActorOf(u)))
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/moderacion", comErr(err), "Límite de la organización quitado.")
 }
 
 func (s *Server) orgBlockPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

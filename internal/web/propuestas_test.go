@@ -85,9 +85,9 @@ func TestProposalsTrunksReleasesPages(t *testing.T) {
 	if !strings.Contains(archivos, `data-island="diff"`) {
 		t.Fatal("falta la isla del diff de la propuesta")
 	}
-	// La propuesta no guarda archivos vistos: sin data-vistos la isla no pide una ruta que daría 404.
-	if strings.Contains(archivos, "data-vistos") {
-		t.Fatal("la propuesta no debe pedir los archivos vistos")
+	// La propuesta guarda lo visto en sus propias rutas (propuestas_vistos.go).
+	if !strings.Contains(archivos, `data-vistos="/equipo/jig/propuestas/1/vistos.json?v=`) {
+		t.Fatal("la propuesta debe pedir sus archivos vistos")
 	}
 	w = e.get(t, "/equipo/jig/propuestas/1/diff.json")
 	if b = w.Body.String(); w.Code != 200 || !strings.Contains(b, `"path":"docs/guia.md"`) || !strings.Contains(b, "propuesta #1") {
@@ -342,6 +342,8 @@ func TestProposalsTrunksReleasesPages(t *testing.T) {
 	if !strings.Contains(e.get(t, "/equipo/jig/versiones").Body.String(), "Todavía no hay versiones") {
 		t.Fatal("abrir el formulario no crea nada")
 	}
+	// El número de la primera versión llega escrito en el campo, con su porqué.
+	expect(t, e.get(t, "/equipo/jig/versiones/nueva"), 200, `value="v0.1.0"`, `name="etiqueta_auto"`, "primera versión")
 	// El borrador sin tocar con otro @N se vuelve a escribir antes de guardar nada.
 	auto := "## Qué trae\n\n- de otro cambio\n"
 	sum := sha256.Sum256([]byte(strings.TrimSpace(auto))) // como textHash

@@ -27,7 +27,11 @@ Usa siempre la dirección de la instalación. Si la petición llega por otro nom
 
 ## Listas
 
-Las listas vienen como `{"data": [...], "next_cursor": "..."}`. Pide cuántos quieres con `limit` (de 1 a 100; 30 si no dices nada). Para la página siguiente, repite la petición con `cursor` puesto al valor de `next_cursor`. Cuando no hay más, `next_cursor` viene como `null`. La lista de eventos es la excepción: siempre lo trae. Las listas de issues y de ítems de un tablero dicen además el total en la cabecera `X-Total-Count`.
+Las listas vienen como `{"data": [...], "next_cursor": "..."}`. Pide cuántos quieres con `limit` (de 1 a 100; 30 si no dices nada). Para la página siguiente, repite la petición con `cursor` puesto al valor de `next_cursor`. Cuando no hay más, `next_cursor` viene como `null`. La lista de eventos es la excepción: siempre lo trae. En las de eventos (`/user/events` y `/events` de un proyecto), con un token, `wait=N` hace que la petición aguarde hasta N segundos (30 como mucho) si no hay nada nuevo, para no preguntar en bucle; en la terminal, `jh eventos --seguir`. Las listas de issues y de ítems de un tablero dicen además el total en la cabecera `X-Total-Count`.
+
+## No pisar el cambio de otro
+
+Para no pisar el cambio de otro, repite en el `PATCH`, `PUT` o `DELETE` la cabecera `If-Match` con el `ETag` que te dio el `GET` de esa misma ruta (sin parámetros). Si ya no es ese, recibes 412 `precondition_failed` y no se escribe nada.
 
 ## Qué hay
 
@@ -42,16 +46,22 @@ La referencia completa, con los parámetros de cada ruta, está en [/api/](/api/
 | `/projects/{org}/{proyecto}/trunk`, `/changes`, `/changes/{N}`, `/changes/{N}/diff`, `/compare` | Tronco, cambios y diffs |
 | `/tree`, `/file`, `/blame` | Código del tronco y autoría por línea |
 | `/swarm`, `/verification`, `/approvals`, `/events` | Enjambre, verificación, aprobaciones y eventos en vivo |
+| `GET /api/v1/user/events` | Tus avisos y menciones desde tu último cursor, de lo más viejo a lo más nuevo (`?start=now` para empezar desde ahora), sin webhooks |
 | `/issues`, `/milestones` | Issues e hitos, con alta, edición y comentarios |
-| `/issue-exports`, `/issue-imports` | Llevarse y traer los issues en un archivo; piden `issues.export` o `issues.import` en un token personal |
+| `/issue-exports`, `/issue-imports` | Llevarse y traer los issues en un archivo; piden `issues.export` o `issues.import` marcado en un token personal o de agente |
 | `/proposals` | Propuestas: crear, ver, revisar, cerrar y unir |
+| `GET /api/v1/search/discussions` | Buscar discusiones en todos los proyectos que el token puede leer, con `q`, `state` y `answered` |
+| `GET /api/v1/search/change-comments` | Buscar en lo dicho al revisar los cambios @N, en todos los proyectos que el token puede leer, con `q` |
+| `GET /api/v1/search/questions` | Buscar en lo que preguntaron los agentes y lo que se les contestó, en los proyectos de los que eres miembro, con `q`, `state`, `org` y `project` |
+| `GET /api/v1/search/wiki` | Buscar en las wikis de todos los proyectos que el token puede leer, con `q` y `org` |
 | `GET /api/v1/search/issues` | Buscar issues y propuestas a la vez en todos los proyectos que el token puede leer, con `q` |
 | `/commits` | Escribir archivos sin clonar: varios en un solo cambio |
 | `/releases`, `/markers`, `/protected-markers`, `/trunks` | Versiones, marcadores, nombres protegidos y troncos |
 | `/labels`, `/changes/{N}/comments`, `/changes/{N}/reviews` | Etiquetas, comentarios y revisiones de un cambio |
 | `/api/v1/user/notifications` | Tus avisos |
+| `/api/v1/user/notifications/bulk` | `POST`: marcar varios a la vez |
 | `/webhooks` y `/api/v1/webhook-event-types` | Webhooks de un proyecto y sus entregas |
-| `/api/v1/orgs/{org}/webhooks` | Webhooks de la organización y sus entregas; piden `org.webhooks` en un token personal de un dueño |
+| `/api/v1/orgs/{org}/webhooks` | Webhooks de la organización y sus entregas; piden `org.webhooks` marcado: un dueño, o el agente de un dueño |
 
 Las rutas de proyecto cuelgan de `/api/v1/projects/{org}/{proyecto}`. Algunas escrituras piden un permiso concreto en el token (por ejemplo `project.land` o `project.propose`).
 
@@ -69,12 +79,24 @@ curl -X POST https://TU-JIGHUB/api/v1/projects/acme/web/commits \
 - Cada archivo lleva `path` y uno de `content` (texto), `content_base64` (para lo binario) o `delete`. Todos entran como **un solo cambio**, con tu `motive`; si algo falla, no entra ninguno.
 - `base_tx` es el número del cambio en el que leíste los archivos (sale en `/trunk`). Si alguno cambió después, la respuesta es 409 con la lista y no se escribe nada: vuelve a leer y repite.
 - Con `project.land` entra al tronco. Con solo `project.propose`, o si el proyecto exige revisión, queda como propuesta y la respuesta trae `proposal`.
-- Las zonas protegidas, el freno de claves filtradas, la cuota de espacio y los bloqueos valen igual que en la web. Un archivo que parece guardar secretos hay que confirmarlo en `allow_secrets`.
+- Las zonas protegidas, el freno de claves filtradas, la cuota de espacio y los bloqueos valen igual que en la web. Un archivo que parece guardar secretos hay que confirmarlo en `allow_secrets`. Los archivos de claves (`.env` y sus variantes, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `id_rsa`, `.npmrc`, `.netrc`, `.pgpass`, `.aws/credentials`) no entran de ninguna forma, tampoco confirmándolos: la respuesta es `invalid_paths` y dice qué hacer. `.env.example` sí entra y no pide confirmación por su nombre; su contenido se revisa como el de cualquier archivo.
 - No escribe `jig.toml`, `.git` ni `.jig`. Hasta 200 archivos y 8 MiB de contenido por envío, y 30 envíos cada 10 minutos.
 - Manda la cabecera `Idempotency-Key` para poder repetir un envío que se cortó sin que entre dos veces.
 
 ## Los agentes y la API
 
+Si un envío se corta, repítelo con la misma cabecera `Idempotency-Key`: cualquier `POST` la admite y lo que ya se creó (un issue, un comentario, una propuesta) no se duplica. La respuesta se recuerda unos minutos y la clave vale solo para tu token.
+
 Un agente no recibe avisos por correo ni los mira en Para mirar: consume eventos y avisos por la API con su token. Ver [Agentes y responsables](/ayuda/agentes).
+
+| Para | Ruta (las de proyecto, tras `/api/v1/projects/{org}/{proyecto}`) |
+|---|---|
+| Saber quién eres y qué lleva tu token | `GET /api/v1/user` |
+| Saber cómo entra tu cambio antes de hacerlo | `GET …/contributing`: `route` es `direct`, `propose` o `none` |
+| Encontrar trabajo al que puedes contribuir | `GET …/issues?q=is:open is:aceptado` |
+| Tomar el siguiente de la cola | `POST …/queue/next`, o `POST /api/v1/user/queue/next` en cualquier proyecto tuyo; lo que puedes tomar a la vez, en `GET …/queue/limits` |
+| Preguntar a una persona | `POST …/questions` y después `GET …/questions/{id}` |
+
+Un «no» trae en `error.details` lo que hace falta para decidir sin leer la frase. Si es de permiso: `permission`, `reason` (`token_permission`, `person_only`, `role` u `org_policy`) y `how`. Si es un tope: `resource`, `limit`, `used`, `how` y, solo si se libera solo, `retry_after_seconds`. En algunos 409, `next` dice el paso siguiente. A un agente, lo que decide una persona le trae además `ask` cuando en ese proyecto puede preguntar: `url` (donde se contesta), `path`, `mcp`, `jh` y, si la acción es de un issue, `issue` para adjuntarlo.
 
 Relacionado: [Tokens](/ayuda/tokens), [Permisos, roles y visibilidad](/ayuda/permisos).

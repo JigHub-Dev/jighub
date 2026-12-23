@@ -26,27 +26,63 @@ type Archived struct {
 	At        time.Time
 }
 
+// ArchivedCursor es por dónde va una lectura de los archivados: el último que se devolvió.
+type ArchivedCursor struct {
+	At time.Time
+	ID uuid.UUID
+}
+
 // Archived devuelve los últimos archivados de los proyectos que readable deja ver.
 func (s *Service) Archived(ctx context.Context, b Board, readable func(uuid.UUID) bool) ([]Archived, error) {
-	rows, err := s.pool.Query(ctx, `SELECT bi.id, p.id, p.slug, i.number, i.title, bi.archived_at
+	out, _, err := s.ArchivedPage(ctx, b, readable, nil, MaxArchivedListed)
+	return out, err
+}
+
+// ArchivedPage devuelve hasta limit archivados de los proyectos que readable deja ver, del más reciente al más antiguo, desde
+// el siguiente a after (nil, desde el principio). more dice si quedan.
+func (s *Service) ArchivedPage(ctx context.Context, b Board, readable func(uuid.UUID) bool, after *ArchivedCursor, limit int) (page []Archived, more bool, err error) {
+	// Los proyectos se filtran antes de cortar: así la página sale entera y el cursor nunca es de algo que no se puede ver.
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT project_id FROM board_items
+WHERE board_id = $1 AND archived_at IS NOT NULL AND project_id IS NOT NULL`, b.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	projects, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, false, err
+	}
+	seen := projects[:0]
+	for _, id := range projects {
+		if readable(id) {
+			seen = append(seen, id)
+		}
+	}
+	if len(seen) == 0 {
+		return []Archived{}, false, nil
+	}
+	var at *time.Time
+	last := uuid.Nil
+	if after != nil {
+		at, last = &after.At, after.ID
+	}
+	rows, err = s.pool.Query(ctx, `SELECT bi.id, p.id, p.slug, i.number, i.title, bi.archived_at
 FROM board_items bi
 JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
 JOIN projects p ON p.id = bi.project_id
-WHERE bi.board_id = $1 AND bi.archived_at IS NOT NULL AND NOT p.issues_off ORDER BY bi.archived_at DESC, bi.id LIMIT $2`, b.ID, MaxArchivedListed)
+WHERE bi.board_id = $1 AND bi.archived_at IS NOT NULL AND NOT p.issues_off AND bi.project_id = ANY($2::uuid[])
+  AND ($3::timestamptz IS NULL OR bi.archived_at < $3 OR (bi.archived_at = $3 AND bi.id > $4))
+ORDER BY bi.archived_at DESC, bi.id LIMIT $5`, b.ID, seen, at, last, limit+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Archived])
+	page, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Archived])
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	out := all[:0]
-	for _, a := range all {
-		if readable(a.ProjectID) {
-			out = append(out, a)
-		}
+	if len(page) > limit {
+		return page[:limit], true, nil
 	}
-	return out, nil
+	return page, false, nil
 }
 
 // Archive saca el issue de las vistas del tablero sin borrar sus valores. Si no está, no hace nada.
@@ -67,7 +103,8 @@ func (s *Service) Unarchive(ctx context.Context, b Board, itemID uuid.UUID) erro
 	if err := s.open(b); err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE board_items SET archived_at = NULL WHERE board_id = $1 AND id = $2 AND archived_at IS NOT NULL`, b.ID, itemID)
+	tag, err := s.pool.Exec(ctx, `UPDATE board_items SET archived_at = NULL, unarchived_at = now()
+WHERE board_id = $1 AND id = $2 AND archived_at IS NOT NULL`, b.ID, itemID)
 	if err != nil {
 		return err
 	}
@@ -86,7 +123,7 @@ func (s *Service) unarchive(ctx context.Context, itemID uuid.UUID) error {
 // restore desarchiva el ítem de un issue; ErrAlready si ya estaba a la vista.
 func (s *Service) restore(ctx context.Context, boardID, projectID uuid.UUID, number int) (uuid.UUID, error) {
 	var id uuid.UUID
-	err := s.pool.QueryRow(ctx, `UPDATE board_items SET archived_at = NULL
+	err := s.pool.QueryRow(ctx, `UPDATE board_items SET archived_at = NULL, unarchived_at = now()
 WHERE board_id = $1 AND project_id = $2 AND issue_number = $3 AND archived_at IS NOT NULL RETURNING id`, boardID, projectID, number).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, ErrAlready

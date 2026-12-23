@@ -155,22 +155,33 @@ func TestSubirEntraEnUnSoloLand(t *testing.T) {
 	e.noLeftovers(t)
 }
 
+func TestSubirPudiendoEntrarSePuedeProponer(t *testing.T) {
+	e := newSubEnv(t)
+	expect(t, e.get(t, "/equipo/jig/subir/"), 200, `formaction="/equipo/jig/subir?accion=proponer"`, "Proponer para revisión")
+	b, ctype := subBody(t, subForm("trae los documentos"), []subFile{{"docs/nuevo.md", "# Nuevo\n"}})
+	edRedirect(t, e.send(t, "/equipo/jig/subir?accion=proponer", b.Bytes(), ctype, nil), "/equipo/jig/propuestas/1")
+	if e.toy.lands() != 0 || e.toy.tipN() != 2 {
+		t.Errorf("proponer no entra nada: lands %d, punta @%d", e.toy.lands(), e.toy.tipN())
+	}
+	e.noLeftovers(t)
+}
+
 func TestSubirReemplazosYSecretosSeConfirman(t *testing.T) {
 	e := newSubEnv(t)
-	files := []subFile{{"a.go", "package a\n"}, {".env", "CLAVE=no-es-de-verdad\n"}}
+	files := []subFile{{"a.go", "package a\n"}, {"secrets.yaml", "clave: no-es-de-verdad\n"}}
 	w := e.upload(t, subForm("cambia a y añade el entorno"), subJSON, files...)
 	var reply struct {
 		Error   string   `json:"error"`
 		Replace []string `json:"replace"`
 		Secret  []string `json:"secret"`
 	}
-	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &reply) != nil || strings.Join(reply.Replace, ",") != "a.go" || strings.Join(reply.Secret, ",") != ".env" {
+	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &reply) != nil || strings.Join(reply.Replace, ",") != "a.go" || strings.Join(reply.Secret, ",") != "secrets.yaml" {
 		t.Fatalf("sin confirmar: %d %s", w.Code, w.Body.String())
 	}
 	expect(t, e.upload(t, subForm("cambia a y añade el entorno"), nil, files...), http.StatusConflict,
-		`name="secreto" value=".env"`, `name="reemplaza" value="a.go"`, `value="cambia a y añade el entorno"`, `name="base" value="2"`)
+		`name="secreto" value="secrets.yaml"`, `name="reemplaza" value="a.go"`, `value="cambia a y añade el entorno"`, `name="base" value="2"`)
 	// Confirmar sin decir de qué @N no basta: no dice qué se vio.
-	sinBase := [][2]string{{"carpeta", ""}, {"motivo", "cambia a"}, {"reemplaza", "a.go"}, {"secreto", ".env"}}
+	sinBase := [][2]string{{"carpeta", ""}, {"motivo", "cambia a"}, {"reemplaza", "a.go"}, {"secreto", "secrets.yaml"}}
 	if w := e.upload(t, sinBase, subJSON, files...); w.Code != http.StatusConflict || e.toy.lands() != 0 {
 		t.Fatalf("reemplazo sin base: %d, lands %d", w.Code, e.toy.lands())
 	}
@@ -178,11 +189,50 @@ func TestSubirReemplazosYSecretosSeConfirman(t *testing.T) {
 	if w := e.upload(t, subForm("cambia a", [2]string{"reemplaza", "a.go"}), subJSON, files...); w.Code != http.StatusConflict || e.toy.lands() != 0 {
 		t.Fatalf("secreto sin confirmar: %d, lands %d", w.Code, e.toy.lands())
 	}
-	w = e.upload(t, subForm("cambia a", [2]string{"reemplaza", "a.go"}, [2]string{"secreto", ".env"}), subJSON, files...)
+	w = e.upload(t, subForm("cambia a", [2]string{"reemplaza", "a.go"}, [2]string{"secreto", "secrets.yaml"}), subJSON, files...)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"href"`) || e.toy.tipN() != 3 {
 		t.Fatalf("confirmado: %d %s", w.Code, w.Body.String())
 	}
 	e.noLeftovers(t)
+}
+
+// jig no deja entrar archivos de claves: no se pide confirmar, se dice cuál y qué hacer, también con la confirmación puesta.
+func TestSubirClavesQueJigNoAdmite(t *testing.T) {
+	e := newSubEnv(t)
+	files := []subFile{{"a.go", "package a\n"}, {"api/.env", "CLAVE=no-es-de-verdad\n"}, {"k/servidor.pem", "no-es-de-verdad\n"}}
+	form := subForm("x", [2]string{"reemplaza", "a.go"}, [2]string{"secreto", "api/.env"}, [2]string{"secreto", "k/servidor.pem"})
+	w := e.upload(t, form, subJSON, files...)
+	if w.Code != http.StatusUnprocessableEntity || e.toy.lands() != 0 {
+		t.Fatalf("claves: %d, lands %d, %s", w.Code, e.toy.lands(), w.Body.String())
+	}
+	for _, want := range []string{"api/.env", "k/servidor.pem", ".env.example", "fuera del proyecto"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("falta %q: %s", want, w.Body.String())
+		}
+	}
+	if strings.Contains(w.Body.String(), "no-es-de-verdad") {
+		t.Error("la respuesta lleva el contenido")
+	}
+	e.noLeftovers(t)
+}
+
+// Un secreto visto en el contenido se nombra por archivo y línea, nunca por su valor, y se puede confirmar.
+func TestSubirSecretoEnElContenidoDiceArchivoYLinea(t *testing.T) {
+	e := newSubEnv(t)
+	valor := "AKIA" + strings.Repeat("Z", 16)
+	files := []subFile{{"conf.go", "package conf\n\nconst k = \"" + valor + "\"\n"}}
+	w := e.upload(t, subForm("x"), subJSON, files...)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"secret":["conf.go"]`) ||
+		!strings.Contains(w.Body.String(), "una clave de acceso de AWS en la línea 3") || strings.Contains(w.Body.String(), valor) {
+		t.Fatalf("sin confirmar: %d %s", w.Code, w.Body.String())
+	}
+	page := expect(t, e.upload(t, subForm("x"), nil, files...), http.StatusConflict, "conf.go", "en la línea 3", `name="secreto" value="conf.go"`)
+	if strings.Contains(page, valor) {
+		t.Error("la página lleva el valor")
+	}
+	if w := e.upload(t, subForm("x", [2]string{"secreto", "conf.go"}), subJSON, files...); w.Code != http.StatusOK {
+		t.Fatalf("confirmado: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func TestSubirChoqueDiceLasRutasYConservaElMotivo(t *testing.T) {
@@ -296,7 +346,7 @@ func TestSubirSinEspacioNoEscribe(t *testing.T) {
 
 func TestSubirRevisarDiceQueReemplazaYQueNo(t *testing.T) {
 	e := newSubEnv(t)
-	req := `{"carpeta":"","files":[{"p":"a.go","s":3},{"p":".env","s":3},{"p":"sub/jig.toml","s":3},{"p":"nuevo.txt","s":3},{"p":"enorme.bin","s":4000000}]}`
+	req := `{"carpeta":"","files":[{"p":"a.go","s":3},{"p":".env","s":3},{"p":"secrets.yaml","s":3},{"p":"sub/jig.toml","s":3},{"p":"nuevo.txt","s":3},{"p":"enorme.bin","s":4000000}]}`
 	w := e.send(t, "/equipo/jig/subir/revisar", []byte(req), "application/json", subJSON)
 	var reply struct {
 		Base  uint64 `json:"base"`
@@ -321,7 +371,7 @@ func TestSubirRevisarDiceQueReemplazaYQueNo(t *testing.T) {
 			got[it.P] = "secreto"
 		}
 	}
-	for p, want := range map[string]string{"a.go": "reemplaza", ".env": "secreto", "sub/jig.toml": "no", "enorme.bin": "no", "nuevo.txt": ""} {
+	for p, want := range map[string]string{"a.go": "reemplaza", ".env": "no", "secrets.yaml": "secreto", "sub/jig.toml": "no", "enorme.bin": "no", "nuevo.txt": ""} {
 		if got[p] != want {
 			t.Errorf("%s: %q, se esperaba %q (%s)", p, got[p], want, w.Body.String())
 		}

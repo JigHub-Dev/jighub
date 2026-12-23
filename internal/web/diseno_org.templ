@@ -39,6 +39,13 @@ templ orgDesignBlock(name string, vm OrgDesignDocVM) {
 				if vm.Org.Description != "" {
 					<p>{ vm.Org.Description }</p>
 				}
+				if len(vm.Links) > 0 {
+					<ul class="jh-lista-limpia" role="list">
+						for _, l := range vm.Links {
+							<li><a href={ templ.SafeURL(l.URL) }>{ l.Label }</a></li>
+						}
+					</ul>
+				}
 				if vm.Org.Website != "" {
 					<ul class="jh-lista-limpia" role="list">
 						<li><a href={ templ.SafeURL(vm.Org.Website) }>{ vm.Org.Website }</a></li>
@@ -55,7 +62,7 @@ templ orgDesignBlock(name string, vm OrgDesignDocVM) {
 // designedOrgPage es la página de una organización que publicó un diseño: lo de jighub arriba, fuera de su alcance, y lo suyo
 // en el marco. La lista de proyectos de jighub sigue debajo cuando quien mira ve más de los que el diseño puede enseñar.
 templ designedOrgPage(vm OrgProfileVM) {
-	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+	@ui.Shell(withFeed(shellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Org.Name)) {
 		<div class="pagina pagina-perfil pagina-diseno">
 			<header class="diseno-barra">
 				<span class="avatar-org-xl">
@@ -92,6 +99,7 @@ templ designedOrgPage(vm OrgProfileVM) {
 					@projectCards(vm.Projects, "Esta organización no tiene proyectos que puedas ver.")
 				</section>
 			}
+			@screenHelp("organizacion")
 		</div>
 	}
 }

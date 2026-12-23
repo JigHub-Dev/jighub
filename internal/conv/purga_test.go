@@ -74,7 +74,7 @@ func copies(t *testing.T, e env, c store.ConvComment, secret string) func() []st
 		Urgency: "inmediata", Title: "comentó", Body: secret, Href: href, Detail: []byte(`{}`)})
 	must(err)
 	hook, err := e.q.InsertWebhook(ctx, store.InsertWebhookParams{OrgID: p.OrgID, ProjectID: &p.ID, Name: "w", Url: "https://example.com/h",
-		Format: "json", Events: []string{}, SecretSealed: []byte("x"), Labels: []string{}})
+		Format: "json", Events: []string{}, SecretSealed: []byte("x"), Labels: []string{}, Paths: []string{}})
 	must(err)
 	payload, err := json.Marshal(map[string]any{"data": map[string]any{"comment_id": c.ID.String(), "body": secret}})
 	must(err)

@@ -104,6 +104,7 @@ templ issueListView(vm IssueListVM) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cola de agentes", Href: vm.Base + "/cola"})
 					}
 					if vm.Member {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Notas para agentes", Href: vm.Proj.Base() + "/notas-agentes"})
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Preguntas", Href: vm.Proj.Base() + "/preguntas"})
 					}
 					if vm.User != nil && vm.Perms.Admin {
@@ -117,6 +118,9 @@ templ issueListView(vm IssueListVM) {
 					}
 					if vm.AnyIssue && vm.User != nil && !vm.Q.TooBig {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Descargar CSV", Href: vm.Base + "/csv?q=" + url.QueryEscape(vm.QText), Icon: "arrow-down"})
+					}
+					if vm.User != nil && vm.Perms.Comment && vm.Perms.Triage {
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Nuevo plan", Href: vm.Base + "/plan"})
 					}
 					if vm.AnyIssue && vm.User != nil && vm.Perms.Comment {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nuevo issue", Href: vm.Base + "/nuevo", Icon: "plus"})
@@ -200,6 +204,14 @@ templ issueFilter(vm IssueListVM) {
 		<details class="iss-menu">
 			<summary class="btn btn-fantasma">@ui.Icon("funnel")<span>Filtros</span></summary>
 			<div class="iss-menu-panel">
+				<div>
+					<h2>Por atender</h2>
+					<ul role="list">
+						<li><a href={ templ.SafeURL(issuesHref(vm.Base, "is:open sin:respuesta orden:antiguos")) }>Sin responder</a></li>
+						<li><a href={ templ.SafeURL(issuesHref(vm.Base, "is:open respuesta:del-autor orden:antiguos")) }>Volvió a escribir quien lo abrió</a></li>
+						<li><a href={ templ.SafeURL(issuesHref(vm.Base, "is:open no:etiqueta orden:antiguos")) }>Sin etiquetas</a></li>
+					</ul>
+				</div>
 				<div data-filtro="etiqueta">
 					<h2>Etiqueta</h2>
 					<ul role="list">
@@ -264,6 +276,9 @@ templ issueSortMenu(vm IssueListVM) {
 				for _, o := range [][2]string{{"", "más nuevos"}, {"antiguos", "más antiguos"}, {"actualizados", "actualizados hace poco"}, {"comentados", "más comentados"}} {
 					<li><a href={ templ.SafeURL(hrefWith(vm, "sort", o[0])) } aria-current={ boolStr(vm.Q.Sort == o[0]) }>{ o[1] }</a></li>
 				}
+				if vm.Estimates {
+					<li><a href={ templ.SafeURL(hrefWith(vm, "sort", "estimacion")) } aria-current={ boolStr(vm.Q.Sort == "estimacion") }>mayor estimación</a></li>
+				}
 			</ul>
 		</div>
 	</details>
@@ -277,6 +292,8 @@ func sortLabel(s string) string {
 		return "actualizados"
 	case "comentados":
 		return "más comentados"
+	case "estimacion":
+		return "mayor estimación"
 	}
 	return "más nuevos"
 }
@@ -302,6 +319,9 @@ templ issueBulkBar(vm IssueListVM) {
 			<option value="columna">Mover a columna…</option>
 			<option value="padre" selected?={ vm.BulkDo == "padre" }>Padre…</option>
 			<option value="bloqueado-por" selected?={ vm.BulkDo == "bloqueado-por" }>Bloqueado por…</option>
+			if len(vm.Targets) > 0 {
+				<option value="mover">Mover a otro proyecto…</option>
+			}
 			if vm.Q.State != "closed" {
 				<option value="cola">Poner en la cola de agentes…</option>
 				<option value="sacar-cola">Sacar de la cola de agentes</option>
@@ -336,6 +356,14 @@ templ issueBulkBar(vm IssueListVM) {
 		<input class="entrada iss-lote-num" id="lote-padre" name="valor-padre" type="text" inputmode="numeric" autocomplete="off" size="6" placeholder="#7" data-lote="padre" hidden disabled/>
 		<label class="sr" for="lote-bloqueador">Número del issue que los bloquea</label>
 		<input class="entrada iss-lote-num" id="lote-bloqueador" name="valor-bloqueador" type="text" inputmode="numeric" autocomplete="off" size="6" placeholder="#7" data-lote="bloqueado-por" hidden disabled/>
+		if len(vm.Targets) > 0 {
+			<label class="sr" for="lote-destino">Proyecto de destino</label>
+			<select class="entrada" id="lote-destino" name="valor-proyecto" data-lote="mover" hidden disabled>
+				for _, t := range vm.Targets {
+					<option value={ t.Slug }>{ bulkTargetLabel(t) }</option>
+				}
+			</select>
+		}
 		<label class="sr" for="lote-prioridad">Prioridad en la cola</label>
 		<select class="entrada" id="lote-prioridad" name="valor-prioridad" data-lote="cola" hidden>
 			<option value="alta">Prioridad alta</option>
@@ -370,7 +398,7 @@ templ issueBulkReport(r *BulkReportVM) {
 
 // issueRow es una fila de la lista de un proyecto; issueRowOf la comparte con la lista entre proyectos de /issues.
 templ issueRow(vm IssueListVM, i issues.Issue) {
-	@issueRowOf(issueRowCtx{Base: vm.Base, Select: vm.Perms.Triage, Working: vm.Working[issues.WorkingKey(i)], Marked: vm.Marked[i.Number]}, i)
+	@issueRowOf(issueRowCtx{Base: vm.Base, Select: vm.Perms.Triage, Working: vm.Working[issues.WorkingKey(i)], Marked: vm.Marked[i.Number], Unseen: vm.Unseen[int(i.Number)], Refs: vm.Refs[i.ID]}, i)
 }
 
 // issueRowCtx es lo que cambia de una lista a otra: la ruta de issues del proyecto del issue, si hay casilla de lote, el
@@ -381,6 +409,8 @@ type issueRowCtx struct {
 	Project string
 	Working bool
 	Marked  bool // llega marcado: lo rechazó el último lote
+	Unseen  int  // comentarios nuevos desde tu última visita
+	Refs    templ.Component // referencias automáticas del título, fuera de su enlace
 }
 
 // rowAnchor da a la fila un ancla (#fila-7) donde los números son únicos: en la lista de un proyecto, no en la de varios.
@@ -406,6 +436,9 @@ templ issueRowOf(vm issueRowCtx, i issues.Issue) {
 				for _, l := range i.Labels {
 					@ui.LabelChip(labelProps(l))
 				}
+				if vm.Unseen > 0 {
+					@ui.PillIcon("info", "message-square", plural(vm.Unseen, "nuevo", "nuevos"))
+				}
 				if i.Locked {
 					<span class="iss-candado" title="Conversación bloqueada">@ui.Icon("lock")<span class="sr">bloqueado</span></span>
 				}
@@ -421,6 +454,9 @@ templ issueRowOf(vm issueRowCtx, i issues.Issue) {
 					<a class="iss-proyecto" href={ templ.SafeURL(strings.TrimSuffix(vm.Base, "/issues")) }>{ vm.Project }</a>
 				}
 				<span class="mono">#{ nstr(i.Number) }</span>
+				if vm.Refs != nil {
+					@vm.Refs
+				}
 				if vm.Working {
 					<span class="iss-trabajando">@ui.Icon("loader")<span>trabajando</span></span>
 				}
@@ -441,6 +477,12 @@ templ issueRowOf(vm issueRowCtx, i issues.Issue) {
 				</span>
 				if i.Type != "" {
 					<a class="etq-enlace" href={ templ.SafeURL(issuesHref(vm.Base, "tipo:"+quoteIf(i.Type)+" is:open")) }>@ui.TypeChip(i.Type, i.TypeColor)</a>
+				}
+				if i.EstimateLabel != "" {
+					<a class="com-rol num" href={ templ.SafeURL(issuesHref(vm.Base, "estimacion:"+i.EstimateLabel+" is:open")) }><span class="sr">Estimación: </span>{ issues.EstimateText(i.EstimateLabel) }</a>
+				}
+				if i.Due != "" && i.Open() {
+					<a class="com-rol num" href={ templ.SafeURL(issuesHref(vm.Base, dueSearch(i))) }>{ dueLabel(i) }</a>
 				}
 				if i.Kind != "issue" {
 					<span class="com-rol">{ kindLabelEs(i.Kind) }</span>
@@ -524,6 +566,8 @@ templ issueNewView(vm IssueNewVM) {
 					</p>
 				</div>
 			</header>
+			@welcomeNote(vm.Welcome)
+			@contribBeforeIssue(vm.Contrib)
 			if vm.Chosen == nil {
 				if len(vm.Warnings) > 0 {
 					<div class="iss-avisos" role="status">
@@ -602,6 +646,7 @@ templ issueNewView(vm IssueNewVM) {
 						if vm.TitleError != "" {
 							<p class="campo-error" id="iss-titulo-error">@ui.Icon("circle-x")<span>{ vm.TitleError }</span></p>
 						}
+						@duplicatesSlot(vm.Base+"/parecidos", "#iss-titulo")
 					</div>
 					if vm.Chosen.Form && vm.Body != "" {
 						<p class="mut">Este formulario no tiene un cuadro libre. Pega en la respuesta que corresponda: <code>{ vm.Body }</code></p>
@@ -773,6 +818,7 @@ templ issuePageView(vm IssueVM) {
 			if issueImagesOn(ctx) && vm.Perms.Comment {
 				<div hidden data-imagenes={ vm.Page.Proj.Base() + "/issues/-/imagenes" }></div>
 			}
+			@welcomeNote(vm.Welcome)
 			@liveRegion(vm.Page.Proj.Base()+"/vivo/issue/"+nstr(vm.Issue.Number), vm.Page.Proj.Base()+"/issues/"+nstr(vm.Issue.Number)) {
 			<header class="pagina-cab cambio-cab">
 				<div>
@@ -781,6 +827,12 @@ templ issuePageView(vm IssueVM) {
 						@issueStatePill(vm.Issue)
 						if vm.Issue.Type != "" {
 							@ui.TypeChip(vm.Issue.Type, vm.Issue.TypeColor)
+						}
+						if vm.Issue.EstimateLabel != "" {
+							<span class="com-rol num">Estimación: { issues.EstimateText(vm.Issue.EstimateLabel) }</span>
+						}
+						if vm.Issue.Due != "" {
+							<span class="com-rol num">{ dueLabel(vm.Issue) }</span>
 						}
 						if vm.Issue.Kind != "issue" {
 							<span class="com-rol">{ kindLabelEs(vm.Issue.Kind) }</span>
@@ -808,6 +860,9 @@ templ issuePageView(vm IssueVM) {
 						if vm.Rel.Parent != nil {
 							<a class="iss-padre" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + nstr(vm.Rel.Parent.Number)) }>sub-issue de <span class="mono">#{ nstr(vm.Rel.Parent.Number) }</span></a>
 						}
+						for _, r := range vm.Cross.Of(issues.RelParent) {
+							<a class="iss-padre" href={ templ.SafeURL(crossHref(vm, r)) }>sub-issue de <span class="mono">{ r.Project }#{ nstr(r.Number) }</span></a>
+						}
 						if vm.Issue.MilestoneTitle != "" {
 							<a class="iss-hito" href={ templ.SafeURL(vm.Proj.Base() + "/issues?q=" + qs("milestone:"+quoteIf(vm.Issue.MilestoneTitle))) }>@ui.Icon("clock")<span>{ vm.Issue.MilestoneTitle }</span></a>
 						}
@@ -819,6 +874,7 @@ templ issuePageView(vm IssueVM) {
 							}
 						</p>
 					}
+					@copiarOrden(ordenDe("issue ver", vm.Proj.Base(), nstr(vm.Issue.Number)))
 					@reportLink(vm.Proj.Base() + "/issues/" + nstr(vm.Issue.Number))
 					if len(vm.Issue.Labels) > 0 {
 						<div class="etqs etqs-cab">
@@ -844,6 +900,7 @@ templ issuePageView(vm IssueVM) {
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Todos los issues", Href: vm.Proj.Base() + "/issues", Icon: "list", Small: true})
 					if vm.User != nil && vm.Perms.Comment {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Nuevo issue", Href: vm.Proj.Base() + "/issues/nuevo", Icon: "plus", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Duplicar", Href: vm.Proj.Base() + "/issues/nuevo?copia=" + strconv.Itoa(vm.Issue.Number), Icon: "copy", Small: true})
 					}
 				</div>
 			</header>
@@ -853,11 +910,16 @@ templ issuePageView(vm IssueVM) {
 			@issueBlockBanner(vm)
 			<div class="cambio-cols">
 				<div class="cambio-col">
+					@summaryCard(vm.AgentSummary)
+					@pinnedCard(vm.Pinned, vm.CanPin)
+					@reminderBox(vm.Reminder)
 					@issueDescription(vm)
 					@issueSubPanel(vm)
 					@issueLandsPanel(vm)
+					@issueCostPanel(vm)
 					<section class="conversacion" aria-labelledby="conv-titulo">
 						<h2 id="conv-titulo" class="conv-titulo">Conversación <span class="tab-n">{ nstr(vm.X.Conv.Count) }</span></h2>
+						@unseenNote(vm.Unseen)
 						if len(vm.X.Conv.Entries) > 0 {
 							@issueTimeline(vm)
 						} else {
@@ -869,11 +931,14 @@ templ issuePageView(vm IssueVM) {
 				<div class="cambio-col">
 					@issueLiveFrame(vm.Live)
 					@issueAssigneesPanel(vm)
-					if vm.Perms.Triage && vm.Issue.Open() {
+					@participantsBox(vm.Participants)
+					@claimPanel(vm)
+					if vm.Perms.Triage && (vm.Issue.Open() || (vm.Perms.Admin && len(vm.Queue.History) > 0)) {
 						@issueQueuePanel(vm)
 					}
 					@labelsPanel(vm.ChangeVM)
 					@issueMilestonePanel(vm)
+					@issueBoardsPanel(vm)
 					@issueParentPanel(vm)
 					@issueDepsPanel(vm)
 					@issueDuplicatesPanel(vm)
@@ -1248,7 +1313,27 @@ templ issueBacklink(b conv.Backlink) {
 
 templ issueEvent(vm IssueVM, e conv.Event) {
 	switch e.Kind {
-		case "sub_added", "sub_removed", "dep_added", "dep_removed", "unblocked", "dup_added", "dup_removed":
+		case "parent_replaced", "cross_parent_removed", "cross_block_removed": // solo llega a quien puede leer el otro (issues_cross.go)
+			<p class="ev">
+				<span class="ev-i">@ui.Icon("list-tree")</span>
+				<span class="ev-t">
+					<b>{ e.Actor.Name }</b>
+					if e.Actor.Kind == "agent" {
+						@ui.AgenteDe(e.Actor.Name)
+					}
+					switch e.Kind {
+						case "cross_parent_removed":
+							quitó su padre
+						case "cross_block_removed":
+							quitó el bloqueo de
+						default:
+							sustituyó su padre anterior
+					}
+					<a class="mono" href={ templ.SafeURL("/" + vm.Proj.Org.Slug + "/" + str(e.Data["project"]) + "/issues/" + strconv.FormatUint(eventUint(e.Data["n"]), 10)) }>{ str(e.Data["project"]) + "#" + strconv.FormatUint(eventUint(e.Data["n"]), 10) }</a>
+					@ui.TimeEl(e.At)
+				</span>
+			</p>
+		case "sub_added", "sub_removed", "dep_added", "dep_removed", "unblocked", "subs_done", "dup_added", "dup_removed":
 			<p class="ev">
 				<span class="ev-i">@ui.Icon(relEventIcon(e))</span>
 				<span class="ev-t">
@@ -1266,6 +1351,11 @@ templ issueEvent(vm IssueVM, e conv.Event) {
 			</p>
 		case "to_discussion":
 			@issueDiscussionEvent(vm, e)
+		case "conversion_undone":
+			<p class="ev">
+				<span class="ev-i">@ui.Icon("arrow-right")</span>
+				<span class="ev-t"><b>{ e.Actor.Name }</b> deshizo la conversión en discusión</span>
+			</p>
 		case "transferred_in", "transferred_out":
 			<p class="ev">
 				<span class="ev-i">@ui.Icon("arrow-right")</span>
@@ -1296,7 +1386,7 @@ templ issueEvent(vm IssueVM, e conv.Event) {
 					@ui.TimeEl(e.At)
 				</span>
 			</p>
-		case "closed", "reopened", "assigned", "unassigned", "milestoned", "demilestoned", "renamed", "retyped", "typed", "accepted", "moved", "locked", "unlocked", "pinned", "unpinned":
+		case "closed", "reopened", "assigned", "unassigned", "milestoned", "demilestoned", "renamed", "retyped", "typed", "estimated", "due", "accepted", "moved", "locked", "unlocked", "pinned", "unpinned":
 			if e.Kind == "closed" && eventUint(e.Data["discussion"]) > 0 {
 				@issueDiscussionEvent(vm, e)
 			} else {
@@ -1438,6 +1528,24 @@ func issueEventText(e conv.Event) string {
 			return "le puso el tipo «" + to + "»"
 		}
 		return "cambió el tipo de «" + from + "» a «" + to + "»"
+	case "estimated":
+		from, to := str(e.Data["from"]), str(e.Data["to"])
+		switch {
+		case to == "":
+			return "le quitó la estimación (" + issues.EstimateText(from) + ")"
+		case from == "":
+			return "lo estimó en " + issues.EstimateText(to)
+		}
+		return "cambió la estimación de " + issues.EstimateText(from) + " a " + issues.EstimateText(to)
+	case "due":
+		from, to := str(e.Data["from"]), str(e.Data["to"])
+		switch {
+		case to == "":
+			return "le quitó la fecha límite (" + from + ")"
+		case from == "":
+			return "le puso fecha límite: " + to
+		}
+		return "cambió la fecha límite de " + from + " a " + to
 	case "accepted":
 		if b, _ := e.Data["on"].(bool); b {
 			return "lo marcó como aceptado"
@@ -1486,9 +1594,14 @@ templ issueSubscriptionPanel(vm IssueVM) {
 				<form method="post" action={ templ.SafeURL(vm.Base + "/suscripcion") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
 					if vm.Sub.Subscribed() {
-						<p class="mut">Sigues este issue: te avisamos cuando se cierre o se reabra, y cuando te respondan.</p>
-						<input type="hidden" name="accion" value="silenciar"/>
-						<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye-off")<span>Silenciar</span></button>
+						if vm.Sub.EveryComment {
+							<p class="mut">Sigues este issue y te avisamos de cada comentario, además de cuando se cierre o se reabra.</p>
+							<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="suscribir">@ui.Icon("bell")<span>Solo lo importante</span></button>
+						} else {
+							<p class="mut">Sigues este issue: te avisamos cuando se cierre o se reabra, y cuando te respondan.</p>
+							<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="todo">@ui.Icon("message-square")<span>Avisarme de cada comentario</span></button>
+						}
+						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="silenciar">@ui.Icon("eye-off")<span>Silenciar</span></button>
 					} else if vm.Sub.Muted() {
 						<p class="mut">Lo silenciaste. Solo te avisamos si te asignan o te mencionan.</p>
 						<input type="hidden" name="accion" value="suscribir"/>
@@ -1557,7 +1670,7 @@ templ issueComposer(vm IssueVM) {
 						<button class="btn btn-secundario" type="submit" name="accion" value="reabrir">Reabrir el issue</button>
 					}
 				}
-				@savedRepliesControl()
+				@savedRepliesControl(replyPickerURL(vm.Proj.Base(), vm.Base, vm.Issue.Author.Name))
 				<button class="btn btn-fantasma" type="button" hx-post={ vm.Proj.Base() + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">Vista previa</button>
 				<span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía</span>
 			</div>
@@ -1754,6 +1867,7 @@ templ issueAssigneesPanel(vm IssueVM) {
 					for _, a := range vm.Issue.Assignees {
 						<li>
 							@ui.Cuenta(a.Name, a.Kind == "agent")
+							@estadoJunto(estadoDe(vm.Estados, a.Name))
 							if vm.Perms.Triage {
 								<form method="post" action={ templ.SafeURL(vm.Base + "/asignados") }>
 									<input type="hidden" name="volver" value={ vm.Base }/>
@@ -1774,14 +1888,14 @@ templ issueAssigneesPanel(vm IssueVM) {
 						<optgroup label="Personas">
 							for _, p := range vm.People {
 								if p.Kind == "person" && !assignedTo(vm.Issue, p.Name) {
-									<option value={ p.Name }>{ p.Name }</option>
+									<option value={ p.Name }>{ nombreConEstado(vm.Estados, p.Name) }</option>
 								}
 							}
 						</optgroup>
 						<optgroup label="Agentes">
 							for _, p := range vm.People {
 								if p.Kind == "agent" && !assignedTo(vm.Issue, p.Name) {
-									<option value={ p.Name }>{ p.Name }</option>
+									<option value={ p.Name }>{ nombreConEstado(vm.Estados, p.Name) }</option>
 								}
 							}
 						</optgroup>
@@ -1808,6 +1922,22 @@ func assignedTo(i issues.Issue, name string) bool {
 		}
 	}
 	return false
+}
+
+templ issueBoardsPanel(vm IssueVM) {
+	if len(vm.Boards) > 0 {
+		<section class="caja" id="tableros">
+			<header class="caja-cab"><h2>Tableros</h2></header>
+			<div class="caja-cuerpo">
+				for _, b := range vm.Boards {
+					<p><a href={ templ.SafeURL(b.Href) }>{ b.Title }</a></p>
+					if b.Values != "" {
+						<p class="mut">{ b.Values }</p>
+					}
+				}
+			</div>
+		</section>
+	}
 }
 
 templ issueMilestonePanel(vm IssueVM) {
@@ -1869,6 +1999,10 @@ templ issueManagePanel(vm IssueVM) {
 						<button class="btn btn-secundario btn-pequeno" type="submit">Cambiar</button>
 					</form>
 				}
+				if vm.EstimateScale != "" {
+					@issueEstimateForm(vm)
+				}
+				@issueDueForm(vm)
 				<form method="post" action={ templ.SafeURL(vm.Base + "/tipo") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
 					<label for="tipo-sel">Clase</label>
@@ -2049,6 +2183,9 @@ templ milestonesView(vm MilestonesVM) {
 								<b>{ nstr(m.Percent()) } %</b>
 								<a href={ templ.SafeURL(milestoneIssues(vm.Base, m.Title, false)) }>{ plural(m.Closed, "cerrado", "cerrados") }</a>
 								<a href={ templ.SafeURL(milestoneIssues(vm.Base, m.Title, true)) }>{ plural(m.Open, "abierto", "abiertos") }</a>
+								if m.PointsText() != "" {
+									<span>{ m.PointsText() }</span>
+								}
 							</p>
 							if vm.Perms.Triage {
 								<div class="hito-acciones">
@@ -2255,7 +2392,7 @@ func relEventIcon(e conv.Event) string {
 	switch e.Kind {
 	case "sub_added", "sub_removed":
 		return "list-tree"
-	case "unblocked":
+	case "unblocked", "subs_done":
 		return "check"
 	case "dup_added", "dup_removed":
 		return "copy"
@@ -2263,7 +2400,7 @@ func relEventIcon(e conv.Event) string {
 	return "ban"
 }
 
-// relEventOther es el otro issue del evento: `n` en las relaciones, `by` en «desbloqueado».
+// relEventOther es el otro issue del evento: `n` en las relaciones, `by` en «desbloqueado» y «sub-issues cerrados».
 func relEventOther(e conv.Event) uint64 {
 	if n := eventUint(e.Data["n"]); n > 0 {
 		return n
@@ -2298,6 +2435,8 @@ func relEventText(e conv.Event) string {
 		return "marcó como duplicado de este issue a"
 	case "dup_removed":
 		return "quitó de los duplicados de este issue a"
+	case "subs_done":
+		return "cerró el último sub-issue abierto,"
 	}
 	return "lo desbloqueó al cerrar"
 }
@@ -2314,15 +2453,18 @@ func refStateIcon(r issues.Ref) string {
 
 // issueBlockBanner avisa en la ficha de un issue abierto con bloqueadores abiertos: «Bloqueado por #7, #9: 1 abierto».
 templ issueBlockBanner(vm IssueVM) {
-	if vm.Issue.Blocked() {
+	if vm.Issue.Blocked() || (vm.Issue.Open() && vm.Cross.OpenBlockers() > 0) {
 		<p class="iss-aviso iss-aviso-bloq">
 			@ui.Icon("ban")
 			<span>
 				<b>Bloqueado por</b>
 				for k, b := range vm.Rel.BlockedBy {
-					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + nstr(b.Number)) }>#{ nstr(b.Number) }</a>{ blockSep(k, len(vm.Rel.BlockedBy)) }
+					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + nstr(b.Number)) }>#{ nstr(b.Number) }</a>{ blockSep(k, len(vm.Rel.BlockedBy)+len(vm.Cross.Of(issues.RelBlockedBy))) }
 				}
-				{ plural(vm.Rel.OpenBlockers(), "abierto", "abiertos") }. Se puede trabajar igual; al cerrarse el último se avisa a quien lo tiene asignado.
+				for k, b := range vm.Cross.Of(issues.RelBlockedBy) {
+					<a class="mono" href={ templ.SafeURL(crossHref(vm, b)) }>{ b.Project }#{ nstr(b.Number) }</a>{ blockSep(len(vm.Rel.BlockedBy)+k, len(vm.Rel.BlockedBy)+len(vm.Cross.Of(issues.RelBlockedBy))) }
+				}
+				{ plural(vm.Rel.OpenBlockers()+vm.Cross.OpenBlockers(), "abierto", "abiertos") }. Se puede trabajar igual; al cerrarse el último se avisa a quien lo tiene asignado.
 			</span>
 		</p>
 	}
@@ -2348,9 +2490,34 @@ templ issueRelItem(vm IssueVM, r issues.Ref, action, field, rel string) {
 	</li>
 }
 
+func crossHref(vm IssueVM, r issues.CrossRef) string {
+	return "/" + vm.Proj.Org.Slug + "/" + r.Project + "/issues/" + nstr(r.Number)
+}
+
+// issueCrossItem es un issue de otro proyecto de la organización. Solo llegan aquí los que quien mira puede leer.
+templ issueCrossItem(vm IssueVM, r issues.CrossRef, action, rel string) {
+	<li class={ "iss-rel", refRowTone(r.Ref) }>
+		<span class="iss-icono" title={ refStateText(r.Ref) }>@ui.Icon(refStateIcon(r.Ref))<span class="sr">{ refStateText(r.Ref) }</span></span>
+		<span class="iss-rel-txt">
+			<a class="mono" href={ templ.SafeURL(crossHref(vm, r)) }>{ r.Project }#{ nstr(r.Number) }</a>
+			<a class="iss-rel-titulo" href={ templ.SafeURL(crossHref(vm, r)) }>{ r.Title }</a>
+		</span>
+		if vm.CrossManage[r.ProjectID] {
+			<form method="post" action={ templ.SafeURL(action) }>
+				<input type="hidden" name="volver" value={ vm.Base }/>
+				<input type="hidden" name="quitar" value={ r.Project + "#" + nstr(r.Number) }/>
+				if rel != "" {
+					<input type="hidden" name="rel" value={ rel }/>
+				}
+				<button class="boton-icono" type="submit" aria-label={ "Quitar el vínculo con " + r.Project + "#" + nstr(r.Number) }>@ui.Icon("x")</button>
+			</form>
+		}
+	</li>
+}
+
 // issueSubPanel va en la ficha del padre: hijos con su estado, avance y cómo añadir uno existente o abrir uno nuevo.
 templ issueSubPanel(vm IssueVM) {
-	if len(vm.Rel.Children) > 0 || vm.Perms.Triage {
+	if vm.Issue.SubTotal > 0 || vm.Perms.Triage {
 		<section class="caja" id="sub-issues">
 			<header class="caja-cab">
 				<h2>Sub-issues</h2>
@@ -2359,7 +2526,7 @@ templ issueSubPanel(vm IssueVM) {
 				}
 			</header>
 			<div class="caja-cuerpo">
-				if len(vm.Rel.Children) == 0 {
+				if vm.Issue.SubTotal == 0 {
 					<p class="mut">Sin sub-issues. Divide el trabajo en piezas con su propio número, estado y responsable.</p>
 				} else {
 					<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ nstr(vm.Issue.SubPercent()) } aria-label="Sub-issues cerrados">
@@ -2370,17 +2537,38 @@ templ issueSubPanel(vm IssueVM) {
 						<span>{ plural(vm.Issue.SubClosed, "cerrado", "cerrados") }</span>
 						<span>{ plural(vm.Issue.SubTotal-vm.Issue.SubClosed, "abierto", "abiertos") }</span>
 					</p>
+					if vm.Plan.Total > 0 {
+						<p class="hito-cifras num" id="plan-avance">
+							<span>{ plural(vm.Plan.Done, "hecha", "hechas") }</span>
+							<span>{ nstr(vm.Plan.Doing) } en curso</span>
+							<span>{ plural(vm.Plan.Blocked, "bloqueada", "bloqueadas") }</span>
+							<span>{ plural(vm.Plan.Failed, "fallada", "falladas") }</span>
+							<span>{ nstr(vm.Plan.Pending) } sin empezar</span>
+							if vm.Plan.Discarded > 0 {
+								<span>{ plural(vm.Plan.Discarded, "descartada", "descartadas") }</span>
+							}
+						</p>
+						if vm.Plan.Failed > 0 {
+							<p class="mut">Esperan a una persona porque agotaron sus intentos: <span class="mono">{ vm.Plan.Numbers(issues.StepFailed) }</span>.</p>
+						}
+					}
+					if vm.Tree.Deep() {
+						<p class="mut">En todo el árbol, { nstr(vm.Tree.Closed) } de { nstr(vm.Tree.Total) } cerrados ({ nstr(vm.Tree.Percent()) } %).</p>
+					}
 					<ul class="iss-rels" role="list">
-						for _, c := range vm.Rel.Children {
-							@issueRelItem(vm, c, vm.Base+"/hijos", "quitar", "")
+						for k, n := range vm.Tree.Nodes {
+							@issueTreeNode(vm, n, k, vm.Tree.Own())
 						}
 					</ul>
+					if vm.Tree.More {
+						<p class="mut">El árbol enseña los primeros { nstr(issues.MaxTreeNodes) } sub-issues.</p>
+					}
 				}
 				if vm.Perms.Triage {
 					<form class="enl-nuevo" method="post" action={ templ.SafeURL(vm.Base + "/hijos") }>
 						<input type="hidden" name="volver" value={ vm.Base }/>
 						<label class="sr" for="sub-agregar">Número de un issue que ya existe</label>
-						<input class="entrada" id="sub-agregar" name="agregar" type="text" placeholder="#7" autocomplete="off" required/>
+						<input class="entrada" id="sub-agregar" name="agregar" type="text" placeholder="#7 u otro#7" autocomplete="off" required/>
 						<button class="btn btn-secundario btn-pequeno" type="submit">Añadir existente</button>
 					</form>
 					<form class="enl-nuevo" method="post" action={ templ.SafeURL(vm.Base + "/hijos") } hx-sync="this:drop">
@@ -2390,9 +2578,68 @@ templ issueSubPanel(vm IssueVM) {
 						<button class="btn btn-secundario btn-pequeno" type="submit">Abrir sub-issue</button>
 					</form>
 				}
+				if vm.CanSplit {
+					<p><a href={ templ.SafeURL(vm.Base + "/plan") }>Partir en tareas</a>: varias de una vez, con dependencias y cola de agentes.</p>
+				}
 			</div>
 		</section>
 	}
+}
+
+// treeName es cómo se escribe un nodo del árbol: `#7`, o `otro#7` si es de otro proyecto. Solo llegan los que quien mira lee.
+func treeName(n *issues.Node) string {
+	return n.Project + "#" + nstr(n.Number)
+}
+
+func treeHref(vm IssueVM, n *issues.Node) string {
+	if n.Project == "" {
+		return vm.Proj.Base() + "/issues/" + nstr(n.Number)
+	}
+	return "/" + vm.Proj.Org.Slug + "/" + n.Project + "/issues/" + nstr(n.Number)
+}
+
+// issueTreeNode es un sub-issue con lo que cuelga de él. Ordenar y quitar solo en los hijos directos: los de más abajo se
+// gestionan desde la ficha de su padre. `siblings` son los hijos del proyecto, los únicos que se ordenan.
+templ issueTreeNode(vm IssueVM, n *issues.Node, pos, siblings int) {
+	<li class={ "iss-rel", refRowTone(n.Ref) }>
+		<span class="iss-icono" title={ refStateText(n.Ref) }>@ui.Icon(refStateIcon(n.Ref))<span class="sr">{ refStateText(n.Ref) }</span></span>
+		<span class="iss-rel-txt">
+			<a class="mono" href={ templ.SafeURL(treeHref(vm, n)) }>{ treeName(n) }</a>
+			<a class="iss-rel-titulo" href={ templ.SafeURL(treeHref(vm, n)) }>{ n.Title }</a>
+			if n.Total > 0 {
+				<span class="mut num">{ nstr(n.Closed) }/{ nstr(n.Total) }<span class="sr"> sub-issues cerrados</span></span>
+			}
+		</span>
+		if vm.Perms.Triage && n.Depth == 1 && n.Project == "" {
+			<form class="iss-rel-botones" method="post" action={ templ.SafeURL(vm.Base + "/hijos") }>
+				<input type="hidden" name="volver" value={ vm.Base }/>
+				if siblings > 1 {
+					<input type="hidden" name="mover" value={ nstr(n.Number) }/>
+					<button class="boton-icono" type="submit" name="hacia" value="arriba" disabled?={ pos == 0 }>@ui.Icon("chevron-up")<span class="sr">Subir #{ nstr(n.Number) }</span></button>
+					<button class="boton-icono" type="submit" name="hacia" value="abajo" disabled?={ pos == siblings-1 }>@ui.Icon("chevron-down")<span class="sr">Bajar #{ nstr(n.Number) }</span></button>
+				}
+			</form>
+			<form method="post" action={ templ.SafeURL(vm.Base + "/hijos") }>
+				<input type="hidden" name="volver" value={ vm.Base }/>
+				<input type="hidden" name="quitar" value={ nstr(n.Number) }/>
+				<button class="boton-icono" type="submit" aria-label={ "Quitar el vínculo con #" + nstr(n.Number) }>@ui.Icon("x")</button>
+			</form>
+		}
+		if vm.Perms.Triage && n.Depth == 1 && n.Project != "" && vm.CrossManage[n.ProjectID] {
+			<form method="post" action={ templ.SafeURL(vm.Base + "/hijos") }>
+				<input type="hidden" name="volver" value={ vm.Base }/>
+				<input type="hidden" name="quitar" value={ treeName(n) }/>
+				<button class="boton-icono" type="submit" aria-label={ "Quitar el vínculo con " + treeName(n) }>@ui.Icon("x")</button>
+			</form>
+		}
+		if len(n.Children) > 0 {
+			<ul class="iss-rels iss-rama" role="list">
+				for k, c := range n.Children {
+					@issueTreeNode(vm, c, k, len(n.Children))
+				}
+			</ul>
+		}
+	</li>
 }
 
 // issueParentPanel es el «Padre» de la ficha del hijo.
@@ -2400,7 +2647,13 @@ templ issueParentPanel(vm IssueVM) {
 	<section class="caja" id="padre">
 		<header class="caja-cab"><h2>Padre</h2></header>
 		<div class="caja-cuerpo">
-			if vm.Rel.Parent == nil {
+			if len(vm.Cross.Of(issues.RelParent)) > 0 {
+				<ul class="iss-rels" role="list">
+					for _, c := range vm.Cross.Of(issues.RelParent) {
+						@issueCrossItem(vm, c, vm.Base+"/padre", "")
+					}
+				</ul>
+			} else if vm.Rel.Parent == nil {
 				<p class="mut">Sin padre. Este issue no forma parte de otro más grande.</p>
 			} else {
 				<ul class="iss-rels" role="list">
@@ -2411,9 +2664,9 @@ templ issueParentPanel(vm IssueVM) {
 				<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/padre") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
 					<label class="sr" for="padre-num">Número del issue padre</label>
-					<input class="entrada" id="padre-num" name="padre" type="text" placeholder="#12" autocomplete="off" required/>
+					<input class="entrada" id="padre-num" name="padre" type="text" placeholder="#12 u otro#12" autocomplete="off" required/>
 					<button class="btn btn-secundario btn-pequeno" type="submit">
-						if vm.Rel.Parent == nil {
+						if vm.Rel.Parent == nil && len(vm.Cross.Of(issues.RelParent)) == 0 {
 							Poner padre
 						} else {
 							Cambiar padre
@@ -2456,22 +2709,28 @@ templ issueDepsPanel(vm IssueVM) {
 		<header class="caja-cab"><h2>Dependencias</h2></header>
 		<div class="caja-cuerpo">
 			<h3 class="iss-rel-tit">Bloqueado por</h3>
-			if len(vm.Rel.BlockedBy) == 0 {
+			if len(vm.Rel.BlockedBy) == 0 && len(vm.Cross.Of(issues.RelBlockedBy)) == 0 {
 				<p class="mut">Nada lo bloquea.</p>
 			} else {
 				<ul class="iss-rels" role="list">
 					for _, b := range vm.Rel.BlockedBy {
 						@issueRelItem(vm, b, vm.Base+"/dependencias", "quitar", "bloqueado-por")
 					}
+					for _, b := range vm.Cross.Of(issues.RelBlockedBy) {
+						@issueCrossItem(vm, b, vm.Base+"/dependencias", "bloqueado-por")
+					}
 				</ul>
 			}
 			<h3 class="iss-rel-tit">Bloquea a</h3>
-			if len(vm.Rel.Blocking) == 0 {
+			if len(vm.Rel.Blocking) == 0 && len(vm.Cross.Of(issues.RelBlocks)) == 0 {
 				<p class="mut">No bloquea a nadie.</p>
 			} else {
 				<ul class="iss-rels" role="list">
 					for _, b := range vm.Rel.Blocking {
 						@issueRelItem(vm, b, vm.Base+"/dependencias", "quitar", "bloquea")
+					}
+					for _, b := range vm.Cross.Of(issues.RelBlocks) {
+						@issueCrossItem(vm, b, vm.Base+"/dependencias", "bloquea")
 					}
 				</ul>
 			}
@@ -2483,8 +2742,8 @@ templ issueDepsPanel(vm IssueVM) {
 						<option value="bloqueado-por">Bloqueado por</option>
 						<option value="bloquea">Bloquea a</option>
 					</select>
-					<label class="sr" for="dep-destino">Número del otro issue</label>
-					<input class="entrada" id="dep-destino" name="destino" type="text" placeholder="#7" autocomplete="off" required/>
+					<label class="sr" for="dep-destino">El otro issue: #7, o proyecto#7 si es de otro proyecto de la organización</label>
+					<input class="entrada" id="dep-destino" name="destino" type="text" placeholder="#7 u otro#7" autocomplete="off" required/>
 					<button class="btn btn-secundario btn-pequeno" type="submit">Añadir dependencia</button>
 				</form>
 			}
@@ -2499,4 +2758,64 @@ func milestoneIssues(base, title string, open bool) string {
 		state = "is:open"
 	}
 	return base + "/issues?q=" + qs("milestone:"+quoteIf(title)+" "+state)
+}
+
+// issueEstimateForm pone o quita la estimación: tallas en una lista, puntos en un número.
+templ issueEstimateForm(vm IssueVM) {
+	<form method="post" action={ templ.SafeURL(vm.Base + "/tipo") }>
+		<input type="hidden" name="volver" value={ vm.Base }/>
+		<label for="estimacion">Estimación</label>
+		if vm.EstimateScale == issues.EstimateSizes {
+			<select class="entrada" id="estimacion" name="estimacion">
+				<option value="" selected?={ vm.Issue.EstimateLabel == "" }>Sin estimar</option>
+				if vm.Issue.EstimateLabel != "" && !isEstimateSize(vm.Issue.EstimateLabel) {
+					<option selected disabled>{ issues.EstimateText(vm.Issue.EstimateLabel) }</option>
+				}
+				for _, t := range issues.EstimateSizeValues {
+					<option value={ t.Name } selected?={ vm.Issue.EstimateLabel == t.Name }>{ t.Name + " (" + nstr(t.Points) + " pt)" }</option>
+				}
+			</select>
+		} else {
+			<input class="entrada" id="estimacion" name="estimacion" type="number" min="0" max="999" step="1" value={ vm.Issue.EstimateLabel }/>
+		}
+		<button class="btn btn-secundario btn-pequeno" type="submit">Cambiar</button>
+	</form>
+}
+
+// issueDueForm pone o quita (dejándolo vacío) la fecha límite.
+templ issueDueForm(vm IssueVM) {
+	<form method="post" action={ templ.SafeURL(vm.Base + "/tipo") }>
+		<input type="hidden" name="volver" value={ vm.Base }/>
+		<label for="vence">Fecha límite</label>
+		<input class="entrada" id="vence" name="vence" type="date" value={ vm.Issue.Due }/>
+		<button class="btn btn-secundario btn-pequeno" type="submit">Cambiar</button>
+	</form>
+}
+
+// dueLabel dice la fecha límite como se enseña en la lista y en la cabecera del issue.
+func dueLabel(i issues.Issue) string {
+	switch {
+	case i.Overdue(time.Now()):
+		return "Venció el " + i.Due
+	case i.Open():
+		return "Vence el " + i.Due
+	}
+	return "Fecha límite: " + i.Due
+}
+
+// dueSearch es la búsqueda a la que lleva esa marca: los vencidos o los de ese día.
+func dueSearch(i issues.Issue) string {
+	if i.Overdue(time.Now()) {
+		return "is:vencido is:open"
+	}
+	return "vence:" + i.Due
+}
+
+func isEstimateSize(label string) bool {
+	for _, t := range issues.EstimateSizeValues {
+		if t.Name == label {
+			return true
+		}
+	}
+	return false
 }

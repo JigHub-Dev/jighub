@@ -109,6 +109,17 @@ type License struct {
 // Licenses son las opciones del formulario; la primera, «ninguna», no escribe archivo.
 var Licenses = []License{{"", "Ninguna por ahora"}, {"mit", "MIT"}, {"apache-2.0", "Apache 2.0"}, {"bsd-3-clause", "BSD de 3 cláusulas"}, {"isc", "ISC"}}
 
+// LicenseIDs son los identificadores que se pueden pedir.
+func LicenseIDs() []string {
+	ids := make([]string, 0, len(Licenses))
+	for _, l := range Licenses {
+		if l.ID != "" {
+			ids = append(ids, l.ID)
+		}
+	}
+	return ids
+}
+
 // ValidLicense dice si el id es de la lista.
 func ValidLicense(id string) bool {
 	for _, l := range Licenses {

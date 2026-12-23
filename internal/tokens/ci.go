@@ -251,6 +251,9 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 		return zero, oerr(400, "invalid_scope", "el alcance pedido no está permitido para esta identidad")
 	}
 	if len(scopes) == 0 {
+		if cut, err := e.az.TokenCut(ctx, authz.ActorOf(agent).WithToken(ts), pol.OrgID); err == nil && cut {
+			return deny("la política no entra en la organización: espera que quien es dueño la apruebe, o se le quitó el acceso", &pol, nil)
+		}
 		return deny("el agente no puede nada ahora mismo en lo que cubre la política", &pol, nil)
 	}
 	ttl := time.Duration(pol.TtlSeconds) * time.Second

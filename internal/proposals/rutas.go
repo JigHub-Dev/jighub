@@ -166,6 +166,9 @@ func pathName(p string) string {
 	if err := udiff.ValidPath(p); err != nil {
 		return err.Error()
 	}
+	if udiff.BlockedName(p) {
+		return udiff.BlockedWhy(p) // si no, la propuesta se crearía y fallaría al unirla
+	}
 	return ""
 }
 

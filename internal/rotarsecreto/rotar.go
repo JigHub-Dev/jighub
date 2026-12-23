@@ -1,5 +1,6 @@
 // Package rotarsecreto vuelve a cifrar con otra JIGHUB_SECRET_KEY todo lo que jighub guarda cifrado con ella, en una sola
-// transacción: o cambia todo o no cambia nada. Se usa con jighub parado (jighub admin rotar-secreto).
+// transacción: o cambia todo o no cambia nada (jighub admin rotar-secreto). Con jighub parado (Rotar), o en marcha si ya
+// arrancó con la clave nueva y con la anterior en JIGHUB_SECRET_KEY_ANTERIOR (RotarEnMarcha).
 package rotarsecreto
 
 import (
@@ -50,8 +51,10 @@ func auditoria(que string) func([]string) (string, error) {
 
 var columnas = []columna{
 	{tabla: "signing_keys", nombre: "private_wrapped", ids: "kid", aad: con("")},
+	{tabla: "installation_keys", nombre: "sealed", ids: "name", aad: con("instalacion:")},
 	{tabla: "user_totp", nombre: "secret_sealed", ids: "user_id", aad: con("totp:")},
 	{tabla: "webhooks", nombre: "secret_sealed", ids: "id", aad: func([]string) (string, error) { return "webhook-secret", nil }},
+	{tabla: "webhooks", nombre: "previous_secret_sealed", ids: "id", aad: func([]string) (string, error) { return "webhook-secret", nil }},
 	{tabla: "webhooks", nombre: "url_sealed", ids: "id", aad: con("webhook-url:")},
 	{tabla: "webhooks", nombre: "token_sealed", ids: "id", aad: con("webhook-token:")},
 	{tabla: "sso_connections", nombre: "client_secret_sealed", ids: "id", aad: con("sso:")},
@@ -63,6 +66,7 @@ var columnas = []columna{
 		aad: func(ids []string) (string, error) { return "task-secret:" + ids[0] + ":" + ids[1], nil }},
 	{tabla: "task_runs", nombre: "delivered", ids: "id", aad: con("task-run:")},
 	{tabla: "audit_streams", nombre: "secret_sealed", ids: "id", aad: auditoria("secret")},
+	{tabla: "audit_streams", nombre: "previous_secret_sealed", ids: "id", aad: auditoria("secret")},
 	{tabla: "audit_streams", nombre: "token_sealed", ids: "id", aad: auditoria("token")},
 	{tabla: "project_imports", nombre: "token_sealed", ids: "id", derivada: true, aad: filaUUID("")},
 	{tabla: "project_imports", nombre: "ssh_key_sealed", ids: "id", derivada: true, aad: filaUUID("ssh")},
@@ -75,23 +79,48 @@ var columnas = []columna{
 // Informe es lo que se hizo (o, al comprobar, lo que hay).
 type Informe struct {
 	Secretos  int   // valores cifrados que abre la clave
+	YaNuevos  int   // al cambiarla, los que ya estaban cifrados con la nueva
 	Telefonos int64 // suscripciones de avisos del teléfono borradas: su clave sale de la maestra
 }
 
 // Comprobar dice si la clave abre todo lo cifrado. No cambia nada.
 func Comprobar(ctx context.Context, tx pgx.Tx, clave []byte) (Informe, error) {
-	return recorrer(ctx, tx, clave, nil)
+	return recorrer(ctx, tx, clave, nil, false)
 }
 
 // Rotar cifra con nueva todo lo que abre vieja. El que llama confirma la transacción solo si no hay error.
 func Rotar(ctx context.Context, tx pgx.Tx, vieja, nueva []byte) (Informe, error) {
-	in, err := recorrer(ctx, tx, vieja, nueva)
+	in, err := recorrer(ctx, tx, vieja, nueva, false)
 	if err != nil {
 		return in, err
 	}
+	return olvidarTelefonos(ctx, tx, in)
+}
+
+// RotarEnMarcha cifra con nueva lo que siga cifrado con vieja mientras jighub, que ya escribe con nueva, atiende. Que haya
+// valores de las dos es lo normal; que alguno no lo abra ninguna, no, y entonces no cambia nada. Se puede repetir.
+func RotarEnMarcha(ctx context.Context, tx pgx.Tx, vieja, nueva []byte) (Informe, error) {
+	in, err := recorrer(ctx, tx, vieja, nueva, true)
+	if err != nil || in.Secretos == 0 {
+		return in, err
+	}
+	return olvidarTelefonos(ctx, tx, in)
+}
+
+// olvidarTelefonos borra las suscripciones de avisos si la clave a la que están atadas todavía sale de la maestra: guardada
+// (internal/llaves), solo se vuelve a cifrar y siguen valiendo.
+func olvidarTelefonos(ctx context.Context, tx pgx.Tx, in Informe) (Informe, error) {
 	var hay bool
 	if err := tx.QueryRow(ctx, "SELECT to_regclass('push_devices') IS NOT NULL").Scan(&hay); err != nil || !hay {
 		return in, err
+	}
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('installation_keys') IS NOT NULL").Scan(&hay); err != nil {
+		return in, err
+	}
+	if hay {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM installation_keys WHERE name = 'avisos-telefono')").Scan(&hay); err != nil || hay {
+			return in, err
+		}
 	}
 	tag, err := tx.Exec(ctx, "DELETE FROM push_devices")
 	in.Telefonos = tag.RowsAffected()
@@ -114,7 +143,8 @@ func cifradas(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
 	return hay, err
 }
 
-func recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte) (Informe, error) {
+// recorrer abre todo lo cifrado. mezcla: que unos valores estén con vieja y otros con nueva es lo esperado.
+func recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte, mezcla bool) (Informe, error) {
 	var in Informe
 	hay, err := cifradas(ctx, tx)
 	if err != nil {
@@ -148,6 +178,8 @@ func recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte) (Informe, err
 	switch {
 	case len(noAbren) > 0:
 		return in, fmt.Errorf("la clave no abre lo guardado en %s: no se cambió nada", strings.Join(noAbren, ", "))
+	case mezcla:
+		in.YaNuevos = yaNuevas
 	case yaNuevas > 0 && in.Secretos == 0:
 		return in, ErrYaCambiada
 	case yaNuevas > 0:
@@ -189,9 +221,9 @@ func (c columna) recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte) (
 		if err != nil {
 			return 0, 0, err
 		}
-		claro, err := secretbox.Open(vieja, aad, f.Cifrado)
+		claro, err := secretbox.OpenStrict(vieja, aad, f.Cifrado)
 		if err != nil {
-			if _, e := secretbox.Open(nueva, aad, f.Cifrado); nueva != nil && e == nil {
+			if _, e := secretbox.OpenStrict(nueva, aad, f.Cifrado); nueva != nil && e == nil {
 				yaNuevos++
 			} else {
 				roto = true

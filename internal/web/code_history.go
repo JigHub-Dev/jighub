@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,8 +13,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/claves"
+	"jighub/internal/escritura"
 	"jighub/internal/jigd"
+	"jighub/internal/juntos"
 	"jighub/internal/obs"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -49,19 +55,116 @@ type CodeHistoryVM struct {
 	// CanRestore: quien mira puede dejar el archivo como estaba en una versión de la lista (code_restaurar.go).
 	CanRestore bool
 	Filter     histFilter
-	Latest     uint64 // en un archivo, el último @N que lo tocó aunque los filtros no lo enseñen
+	// Marked es la versión «hasta» que se eligió en una página más nueva y se trae para compararla con una de esta.
+	Marked uint64
+	Latest uint64 // en un archivo, el último @N que lo tocó aunque los filtros no lo enseñen
 	// CanWatch: quien mira es una persona y la ruta es de principal; Watching, que ya la sigue (avisos_ruta.go).
 	CanWatch, Watching bool
 	// Authors: quién hizo más cambios en la ruta (principal, sin filtros).
 	Authors []autoria.PathAuthor
+	// Busy: quién la está cambiando sin haber entrado (principal, sin filtros, solo miembros).
+	Busy []autoria.BusyPath
+	// Former: cómo se llamaba antes el archivo (principal, sin filtros).
+	Former []autoria.Rename
+	// MovedTo: adónde se movió el archivo que ya no está en esta ruta, y en qué @N.
+	MovedTo string
+	MovedIn uint64
+	// Together: lo que suele cambiar junto con el archivo (principal, desde la punta y sin filtros).
+	Together []TogetherVM
+	// Touched: en una carpeta de principal, los primeros archivos de ella que tocó cada @N de la lista.
+	Touched map[uint64]autoria.Touched
 }
 
-// pickable dice si la lista deja marcar dos versiones para compararlas: la historia de un archivo con al menos dos a la vista.
-func (vm CodeHistoryVM) pickable() bool { return !vm.IsDir && vm.Path != "" && len(vm.Rows) > 1 }
+// folderRowPaths son los archivos que se nombran en cada fila de la historia de una carpeta.
+const folderRowPaths = 4
 
-// restorable dice si la fila i ofrece restaurar: un archivo que existía en ese @N y que no es ya la versión de la punta.
+// seenAgents y seenPeople son los agentes y las personas de las filas, sin repetir.
+func (vm CodeHistoryVM) seenAgents() []string {
+	return vm.seen(func(r HistRow) string { return r.Agent })
+}
+func (vm CodeHistoryVM) seenPeople() []string {
+	return vm.seen(func(r HistRow) string { return r.Human })
+}
+
+func (vm CodeHistoryVM) seen(name func(HistRow) string) (out []string) {
+	done := map[string]bool{"": true}
+	for _, r := range vm.Rows {
+		if n := name(r); !done[n] {
+			done[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// pickable dice si la lista deja marcar dos versiones para compararlas: la historia de un archivo o de una carpeta con al menos dos a la vista.
+func (vm CodeHistoryVM) pickable() bool {
+	// En una página de cambios antiguos basta con una fila: la otra versión puede ser la de ahora.
+	return vm.Path != "" && (len(vm.Rows) > 1 || len(vm.Rows) == 1 && !vm.L.AtTip)
+}
+
+// restorable dice si la fila i ofrece restaurar: un archivo o una carpeta como en ese @N, que no sea ya lo de la punta.
 func (vm CodeHistoryVM) restorable(row HistRow) bool {
-	return vm.CanRestore && !vm.IsDir && row.Op != "delete" && !(vm.L.AtTip && row.Tx == vm.Latest)
+	return vm.CanRestore && row.Op != "delete" && !(vm.L.AtTip && row.Tx == vm.Latest)
+}
+
+// restoreLink abre la restauración de esa fila. En otro tronco lo que se hace es traer su versión a principal.
+func (vm CodeHistoryVM) restoreLink(tx uint64) string {
+	if vm.L.Trunk != "" {
+		return restoreFromHref(vm.L.Base, vm.L.Trunk, vm.Path, tx)
+	}
+	return restoreHref(vm.L.Base, vm.Path, tx)
+}
+
+func (vm CodeHistoryVM) restoreText() string {
+	if vm.L.Trunk != "" {
+		return "Traer a principal"
+	}
+	return "Restaurar"
+}
+
+// folderFromHref trae a principal la carpeta como está en el tronco que se mira, en el @N de la página; "" si no toca.
+func (vm CodeHistoryVM) folderFromHref() string {
+	if !vm.CanRestore || !vm.IsDir || vm.L.Trunk == "" || vm.L.Tx == 0 {
+		return ""
+	}
+	return restoreFromHref(vm.L.Base, vm.L.Trunk, vm.Path, vm.L.Tx)
+}
+
+func (vm CodeHistoryVM) restoreLabel(tx uint64) string {
+	if vm.L.Trunk != "" {
+		return "Traer a principal la versión de " + escritura.Point(vm.L.Trunk, tx)
+	}
+	if vm.IsDir {
+		return "Restaurar la carpeta como en " + at(tx)
+	}
+	return "Restaurar la versión de " + at(tx)
+}
+
+// defaultFrom es la fila que viene marcada como «desde»: la segunda, o la primera si el «hasta» viene de otra página.
+func (vm CodeHistoryVM) defaultFrom() int {
+	if vm.Marked > 0 {
+		return 0
+	}
+	return 1
+}
+
+// searchOlder es la dirección a la que se envía el formulario de comparar para seguir buscando más atrás (la consulta la
+// ponen sus campos).
+func (vm CodeHistoryVM) searchOlder() string {
+	href, _, _ := strings.Cut(vm.unfilteredHref(), "?")
+	return href
+}
+
+// filterFields son los filtros puestos como campos de ese formulario; /comparar no los mira.
+func (vm CodeHistoryVM) filterFields() (out [][2]string) {
+	f := vm.Filter
+	for _, kv := range [][2]string{{"agente", f.Agente}, {"persona", f.Persona}, {"desde", f.Desde}, {"hasta_dia", f.HastaDia}} {
+		if kv[1] != "" {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 const historyPage = 60
@@ -104,11 +207,17 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 		upTo, atTip = hn, false
 	}
 	l := codeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: upTo, AtTip: atTip}
+	pg.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
 	vm := CodeHistoryVM{Page: pg, L: l, Path: rel, Filter: filter}
 	vm.Title = "Historia de " + rel + " · " + ref.Project.Name
 	if rel == "" {
 		vm.Title = "Historia · " + ref.Project.Name
 	}
+	if n, ok := parseJump(r.URL.Query().Get("a")); ok && rel != "" && n > upTo {
+		vm.Marked = n
+	}
+	// Restaurar escribe en principal, también cuando la versión se toma de otro tronco.
+	vm.CanRestore = rel != "" && u != nil && !ref.Project.ArchivedAt.Valid && !codeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
 	if ref.Trunk != "" { // el índice de rutas es el de principal: otro tronco se lee de jig
 		s.historyTrunk(ctx, w, r, &vm, st, rel, upTo)
 		return
@@ -160,6 +269,9 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 			}
 			vm.Rows = append(vm.Rows, row)
 		}
+		if atTip && !filter.Active() {
+			vm.Together = s.changesWith(ctx, p, rel, upTo, l)
+		}
 	default:
 		prefix := ""
 		if rel != "" {
@@ -202,13 +314,50 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Rows, histMotive)...)
 	vm.Total = len(vm.Rows)
+	if rel != "" && vm.IsDir {
+		txs := make([]int64, len(vm.Rows))
+		for i, row := range vm.Rows {
+			txs[i] = int64(row.Tx)
+		}
+		if vm.Touched, err = autoria.TouchedPaths(ctx, s.pool, p.ID, txs, rel, folderRowPaths); err != nil {
+			s.logErr(r, err) // la historia se enseña igual, sin los nombres
+		}
+	}
+	if rel != "" && !filter.Active() && s.isMember(ctx, p, u) {
+		if f, err := s.jd.Folders(ctx, p.JigdProject); err != nil {
+			s.logErr(r, err) // la historia se enseña igual, sin esta línea
+		} else {
+			vm.Busy = autoria.InProgress(f.Folders, rel)
+			for i := range vm.Busy {
+				vm.Busy[i].Task = claves.Redact(vm.Busy[i].Task)
+			}
+		}
+	}
 	if rel != "" && !filter.Active() && len(vm.Rows) > 0 {
 		if vm.Authors, err = autoria.PathAuthors(ctx, s.pool, p.ID, rel, int64(upTo)); err != nil {
 			s.logErr(r, err) // la historia se enseña igual, sin esta línea
 		}
 	}
+	if rel != "" && !vm.IsDir && !filter.Active() && len(vm.Rows) > 0 {
+		if vm.Former, err = autoria.FormerNames(ctx, s.q, p.ID, rel, upTo, func(ctx context.Context, tx uint64, path string) (jigd.Diff, error) {
+			return s.fileDiff(ctx, ref, tx, path)
+		}); err != nil {
+			s.logErr(r, err) // la historia se enseña igual, sin esta línea
+		}
+	}
+	gone := len(vm.Rows) > 0 && vm.Rows[0].Op == "delete"
+	if vm.IsDir && rel != "" && len(vm.Rows) > 0 { // una carpeta que ya no está puede haber cambiado de nombre
+		_, err := s.folderHead(ctx, p, upTo, rel)
+		gone = errors.Is(err, os.ErrNotExist)
+	}
+	if rel != "" && !filter.Active() && gone {
+		cctx, cancel := context.WithTimeout(ctx, lostBudget)
+		defer cancel()
+		if f := s.whatBecameOf(cctx, p, "", rel, upTo); f.MovedTo != "" {
+			vm.MovedTo, vm.MovedIn = f.MovedTo, f.RemovedIn
+		}
+	}
 	s.fillGit(ctx, ref.Project, vm.Rows)
-	vm.CanRestore = !vm.IsDir && u != nil && !ref.Project.ArchivedAt.Valid && !codeClosed(ctx) && s.can(ctx, u, authz.ProjectPropose, ref)
 	if rel != "" {
 		crumbs := s.pathCrumbs(l, rel, true)
 		if !vm.IsDir {
@@ -270,6 +419,33 @@ func (s *Server) compareGo(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if !ok {
 		return
 	}
+	// Un marcador vale por su @N, como al comparar dos etiquetas: «@v1.0» y «@produccion».
+	for _, side := range []struct {
+		text string
+		n    *uint64
+		ok   *bool
+	}{{de, &a, &okA}, {hasta, &b, &okB}} {
+		name, named := parseMarkerRef(side.text)
+		if *side.ok || !named {
+			continue
+		}
+		m, _, found, err := s.findMarker(ctx, ref.Project, name)
+		if err != nil {
+			s.jigdFail(w, r, err)
+			return
+		}
+		if found {
+			*side.n, *side.ok = m.Tx, true
+		}
+	}
+	if okA && okB {
+		dest := ref.Base() + "/comparar/" + rangeSeg(trunk, a, b)
+		if rel != "" {
+			dest += "?ruta=" + escQuery(rel)
+		}
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return
+	}
 	pg, err := s.projectPage(ctx, ref, u, "tronco", "Comparar", Crumb{Label: "Comparar"})
 	if err != nil {
 		s.jigdFail(w, r, err)
@@ -280,7 +456,7 @@ func (s *Server) compareGo(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	status := http.StatusOK
 	if de != "" || hasta != "" {
 		status = http.StatusBadRequest
-		vm.Error = "Escribe los dos puntos como número de cambio, por ejemplo @35 y @42."
+		vm.Error = "Escribe los dos puntos como número de cambio o marcador, por ejemplo @35 y @produccion."
 	} else if tip := pg.Status.Tip; tip > 0 {
 		vm.De, vm.A = "@"+strconv.FormatUint(tip-1, 10), "@"+strconv.FormatUint(tip, 10)
 	}
@@ -289,6 +465,8 @@ func (s *Server) compareGo(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 // CompareVM es el dato de la página de un rango @A..@B.
 type CompareVM struct {
+	// IsDir: la ruta comparada es una carpeta.
+	IsDir bool
 	Page
 	Base       string
 	A, B       uint64
@@ -304,6 +482,7 @@ type CompareVM struct {
 	PathsPending bool
 	Src          string
 	Why          string     // plantilla del motivo por línea (motivo.json)
+	Analysis     string     // de dónde salen las líneas marcadas por análisis (analisis_diff.go); vacío: no hay
 	Zones        RangeZones // zonas protegidas que tocan los archivos de la comparación (code_zonas_rango.go)
 	// Poll: jig todavía está contando el rango; la cabecera lo vuelve a pedir ahí y las cifras y las zonas llegan luego.
 	Poll string
@@ -342,6 +521,14 @@ func within[T any](d time.Duration, load func() (T, error)) (val T, done bool, e
 // codeCompare compara dos puntos del tronco: diff neto (totales y archivos) y la lista de cambios que quedaron entre ellos.
 // Con ?ruta= compara solo esa ruta (un archivo entre dos @N).
 func (s *Server) codeCompare(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if spec, ext, ok := cutPatch(r.PathValue("range")); ok { // parche.go
+		s.comparePatch(w, r, ref, spec, ext)
+		return
+	}
+	if from, to, ok := parseCrossRange(r.PathValue("range")); ok { // comparar_troncos.go
+		s.codeCompareCross(w, r, ref, u, from, to)
+		return
+	}
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok {
 		s.fail(w, r, http.StatusBadRequest, "No entendimos ese rango", "Escribe dos puntos del tronco así: @35..@42 (o v1@35..42 en otro tronco). El primero puede ser @0 (el árbol vacío).")
@@ -371,6 +558,7 @@ func (s *Server) codeCompare(w http.ResponseWriter, r *http.Request, ref Project
 		return
 	}
 	p := ref.Project
+	pg.MotiveRefs = s.conv.Autolinks(ctx, p.ID)
 	vm := CompareVM{Page: pg, Base: ref.Base(), A: a, B: b, Path: rel, Swapped: swapped}
 	if rel != "" {
 		vm.Title = rel + " · @" + strconv.FormatUint(a, 10) + "..@" + strconv.FormatUint(b, 10)
@@ -399,6 +587,7 @@ func (s *Server) codeCompare(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	if rel != "" {
 		for _, f := range d.Files {
+			vm.IsDir = vm.IsDir || strings.HasPrefix(f.Path, rel+"/") || strings.HasPrefix(f.OldPath, rel+"/")
 			if f.Path == rel || f.OldPath == rel {
 				vm.Added, vm.Removed = f.Added, f.Removed
 			}
@@ -410,6 +599,9 @@ func (s *Server) codeCompare(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	// cada=linea: aquí las añadidas son de cambios distintos y la isla no comparte una respuesta entre ellas.
 	vm.Why = ref.Base() + "/diff-rango/" + rangeSeg(ref.Trunk, a, b) + "/motivo.json?archivo={path}&linea={line}&lado={side}&cada=linea"
+	if a < b {
+		vm.Analysis = s.analysisDiffHref(ctx, ref, u, ref.Base()+"/diff-rango/"+rangeSeg(ref.Trunk, a, b))
+	}
 	if !counted {
 		vm.Poll = ref.Base() + "/comparar/" + rangeSeg(ref.Trunk, a, b) + "?resumen=1"
 		if rel != "" {
@@ -464,6 +656,17 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st Status, a
 				txs = append(txs, h.Tx)
 			}
 		}
+		if len(hist) == 0 { // no es un archivo: los cambios que tocaron algo de la carpeta
+			dir, err := s.q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: rel + "/", Tx: int64(b), Limit: 1000})
+			if err != nil {
+				return nil, 0, err
+			}
+			for _, h := range dir {
+				if uint64(h.Tx) > a {
+					txs = append(txs, h.Tx)
+				}
+			}
+		}
 		total = int64(len(txs))
 		if len(txs) > compareChanges {
 			txs = txs[:compareChanges]
@@ -516,6 +719,10 @@ func (s *Server) countRange(ctx context.Context, p store.Project, a, b uint64) (
 
 // codeCompareJSON entrega el diff de un rango para la isla del diff; un rango entre @N ya entrados es inmutable.
 func (s *Server) codeCompareJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if from, to, ok := parseCrossRange(r.PathValue("range")); ok {
+		s.codeCompareCrossJSON(w, r, ref, from, to)
+		return
+	}
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok || a > b {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rango inválido"})
@@ -602,4 +809,56 @@ func (s *Server) fillGit(ctx context.Context, p store.Project, rows []HistRow) {
 			rows[i].Git = c[:min(len(c), 7)]
 		}
 	}
+}
+
+// formerHistoryHref es la historia del nombre de antes, hasta justo antes del renombre.
+func formerHistoryHref(base string, n autoria.Rename) string {
+	return base + "/historia/" + escPath(n.From) + "?hasta=" + qs(at(n.Tx-1))
+}
+
+// TogetherVM es un archivo que suele cambiar junto con el que se mira.
+type TogetherVM struct {
+	Path, Href string
+	Times      string
+}
+
+// togetherShown son los que caben en la historia; la API y MCP dan más.
+const togetherShown = 5
+
+// changesWith es un añadido: si falla, la historia sale sin él.
+func (s *Server) changesWith(ctx context.Context, p store.Project, path string, tx uint64, l codeLinks) (out []TogetherVM) {
+	res, err := juntos.With(rls.WithOrg(ctx, p.OrgID), s.pool, juntos.Query{Project: p.ID, Paths: []string{path}, Tx: tx, Limit: togetherShown})
+	if err != nil {
+		slog.WarnContext(ctx, "no se pudo ver qué cambia junto", "proyecto", p.Slug, "error", err)
+		return nil
+	}
+	for _, f := range res.Files {
+		out = append(out, TogetherVM{Path: f.Path, Href: l.History(f.Path),
+			Times: strconv.Itoa(f.Together) + " de " + strconv.Itoa(f.Of) + " cambios"})
+	}
+	return out
+}
+
+// MissingVM es un archivo que suele ir con los de un cambio y no está en él.
+type MissingVM struct {
+	Path, Href string
+	With, Note string
+}
+
+// missingFrom dice qué suele entrar con unos archivos y esta vez no va. Se mira la historia hasta upTo y se exige costumbre:
+// tres veces o más y en 6 de cada 10 cambios del archivo con el que va.
+func (s *Server) missingFrom(ctx context.Context, p store.Project, upTo uint64, paths []string, l codeLinks) (out []MissingVM) {
+	if upTo == 0 || len(paths) == 0 || len(paths) > juntos.MaxPaths || !s.ensurePaths(ctx, p, upTo) {
+		return nil
+	}
+	res, err := juntos.With(rls.WithOrg(ctx, p.OrgID), s.pool, juntos.Query{Project: p.ID, Paths: paths, Tx: upTo, Min: 3, Share: 60, Limit: togetherShown})
+	if err != nil {
+		slog.WarnContext(ctx, "no se pudo ver qué suele ir con el cambio", "proyecto", p.Slug, "error", err)
+		return nil
+	}
+	for _, f := range res.Files {
+		out = append(out, MissingVM{Path: f.Path, Href: l.History(f.Path), With: f.With,
+			Note: strconv.Itoa(f.Together) + " de " + strconv.Itoa(f.Of) + " veces"})
+	}
+	return out
 }

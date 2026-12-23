@@ -111,3 +111,13 @@ func TestFollowDigestMail(t *testing.T) {
 		t.Error("con «nunca» no hay correo")
 	}
 }
+
+func TestFollowDigestWithNews(t *testing.T) {
+	title, body := notify.FollowDigestWithNews("", "", []notify.FollowNews{{Project: "a/b", Topic: "go"}, {Project: "a/c", Announcement: true}})
+	if title != "Esta semana, de lo que sigues: 1 proyecto nuevo y 1 anuncio" || body != "• Proyecto nuevo del tema go: a/b\n• Anuncio nuevo en a/c" {
+		t.Fatalf("%q %q", title, body)
+	}
+	if title, body = notify.FollowDigestWithNews("t", "c", nil); title != "t" || body != "c" {
+		t.Fatalf("sin novedades no cambia: %q %q", title, body)
+	}
+}

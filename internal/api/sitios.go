@@ -1,19 +1,23 @@
 package api
 
-// El sitio web de un proyecto por la API (docs/diseno/SITIOS.md): leerlo, cambiar uno ya encendido y apagarlo. Encenderlo es de
-// la web. Las rutas las registra SetSites, que solo se llama con JIGHUB_SITES_DOMAIN: sin él no existen.
+// El sitio web de un proyecto por la API (docs/diseno/SITIOS.md): leerlo, encenderlo, cambiarlo y apagarlo, personas y agentes
+// Leerlo pide ajustes o publicar; encender, cambiar y apagar, el permiso de publicar (project.visibility). Las rutas las registra SetSites, que solo se llama con JIGHUB_SITES_DOMAIN: sin él no existen.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/hechos"
 	"jighub/internal/sites"
 	"jighub/internal/store"
 )
@@ -24,6 +28,50 @@ type SiteTools struct {
 	Withdrawn func(ctx context.Context, p store.Project) (bool, error)
 	// FolderCheck dice si en la punta del tronco folder no es una carpeta, y en qué @N miró.
 	FolderCheck func(ctx context.Context, p store.Project, folder string) (at uint64, missing bool, err error)
+	// Serving dice qué sirve ahora un sitio encendido con esa carpeta y ese modo.
+	Serving func(ctx context.Context, p store.Project, folder, mode string) (SiteServing, error)
+}
+
+// SiteServing es lo que sirve un sitio encendido y lo que hace falta para explicar por qué.
+type SiteServing struct {
+	Tip       uint64
+	Published uint64 // el @N que se sirve; 0, ninguno
+	VerifyOn  bool
+	Verifying bool
+	// LoginRequired: solo se abre con la sesión de un navegador; un token no la tiene.
+	LoginRequired bool
+	FolderMissing bool // en Published la carpeta no está
+	NoIndex       bool // en Published la carpeta no tiene index.html
+}
+
+// siteProblem explica lo que impide ver el sitio, o lo que lo deja atrás del tronco, y cómo se arregla. Vacío: nada.
+func siteProblem(folder, mode string, v SiteServing) (code, detail string) {
+	behind := ""
+	if mode == sites.ModeGreen && v.Published < v.Tip {
+		why := "lo posterior no está en verde (mira por qué en el estado de la verificación)"
+		switch {
+		case !v.VerifyOn:
+			why = "la verificación está apagada, así que no avanzará hasta que se encienda"
+		case v.Verifying:
+			why = "lo posterior se está probando"
+		}
+		behind = fmt.Sprintf("El tronco va en @%d y %s. Se publica solo al ponerse en verde: no hay que volver a publicar.", v.Tip, why)
+	}
+	switch {
+	case v.Published == 0 && v.Tip == 0:
+		return "empty", "El tronco todavía no tiene ningún cambio: se publica solo cuando entre uno."
+	case v.Published == 0 && !v.VerifyOn:
+		return "verification_off", "No hay nada publicado: la verificación del proyecto está apagada y no habrá verde. Enciende la verificación; publicar `tronco` sin exigir verde lo decide una persona."
+	case v.Published == 0:
+		return "not_green", fmt.Sprintf("No hay nada publicado: ningún cambio ha pasado todavía las pruebas (el tronco va en @%d).", v.Tip)
+	case v.FolderMissing:
+		return "folder_missing", strings.TrimSpace(fmt.Sprintf("En @%d no existe la carpeta «%s»: todo responde 404. Entra un cambio que la traiga o cambia `folder`. %s", v.Published, folder, behind))
+	case v.NoIndex:
+		return "no_index", strings.TrimSpace(fmt.Sprintf("En @%d la carpeta no tiene index.html: la portada responde 404. jighub no construye nada: tiene que entrar el HTML ya generado. %s", v.Published, behind))
+	case behind != "":
+		return "behind", behind
+	}
+	return "", ""
 }
 
 // SetSites registra las rutas de sitios.
@@ -44,6 +92,13 @@ type siteJSON struct {
 	Blocked       bool       `json:"blocked"` // lo apagó la administración de la instalación
 	BlockedReason string     `json:"blocked_reason,omitempty"`
 	Withdrawn     bool       `json:"withdrawn"` // el proyecto está retirado y no se sirve
+	// Lo que sigue solo se rellena con el sitio encendido y servible.
+	Published     uint64 `json:"published"` // el @N que sirve ahora; 0, nada
+	Tip           uint64 `json:"tip"`
+	LoginRequired bool   `json:"login_required"`        // solo se abre con la sesión de un navegador
+	Problem       string `json:"problem,omitempty"`     // empty | verification_off | not_green | folder_missing | no_index | behind | no_status
+	Detail        string `json:"detail,omitempty"`      // el problema en una frase, con cómo arreglarlo
+	PreviewURL    string `json:"preview_url,omitempty"` // la vista previa del @N pedido con `?at=`
 }
 
 type siteIn struct {
@@ -51,14 +106,16 @@ type siteIn struct {
 	Publish *string `json:"publish,omitempty"` // tronco | verde
 }
 
-// siteProject resuelve el proyecto y pide el permiso de ajustes, que es el de toda esta familia de rutas.
+// siteProject resuelve el proyecto y pide quien mantiene, con el permiso de publicar en el token (authz.ProjectSite). Para
+// leer vale también el de ajustes.
 func (a *API) siteProject(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, store.Project, bool) {
 	org, p, _, found := a.projectFor(w, r, c)
 	if !found {
 		return org, p, false
 	}
-	if !a.can(r.Context(), c, authz.ProjectSettings, p) {
-		a.deny(w, r, c, authz.ProjectSettings, "project", p.ID.String())
+	read := r.Method == http.MethodGet && a.can(r.Context(), c, authz.ProjectSettings, p)
+	if !read && !a.can(r.Context(), c, authz.ProjectSite, p) {
+		a.deny(w, r, c, authz.ProjectSite, "project", p.ID.String())
 		return org, p, false
 	}
 	return org, p, true
@@ -88,6 +145,40 @@ func (a *API) siteOut(w http.ResponseWriter, r *http.Request, org store.Organiza
 	if row.Enabled && row.EnabledAt.Valid {
 		out.EnabledAt = &row.EnabledAt.Time
 	}
+	if row.Enabled && !row.BlockedAt.Valid && !withdrawn && a.sites.Serving != nil {
+		// Que jig no responda no esconde la dirección ni lo guardado.
+		v, err := a.sites.Serving(r.Context(), p, row.Folder, row.Mode)
+		out.LoginRequired = v.LoginRequired
+		if err != nil {
+			slog.WarnContext(r.Context(), "sitios: no se pudo ver qué se sirve", "proyecto", p.Slug, "error", err)
+			out.Problem, out.Detail = "no_status", "No se pudo leer el proyecto en jig: ahora no se sabe qué @N se sirve. Vuelve a probar en unos segundos."
+		} else {
+			out.Published, out.Tip = v.Published, v.Tip
+			out.Problem, out.Detail = siteProblem(row.Folder, row.Mode, v)
+		}
+	}
+	if raw := r.URL.Query().Get("at"); raw != "" && r.Method == http.MethodGet {
+		n, err := strconv.ParseUint(strings.TrimPrefix(raw, "@"), 10, 64)
+		if err != nil || n == 0 {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "`at` es el número de un cambio, por ejemplo 12.")
+			return
+		}
+		if !row.Enabled || row.BlockedAt.Valid || withdrawn {
+			fail(w, http.StatusConflict, "conflict", "La vista previa existe con el sitio encendido y sirviéndose: enciéndelo antes.")
+			return
+		}
+		// Tip 0 es que no se pudo leer: la vista previa de un @N que no existe contesta 404 ella sola.
+		if out.Tip > 0 && n > out.Tip {
+			fail(w, http.StatusUnprocessableEntity, "invalid", fmt.Sprintf("El tronco va en @%d.", out.Tip))
+			return
+		}
+		host, fits := sites.PreviewLabel(sites.Label(org.Slug, p.Slug, p.ID), n)
+		if !fits {
+			fail(w, http.StatusUnprocessableEntity, "invalid", "Ese número es demasiado grande.")
+			return
+		}
+		out.PreviewURL = a.sites.URL(host)
+	}
 	ok(w, out)
 }
 
@@ -101,30 +192,26 @@ func (a *API) siteGet(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 }
 
-// sitePut cambia la carpeta o el modo de un sitio encendido. Solo una persona, como en la web.
+// sitePut enciende el sitio, o cambia la carpeta y el modo del que ya lo está. Vale una persona o un agente que mantenga, con
+// project.visibility en el token (un agente, nunca más que quien responde por él). El sitio lo ve quien ve el proyecto, así que encenderlo no
+// enseña al público nada que no pudiera leer ya: si un día un sitio tuviera su propia visibilidad, abrir el de un proyecto
+// que no es público sería solo de una persona en la web.
 func (a *API) sitePut(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, allowed := a.siteProject(w, r, c)
 	if !allowed {
 		return
 	}
-	if !c.actor.IsHuman() {
-		fail(w, http.StatusForbidden, "forbidden", "El sitio lo cambia una persona, no un agente.")
-		return
-	}
 	var in siteIn
-	if !readJSON(w, r, &in) {
+	// Estricto: un `{"enabled":false}` no puede acabar encendiendo.
+	if !readStrict(w, r, &in) {
 		return
 	}
 	row, read := a.siteRow(w, r, p)
 	if !read {
 		return
 	}
-	switch {
-	case row.BlockedAt.Valid:
+	if row.BlockedAt.Valid {
 		fail(w, http.StatusForbidden, "site_blocked", "La administración de la instalación apagó este sitio.")
-		return
-	case !row.Enabled:
-		fail(w, http.StatusForbidden, "web_only", "El sitio se enciende en la web, en Ajustes → Sitio.")
 		return
 	}
 	mode, folder := row.Mode, row.Folder
@@ -132,7 +219,7 @@ func (a *API) sitePut(w http.ResponseWriter, r *http.Request, c caller) {
 		mode = *in.Publish
 	}
 	if mode != sites.ModeTrunk && mode != sites.ModeGreen {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "`publish` es `tronco` o `verde`.")
+		failChoice(w, http.StatusUnprocessableEntity, "invalid", "publish", []string{sites.ModeTrunk, sites.ModeGreen})
 		return
 	}
 	if in.Folder != nil {
@@ -141,31 +228,55 @@ func (a *API) sitePut(w http.ResponseWriter, r *http.Request, c caller) {
 			fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 			return
 		}
-		if clean != folder {
-			at, missing, err := a.sites.FolderCheck(r.Context(), p, clean)
-			if err != nil {
-				a.failJD(w, err)
-				return
-			}
-			if missing {
-				fail(w, http.StatusUnprocessableEntity, "invalid", fmt.Sprintf("No hay ninguna carpeta así en la punta del tronco (@%d).", at))
-				return
-			}
-		}
 		folder = clean
 	}
-	saved, err := a.d.Q.UpdateProjectSite(r.Context(), store.UpdateProjectSiteParams{ProjectID: p.ID, Label: sites.Label(org.Slug, p.Slug, p.ID),
-		Folder: folder, Mode: mode})
-	if errors.Is(err, pgx.ErrNoRows) { // lo apagaron mientras tanto
-		fail(w, http.StatusForbidden, "web_only", "El sitio se apagó mientras se cambiaba. Se enciende en la web, en Ajustes → Sitio.")
+	// Al encender se mira también la carpeta guardada de antes: pudo desaparecer del tronco.
+	if folder != "" && (folder != row.Folder || !row.Enabled) {
+		at, missing, err := a.sites.FolderCheck(r.Context(), p, folder)
+		if err != nil {
+			a.failJD(w, err)
+			return
+		}
+		if missing {
+			fail(w, http.StatusUnprocessableEntity, "invalid", fmt.Sprintf("No hay ninguna carpeta así en la punta del tronco (@%d).", at))
+			return
+		}
+	}
+	// Un agente no deja de exigir verde (una fila guardada tiene nombre, también la de un sitio apagado): ese es el rodeo.
+	if !c.actor.IsHuman() && row.Label != "" && row.Mode == sites.ModeGreen && mode == sites.ModeTrunk {
+		fail(w, http.StatusForbidden, "people_only", "Publicar la punta sin exigir verde afloja lo que puso el sitio: lo hace una persona. Tú puedes pasarlo a `verde`.")
+		return
+	}
+	label := sites.Label(org.Slug, p.Slug, p.ID)
+	action := "site.update"
+	var saved store.ProjectSite
+	var err error
+	if row.Enabled {
+		// Cambiar nunca enciende: un apagado hecho a la vez no se deshace.
+		saved, err = a.d.Q.UpdateProjectSite(r.Context(), store.UpdateProjectSiteParams{ProjectID: p.ID, Label: label, Folder: folder, Mode: mode})
+	} else {
+		action = "site.enable"
+		saved, err = a.d.Q.SaveProjectSite(r.Context(), store.SaveProjectSiteParams{ProjectID: p.ID, Label: label, Folder: folder, Mode: mode,
+			EnabledBy: &c.actor.ID})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		if row.Enabled {
+			fail(w, http.StatusConflict, "conflict", "El sitio se apagó mientras se cambiaba y no se volvió a encender. Si lo quieres encendido, mándalo otra vez.")
+		} else {
+			fail(w, http.StatusForbidden, "site_blocked", "La administración de la instalación apagó este sitio.")
+		}
 		return
 	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo guardar el sitio.")
 		return
 	}
-	a.au.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &org.ID, Action: "site.update", ResourceKind: "project",
+	a.au.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &org.ID, Action: action, ResourceKind: "project",
 		ResourceID: p.ID.String(), IP: c.ip, Detail: map[string]any{"carpeta": folder, "publicar": mode, "origen": "api"}}.By(c.actor))
+	if !row.Enabled {
+		hechos.Anotar(r.Context(), a.d.Q, p, hechos.SiteEnabled, c.actor, nil)
+		hechos.AvisarSitio(r.Context(), a.d.Q, p, c.actor, true)
+	}
 	a.siteOut(w, r, org, p, saved)
 }
 
@@ -182,6 +293,8 @@ func (a *API) siteDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	if n > 0 {
 		a.au.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &org.ID, Action: "site.disable", ResourceKind: "project",
 			ResourceID: p.ID.String(), IP: c.ip, Detail: map[string]any{"origen": "api"}}.By(c.actor))
+		hechos.Anotar(r.Context(), a.d.Q, p, hechos.SiteDisabled, c.actor, nil)
+		hechos.AvisarSitio(r.Context(), a.d.Q, p, c.actor, false)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

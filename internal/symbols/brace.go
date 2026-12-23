@@ -108,11 +108,12 @@ func extractBrace(text string, l langDef) []Symbol {
 		}
 		atDecl := l.noBraces || depth == curDepth
 		if atDecl && strings.TrimSpace(m) != "" {
+			head := m[:min(len(m), maxDeclLine)] // las reglas van ancladas al principio: una línea enorme no se recorre entera
 			for _, r := range l.rules {
 				if inContainer && r.ctx&cMember == 0 || !inContainer && r.ctx&cTop == 0 {
 					continue
 				}
-				sub := r.re.FindStringSubmatchIndex(m)
+				sub := r.re.FindStringSubmatchIndex(head)
 				if sub == nil {
 					continue
 				}
@@ -232,7 +233,8 @@ func scopeNames(stack []scope) string {
 // Topes de la cadena de ámbito de un símbolo.
 const (
 	maxScopeNames = 8
-	maxScopeName  = 80 // bytes de cada nombre
+	maxScopeName  = 80   // bytes de cada nombre
+	maxDeclLine   = 2000 // bytes de una línea en los que se busca una declaración
 )
 
 func clipName(s string) string {

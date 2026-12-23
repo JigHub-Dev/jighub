@@ -7,6 +7,8 @@ orden: 35
 
 Un perfil puede mostrar, bajo los datos de la cuenta, unas insignias. No son premios: cada una es un hecho que jig o jighub pueden comprobar (lands que siguen en el tronco, corridas del verificador, propuestas unidas, la fecha en que se creó la cuenta). No hay niveles, puntos, rachas ni ranking.
 
+Las imágenes para el README de un proyecto (estado del tronco, última versión, tareas para empezar) son otra cosa: ver [Descubrir](/ayuda/descubrir).
+
 ## Cómo se evita inflarlas
 
 - Lo que habla de **aportar** cuenta solo lands en proyectos que no son propios: los de organizaciones en las que la cuenta no es dueña.

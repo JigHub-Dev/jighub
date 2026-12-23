@@ -33,7 +33,6 @@ type suspensionHidden struct {
 	Projects map[uuid.UUID]string `json:"projects,omitempty"` // la visibilidad que tenían
 	// Sus salidas pausadas y lo ocultado en proyectos ajenos (suspension_salidas.go).
 	Webhooks    []uuid.UUID        `json:"webhooks,omitempty"`
-	Mirrors     []uuid.UUID        `json:"mirrors,omitempty"`
 	PushMirrors []uuid.UUID        `json:"push_mirrors,omitempty"` // envíos a repositorios externos
 	Comments    []uuid.UUID        `json:"comments,omitempty"`     // ids de conv_moderation
 	Discussions []hiddenDiscussion `json:"discussions,omitempty"`

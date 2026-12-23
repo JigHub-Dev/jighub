@@ -17,12 +17,37 @@ En el proyecto, **Ajustes, Congelación**. La pone una persona que administra el
 - **El motivo**, que verá quien se encuentre la puerta cerrada.
 - **Quién puede saltársela**: hasta 20 personas que ya puedan meter cambios en el proyecto.
 
+Con **Repetir cada semana**, al acabar se pone la siguiente a la misma hora (UTC), por ejemplo cada viernes a las 18:00 hasta
+el lunes. Dura como mucho 6 días, y quitarla acaba la serie. Para entrar algo una sola vez, usa un pase.
+
 Caben 20 ventanas sin acabar. Una ventana no se edita: se quita y se pone otra.
+
+Sin la web: `{{terminal}} congelaciones <organización/proyecto>` y `list_freezes` las enseñan; `{{terminal}} congelacion crear|quitar`,
+`create_freeze` y `end_freeze` las ponen y las quitan con el token de una persona que administra el proyecto. La cuenta de un
+agente puede verlas, no ponerlas, quitarlas ni pedir un pase.
+
+## Toda la organización
+
+Un dueño puede congelar a la vez todos los proyectos: en la organización, **Reglas, Congelación de toda la organización**
+(`/orgs/{org}/congelacion`). Se elige cada proyecto entero o solo su tronco principal. En cada proyecto sale como una ventana
+más, con sus pases, y no se quita desde él: se quita entera desde la organización. El proyecto que se cree, se desarchive o
+llegue mientras dura la recibe en un minuto aproximadamente. Caben 10 sin acabar.
+
+`GET /api/v1/orgs/{org}/freezes`, `list_freezes` con `org` y `{{terminal}} org congelaciones <organización>` las enseñan.
+También se ponen y se quitan sin la web: `POST /api/v1/orgs/{org}/freezes` y `DELETE …/freezes/{id}`, `create_freeze` y `end_freeze` con
+`org`, y `{{terminal}} org congelacion crear|quitar`. El token tiene que ser de un dueño, sin recortar a proyectos y con
+«congelaciones de toda la organización» marcado. La cuenta de un agente no puede.
 
 ## Saltársela
 
-Las personas elegidas abren un **pase** en esa misma página, con un motivo. El pase dura una hora y vale para lo que hagan con
-su cuenta: la web, la API y `jig`. No vale para sus agentes. El motivo y lo que entre con el pase quedan en la auditoría.
+Las personas elegidas como excepción abren un **pase** en la página de la ventana, con un motivo. El pase dura una hora y vale
+para lo que hagan con su cuenta: la web, la API y `jig`. No vale para sus agentes. El motivo y lo que entre con el pase quedan
+en la auditoría.
+
+Una persona que puede meter cambios y no está en la excepción **pide un pase** con su motivo: en esa página, con `freeze_pass_request` o
+con `{{terminal}} congelacion pedir-pase <organización/proyecto> <id> --motivo "…"`. Lo aprueba o rechaza en la web otra
+persona que administra el proyecto (si la congelación es de toda la organización, un dueño). Pedirlo no deja entrar nada; si lo
+aprueban, el pase dura una hora. Quien lo pidió puede retirarlo y le llega un aviso con la respuesta.
 
 ## Qué frena y qué no
 
@@ -51,7 +76,7 @@ los pases no sirven: para dejar entrar algo hay que quitar la ventana.
 
 | Por dónde entra | Todo el proyecto | Un solo tronco |
 |---|---|---|
-| Web y API de jighub: editar, subir, unir, revertir, sugerencias, aprobar, espejo | Se frena | Se frena |
+| Web y API de jighub: editar, subir, unir, revertir, sugerencias, aprobar | Se frena | Se frena |
 | `jig` desde otra máquina, por red | Se frena | Se frena si el jig de la instalación distingue troncos; si no, solo se avisa |
 | `jig` por el socket local del servidor | No se frena | No se frena |
 | Reversiones que hace solo el verificador de jig | No se frenan | No se frenan |
@@ -65,10 +90,16 @@ ventana lo dice.
 Con un jig anterior los troncos cortos de las propuestas no se congelan: se puede seguir subiendo versiones. Lo que no se puede es
 unirlas.
 
-«Unir cuando pase» sigue pedido y une al acabar la ventana. Un espejo entrante espera y se reintenta solo.
+«Unir cuando pase» sigue pedido y une al acabar la ventana.
+
+## Si algo entra de todos modos
+
+Cuando un cambio entra en un tronco congelado, `principal` u otro (por el socket local, con un jig que no aplica la ventana o
+con un permiso entregado justo antes), quien mantiene el proyecto lo ve en **Para mirar** como «Reglas saltadas» y queda en la
+auditoría. Si había un pase abierto en ese momento, solo queda en la auditoría. No se revierte nada solo.
 
 ## Por la API
 
 `GET /api/v1/projects/{org}/{project}/freezes` lista las ventanas (`jig_pending`: jig aún no la tiene; `removing`: quitada y
-sin confirmar en jig; `proposals_open`: es de todo el proyecto y deja subir versiones de propuestas); `POST` pone una y `DELETE …/freezes/{id}` la quita. El pase
-se abre solo en la web. Lo que una ventana frena responde 403 `cannot_land_now`. Ver [la API](/ayuda/api).
+sin confirmar en jig; `proposals_open`: es de todo el proyecto y deja subir versiones de propuestas); `POST` pone una (`weekly` la repite cada semana) y `DELETE …/freezes/{id}` la quita. El pase
+se abre y se aprueba solo en la web. Lo que una ventana frena responde 403 `cannot_land_now`. Ver [la API](/ayuda/api).

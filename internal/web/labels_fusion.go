@@ -151,14 +151,18 @@ func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	s.avisoSet(w, "ok", "«"+m.From.Name+"» se fusionó en «"+m.Into.Name+"» y ya no existe. "+countLabel(m.Issues, "issue", "issues")+" cambiaron de etiqueta.")
-	http.Redirect(w, r, ref.Base()+"/etiquetas", http.StatusSeeOther)
+	to := ref.Base() + "/etiquetas"
+	if m.Doubles.Issues > 0 {
+		to += "?fusion=1&dobles=" + m.Into.ID.String()
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 func (s *Server) mergeFail(w http.ResponseWriter, r *http.Request, ref ProjectRef, err error) {
 	switch {
 	case errors.Is(err, labels.ErrNotFound):
 		s.notFound(w, r)
-	case errors.Is(err, labels.ErrMergeSame), errors.Is(err, labels.ErrMergeInherited):
+	case errors.Is(err, labels.ErrMergeSame), errors.Is(err, labels.ErrMergeInherited), errors.Is(err, labels.ErrMergePeople):
 		s.avisoSet(w, "peligro", "No se cambió nada: "+err.Error()+".")
 		http.Redirect(w, r, ref.Base()+"/etiquetas", http.StatusSeeOther)
 	default:

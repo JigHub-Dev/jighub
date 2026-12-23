@@ -38,12 +38,36 @@ func (a *API) SetCommunity(t CommunityTools) {
 	a.registerAvisos()
 	a.com = t
 	a.registerDiscussions()
-	a.registerContributing() // contribuir.go
-	a.registerStarters()     // para_empezar.go
-	a.registerSimilar()      // parecidos.go
-	a.registerTopicFollows() // temas.go
-	a.registerCollections()  // colecciones.go
-	a.registerCitation()     // cita.go
+	a.registerContributing()     // contribuir.go
+	a.registerCommunityHealth()  // comunidad_salud.go
+	a.registerStarters()         // para_empezar.go
+	a.registerSimilar()          // parecidos.go
+	a.registerPublicAgents()     // agentes_publicos.go
+	a.registerTopicFollows()     // temas.go
+	a.registerFollowedActivity() // actividad_propia.go
+	a.registerCollections()      // colecciones.go
+	a.registerCollectionWrites()
+	a.registerOwnProfile()           // perfil_propio.go
+	a.registerReactions()            // reacciones.go
+	a.registerLinks()                // enlaces.go
+	a.registerCitation()             // cita.go
+	a.registerPresentation()         // presentacion.go
+	a.registerContributors()         // pulso_gente.go
+	a.registerHelpCredits()          // reconocidas.go
+	a.registerCreditsFile()          // creditos.go
+	a.registerOpenCaps()             // moderacion_topes.go
+	a.registerClaims()               // apartar.go
+	a.registerTakedowns()            // retiradas.go
+	a.registerInteractionLimit()     // moderacion_limite.go
+	a.registerOutside()              // moderacion_fuera.go
+	a.registerOutreach()             // difusion.go
+	a.registerPeriod()               // pulso_periodo.go
+	a.registerOrgPeriod()            // pulso_org.go
+	a.registerDuplicates()           // duplicados.go
+	a.registerAreas()                // pulso_mantienen.go
+	a.registerAwaiting()             // esperan.go
+	a.registerDiscussionInactivity() // inactivas.go
+	a.registerHelpOffers()           // ofrecimientos.go
 }
 
 const blockedMessage = "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad."

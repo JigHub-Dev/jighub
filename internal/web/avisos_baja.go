@@ -18,6 +18,9 @@ func init() {
 	})
 }
 
+// UnsubscribeKey es la clave de los enlaces de baja de esta instalación: la misma aunque se cambie JIGHUB_SECRET_KEY.
+func (s *Server) UnsubscribeKey() []byte { return s.unsubDerived }
+
 // SetUnsubscribe da la clave con la que se firman los enlaces de baja; sin ella ningún enlace vale.
 func (s *Server) SetUnsubscribe(key []byte) { s.unsubKey = key }
 

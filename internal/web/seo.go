@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/politica"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -28,8 +29,11 @@ func (s *Server) abs(path string) string { return strings.TrimRight(s.cfg.BaseUR
 // clip deja un texto de una línea, sin marcas de markdown, de a lo sumo n letras.
 var mdNoise = strings.NewReplacer("`", "", "*", "", "#", "", ">", "", "\r", " ", "\n", " ", "\t", " ")
 
-func clip(s string, n int) string {
-	s = strings.Join(strings.Fields(mdNoise.Replace(s)), " ")
+func clip(s string, n int) string { return clipTitle(mdNoise.Replace(s), n) }
+
+// clipTitle es clip para un título: es texto llano, así que no se le quita nada («C#», «a > b», «<nombre>»).
+func clipTitle(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
@@ -123,27 +127,90 @@ func (s *Server) metaProfile(u *store.User, who store.User, desc string, lands i
 	}
 }
 
-// ---------- robots.txt ----------
+// ---------- dirección canónica de las listas ----------
+
+// canonicalLists son las listas de un proyecto que se filtran o se paginan y no siempre llevan Meta.
+var canonicalLists = map[string]bool{
+	"GET /{org}/{proj}/issues": true, "GET /{org}/{proj}/propuestas": true, "GET /{org}/{proj}/tronco": true,
+	"GET /{org}/{proj}/versiones": true, "GET /{org}/{proj}/discusiones": true, "GET /{org}/{proj}/wiki": true,
+}
+
+// listCanonical es la dirección canónica de una lista: con solo la página, ella misma; con filtros u orden, la lista entera.
+// «tronco» elige qué se mira, así que se conserva.
+func listCanonical(path string, q url.Values) string {
+	keep := url.Values{}
+	filtered := false
+	for k := range q {
+		if k != "tronco" && k != "pagina" && k != "hasta" && q.Get(k) != "" {
+			filtered = true
+		}
+	}
+	if t := q.Get("tronco"); t != "" {
+		keep.Set("tronco", t)
+	}
+	if !filtered {
+		if n, err := strconv.Atoi(q.Get("pagina")); err == nil && n > 1 {
+			keep.Set("pagina", strconv.Itoa(n))
+		}
+		if n, err := strconv.ParseUint(q.Get("hasta"), 10, 64); err == nil && n > 0 {
+			keep.Set("hasta", strconv.FormatUint(n, 10))
+		}
+	}
+	if len(keep) == 0 {
+		return path
+	}
+	return path + "?" + keep.Encode()
+}
+
+// linkCanonical dice en una cabecera cuál es la dirección canónica, sin tocar lo que la página pone para compartir. Quien
+// llama ya comprobó que la página la ve cualquiera y que la pide alguien sin sesión.
+func (s *Server) linkCanonical(w http.ResponseWriter, pathq string) {
+	w.Header().Set("Link", "<"+s.abs(pathq)+`>; rel="canonical"`)
+}
+
+// ---------- robots.txt y mapa del sitio ----------
+
+// openToVisitors dice si la instalación admite visitas sin cuenta. Con el modo privado o con un tope de visibilidad no hay nada
+// público que enseñar a un buscador: se apagan el mapa del sitio y las visitas de robots.
+func (s *Server) openToVisitors(r *http.Request) (bool, error) {
+	private, err := politica.PrivateMode(r.Context(), s.q)
+	if err != nil || private {
+		return false, err
+	}
+	most, err := politica.MaxVisibility(r.Context(), s.q)
+	return err == nil && most == politica.Public, err
+}
 
 // robotsTxt permite lo público y cierra lo que no tiene sentido indexar: cuentas, ajustes, API, oauth, escrituras y las vistas pesadas de
-// un proyecto. Las páginas privadas se protegen con noindex y con el acceso, no con este archivo.
+// un proyecto. Las páginas privadas se protegen con noindex y con el acceso, no con este archivo. En una instalación sin visitas
+// sin cuenta se cierra entero.
 func (s *Server) robotsTxt(w http.ResponseWriter, r *http.Request) {
+	open, err := s.openToVisitors(r)
+	if err != nil { // sin saberlo no se invita a nadie: un 503 hace que el robot vuelva más tarde
+		s.logErr(r, err)
+		http.Error(w, "no pudimos comprobar la instalación", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	if !open {
+		_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
+		return
+	}
 	var b strings.Builder
 	b.WriteString("User-agent: *\nAllow: /\n")
 	for _, d := range []string{
-		"/ajustes", "/api/", "/oauth/", "/entrar", "/registro", "/recuperar", "/salir", "/invitacion/", "/avisos", "/para-mirar", "/hoy", "/preguntas$",
+		"/ajustes", "/api/", "/oauth/", "/entrar", "/registro", "/recuperar", "/salir", "/invitacion/", "/avisos", "/para-mirar", "/por-revisar", "/hoy", "/preguntas$",
 		"/proyectos", "/orgs/", "/moderacion", "/reportar", "/buscar", "/paleta", "/metrics", "/salud", "/listo",
 		// Dentro de un proyecto o de un perfil: ajustes, escrituras, vistas sin contenido propio y las que cuestan mucho.
 		"/*/*/ajustes", "/*/*/crudo/", "/*/*/historia", "/*/*/comparar", "/*/*/diff-rango/", "/*/*/buscar", "/*/*/estado$", "/*/*/ir$",
 		"/*/*/derivar", "/*/*/reportar", "/*/*/moderacion", "/*/*/discusiones/nueva", "/*/*/estrella", "/*/*/observar", "/*/*/comentarios/", "/*/*/vista-previa",
-		"/*/*/cambio/*/comentarios", "/*/*/cambio/*/vivo", "/*/*/cambio/*/diff.json", "/*/*/cambio/*/analisis.json", "/*/*/cambio/*/motivo.json", "/*/*/propuestas/*/motivo.json", "/*/*/propuestas/*.patch", "/*/*/propuestas/*.diff", "/*/*/cambio/*/revision", "/*/*/cambio/*/archivos",
+		"/*/*/cambio/*/comentarios", "/*/*/cambio/*/vivo", "/*/*/cambio/*/diff.json", "/*/*/cambio/*/resumen.json", "/*/*/cambio/*/analisis.json", "/*/*/propuestas/*/analisis/", "/*/*/cambio/*/motivo.json", "/*/*/propuestas/*/motivo.json", "/*/*/propuestas/*.patch", "/*/*/propuestas/*.diff", "/*/*/cambio/*/revision", "/*/*/cambio/*/archivos",
 		"/u/*/seguir", "/u/*/bloquear", "/u/*/reportar", "/colecciones/nueva", "/colecciones/*/editar",
 	} {
 		b.WriteString("Disallow: " + d + "\n")
 	}
 	b.WriteString("\nSitemap: " + s.abs("/sitemap.xml") + "\n")
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
 	_, _ = w.Write([]byte(b.String()))
 }
 
@@ -174,66 +241,70 @@ const smNS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 func smTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
 
 // sitemapURLs junta, en orden estable, Explorar con sus colecciones y temas, la documentación, las organizaciones, los proyectos, sus
-// discusiones y los perfiles públicos. Los cambios @N y los archivos se llegan desde la portada y no se listan (son demasiados e
-// inmutables). Se guarda cinco minutos.
+// discusiones, sus páginas de wiki y los perfiles públicos. Los cambios @N y los archivos se llegan desde la portada y no se
+// listan (son demasiados e inmutables). Se arma en cada petición, sin copia: lo que deja de ser público sale al momento.
 func (s *Server) sitemapURLs(r *http.Request) ([]smURL, error) {
-	return memo(s.cache, "sitemap", 5*time.Minute, func() ([]smURL, error) {
-		data, err := s.com.SitemapData(r.Context())
-		if err != nil {
-			return nil, err
+	data, err := s.com.SitemapData(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	orgMod := map[string]time.Time{}
+	var latest time.Time
+	for _, p := range data.Projects {
+		if !p.OrgHidden && p.LastMod.After(orgMod[p.Org]) {
+			orgMod[p.Org] = p.LastMod
 		}
-		orgMod := map[string]time.Time{}
-		var latest time.Time
-		for _, p := range data.Projects {
-			if p.LastMod.After(orgMod[p.Org]) {
-				orgMod[p.Org] = p.LastMod
-			}
-			if p.LastMod.After(latest) {
-				latest = p.LastMod
-			}
+		if p.LastMod.After(latest) {
+			latest = p.LastMod
 		}
-		out := []smURL{{Loc: s.abs("/"), LastMod: lastmod(latest)}}
-		// La documentación está incrustada en el binario: sin lastmod, porque cambia con cada versión de jighub.
-		out = append(out, smURL{Loc: s.abs("/ayuda")})
-		for _, p := range helpDocs().Pages {
-			out = append(out, smURL{Loc: s.abs("/ayuda/" + p.Slug)})
+	}
+	out := []smURL{{Loc: s.abs("/"), LastMod: lastmod(latest)}}
+	// La documentación está incrustada en el binario: sin lastmod, porque cambia con cada versión de jighub.
+	out = append(out, smURL{Loc: s.abs("/ayuda")})
+	for _, p := range helpDocs().Pages {
+		out = append(out, smURL{Loc: s.abs("/ayuda/" + p.Slug)})
+	}
+	// Colecciones y temas de Explorar: sin lastmod, porque no guardan cuándo cambió su contenido.
+	if cols := s.visibleCollections(r.Context(), nil); len(cols) > 0 {
+		out = append(out, smURL{Loc: s.abs("/colecciones")})
+		for _, c := range cols {
+			out = append(out, smURL{Loc: s.abs(c.Href)})
 		}
-		// Colecciones y temas de Explorar: sin lastmod, porque no guardan cuándo cambió su contenido.
-		if cols := s.visibleCollections(r.Context(), nil); len(cols) > 0 {
-			out = append(out, smURL{Loc: s.abs("/colecciones")})
-			for _, c := range cols {
-				out = append(out, smURL{Loc: s.abs(c.Href)})
-			}
+	}
+	if ts, err := s.com.Topics(r.Context(), 2000); err == nil {
+		names := make([]string, 0, len(ts))
+		for _, t := range ts {
+			names = append(names, t.Topic)
 		}
-		if ts, err := s.com.Topics(r.Context(), 2000); err == nil {
-			names := make([]string, 0, len(ts))
-			for _, t := range ts {
-				names = append(names, t.Topic)
-			}
-			sort.Strings(names)
-			for _, n := range names {
-				out = append(out, smURL{Loc: s.abs("/?tema=" + url.QueryEscape(n))})
-			}
+		sort.Strings(names)
+		if len(names) > 0 {
+			out = append(out, smURL{Loc: s.abs("/temas")})
 		}
-		orgs := make([]string, 0, len(orgMod))
-		for o := range orgMod {
-			orgs = append(orgs, o)
+		for _, n := range names {
+			out = append(out, smURL{Loc: s.abs("/?tema=" + url.QueryEscape(n))})
 		}
-		sort.Strings(orgs)
-		for _, o := range orgs {
-			out = append(out, smURL{Loc: s.abs("/" + o), LastMod: smTime(orgMod[o])})
-		}
-		for _, p := range data.Projects {
-			out = append(out, smURL{Loc: s.abs("/" + p.Org + "/" + p.Slug + "/"), LastMod: smTime(p.LastMod)})
-		}
-		for _, d := range data.Discussions {
-			out = append(out, smURL{Loc: s.abs("/" + d.Org + "/" + d.Slug + "/discusiones/" + strconv.Itoa(int(d.Number))), LastMod: smTime(d.LastMod)})
-		}
-		for _, p := range data.People {
-			out = append(out, smURL{Loc: s.abs("/u/" + p.Handle), LastMod: smTime(p.LastMod)})
-		}
-		return out, nil
-	})
+	}
+	orgs := make([]string, 0, len(orgMod))
+	for o := range orgMod {
+		orgs = append(orgs, o)
+	}
+	sort.Strings(orgs)
+	for _, o := range orgs {
+		out = append(out, smURL{Loc: s.abs("/" + o), LastMod: smTime(orgMod[o])})
+	}
+	for _, p := range data.Projects {
+		out = append(out, smURL{Loc: s.abs("/" + p.Org + "/" + p.Slug + "/"), LastMod: smTime(p.LastMod)})
+	}
+	for _, d := range data.Discussions {
+		out = append(out, smURL{Loc: s.abs("/" + d.Org + "/" + d.Slug + "/discusiones/" + strconv.Itoa(int(d.Number))), LastMod: smTime(d.LastMod)})
+	}
+	for _, p := range data.Wiki {
+		out = append(out, smURL{Loc: s.abs("/" + p.Org + "/" + p.Slug + "/wiki/" + p.Page), LastMod: smTime(p.LastMod)})
+	}
+	for _, p := range data.People {
+		out = append(out, smURL{Loc: s.abs("/u/" + p.Handle), LastMod: smTime(p.LastMod)})
+	}
+	return out, nil
 }
 
 func lastmod(t time.Time) string {
@@ -245,7 +316,7 @@ func lastmod(t time.Time) string {
 
 func (s *Server) writeXML(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(xml.Header))
 	enc := xml.NewEncoder(w)
 	enc.Indent("", " ")
@@ -254,6 +325,9 @@ func (s *Server) writeXML(w http.ResponseWriter, v any) {
 
 // sitemap responde /sitemap.xml: el listado entero si cabe en un archivo y, si no, un índice de /sitemap/N.xml.
 func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
+	if !s.sitemapOn(w, r) {
+		return
+	}
 	urls, err := s.sitemapURLs(r)
 	if err != nil {
 		http.Error(w, "no pudimos armar el mapa del sitio", http.StatusInternalServerError)
@@ -269,6 +343,20 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 		idx.Sitemaps = append(idx.Sitemaps, smURL{Loc: s.abs("/sitemap/" + strconv.Itoa(i+1) + ".xml"), LastMod: newest(chunk)})
 	}
 	s.writeXML(w, idx)
+}
+
+// sitemapOn contesta 404 en una instalación sin visitas sin cuenta.
+func (s *Server) sitemapOn(w http.ResponseWriter, r *http.Request) bool {
+	open, err := s.openToVisitors(r)
+	if err != nil {
+		s.logErr(r, err)
+		http.Error(w, "no pudimos armar el mapa del sitio", http.StatusServiceUnavailable)
+		return false
+	}
+	if !open {
+		s.notFound(w, r)
+	}
+	return open
 }
 
 // newest es el lastmod más reciente de un grupo (las fechas van en RFC 3339 UTC: comparan como texto).
@@ -289,6 +377,9 @@ func (s *Server) sitemapPart(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
+	if !s.sitemapOn(w, r) {
+		return
+	}
 	urls, err := s.sitemapURLs(r)
 	if err != nil {
 		http.Error(w, "no pudimos armar el mapa del sitio", http.StatusInternalServerError)
@@ -304,10 +395,10 @@ func (s *Server) sitemapPart(w http.ResponseWriter, r *http.Request) {
 // registerSEO cuelga robots, sitemap, tarjetas e insignia. Los segmentos sitemap.xml, sitemap y tarjeta.png están en `reserved`.
 func (s *Server) registerSEO(g, p *http.ServeMux) {
 	g.HandleFunc("GET /robots.txt", s.robotsTxt)
-	g.HandleFunc("GET /sitemap.xml", s.sitemap)
-	g.HandleFunc("GET /sitemap/{file}", s.sitemapPart)
+	g.HandleFunc("GET /sitemap.xml", s.visitorTurn(http.HandlerFunc(s.sitemap))) // sin copia: cada petición lo arma
+	g.HandleFunc("GET /sitemap/{file}", s.visitorTurn(http.HandlerFunc(s.sitemapPart)))
 	g.HandleFunc("GET /tarjeta.png", s.siteCard)
-	g.HandleFunc("GET /u/{handle}/tarjeta.png", s.profileCard)
-	p.HandleFunc("GET /{org}/tarjeta.png", s.orgCard)
+	g.HandleFunc("GET /u/{handle}/tarjeta.png", s.visitorTurn(http.HandlerFunc(s.profileCard))) // se cuenta en cada petición
+	p.HandleFunc("GET /{org}/tarjeta.png", s.visitorTurn(http.HandlerFunc(s.orgCard)))
 	p.HandleFunc("GET /{org}/{proj}/tarjeta.png", s.projectCard)
 }

@@ -24,9 +24,9 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/facturacion/facturas/{number}", s.acct(s.billingInvoice))
 		g.HandleFunc("GET /orgs/{org}/facturacion/facturas/{number}/descarga", s.acct(s.billingInvoiceDownload))
 		g.HandleFunc("GET /orgs/{org}/facturacion/limites", s.acct(s.limitsView))
-		g.HandleFunc("POST /orgs/{org}/facturacion/limites", s.acct(s.fresh(s.limitsSet)))
-		g.HandleFunc("POST /orgs/{org}/facturacion/limites/quitar", s.acct(s.fresh(s.limitsClear)))
-		g.HandleFunc("POST /admin/organizaciones/{org}/plan", s.adminOnly(s.fresh(s.adminSetPlan)))
+		g.HandleFunc("POST /orgs/{org}/facturacion/limites", s.acct(s.limitsSet))
+		g.HandleFunc("POST /orgs/{org}/facturacion/limites/quitar", s.acct(s.limitsClear))
+		g.HandleFunc("POST /admin/organizaciones/{org}/plan", s.adminOnly(s.adminSetPlan))
 	})
 	for k, v := range billingAuditLabels {
 		auditLabels[k] = v

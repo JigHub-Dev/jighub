@@ -103,6 +103,8 @@ func (vm *DiscussionFormVM) useTemplate() {
 // typed pone en el formulario lo que llegó en el envío.
 func (vm *DiscussionFormVM) typed(r *http.Request) {
 	vm.Title, vm.Body, vm.Options = r.PostFormValue("titulo"), r.PostFormValue("texto"), r.PostFormValue("opciones")
+	vm.Closes = r.PostFormValue("cierra")
+	vm.Multiple = r.PostFormValue("varias") != ""
 }
 
 // discussionFormFail responde a un envío que no abrió nada. Lo que la persona puede arreglar vuelve a pintar el formulario con

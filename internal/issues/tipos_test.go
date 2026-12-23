@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
@@ -70,7 +73,7 @@ func TestTiposDeIssue(t *testing.T) {
 	}
 
 	// Borrar el tipo deja el issue sin tipo.
-	if err := e.svc.DeleteType(ctx, org, *got.TypeID); err != nil {
+	if err := e.svc.DeleteType(ctx, org, authz.Actor{ID: uuid.New(), Kind: "person"}, *got.TypeID); err != nil {
 		t.Fatal(err)
 	}
 	got, err = e.svc.Load(ctx, e.cp, 1)

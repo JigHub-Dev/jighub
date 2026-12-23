@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/boards"
+	"jighub/internal/campoerr"
 )
 
 // GET …/boards/{number}/charts: las cifras de las gráficas de un tablero (docs/diseno/GRAFICAS-DE-TABLERO.md). Los permisos son
@@ -17,6 +18,9 @@ type chartRowJSON struct {
 	Open   int    `json:"open"`
 	Closed int    `json:"closed"`
 	Total  int    `json:"total"`
+	// Points suma el campo de esfuerzo del tablero o, sin él, la estimación de cada issue (`points_name` dice cuál).
+	Points     float64 `json:"points,omitempty"`
+	PointsDone float64 `json:"points_done,omitempty"`
 }
 
 type chartIterationJSON struct {
@@ -27,6 +31,9 @@ type chartIterationJSON struct {
 	Current  bool   `json:"current"`
 	Total    int    `json:"total"`
 	Closed   int    `json:"closed"`
+	// Como en las filas del reparto.
+	Points     float64 `json:"points,omitempty"`
+	PointsDone float64 `json:"points_done,omitempty"`
 }
 
 type chartDayJSON struct {
@@ -51,6 +58,9 @@ type chartsJSON struct {
 	FoldedGroups int            `json:"folded_groups"`
 	TotalItems   int            `json:"total_items"`
 	ClosedItems  int            `json:"closed_items"`
+	PointsName   string         `json:"points_name,omitempty"`
+	TotalPoints  float64        `json:"total_points,omitempty"`
+	PointsDone   float64        `json:"points_done,omitempty"`
 	// Iterations está vacío si el tablero no tiene un campo de iteración.
 	Iterations        []chartIterationJSON `json:"iterations"`
 	OmittedIterations int                  `json:"omitted_iterations"`
@@ -71,7 +81,7 @@ func (a *boardAPI) boardCharts(w http.ResponseWriter, r *http.Request, c caller)
 	q := r.URL.Query()
 	text := q.Get("q")
 	if len(text) > chartQueryMax {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "El filtro es demasiado largo.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "El filtro es demasiado largo.", campoerr.Dato{Field: "q", Max: chartQueryMax})
 		return
 	}
 	now := a.Boards.Today()
@@ -88,13 +98,14 @@ func (a *boardAPI) boardCharts(w http.ResponseWriter, r *http.Request, c caller)
 		}
 	}
 	if !found {
-		a.failBoard(w, boards.ErrField)
+		failChoice(w, http.StatusNotFound, "not_found", "by", boardChartKeys(d))
 		return
 	}
 	out := chartsJSON{By: split.By, Label: split.Label, Rows: []chartRowJSON{}, FoldedGroups: split.Folded,
-		TotalItems: split.Total, ClosedItems: split.Closed, Iterations: []chartIterationJSON{}}
+		TotalItems: split.Total, ClosedItems: split.Closed, Iterations: []chartIterationJSON{},
+		PointsName: split.Effort, TotalPoints: split.Points, PointsDone: split.PointsDone}
 	for _, row := range split.Rows {
-		out.Rows = append(out.Rows, chartRowJSON{Label: row.Label, Open: row.Open, Closed: row.Closed, Total: row.Total()})
+		out.Rows = append(out.Rows, chartRowJSON{Label: row.Label, Open: row.Open, Closed: row.Closed, Total: row.Total(), Points: row.Points, PointsDone: row.PointsDone})
 	}
 
 	iter, valid := scheduleField(d, q.Get("iteration_field"), boards.KindIteration)
@@ -103,9 +114,10 @@ func (a *boardAPI) boardCharts(w http.ResponseWriter, r *http.Request, c caller)
 		return
 	}
 	if iter != nil {
-		tallies := boards.Tallies(*iter, items)
+		tallies := d.EffortTallies(*iter, items)
 		if strings.TrimSpace(text) == "" {
-			old, err := a.Boards.ArchivedTallies(r.Context(), b, iter.ID, readable)
+			effort, _ := d.EffortField()
+			old, err := a.Boards.ArchivedTallies(r.Context(), b, iter.ID, readable, effort.ID)
 			if err != nil {
 				a.failBoard(w, err)
 				return
@@ -116,7 +128,7 @@ func (a *boardAPI) boardCharts(w http.ResponseWriter, r *http.Request, c caller)
 		out.OmittedIterations = omitted
 		for _, it := range rows {
 			out.Iterations = append(out.Iterations, chartIterationJSON{ID: it.ID.String(), Title: it.Title, StartsOn: it.Start.Format("2006-01-02"),
-				EndsOn: it.End.Format("2006-01-02"), Current: it.Current, Total: it.Total, Closed: it.Closed})
+				EndsOn: it.End.Format("2006-01-02"), Current: it.Current, Total: it.Total, Closed: it.Closed, Points: it.Points, PointsDone: it.PointsDone})
 		}
 		if it, found := boards.PickIteration(*iter, q.Get("iteration"), now); found {
 			burn := boards.BurnupOf(it, tallies, now)

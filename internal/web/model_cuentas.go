@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
+	"jighub/internal/aparatos"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
@@ -79,10 +81,12 @@ type TokenRow struct {
 	Prefix   string
 	Perms    []string
 	Projects []string // vacío: todos los del titular
-	Created  time.Time
-	Expires  time.Time
-	LastUsed time.Time
-	Replaced bool // ya se rotó: sigue valiendo hasta que venza
+	// Environments son los únicos en los que puede desplegar; vacío: en todos.
+	Environments []string
+	Created      time.Time
+	Expires      time.Time
+	LastUsed     time.Time
+	Replaced     bool // ya se rotó: sigue valiendo hasta que venza
 }
 
 // TokensVM es la pantalla de tokens de una cuenta (la propia o la de un agente).
@@ -107,6 +111,8 @@ type AgentRow struct {
 	Responsible string // «tú» o la organización
 	Tokens      int
 	Href        string
+	Summary     *aparatos.AgentSummary // de un vistazo; nil si quien mira no lo gestiona (agentes_resumen.go)
+	Day         *AgentDay              // lo de hoy (agentes_hoy.go); nil si no lo gestiona o está desactivado
 }
 
 // AgentsVM es la lista de agentes de una persona o de una organización.
@@ -115,9 +121,16 @@ type AgentsVM struct {
 	Agents []AgentRow
 	Base   string // /ajustes/agentes o /orgs/<org>/agentes
 	Org    *store.Organization
-	Orgs   []store.Organization // organizaciones donde puede crear agentes (solo en Ajustes)
-	Roles  []authz.Role
-	Form   struct{ Handle, Name, Bio string }
+	// Needs son los que piden atención; OnlyNeeds enseña solo esos (agentes_hoy.go).
+	Needs     int
+	OnlyNeeds bool
+	// CanCreate: en la lista de una organización, quien mira puede crear agentes en ella.
+	CanCreate bool
+	Orgs      []store.Organization // organizaciones donde puede crear agentes (solo en Ajustes)
+	Roles     []authz.Role
+	Form      struct{ Handle, Name, Bio string }
+	// Incoming son los agentes que otra persona pide pasarle a quien mira (solo en Ajustes).
+	Incoming []store.ListAgentTransfersToRow
 }
 
 // AgentRoleRow es un acceso de un agente a un proyecto.
@@ -132,6 +145,7 @@ type AgentRoleRow struct {
 type AgentVM struct {
 	Hours  string // cómo está su horario ahora (agent_hours.go)
 	Trunks string // en qué troncos puede entrar (agent_trunks.go)
+	Queue  string // qué puede tomar de las colas (agent_queue_rules.go)
 	Page
 	Agent     store.User
 	Base      string // ruta base de la gestión del agente
@@ -143,6 +157,11 @@ type AgentVM struct {
 	OrgBound  bool // responde por una organización privada: solo actúa dentro de ella
 	PhotoHash string
 	Limits    AgentLimitsVM // sección «Topes» (topes_agente.go)
+	PausedBy  string        // quién puso la pausa (agentes_pausa.go)
+	// Pasar la responsabilidad (agentes_traspaso.go): solo lo ve quien responde hoy por el agente.
+	Transferable  bool
+	TransferTo    string // a quién se le pidió y no ha contestado
+	TransferUntil time.Time
 }
 
 // OrgsVM es la lista de organizaciones de una persona.
@@ -170,14 +189,21 @@ type OrgRow struct {
 // OrgVM es lo común a las pantallas de una organización.
 type OrgVM struct {
 	Page
-	Org  store.Organization
-	Role authz.Role
-	Tab  string
+	Org     store.Organization
+	Role    authz.Role
+	Tab     string
+	HasDuty bool // quien mira tiene algún cargo (org_cargos.go)
 	// Se rellena según la pestaña.
 	Projects   []OrgProjectRow
 	Filter     *PropertyFilterVM // filtro por propiedades (propiedades.go); nil si no hay ninguna definida
 	Unregister []string          // proyectos de jigd que aún no están en jighub
 	Members    []MemberRow
+	// MemberFilter acota Members; MemberTotal son los que hay sin filtrar.
+	MemberFilter accounts.MemberFilter
+	MemberTotal  int
+	// BulkTeams son los equipos a los que se puede sumar en bloque; MarkAll pinta marcados a todos (miembros_lote.go).
+	BulkTeams  []TeamLink
+	MarkAll    bool
 	Invites    []InviteRow
 	NewInvite  string // enlace recién creado
 	LinkSignup string // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
@@ -233,6 +259,9 @@ type InviteRow struct {
 	Expires time.Time
 	By      string // quién lo creó
 	Claimed string // quién creó su cuenta con él y todavía no aceptó
+	Uses    int
+	Used    int
+	Joined  []string
 	// AccessUntil es el día en que caducará el acceso que da, ya escrito; vacío si no caduca.
 	AccessUntil string
 }
@@ -273,6 +302,8 @@ type TeamVM struct {
 	ViaSubteams []store.ListSubteamMembersRow
 	// Pedir entrar (equipos_peticiones.go).
 	CanMembers bool // administra equipos o mantiene este: suma, quita y contesta
+	// Manageable son los proyectos cuyo acceso decide quien mira, para dárselo al equipo en bloque.
+	Manageable []accounts.TeamProject
 	CanAsk     bool // miembro de la organización que puede pedir entrar
 	Asked      bool // ya lo pidió y está sin contestar
 	SelfFed    bool // lo llena el proveedor de identidad
@@ -283,6 +314,8 @@ type TeamVM struct {
 	Fed      []string
 	Choices  []TeamChoice
 	CanAllow bool
+	// ReviewRule es cómo se reparte lo que se le pide revisar (accounts.SetTeamReviewRule).
+	ReviewRule store.TeamReviewRule
 }
 
 // TeamChoice es un padre posible y lo que da.
@@ -308,24 +341,25 @@ type AuditRow struct {
 // ProjectSettingsVM es Ajustes de un proyecto (General y Acceso).
 type ProjectSettingsVM struct {
 	Page
-	Ref        ProjectRef
-	Tab        string
-	MyRole     authz.Role
-	CanAccess  bool // dueño del proyecto: acceso, visibilidad
-	CanPush    bool // hay pestaña «Envío a git»: la instalación lo admite o ya hay un destino que apagar
-	Visibility []VisOpt
-	Roles      []ProjectRoleRow
-	Teams      []store.Team
-	AllRoles   []authz.Role
-	OrgRole    authz.Role
-	Badge      BadgeVM // «Insignia para tu README» (insignia.go)
-	Closing    string  // en qué difiere jig de lo que dice la visibilidad (jigNote)
-	JigLink    string  // página del enlace con jig, si el registro está desligado
-	ByInvite   bool    // la nube: quien no es de la organización acepta antes de tener acceso
-	Pending    []NamedInvite
-	Links      []InviteRow
-	NewLink    string // enlace recién creado
-	LinkSignup string // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
+	Ref         ProjectRef
+	Tab         string
+	MyRole      authz.Role
+	CanAccess   bool // dueño del proyecto: acceso, visibilidad
+	CanPush     bool // hay pestaña «Envío a git»: la instalación lo admite o ya hay un destino que apagar
+	Visibility  []VisOpt
+	Roles       []ProjectRoleRow
+	Teams       []store.Team
+	AllRoles    []authz.Role
+	OrgRole     authz.Role
+	Badge       BadgeVM // «Insignia para tu README» (insignia.go)
+	Closing     string  // en qué difiere jig de lo que dice la visibilidad (jigNote)
+	JigLink     string  // página del enlace con jig, si el registro está desligado
+	ByInvite    bool    // la nube: quien no es de la organización acepta antes de tener acceso
+	Pending     []NamedInvite
+	Links       []InviteRow
+	NewLink     string          // enlace recién creado
+	LinkSignup  string          // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
+	CustomRoles []CustomRoleRow // los roles propios que se pueden poner aquí (roles_propios.go)
 }
 
 // VisOpt es una opción de visibilidad.
@@ -350,6 +384,7 @@ type ProjectRoleRow struct {
 	// Expires es cuándo caduca, ya escrito; ExpiresValue, el día del campo de fecha. Vacíos: no caduca.
 	Expires, ExpiresValue string
 	Next                  authz.Role // a qué rol vuelve al vencer; vacío si a ninguno
+	Custom                string     // nombre del rol propio que tiene encima de Role (roles_propios.go)
 }
 
 // InvitePage es la pantalla pública de una invitación.

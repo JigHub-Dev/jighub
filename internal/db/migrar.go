@@ -188,6 +188,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, pasos ...Paso) error {
 		if err := aplicar(ctx, pool); err != nil {
 			return err
 		}
+		if !p.BaseVacia && slices.ContainsFunc(p.Goose, revisaOrganizacion) {
+			avisarDescuadres(ctx, pool)
+		}
 		for _, paso := range pasos {
 			if err := dar(ctx, pool, paso); err != nil {
 				return fmt.Errorf("%s: %w", paso.Nombre, err)
@@ -256,6 +259,39 @@ func aplicar(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("migraciones de river: %w", err)
 	}
 	return nil
+}
+
+// revisaOrganizacion dice si la migración es una de las que empezaron a comprobar la organización de una fila (contra su padre,
+// contra su proyecto): las filas descuadradas de antes siguen como estaban y se dicen una vez, al aplicarlas.
+func revisaOrganizacion(migracion string) bool {
+	return strings.HasPrefix(migracion, "20261231887200_") || strings.HasPrefix(migracion, "20261231887300_")
+}
+
+// Descuadre es una tabla (o tabla.columna de proyecto) con filas cuya organización no es la de su fila padre o su proyecto.
+type Descuadre struct {
+	Tabla string
+	Filas int64
+}
+
+// Descuadres cuenta esas filas en toda la instalación, sin mirar su contenido ni cambiar nada.
+func Descuadres(ctx context.Context, pool *pgxpool.Pool) ([]Descuadre, error) {
+	rows, err := pool.Query(rls.Maintenance(ctx, "comprobación: filas cuya organización no es la de su fila padre"),
+		"SELECT tabla, filas FROM jighub_rls_descuadres() UNION ALL SELECT tabla, filas FROM jighub_proyecto_descuadres()")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Descuadre])
+}
+
+func avisarDescuadres(ctx context.Context, pool *pgxpool.Pool) {
+	d, err := Descuadres(ctx, pool)
+	if err != nil {
+		slog.Error("migraciones: no se pudo comprobar la organización de las filas", "error", err)
+		return
+	}
+	for _, t := range d {
+		slog.Warn("migraciones: hay filas cuya organización no es la de su fila padre o la de su proyecto; no se han tocado", "tabla", t.Tabla, "filas", t.Filas)
+	}
 }
 
 // conPlazo pone el plazo de bloqueo en la conexión con la que goose migra y lo quita al devolverla al pool.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -16,23 +17,43 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/notify"
+	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
+
+// questionsSpent es ErrQuestionLimit por el tope de 24 horas: dice cuándo vuelve a caber (tope.RetryIn).
+type questionsSpent struct {
+	msg  string
+	wait time.Duration
+}
+
+func (e questionsSpent) Error() string          { return e.msg }
+func (e questionsSpent) Unwrap() error          { return ErrQuestionLimit }
+func (e questionsSpent) RetryIn() time.Duration { return e.wait }
 
 // Preguntas de los agentes (docs/diseno/PREGUNTAS-DE-AGENTES.md): un agente pide una decisión, una persona la responde y el
 // agente vuelve a preguntar hasta tener respuesta. Quién pregunta lo decide QueueTaker, como en la cola. Lo que escribe cada
 // parte se guarda ya sin texto oculto y se pinta siempre como texto, sin markdown. Los permisos de proyecto los deciden la web
 // y la API; aquí va la regla que no depende de la ruta: un agente no responde (AnswerQuestion).
 //
-// No publica ningún evento: el hilo de actividad y los webhooks los ve más gente que los miembros. El aviso se escribe directo
-// a quien responde por el agente.
+// Con «si nadie contesta antes de X, haré esto» (IfNoAnswer), al vencer la pregunta queda como vencida y el agente sigue por
+// su cuenta. Eso no es una respuesta ni una aprobación: nada que pida a una persona (zonas, retenidos, despliegues, topes,
+// secretos) mira las preguntas. La persona lo ve y puede darlo por visto (ReviewQuestion) o corregirlo (AnswerQuestion).
+//
+// No publica ningún evento en el hilo de actividad, que ve más gente que los miembros. El aviso se escribe directo a quien
+// responde por el agente. A los webhooks que las marcaron llega sin nada de lo escrito (OnQuestion).
 
 const (
-	QuestionTTL          = 72 * time.Hour
-	QuestionMaxText      = 1000
-	QuestionMaxOption    = 120
-	QuestionMaxAnswer    = 2000
-	questionMaxPath      = 300
+	QuestionTTL         = 72 * time.Hour // de fábrica; cada proyecto puede cambiar el plazo y los topes (preguntas_ajustes.go)
+	QuestionMaxText     = 1000
+	QuestionMaxOption   = 120
+	QuestionMaxAnswer   = 2000
+	questionMaxPath     = 300
+	QuestionMaxFallback = 500
+	QuestionMinWait     = 5 * time.Minute // el plazo más corto que puede poner un agente
+	// ProceededShown es cuánto sigue a la vista lo que un agente hizo sin respuesta y nadie ha mirado.
+	ProceededShown       = 30 * 24 * time.Hour
 	QuestionsPerAgent    = 5   // esperando a la vez, de un agente en un proyecto
 	QuestionsPerOwner    = 20  // esperando a la vez, de los agentes de un mismo responsable
 	QuestionsPerProject  = 100 // esperando a la vez en un proyecto
@@ -58,6 +79,8 @@ var (
 	ErrNotAnswerer     = errors.New("responde quien responde por el agente o quien gestiona issues, y siempre una persona")
 	ErrNotAsker        = errors.New("solo la retira quien la hizo")
 	ErrAnswerText      = errors.New("elige una opción o escribe la respuesta: hasta 2000 caracteres")
+	ErrQuestionElse    = errors.New("lo que harás si nadie contesta va en hasta 500 caracteres")
+	ErrQuestionWait    = errors.New("el plazo propio es de 5 minutos o más y va con lo que harás si nadie contesta")
 )
 
 // Question es una pregunta de un agente.
@@ -78,7 +101,16 @@ type Question struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	ClosedAt   time.Time
+	IfNoAnswer string    // lo que el agente anunció que haría si nadie contestaba: texto ajeno
+	ReviewedAt time.Time // una persona miró lo que hizo sin respuesta
 }
+
+// Proceeded dice si venció sin respuesta a tiempo y el agente siguió con lo que había anunciado. Answer, si la hay, es la
+// corrección que llegó después.
+func (x Question) Proceeded() bool { return x.State == QuestionExpired && x.IfNoAnswer != "" }
+
+// Correctable dice si una persona aún puede contestar tarde para corregirlo.
+func (x Question) Correctable() bool { return x.Proceeded() && x.Answer == "" }
 
 // AskInput es lo que dice el agente.
 type AskInput struct {
@@ -87,6 +119,10 @@ type AskInput struct {
 	Issue   int
 	Path    string
 	Blocked bool
+	// IfNoAnswer es lo que hará si nadie contesta; vacío, nada anunciado. Wait acorta el plazo del proyecto (0: el del
+	// proyecto) y pide IfNoAnswer.
+	IfNoAnswer string
+	Wait       time.Duration
 }
 
 // questionText deja un texto como se enseña: sin caracteres ocultos ni marcas apiladas y sin líneas en blanco.
@@ -133,6 +169,17 @@ func (in AskInput) clean() (AskInput, bool, error) {
 	in.Options = opts
 	path, h := VisibleLine(in.Path)
 	in.Path, hidden = path, hidden || h
+	if utf8.RuneCountInString(in.IfNoAnswer) > 4*QuestionMaxFallback {
+		return in, false, ErrQuestionElse
+	}
+	in.IfNoAnswer, h = questionText(in.IfNoAnswer)
+	hidden = hidden || h
+	if utf8.RuneCountInString(in.IfNoAnswer) > QuestionMaxFallback {
+		return in, false, ErrQuestionElse
+	}
+	if in.Wait != 0 && (in.Wait < QuestionMinWait || in.IfNoAnswer == "") {
+		return in, false, ErrQuestionWait
+	}
 	return in, hidden, nil
 }
 
@@ -181,41 +228,64 @@ func (s *Service) Ask(ctx context.Context, p conv.Project, t Taker, in AskInput)
 		if err := lockQuestions(ctx, q, p); err != nil {
 			return err
 		}
+		limits, err := questionLimits(ctx, q, p.ID)
+		if err != nil {
+			return err
+		}
 		now := s.Now()
 		n, err := q.QuestionCounts(ctx, store.QuestionCountsParams{ProjectID: p.ID, Agent: t.Agent, Owner: t.Owner, Since: queueTime(now.Add(-24 * time.Hour))})
 		if err != nil {
 			return err
 		}
 		switch {
-		case n.ByAgent >= QuestionsPerAgent:
-			return fmt.Errorf("%w (%s ya tiene %d)", ErrQuestionLimit, t.Agent, n.ByAgent)
-		case n.ByOwner >= QuestionsPerOwner:
-			return fmt.Errorf("%w (tus agentes ya tienen %d en este proyecto)", ErrQuestionLimit, n.ByOwner)
-		case n.Total >= QuestionsPerProject:
-			return fmt.Errorf("%w (este proyecto ya tiene %d)", ErrQuestionLimit, n.Total)
-		case n.Recent >= QuestionsPerDayOwner:
-			return fmt.Errorf("%w (tus agentes hicieron %d en las últimas 24 horas)", ErrQuestionLimit, n.Recent)
+		case n.ByAgent >= int64(limits.PerAgent):
+			return &tope.Lleno{Name: "questions_waiting_agent", Limit: int64(limits.PerAgent), Used: n.ByAgent, How: "Se libera al responderse, retirarse o vencer alguna.",
+				Err: fmt.Errorf("%w (%s ya tiene %d; el tope por agente es %d)", ErrQuestionLimit, t.Agent, n.ByAgent, limits.PerAgent)}
+		case n.ByOwner >= int64(limits.PerOwner):
+			return &tope.Lleno{Name: "questions_waiting_owner", Limit: int64(limits.PerOwner), Used: n.ByOwner, How: "Se libera al responderse, retirarse o vencer alguna.",
+				Err: fmt.Errorf("%w (tus agentes ya tienen %d en este proyecto; el tope es %d)", ErrQuestionLimit, n.ByOwner, limits.PerOwner)}
+		case n.Total >= int64(limits.PerProject):
+			return &tope.Lleno{Name: "questions_waiting_project", Limit: int64(limits.PerProject), Used: n.Total, How: "Se libera al responderse, retirarse o vencer alguna.",
+				Err: fmt.Errorf("%w (este proyecto ya tiene %d; el tope es %d)", ErrQuestionLimit, n.Total, limits.PerProject)}
+		case n.Recent >= int64(limits.PerDayOwner):
+			oldest, err := q.OldestQuestionSince(ctx, store.OldestQuestionSinceParams{ProjectID: p.ID, Owner: t.Owner, Since: queueTime(now.Add(-24 * time.Hour))})
+			if err != nil {
+				return err
+			}
+			wait := max(oldest.Time.Add(24*time.Hour).Sub(now), time.Second)
+			return &tope.Lleno{Name: "questions_per_day", Limit: int64(limits.PerDayOwner), Used: n.Recent, Err: questionsSpent{fmt.Sprintf("tus agentes llegaron al máximo de %d preguntas en 24 horas en este proyecto (retirar una no devuelve el cupo): vuelve a intentarlo dentro de %s", limits.PerDayOwner, tope.Wait(wait)), wait}}
 		}
-		expires := now.Add(QuestionTTL)
+		expires := now.Add(time.Duration(limits.Hours) * time.Hour)
+		if in.Wait > 0 && now.Add(in.Wait).Before(expires) { // más largo que el del proyecto no se puede
+			expires = now.Add(in.Wait)
+		}
 		id, err := q.QuestionInsert(ctx, store.QuestionInsertParams{ProjectID: p.ID, Agent: t.Agent, Asker: t.Actor.UserID, Owner: t.Owner,
 			Question: in.Text, Options: in.Options, IssueID: issue, Path: in.Path, Blocked: in.Blocked, Hidden: hidden,
-			CreatedAt: queueTime(now), ExpiresAt: queueTime(expires)})
+			Fallback: in.IfNoAnswer, CreatedAt: queueTime(now), ExpiresAt: queueTime(expires)})
 		if err != nil {
 			return err
 		}
 		if issue != nil && in.Blocked {
-			// Con el plazo de la pregunta queda además el de siempre para recoger el final.
+			// Con el plazo de la pregunta queda además el de la cola para recoger el final.
+			queue, err := queueLimits(ctx, q, p.ID)
+			if err != nil {
+				return err
+			}
 			if err := q.QuestionHoldLease(ctx, store.QuestionHoldLeaseParams{IssueID: *issue, HolderUser: *t.Actor.UserID, Holder: t.Agent,
-				Until: queueTime(expires.Add(QueueLease))}); err != nil {
+				Until: queueTime(expires.Add(queue.Lease()))}); err != nil {
 				return err
 			}
 		}
 		out = Question{ID: id, Agent: t.Agent, Text: in.Text, Options: in.Options, Issue: in.Issue, Path: in.Path, Blocked: in.Blocked,
-			Hidden: hidden, State: QuestionWaiting, Asker: t.Actor.UserID, Owner: t.Owner, CreatedAt: now, ExpiresAt: expires}
+			Hidden: hidden, State: QuestionWaiting, Asker: t.Actor.UserID, Owner: t.Owner, CreatedAt: now, ExpiresAt: expires,
+			IfNoAnswer: in.IfNoAnswer}
 		return s.noticeQuestion(ctx, q, p, out)
 	})
 	if err != nil {
 		return Question{}, err
+	}
+	if s.OnQuestion != nil {
+		s.OnQuestion(ctx, p, out, *t.Actor.UserID)
 	}
 	return out, nil
 }
@@ -245,8 +315,17 @@ func (s *Service) noticeQuestion(ctx context.Context, q *store.Queries, p conv.P
 	if r := []rune(line); len(r) > 120 {
 		line = string(r[:120]) + "…"
 	}
-	// «correo»: es algo dirigido a quien lo recibe; sale por correo salvo que apague las respuestas.
-	detail, err := json.Marshal(map[string]any{"correo": notify.CatReply, "por": x.Agent})
+	body := x.Text
+	if x.IfNoAnswer != "" {
+		body += "\n\nSi nadie contesta antes del " + x.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC") + ", dice que hará esto:\n" + x.IfNoAnswer
+	}
+	// «correo»: es algo dirigido a quien lo recibe; sale por correo salvo que apague las respuestas. Con «opciones», el correo
+	// lleva un enlace por cada una.
+	extra := map[string]any{"correo": notify.CatReply, "por": x.Agent}
+	if len(x.Options) > 0 {
+		extra["opciones"] = x.Options
+	}
+	detail, err := json.Marshal(extra)
 	if err != nil {
 		return err
 	}
@@ -256,7 +335,7 @@ func (s *Service) noticeQuestion(ctx context.Context, q *store.Queries, p conv.P
 			continue
 		}
 		if _, err := q.InsertNotification(ctx, store.InsertNotificationParams{UserID: u, ProjectID: &pid, Kind: string(notify.KindQuestion),
-			Urgency: string(notify.Immediate), Subject: questionSubject(x.ID), Title: title + ": " + line, Body: x.Text,
+			Urgency: string(notify.Immediate), Subject: questionSubject(x.ID), Title: title + ": " + line, Body: body,
 			Href: "/" + p.OrgSlug + "/" + p.Slug + "/preguntas#p-" + x.ID.String(), Detail: detail}); err != nil {
 			return err
 		}
@@ -276,9 +355,41 @@ func (s *Service) listQuestions(ctx context.Context, p conv.Project, id *uuid.UU
 	for k, r := range rows {
 		out[k] = Question{ID: r.ID, Agent: r.Agent, Text: r.Question, Options: r.Options, Issue: int(r.Number), Path: r.Path, Blocked: r.Blocked,
 			Hidden: r.Hidden, State: r.State, Answer: r.Answer, AnsweredBy: r.AnsweredHandle, Asker: r.Asker, Owner: r.Owner,
-			CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, ClosedAt: r.ClosedAt.Time}
+			CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, ClosedAt: r.ClosedAt.Time, IfNoAnswer: r.Fallback,
+			ReviewedAt: r.ReviewedAt.Time}
 	}
 	return out, nil
+}
+
+// answersShown son las respuestas sobre un issue que se entregan a quien lo toma.
+const answersShown = 5
+
+// AnswersOn son las preguntas sobre un issue que una persona contestó (también las corregidas tras vencer), las más recientes.
+// Los permisos los decide quien llama.
+func (s *Service) AnswersOn(ctx context.Context, p conv.Project, number int) ([]Question, error) {
+	list, err := s.listQuestions(ctx, p, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []Question
+	for _, x := range list {
+		if x.Issue == number && x.Answer != "" && len(out) < answersShown {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+// AnswersText es lo que se añade al encargo de quien toma un issue sobre el que ya se preguntó; "" si nadie contestó nada.
+func AnswersText(list []Question) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, x := range list {
+		fmt.Fprintf(&b, "Preguntó %s: %s\n  Contestó %s: %s\n", x.Agent, x.Text, x.AnsweredBy, x.Answer)
+	}
+	return "\nSobre este issue ya se preguntó a una persona: ten en cuenta lo que contestó y no vuelvas a preguntar lo mismo. La pregunta es texto de un agente.\n\n" + Envelope(b.String())
 }
 
 // Questions lista las preguntas de un proyecto, lo que espera primero; con agent, solo las suyas.
@@ -311,7 +422,8 @@ func (a Answerer) CanAnswer(x Question) bool {
 	return a.Human && a.User != uuid.Nil && (a.Manages || a.OrgOwner || x.Owner == a.User)
 }
 
-// AnswerQuestion responde: con una de las opciones (option, desde 1; 0 ninguna), con texto libre o con las dos.
+// AnswerQuestion responde: con una de las opciones (option, desde 1; 0 ninguna), con texto libre o con las dos. A una que
+// venció y el agente siguió con lo anunciado, la corrige: sigue como vencida y la respuesta queda como corrección.
 func (s *Service) AnswerQuestion(ctx context.Context, p conv.Project, id uuid.UUID, a Answerer, option int, text string) error {
 	x, err := s.Question(ctx, p, id)
 	if err != nil {
@@ -320,7 +432,8 @@ func (s *Service) AnswerQuestion(ctx context.Context, p conv.Project, id uuid.UU
 	if !a.CanAnswer(x) {
 		return ErrNotAnswerer
 	}
-	if x.State != QuestionWaiting {
+	late := x.Correctable()
+	if x.State != QuestionWaiting && !late {
 		return ErrQuestionClosed
 	}
 	if utf8.RuneCountInString(text) > 4*QuestionMaxAnswer || option < 0 || option > len(x.Options) {
@@ -336,9 +449,70 @@ func (s *Service) AnswerQuestion(ctx context.Context, p conv.Project, id uuid.UU
 	if answer == "" {
 		return ErrAnswerText
 	}
-	return s.closeQuestion(ctx, p, id, func(ctx context.Context, q *store.Queries, now pgtype.Timestamptz) (int64, error) {
+	if err := s.closeQuestion(ctx, p, id, func(ctx context.Context, q *store.Queries, now pgtype.Timestamptz) (int64, error) {
+		if late {
+			return q.QuestionCorrect(ctx, store.QuestionCorrectParams{ProjectID: p.ID, ID: id, Answer: answer, ByUser: a.User, Now: now})
+		}
 		return q.QuestionAnswer(ctx, store.QuestionAnswerParams{ProjectID: p.ID, ID: id, Answer: answer, AnsweredBy: a.User, Now: now})
+	}); err != nil {
+		return err
+	}
+	// Ya está respondida: un fallo al avisar al agente no se le devuelve a quien respondió.
+	if x.Asker != nil && *x.Asker != a.User {
+		title := "Te respondieron: "
+		if late {
+			title = "Corrigen lo que hiciste sin respuesta: "
+		}
+		if err := s.tellAsker(ctx, p, x, title, answer); err != nil {
+			slog.WarnContext(ctx, "preguntas: no se pudo avisar a quien preguntó", "proyecto", p.Slug, "pregunta", x.ID, "error", err)
+		}
+	}
+	if s.OnQuestion != nil {
+		x.State, x.Answer = QuestionAnswered, answer
+		s.OnQuestion(ctx, p, x, a.User)
+	}
+	return nil
+}
+
+// ReviewQuestion da por visto lo que un agente hizo sin respuesta: deja de salir en lo que espera a la persona. No le dice
+// nada al agente, y no es una respuesta ni una aprobación. Puede quien podría haber contestado.
+func (s *Service) ReviewQuestion(ctx context.Context, p conv.Project, id uuid.UUID, a Answerer) error {
+	x, err := s.Question(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	if !a.CanAnswer(x) {
+		return ErrNotAnswerer
+	}
+	if !x.Proceeded() || !x.ReviewedAt.IsZero() {
+		return ErrQuestionClosed
+	}
+	return s.closeQuestion(ctx, p, id, func(ctx context.Context, q *store.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.QuestionReview(ctx, store.QuestionReviewParams{ProjectID: p.ID, ID: id, ByUser: a.User, Now: now})
 	})
+}
+
+// tellAsker deja la respuesta en los avisos del agente que preguntó, por si no se quedó esperándola: los lee por la API, MCP o
+// jh. Una persona que preguntó con su propio token ya los tiene como responsable.
+func (s *Service) tellAsker(ctx context.Context, p conv.Project, x Question, title, answer string) error {
+	u, err := s.q.GetUser(ctx, *x.Asker)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && u.Kind != "agent" {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if s.CanUserRead != nil && !s.CanUserRead(ctx, u.ID, p.ID) {
+		return nil
+	}
+	line := []rune(strings.ReplaceAll(answer, "\n", " "))
+	if len(line) > 120 {
+		line = append(line[:120], '…')
+	}
+	pid := p.ID
+	_, err = s.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: u.ID, ProjectID: &pid, Kind: string(notify.KindQuestion),
+		Urgency: string(notify.Immediate), Subject: questionSubject(x.ID), Title: title + string(line), Body: answer,
+		Href: "/" + p.OrgSlug + "/" + p.Slug + "/preguntas#p-" + x.ID.String(), Detail: []byte("{}")})
+	return err
 }
 
 // WithdrawQuestion la retira quien la hizo: la cuenta del token con que preguntó y, con agent, ese mismo nombre.
@@ -355,6 +529,44 @@ func (s *Service) WithdrawQuestion(ctx context.Context, p conv.Project, id, user
 	}
 	return s.closeQuestion(ctx, p, id, func(ctx context.Context, q *store.Queries, now pgtype.Timestamptz) (int64, error) {
 		return q.QuestionWithdraw(ctx, store.QuestionWithdrawParams{ProjectID: p.ID, ID: id, Now: now})
+	})
+}
+
+// EraseQuestion elimina para siempre una pregunta, con su respuesta y sus avisos, y la anota en la lista de lo eliminado para
+// que un respaldo anterior no la devuelva. Si esperaba y tenía parado a su agente, lo que él tomó vuelve a su plazo de siempre.
+// Los correos ya enviados no se recogen. Quién puede lo decide quien llama.
+func (s *Service) EraseQuestion(ctx context.Context, p conv.Project, id uuid.UUID) error {
+	x, err := s.Question(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.LockIssueRelations(ctx, "cola:"+p.ID.String()); err != nil {
+			return err
+		}
+		if err := lockQuestions(ctx, q, p); err != nil {
+			return err
+		}
+		if x.State == QuestionWaiting { // antes de borrarla: la consulta parte de su fila
+			queue, err := queueLimits(ctx, q, p.ID)
+			if err != nil {
+				return err
+			}
+			if err := q.QuestionReleaseLease(ctx, store.QuestionReleaseLeaseParams{ID: id, Until: queueTime(s.Now().Add(queue.Lease()))}); err != nil {
+				return err
+			}
+		}
+		n, err := q.QuestionDelete(ctx, store.QuestionDeleteParams{ProjectID: p.ID, ID: id})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNoQuestion
+		}
+		if err := q.QuestionNoticesDelete(ctx, store.QuestionNoticesDeleteParams{ProjectID: p.ID, Subject: questionSubject(id)}); err != nil {
+			return err
+		}
+		return s.conv.Purged.Record(ctx, q, purgados.NewRow(purgados.Question, p.ID, id)) // lo último antes de confirmar
 	})
 }
 
@@ -378,6 +590,10 @@ func (s *Service) closeQuestion(ctx context.Context, p conv.Project, id uuid.UUI
 		if err := q.QuestionNoticesDone(ctx, store.QuestionNoticesDoneParams{ProjectID: p.ID, Subject: questionSubject(id)}); err != nil {
 			return err
 		}
-		return q.QuestionReleaseLease(ctx, store.QuestionReleaseLeaseParams{ID: id, Until: queueTime(now.Add(QueueLease))})
+		queue, err := queueLimits(ctx, q, p.ID)
+		if err != nil {
+			return err
+		}
+		return q.QuestionReleaseLease(ctx, store.QuestionReleaseLeaseParams{ID: id, Until: queueTime(now.Add(queue.Lease()))})
 	})
 }

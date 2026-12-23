@@ -32,7 +32,18 @@ func TestAPISeccionesApagadas(t *testing.T) {
 		t.Fatalf("sin project.settings: %d %v", code, obj)
 	}
 	if code, obj, _ := f.send("PATCH", project, agent, off); code != http.StatusForbidden {
-		t.Fatalf("un agente no cambia las secciones: %d %v", code, obj)
+		t.Fatalf("un agente sin project.sections no cambia las secciones: %d %v", code, obj)
+	}
+	// Con project.sections marcado sí las apaga, pero no vuelve a enseñar lo guardado.
+	marked := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectSettings, authz.ProjectSections)
+	if code, obj, _ := f.send("PATCH", project, marked, off); code != http.StatusOK {
+		t.Fatalf("agente con project.sections: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PATCH", project, marked, `{"sections":{"wiki":true}}`); code != http.StatusOK {
+		t.Fatalf("un agente enciende una sección vacía: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PATCH", project, marked, `{"sections":{"issues":true}}`); code != http.StatusForbidden {
+		t.Fatalf("un agente no enciende una sección con contenido: %d %v", code, obj)
 	}
 	code, obj, _ := f.send("PATCH", project, maint, off)
 	if code != http.StatusOK {
@@ -62,6 +73,9 @@ func TestAPISeccionesApagadas(t *testing.T) {
 		t.Errorf("privado: %d %v", code, obj)
 	}
 
+	if code, obj, _ := f.send("PATCH", "/api/v1/projects/acme/cerrado", marked, off); code != http.StatusNotFound && code != http.StatusForbidden {
+		t.Errorf("un agente no toca un proyecto ajeno: %d %v", code, obj)
+	}
 	if code, obj, _ := f.send("PATCH", project, maint, `{"sections":{"issues":true}}`); code != http.StatusOK {
 		t.Fatalf("encender: %d %v", code, obj)
 	}

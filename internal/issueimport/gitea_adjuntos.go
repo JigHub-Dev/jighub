@@ -50,11 +50,17 @@ func (g *Gitea) Attachment(ctx context.Context, id string, save func(io.Reader) 
 }
 
 func (g *Gitea) attachment(ctx context.Context, id string, save func(io.Reader) error) error {
+	return g.webFile(ctx, "/attachments/"+id, save)
+}
+
+// webFile pide un archivo a la web de la instalación (no a su API), con el token y sin seguir redirecciones. rest empieza
+// por «/» y sus tramos ya vienen validados.
+func (g *Gitea) webFile(ctx context.Context, rest string, save func(io.Reader) error) error {
 	root, err := url.Parse(strings.TrimSuffix(g.Base, giteaAPI))
 	if err != nil {
 		return g.unreadable(err)
 	}
-	address := strings.TrimSuffix(root.String(), "/") + "/attachments/" + id
+	address := strings.TrimSuffix(root.String(), "/") + rest
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return g.unreadable(err)

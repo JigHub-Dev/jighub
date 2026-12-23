@@ -60,7 +60,7 @@ func privado(info fs.FileInfo, ruta, modo string) error {
 	return nil
 }
 
-var errSinSesion = fallo(salidaSesion, "No has entrado. Usa: "+terminalid.Nombre+" entrar <dirección>")
+var errSinSesion = fallo(salidaSesion, "No has entrado. Usa: "+terminalid.Nombre+" entrar <dirección> (sin nadie delante: "+variableToken+" y "+variableServidor+" en el entorno)")
 
 // leer devuelve la sesión guardada o errSinSesion.
 func (a almacen) leer() (sesion, error) {
@@ -76,7 +76,8 @@ func (a almacen) leer() (sesion, error) {
 	}
 	info, err := os.Lstat(a.archivo())
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, errSinSesion
+		// El archivo solo existe cuando el llavero falló, así que si está manda él; si no, se mira el llavero.
+		return a.leerDelLlavero()
 	} else if err != nil || !info.Mode().IsRegular() {
 		return s, fallo(salidaSesion, a.archivo()+" no es un archivo corriente: bórralo y vuelve a entrar.")
 	}
@@ -89,13 +90,22 @@ func (a almacen) leer() (sesion, error) {
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, maxSesion))
-	rota := fallo(salidaSesion, a.archivo()+" está roto: bórralo y vuelve a entrar.")
-	if err != nil || json.Unmarshal(raw, &s) != nil || s.Token == "" {
-		return sesion{}, rota
+	rota := a.archivo() + " está roto: bórralo y vuelve a entrar."
+	if err != nil {
+		return s, fallo(salidaSesion, rota)
 	}
-	// Quien edite el archivo no consigue mandar el token en claro fuera de esta máquina.
+	return decodificar(raw, rota)
+}
+
+// decodificar lee una sesión guardada; rota es lo que se dice si no vale.
+func decodificar(raw []byte, rota string) (sesion, error) {
+	var s sesion
+	if json.Unmarshal(raw, &s) != nil || s.Token == "" {
+		return sesion{}, fallo(salidaSesion, rota)
+	}
+	// Quien edite lo guardado no consigue mandar el token en claro fuera de esta máquina.
 	if canonico, err := servidor(s.Servidor); err != nil || canonico != s.Servidor {
-		return sesion{}, rota
+		return sesion{}, fallo(salidaSesion, rota)
 	}
 	return s, nil
 }
@@ -121,6 +131,22 @@ func (a almacen) guardar(s sesion) error {
 	if err != nil {
 		return err
 	}
+	if a.enLlavero() {
+		// La marca va antes que la entrada: en el llavero no puede quedar nada que no se sepa que está.
+		_, habia := a.marca()
+		if err := reemplazar(a.rutaMarca(), strings.NewReader(s.Servidor), 0o600); err != nil {
+			return fallo(salidaOtro, "No se pudo escribir en "+a.dir+".")
+		}
+		if a.alLlavero(raw) {
+			if err := os.Remove(a.archivo()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fallo(salidaOtro, "La sesión está en el llavero, pero no se pudo borrar "+a.archivo()+": bórralo a mano.")
+			}
+			return nil
+		}
+		if !habia {
+			_ = os.Remove(a.rutaMarca())
+		}
+	}
 	f, err := os.CreateTemp(a.dir, ".sesion-*") // nace 600
 	if err != nil {
 		return fallo(salidaOtro, "No se pudo escribir en "+a.dir+".")
@@ -142,6 +168,17 @@ func (a almacen) guardar(s sesion) error {
 func (a almacen) borrar() error {
 	if err := os.Remove(a.archivo()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fallo(salidaOtro, "No se pudo borrar "+a.archivo()+": bórralo a mano.")
+	}
+	base, hay := a.marca()
+	if !hay {
+		return nil
+	}
+	if !a.fueraDelLlavero() {
+		return fallo(salidaOtro, "La sesión de "+base+" sigue en el llavero del sistema: no se pudo borrar. Desbloquéalo y repite «"+
+			terminalid.Nombre+" salir», o borra a mano la entrada «"+terminalid.Nombre+"».")
+	}
+	if err := os.Remove(a.rutaMarca()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fallo(salidaOtro, "No se pudo borrar "+a.rutaMarca()+": bórralo a mano.")
 	}
 	return nil
 }

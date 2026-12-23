@@ -3,9 +3,9 @@ package web
 // Lo anotado como eliminado que una restauración trajo de vuelta y no se ha borrado (con JIGHUB_PURGA=contar, todo; con
 // «borrar», las cuentas) queda en cuarentena: una marca quarantined_at que no destruye nada, se recalcula en cada arranque
 // desde la lista y se quita sola cuando deja de estar pendiente. La cuenta no abre sesión ni le sirven sus sesiones, tokens ni
-// autorizaciones; la imagen (de un issue o de la wiki) y el fragmento no se sirven; y un texto de un proyecto, una ejecución o
-// un reporte de seguridad cierran el proyecto entero (authz.Resource Closed), porque sus copias (actividad, avisos,
-// exportaciones, registros) no se pueden filtrar una a una. Quien administra lo ve en
+// autorizaciones; la imagen (de un issue o de la wiki) y el fragmento no se sirven; un comentario se aparta él solo con sus
+// copias (cuarentena_texto.go); y cualquier otro texto de un proyecto, una ejecución o un reporte de seguridad cierran el
+// proyecto entero (authz.Resource Closed), porque no se sabe apartar todas sus copias. Quien administra lo ve en
 // «Borrados restaurados» y puede volver a eliminar lo que no sean cuentas.
 
 import (
@@ -34,9 +34,12 @@ func init() {
 	})
 }
 
-// quarantineTables son las tablas con quarantined_at, y cómo se le nombra a quien administra una fila de cada una.
+// quarantineTables son las tablas con quarantined_at (menos conv_comments, que se aparta por copias), y cómo se le nombra a quien administra una fila de cada una.
 var quarantineTables = []struct{ name, label string }{
 	{"users", `SELECT '@' || handle FROM users WHERE id = $1`},
+	{stashedTitle, `SELECT o.slug || '/' || p.slug FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1`},
+	{stashedReview, `SELECT o.slug || '/' || p.slug FROM land_reviews r JOIN projects p ON p.id = r.project_id JOIN organizations o ON o.id = p.org_id WHERE r.id = $1`},
+	{stashed, `SELECT o.slug || '/' || p.slug FROM conv_comments c JOIN projects p ON p.id = c.project_id JOIN organizations o ON o.id = p.org_id WHERE c.id = $1`},
 	{"projects", `SELECT o.slug || '/' || p.slug FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1`},
 	{"issue_images", `SELECT o.slug || '/' || p.slug FROM issue_images i JOIN projects p ON p.id = i.project_id JOIN organizations o ON o.id = p.org_id WHERE i.id = $1`},
 	{"snippets", `SELECT 'fragmento de @' || u.handle FROM snippets s JOIN users u ON u.id = s.owner_id WHERE s.id = $1`},
@@ -65,11 +68,14 @@ func quarantineQuery(e purgados.Entry) (table, query string, args []any) {
 		return "projects", `SELECT project_id FROM proposals WHERE project_id = $1 AND number = $2`, []any{e.Project, e.Number}
 	case purgados.Review:
 		return "projects", `SELECT project_id FROM land_reviews WHERE id = $1 AND project_id = $2
-			AND CASE $3::text WHEN 'body' THEN body_purged_at IS NULL AND body <> '' ELSE resolution_purged_at IS NULL AND resolution <> '' END`,
+			AND CASE $3::text WHEN 'body' THEN body_purged_at IS NULL ELSE resolution_purged_at IS NULL END
+			AND (CASE $3::text WHEN 'body' THEN body <> '' ELSE resolution <> '' END
+				OR EXISTS (SELECT 1 FROM quarantine_stash q WHERE q.tbl = 'land_reviews' AND q.col = $3::text AND q.row_id = $1::text))`,
 			[]any{e.ID, e.Project, e.Field}
 	case purgados.Summary:
 		return "projects", `SELECT project_id FROM conv_events WHERE project_id = $1 AND subject_kind = 'land' AND subject_key = $2
-			AND kind = 'review_submitted' AND created_at = $3 AND coalesce(data->>'body', '') <> '' LIMIT 1`,
+			AND kind = 'review_submitted' AND created_at = $3
+			AND (coalesce(data->>'body', '') <> '' OR EXISTS (SELECT 1 FROM quarantine_stash q WHERE q.tbl = 'conv_events' AND q.row_id = conv_events.id::text)) LIMIT 1`,
 			[]any{e.Project, strconv.FormatInt(e.Number, 10), e.From}
 	case purgados.Content, purgados.Entered:
 		return "projects", `SELECT p.project_id FROM proposal_revisions v JOIN proposals p ON p.id = v.proposal_id
@@ -78,11 +84,20 @@ func quarantineQuery(e purgados.Entry) (table, query string, args []any) {
 		return "projects", `SELECT project_id FROM task_runs WHERE id = $1 AND project_id = $2`, []any{e.ID, e.Project}
 	case purgados.Report:
 		return "projects", `SELECT project_id FROM security_reports WHERE id = $1 AND project_id = $2`, []any{e.ID, e.Project}
+	case purgados.Question:
+		return "projects", `SELECT project_id FROM agent_questions WHERE id = $1 AND project_id = $2`, []any{e.ID, e.Project}
 	}
 	return "", "", nil
 }
 
+// stashed es la tabla de un comentario que se aparta él solo, sin marca.
+const stashed = "conv_comments"
+
+// stashedReview es la tabla del texto de una revisión que se aparta él solo.
+const stashedReview = "land_reviews"
+
 type rowQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
@@ -100,23 +115,175 @@ func quarantineRow(ctx context.Context, db rowQuerier, e purgados.Entry) (table 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", uuid.Nil, nil
 	}
+	if err == nil && (e.Kind == purgados.Comment || e.Kind == purgados.Version) {
+		_, alone, err := commentPieces(ctx, db, e.ID)
+		if err != nil {
+			return "", uuid.Nil, err
+		}
+		if alone {
+			return stashed, e.ID, nil
+		}
+	}
+	if err == nil && e.Kind == purgados.Review {
+		_, alone, err := reviewPieces(ctx, db, e)
+		if err != nil {
+			return "", uuid.Nil, err
+		}
+		if alone {
+			return stashedReview, e.ID, nil
+		}
+	}
+	if err == nil && (e.Kind == purgados.IssueTitle || e.Kind == purgados.ProposalTitle) {
+		aside, err := titleAside(ctx, db, e)
+		if err != nil {
+			return "", uuid.Nil, err
+		}
+		if aside {
+			return stashedTitle, id, nil
+		}
+	}
+	if err == nil && e.Kind == purgados.Summary {
+		_, alone, err := summaryPieces(ctx, db, e)
+		if err != nil {
+			return "", uuid.Nil, err
+		}
+		if alone {
+			return stashedTitle, id, nil
+		}
+	}
+	if err == nil && (e.Kind == purgados.Entered || e.Kind == purgados.Content) {
+		alone, err := contentAlone(ctx, db, e)
+		if err != nil {
+			return "", uuid.Nil, err
+		}
+		if alone {
+			return stashedTitle, id, nil // como un título: la lista enseña su proyecto
+		}
+	}
 	return table, id, err
 }
 
-// quarantine deja apartado exactamente lo de pending: marca lo que falta y suelta lo demás.
+// quarantine deja apartado exactamente lo de pending: marca o vacía lo que falta y suelta lo demás.
 func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := restoreStash(ctx, tx, `WHERE line <> $1`, heldQuote); err != nil {
+			return err
+		}
 		found := map[string][]uuid.UUID{}
+		// Primero se mira todo y después se vacía: lo ya vaciado no dejaría ver qué más hay que apartar.
+		var texts []textSet
+		type snippet struct { // o una cuenta
+			line string
+			id   uuid.UUID
+		}
+		var snippets, people []snippet
+		var titles []purgados.Entry
 		for _, e := range pending {
 			table, id, err := quarantineRow(ctx, tx, e)
 			if err != nil {
 				return err
 			}
-			if table != "" {
-				found[table] = append(found[table], id)
+			switch table {
+			case "":
+				continue
+			case stashed, stashedReview:
+				var set textSet
+				if table == stashed {
+					set, _, err = commentPieces(ctx, tx, id)
+				} else {
+					set, _, err = reviewPieces(ctx, tx, e)
+				}
+				if err != nil {
+					return err
+				}
+				set.line = e.Line()
+				texts = append(texts, set)
+				continue
+			case stashedTitle:
+				if e.Kind != purgados.Summary {
+					titles = append(titles, e)
+					continue
+				}
+				set, _, err := summaryPieces(ctx, tx, e)
+				if err != nil {
+					return err
+				}
+				set.line = e.Line()
+				texts = append(texts, set)
+				continue
+			case "snippets":
+				snippets = append(snippets, snippet{e.Line(), id})
+			case "users":
+				people = append(people, snippet{e.Line(), id})
+			case "issue_images", "wiki_images": // una exportación ya hecha la lleva dentro
+				var project uuid.UUID
+				if err := tx.QueryRow(ctx, `SELECT project_id FROM `+table+` WHERE id = $1`, id).Scan(&project); err != nil {
+					return err
+				}
+				if err := expireExports(ctx, tx, project); err != nil {
+					return err
+				}
+			}
+			found[table] = append(found[table], id)
+		}
+		// Los fragmentos de una cuenta apartada van con ella.
+		for _, a := range people {
+			rows, err := tx.Query(ctx, `SELECT id FROM snippets WHERE owner_id = $1 OR created_by = $1`, a.id)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				found["snippets"] = append(found["snippets"], id)
+				snippets = append(snippets, snippet{a.line, id})
+			}
+		}
+		for _, set := range texts {
+			if err := stashSet(ctx, tx, set); err != nil {
+				return err
+			}
+		}
+		for _, e := range titles {
+			if e.Kind == purgados.Entered || e.Kind == purgados.Content {
+				if err := stashPiece(ctx, tx, enteredCells, e.Line(), e.ID.String(), e.Project, nil); err != nil {
+					return err
+				}
+				if err := expireExports(ctx, tx, e.Project); err != nil {
+					return err
+				}
+				continue
+			}
+			title, err := quarantinedTitle(ctx, tx, e)
+			if err != nil {
+				return err
+			}
+			if title == "" || title == titleMark {
+				continue
+			}
+			if err := stashPiece(ctx, tx, titleCells, e.Line(), title, e.Project, nil); err != nil {
+				return err
+			}
+			if err := expireExports(ctx, tx, e.Project); err != nil {
+				return err
+			}
+		}
+		for _, f := range snippets {
+			if err := stashPiece(ctx, tx, snippetCells, f.line, f.id.String(), nil, nil); err != nil {
+				return err
+			}
+		}
+		for _, a := range people {
+			if err := stashPiece(ctx, tx, accountCells, a.line, a.id.String(), nil, nil); err != nil {
+				return err
 			}
 		}
 		for _, t := range quarantineTables {
+			if t.name == stashed || t.name == stashedReview || t.name == stashedTitle {
+				continue
+			}
 			ids := append([]uuid.UUID{}, found[t.name]...) // nunca nil: «= ANY(NULL)» no suelta nada
 			if _, err := tx.Exec(ctx, `UPDATE `+t.name+` SET quarantined_at = NULL WHERE quarantined_at IS NOT NULL AND NOT id = ANY($1)`, ids); err != nil {
 				return err
@@ -152,6 +319,7 @@ var quarantineWhat = map[purgados.Kind]string{
 	purgados.Entered:        "la copia de lo que entró: proyecto cerrado",
 	purgados.Run:            "una ejecución de tarea: proyecto cerrado",
 	purgados.Report:         "un reporte de seguridad: proyecto cerrado",
+	purgados.Question:       "una pregunta de un agente: proyecto cerrado",
 }
 
 // quarantined es lo que está apartado, para «Borrados restaurados».
@@ -166,11 +334,39 @@ func (s *Server) quarantined(ctx context.Context) ([]QuarantineRow, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Lo ya apartado sale como tal: vacío no se puede volver a comprobar.
+		if (e.Kind == purgados.Comment || e.Kind == purgados.Version) && table != "" && table != stashed {
+			var already bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM quarantine_stash WHERE line = $1)`, e.Line()).Scan(&already); err != nil {
+				return nil, err
+			}
+			if already {
+				table, id = stashed, e.ID
+			}
+		}
 		i := slices.IndexFunc(quarantineTables, func(t struct{ name, label string }) bool { return t.name == table })
 		if i < 0 {
 			continue
 		}
 		row := QuarantineRow{Line: e.Line(), What: quarantineWhat[e.Kind], At: e.At, Account: e.Kind == purgados.Account}
+		if table == stashed {
+			row.What = "un comentario: apartado solo él, con sus copias"
+		}
+		if table == stashedReview {
+			row.What = "el texto de una revisión: apartado solo él, con sus copias"
+		}
+		if table == stashedTitle {
+			row.What = "un título: apartado solo él, con sus copias"
+			if e.Kind == purgados.Entered {
+				row.What = "la copia de lo que entró: apartada sola"
+			}
+			if e.Kind == purgados.Content {
+				row.What = "los archivos de una propuesta: apartados solos"
+			}
+			if e.Kind == purgados.Summary {
+				row.What = "el resumen de una revisión: apartado solo él, con sus copias"
+			}
+		}
 		if err := s.pool.QueryRow(ctx, quarantineTables[i].label, id).Scan(&row.Where); err != nil {
 			return nil, err
 		}
@@ -216,6 +412,10 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 		} else {
 			rest = append(rest, e)
 		}
+	}
+	if err := s.closeWhilePurging(ctx, chosen); err != nil {
+		s.adminFail(w, r, err)
+		return
 	}
 	if err := s.applyPurge(ctx, chosen); err != nil {
 		s.adminFail(w, r, err)

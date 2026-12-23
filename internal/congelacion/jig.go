@@ -321,6 +321,12 @@ WHERE id = $1 AND (jig_id IS DISTINCT FROM $2 OR jig_exempt <> $3 OR jig_error <
 // SyncAll es la pasada de la cola: reintenta lo que jig no tomó, retira de jig la excepción de los pases vencidos y repone lo
 // que le falte.
 func (s *Service) SyncAll(ctx context.Context) error {
+	if err := s.Repeat(ctx); err != nil { // antes: la que se acabe de poner también se pasa a jig
+		return err
+	}
+	if err := s.CoverNew(ctx); err != nil {
+		return err
+	}
 	if s.Jig == nil {
 		return nil
 	}

@@ -35,7 +35,7 @@ func init() {
 		g.HandleFunc("GET /aplicaciones/{client}", s.appCardView)
 		g.HandleFunc("GET /aplicaciones/{client}/capturas/{shot}", s.appShot)
 		g.HandleFunc("GET /aplicaciones/{client}/instalar", s.acct(s.appInstallView))
-		g.HandleFunc("POST /aplicaciones/{client}/instalar", s.acct(s.fresh(s.appInstall)))
+		g.HandleFunc("POST /aplicaciones/{client}/instalar", s.acct(s.appInstall))
 		g.HandleFunc("POST /aplicaciones/{client}/pedir", s.acct(s.appAsk))
 
 		for _, base := range []string{devBase, "/orgs/{org}/aplicaciones"} {
@@ -48,13 +48,13 @@ func init() {
 		}
 
 		g.HandleFunc("POST /ajustes/aplicaciones/instaladas/{id}/quitar", s.acct(s.appUninstall))
-		g.HandleFunc("POST /orgs/{org}/aplicaciones/instaladas/{id}/quitar", s.acct(s.fresh(s.orgAppUninstall)))
+		g.HandleFunc("POST /orgs/{org}/aplicaciones/instaladas/{id}/quitar", s.acct(s.orgAppUninstall))
 
 		g.HandleFunc("GET /admin/aplicaciones", s.adminOnly(s.adminAppsView))
-		g.HandleFunc("POST /admin/aplicaciones/retirar", s.adminOnly(s.fresh(s.adminAppWithdraw)))
-		g.HandleFunc("POST /admin/aplicaciones/{id}/aprobar", s.adminOnly(s.fresh(s.adminAppApprove)))
+		g.HandleFunc("POST /admin/aplicaciones/retirar", s.adminOnly(s.adminAppWithdraw))
+		g.HandleFunc("POST /admin/aplicaciones/{id}/aprobar", s.adminOnly(s.adminAppApprove))
 		g.HandleFunc("POST /admin/aplicaciones/{id}/rechazar", s.adminOnly(s.adminAppReject))
-		g.HandleFunc("POST /admin/aplicaciones/{id}/restaurar", s.adminOnly(s.fresh(s.adminAppRestore)))
+		g.HandleFunc("POST /admin/aplicaciones/{id}/restaurar", s.adminOnly(s.adminAppRestore))
 	})
 	for k, v := range map[string]string{
 		audit.AppListingSubmitted: "Pidió publicar una aplicación en el directorio",

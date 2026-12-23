@@ -216,7 +216,6 @@ input[name='i'][form='tb-lote']:checked { counter-increment: tb-marcas }
 .tb-vistas-lista form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) }
 .tb-campo-nuevo { padding-top: var(--e4); border-top: 1px solid var(--borde) }
 .tb-campo-nuevo h3 { font: 600 var(--t-cuerpo)/1.3 var(--f-ui) }
-.tab-titulo { color: var(--texto); font-weight: 600; font-size: var(--t-cuerpo); line-height: 1.35; overflow-wrap: anywhere }
 
 /* ---------- gráficas: cerrado relleno, abierto solo contorno ---------- */
 .gr-tabla th[scope='row'] { min-width: 8rem; overflow-wrap: anywhere }
@@ -238,14 +237,8 @@ input[name='i'][form='tb-lote']:checked { counter-increment: tb-marcas }
 .gr-dia:hover { fill: var(--neutro-fondo); fill-opacity: .5 }
 .gr-fechas-eje { display: flex; justify-content: space-between }
 
-/* ---------- columnas: añadir aquí y límite ---------- */
-.tab-nuevo { padding: var(--e2) var(--e3) var(--e3); border-top: 1px solid var(--borde) }
-.tab-nuevo > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--texto-2); font-weight: 500 }
-.tab-nuevo form, .tab-nuevo label { display: grid; gap: var(--e1) }
-.tab-nuevo form { gap: var(--e3) }
-.tab-nuevo .entrada { width: 100%; min-width: 0 }
-.tab-pasado { color: var(--peligro-texto); font-weight: 600 }
-.tab-pestanas .tab-pasado { font-size: var(--t-micro) }
+/* ---------- límite de las columnas ---------- */
+
 .tb-limites > summary { cursor: pointer; min-height: 32px }
 .tb-limites form { display: grid; gap: var(--e2); justify-items: start; padding-top: var(--e2) }
 .tb-limite { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); width: min(24rem, 100%) }

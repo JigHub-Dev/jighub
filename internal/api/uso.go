@@ -42,6 +42,7 @@ func (a *API) counted(bw *bufWriter, r *http.Request) {
 			route = apiusage.RouteOther
 		}
 		a.usage.Done(mark, route, status)
+		a.usage.SeeClient(mark, r.UserAgent())
 	}()
 	a.mux.ServeHTTP(bw, r)
 	finished = true
@@ -100,7 +101,8 @@ func usageRoutes(rows []apiusage.Route) []usageRouteJSON {
 func (a *API) usageCaller(w http.ResponseWriter, r *http.Request, c caller) bool {
 	t := c.actor.Token
 	bounded := t == nil || len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil
-	if c.token == nil || c.token.App != uuid.Nil || bounded || !a.d.Authz.Can(r.Context(), c.actor, authz.UserRead, authz.UserRes(c.actor.ID)) {
+	// La sesión de `jh` es de la propia persona; las demás aplicaciones no ven las cifras de su cuenta.
+	if c.token == nil || c.token.App != uuid.Nil && !a.ownToken(r, c) || bounded || !a.d.Authz.Can(r.Context(), c.actor, authz.UserRead, authz.UserRes(c.actor.ID)) {
 		a.deny(w, r, c, authz.UserRead, "api_usage", c.actor.Handle)
 		return false
 	}

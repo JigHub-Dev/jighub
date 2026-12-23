@@ -1,0 +1,161 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Buscar y reemplazar en varios proyectos (code_reemplazar_org.go): el formulario con los proyectos, lo que cambiaría en cada uno y
+// el estado de cada lote.
+
+templ replaceOrgView(vm ReplaceOrgVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1>Reemplazar en varios proyectos</h1>
+					<p>
+						Un texto o un patrón, en hasta 20 proyectos en los que puedes escribir. Cada uno recibe su propuesta; nada entra directo al tronco.
+						<a href="/ayuda/reemplazar">Cómo funciona</a>
+						<a href={ templ.SafeURL(vm.ListHref) }>Lotes anteriores</a>
+					</p>
+				</div>
+			</header>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			<form class="ed-form" method="get" action={ templ.SafeURL(vm.Action) }>
+				<div class="campo">
+					<label for="rp-buscar">Buscar</label>
+					<input class="entrada mono" id="rp-buscar" type="text" name="buscar" value={ vm.Form.Find } required maxlength="300" autocomplete="off" spellcheck="false"/>
+				</div>
+				<div class="campo">
+					<label for="rp-modo">Cómo se lee lo buscado</label>
+					<select class="entrada" id="rp-modo" name="modo">
+						<option value="" selected?={ vm.Form.Mode == "" }>Texto tal cual</option>
+						<option value="wildcard" selected?={ vm.Form.Mode == "wildcard" }>Con comodines: * es cualquier texto de la línea</option>
+						if vm.Form.RegexOn() {
+							<option value="regex" selected?={ vm.Form.Mode == "regex" }>Expresión regular (RE2)</option>
+						}
+					</select>
+				</div>
+				<div class="campo">
+					<label for="rp-nuevo">Reemplazar con <span class="opcional">(vacío: lo quita)</span></label>
+					<input class="entrada mono" id="rp-nuevo" type="text" name="nuevo" value={ vm.Form.With } maxlength="4000" autocomplete="off" spellcheck="false"/>
+				</div>
+				<div class="campo">
+					<label for="rp-rutas">Solo en <span class="opcional">(opcional: src/**, *.go, docs/)</span></label>
+					<input class="entrada mono" id="rp-rutas" type="text" name="rutas" value={ vm.Form.Paths } autocomplete="off" spellcheck="false"/>
+				</div>
+				<div class="campo">
+					<label for="rp-excluir">Sin mirar <span class="opcional">(opcional)</span></label>
+					<input class="entrada mono" id="rp-excluir" type="text" name="excluir" value={ vm.Form.Exclude } autocomplete="off" spellcheck="false"/>
+				</div>
+				<label><input type="checkbox" name="sin_mayusculas" value="1" checked?={ vm.Form.IgnoreCase }/> No distinguir mayúsculas</label>
+				<label><input type="checkbox" name="palabra" value="1" checked?={ vm.Form.Word }/> Solo palabras enteras</label>
+				<fieldset class="ed-guardar">
+					<legend>Proyectos</legend>
+					if len(vm.Projects) == 0 {
+						<p class="ed-vacio">No puedes escribir en ningún proyecto de esta organización.</p>
+					}
+					for _, p := range vm.Projects {
+						<label><input type="checkbox" name="p" value={ p.Slug } checked?={ p.Chosen }/> <span class="mono">{ p.Slug }</span> { p.Name }</label>
+					}
+				</fieldset>
+				<div class="form-acciones">
+					<button class="btn btn-primario" type="submit">Ver qué cambiaría</button>
+				</div>
+			</form>
+			if vm.Previewed {
+				<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) }>
+					<input type="hidden" name="buscar" value={ vm.Form.Find }/>
+					<input type="hidden" name="modo" value={ vm.Form.Mode }/>
+					<input type="hidden" name="nuevo" value={ vm.Form.With }/>
+					<input type="hidden" name="rutas" value={ vm.Form.Paths }/>
+					<input type="hidden" name="excluir" value={ vm.Form.Exclude }/>
+					if vm.Form.IgnoreCase {
+						<input type="hidden" name="sin_mayusculas" value="1"/>
+					}
+					if vm.Form.Word {
+						<input type="hidden" name="palabra" value="1"/>
+					}
+					<input type="hidden" name="clave" value={ vm.Key }/>
+					<ul class="ges-lista" role="list" aria-label="Lo que cambiaría en cada proyecto" tabindex="0">
+						for _, p := range vm.Projects {
+							if p.Looked {
+								<li>
+									if p.Ready() {
+										<label>
+											<input type="checkbox" name="ver" value={ p.Slug + "@" + strconv.FormatUint(p.Tx, 10) } checked/>
+											<span class="mono">{ p.Slug }</span>
+										</label>
+									} else {
+										<span class="mono">{ p.Slug }</span>
+									}
+									if p.Tx > 0 {
+										{ plural(p.Matches, "coincidencia", "coincidencias") } en { plural(p.Files, "archivo", "archivos") }, sobre { at(p.Tx) }.
+										<a href={ templ.SafeURL(p.Href) }>Ver el diff</a>
+									}
+									{ p.Detail }
+								</li>
+							}
+						}
+					</ul>
+					if vm.Ready() > 0 {
+						<fieldset class="ed-guardar">
+							<legend>Abrir las propuestas de los proyectos marcados</legend>
+							<div class="campo">
+								<label for="ed-motivo">Título de las propuestas</label>
+								<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off"/>
+							</div>
+							<div class="form-acciones">
+								<button class="btn btn-primario" type="submit">Proponer en cada proyecto</button>
+							</div>
+						</fieldset>
+					}
+				</form>
+			}
+		</div>
+	}
+}
+
+templ replaceBatchesView(vm ReplaceBatchesVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Title }</h1>
+					<p>
+						<a href={ templ.SafeURL(vm.NewHref) }>Reemplazar en varios proyectos</a>
+						if len(vm.Items) > 0 {
+							<a href={ templ.SafeURL(vm.ListHref) }>Todos los lotes</a>
+						}
+					</p>
+				</div>
+			</header>
+			if len(vm.Items) > 0 {
+				<ul class="ges-lista" role="list" aria-label="Proyectos del lote" tabindex="0">
+					for _, x := range vm.Items {
+						<li>
+							<a class="mono" href={ templ.SafeURL(x.Href) }>{ x.Project }</a>
+							{ x.State }
+							if x.ProposalHref != "" {
+								<a href={ templ.SafeURL(x.ProposalHref) }>{ "#" + strconv.Itoa(x.Proposal) }</a>
+							}
+							{ x.Detail }
+						</li>
+					}
+				</ul>
+			} else if len(vm.Batches) == 0 {
+				<p class="ed-vacio">Todavía no hay lotes que puedas ver.</p>
+			} else {
+				<ul class="ges-lista" role="list" aria-label="Lotes" tabindex="0">
+					for _, b := range vm.Batches {
+						<li><a href={ templ.SafeURL(b.Href) }>{ b.Title }</a> { fechaHora(b.Created) } · { b.Summary }</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

@@ -54,6 +54,9 @@ impl Ajustes {
 /// siempre lo es), `projects_widen_filter` (nunca), `[resolver]` y `[projects.*.sandbox]` (no corre nada).
 pub fn abrir(a: &Ajustes) -> Result<Arc<Server>, JigError> {
     let file = a.net_config.as_deref();
+    // `[memory]`: los topes de lo que el motor guarda ya leído, para todos los proyectos juntos.
+    let (manifests, indexes) = jig_server::load_memory(&a.home, file)?;
+    jig_server::set_memory_limits(manifests, indexes);
     let policy = ServerPolicy {
         host_only: true,
         projects_widen_filter: false,
@@ -106,7 +109,26 @@ mod project {
 mod server {
     #[cfg(test)]
     pub(crate) use jig_server::OPERATIONS;
-    pub(crate) use jig_server::Server;
+    pub(crate) use jig_server::{Server, error_value};
+}
+
+mod writer {
+    pub(crate) use jig_server::with_token;
+    use jig_types::{ErrorCode, JigError};
+    use serde_json::json;
+
+    /// La negativa a una escritura cuyo token ya no vale, antes de atenderla. Copia de `jig-server` (allí es privada).
+    pub(crate) fn lapsed(reason: &str) -> JigError {
+        JigError::new(
+            ErrorCode::Unauthenticated,
+            "el token dejó de valer antes de aplicar el cambio: renuévalo y repite la misma petición",
+        )
+        .with_details(json!({"reason": reason}))
+    }
+}
+
+mod markers_ops {
+    pub(crate) use jig_server::REF_KEYS;
 }
 
 mod autogc {
@@ -122,25 +144,7 @@ mod lifecycle {
 }
 
 mod copy_slots {
-    use std::time::Duration;
-
-    /// Los topes de `project_copy`, que el motor recibe con `Server::set_copy_caps`.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) struct CopyCaps {
-        pub total: usize,
-        pub per_identity: usize,
-        pub wait: Duration,
-    }
-
-    impl Default for CopyCaps {
-        fn default() -> Self {
-            CopyCaps {
-                total: 4,
-                per_identity: 1,
-                wait: Duration::from_secs(5),
-            }
-        }
-    }
+    pub(crate) use jig_server::CopyCaps;
 }
 
 mod dossier {

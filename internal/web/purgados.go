@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
@@ -67,6 +68,22 @@ func (s *Server) ReapplyPurged(ctx context.Context) error {
 
 // applyPurge vuelve a eliminar entries y las da por hechas. No admite cuentas.
 func (s *Server) applyPurge(ctx context.Context, entries []purgados.Entry) error {
+	// Lo apartado de estos comentarios vuelve a su sitio antes de eliminarlo (se elimina por su texto) y sus citas se quitan
+	// (cuarentena_citas.go). Lo que no vuelva se descarta después; los avisos de un fragmento se quedan vacíos.
+	lines, comments := []string{}, []uuid.UUID{}
+	var reviews []purgados.Entry
+	for _, e := range entries {
+		lines = append(lines, e.Line())
+		if e.Kind == purgados.Review || e.Kind == purgados.Summary {
+			reviews = append(reviews, e)
+		}
+		if e.Kind == purgados.Comment || e.Kind == purgados.Version {
+			comments = append(comments, e.ID)
+		}
+	}
+	if err := s.releaseForPurge(ctx, lines, comments, reviews); err != nil {
+		return err
+	}
 	for _, e := range entries {
 		if err := s.reapplyPurge(ctx, e); err != nil {
 			return fmt.Errorf("no se pudo volver a eliminar «%s»: %w", e.Line(), err)
@@ -74,6 +91,9 @@ func (s *Server) applyPurge(ctx context.Context, entries []purgados.Entry) error
 		if err := s.q.InsertPurgedLine(ctx, e.Line()); err != nil {
 			return err
 		}
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM quarantine_stash WHERE line = ANY ($1) OR line = $3 AND comment_id = ANY ($2)`, lines, comments, heldQuote); err != nil {
+		return err
 	}
 	if len(entries) > 0 {
 		slog.InfoContext(ctx, "lista de lo eliminado: aplicada a esta base", "líneas", len(entries))
@@ -142,7 +162,7 @@ func (s *Server) tellUnapplied(ctx context.Context, pending []purgados.Entry) {
 		if err := s.q.InsertSecurityMail(ctx, store.InsertSecurityMailParams{UserID: id, Address: *u.Email,
 			Subject: "jighub: hay cosas eliminadas sin aplicar a la base",
 			Body: "La lista de lo eliminado tiene líneas que la base de esta instalación no ha aplicado (" + counts + "). Suele pasar al restaurar un respaldo anterior.\n\n" +
-				"No se ha borrado nada de eso: lo que haya vuelto está en cuarentena (las cuentas no entran, las imágenes y los fragmentos no se sirven y un proyecto con textos eliminados queda cerrado). Mira el panel de administración.",
+				"No se ha borrado nada de eso: lo que haya vuelto está en cuarentena (las cuentas no entran, las imágenes y los fragmentos no se sirven, un comentario se aparta él solo y, con otro texto eliminado del que no se puedan apartar todas las copias, su proyecto queda cerrado). Mira el panel de administración.",
 			Href: "/admin"}); err != nil {
 			slog.ErrorContext(ctx, "lista de lo eliminado: no se pudo encolar el aviso", "error", err)
 		}
@@ -270,6 +290,12 @@ func (s *Server) reapplyPurge(ctx context.Context, e purgados.Entry) error {
 		return s.props.ReapplyContent(ctx, e)
 	case purgados.Report:
 		_, err := s.pool.Exec(ctx, `DELETE FROM security_reports WHERE project_id = $1 AND id = $2`, p.ID, e.ID)
+		return err
+	case purgados.Question:
+		if _, err := s.pool.Exec(ctx, `DELETE FROM notifications WHERE project_id = $1 AND kind = 'pregunta' AND subject = 'pregunta ' || $2::text`, p.ID, e.ID.String()); err != nil {
+			return err
+		}
+		_, err := s.pool.Exec(ctx, `DELETE FROM agent_questions WHERE project_id = $1 AND id = $2`, p.ID, e.ID)
 		return err
 	case purgados.Run:
 		if _, err := s.pool.Exec(ctx, `DELETE FROM task_runs WHERE project_id = $1 AND id = $2`, p.ID, e.ID); err != nil {

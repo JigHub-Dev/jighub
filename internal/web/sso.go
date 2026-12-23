@@ -151,6 +151,8 @@ type SSOForm struct {
 	HasSecret    bool // ya hay un secreto guardado: dejar el campo vacío lo conserva
 	Exists       bool
 	IssuerLocked bool // el emisor no cambia en una conexión que ya existe
+	// SecretExpires: AAAA-MM-DD, o vacío si no se sabe cuándo caduca.
+	SecretExpires string
 }
 
 // SSOSettingsVM es Organización → Seguridad → Inicio de sesión único.
@@ -725,7 +727,12 @@ func (s *Server) ssoTestResult(w http.ResponseWriter, r *http.Request, org store
 	if sso.HasAMR(cl.AMR, conn.AcceptedAmr) {
 		factor = "El proveedor declaró un segundo factor aceptado. Solo en una instalación de una sola organización evita repetirlo en jighub."
 	}
-	s.finish(w, r, to, nil, "Prueba superada: el proveedor identificó a "+cl.Email+" (dominio "+domain+"). "+factor)
+	grant, err := s.accounts.SSOTestGrant(ctx, conn, cl.Groups)
+	if err != nil {
+		s.finish(w, r, to, err, "")
+		return
+	}
+	s.finish(w, r, to, nil, "Prueba superada: el proveedor identificó a "+cl.Email+" (dominio "+domain+"). "+grant+" "+factor)
 }
 
 // ---- política «exigir SSO» ----
@@ -778,6 +785,9 @@ func (s *Server) ssoVM(w http.ResponseWriter, r *http.Request, u store.User, c a
 	if cn := st.Connection; cn != nil {
 		f = SSOForm{Name: cn.Name, Issuer: cn.Issuer, ClientID: cn.ClientID, Role: authz.Role(cn.DefaultRole), JIT: cn.JitEnabled, AMR: strings.Join(cn.AcceptedAmr, ", "),
 			Hours: int(cn.SessionHours), HasSecret: true, Exists: true, IssuerLocked: true, Domains: map[string]bool{}}
+		if cn.ClientSecretExpires.Valid {
+			f.SecretExpires = cn.ClientSecretExpires.Time.UTC().Format("2006-01-02")
+		}
 		for _, d := range cn.AllowedDomains {
 			f.Domains[d] = true
 		}
@@ -812,7 +822,8 @@ func (s *Server) ssoSettings(w http.ResponseWriter, r *http.Request, u store.Use
 func ssoInput(r *http.Request) accounts.SSOInput {
 	hours, _ := strconv.Atoi(formVal(r, "horas"))
 	return accounts.SSOInput{Name: formVal(r, "nombre"), Issuer: formVal(r, "emisor"), ClientID: formVal(r, "client_id"), ClientSecret: r.PostFormValue("client_secret"),
-		AllowedDomains: r.PostForm["dominio"], DefaultRole: authz.Role(formVal(r, "rol")), JIT: formVal(r, "alta") == "si", AcceptedAMR: formVal(r, "amr"), SessionHours: hours}
+		AllowedDomains: r.PostForm["dominio"], DefaultRole: authz.Role(formVal(r, "rol")), JIT: formVal(r, "alta") == "si", AcceptedAMR: formVal(r, "amr"), SessionHours: hours,
+		SecretExpires: formVal(r, "secreto_caduca")}
 }
 
 func (s *Server) ssoSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -851,6 +862,7 @@ func ssoSavedMessage(conn store.SsoConnection) string {
 // ssoKeepInput deja en el formulario lo que la persona escribió (menos el secreto, que nunca vuelve a la página).
 func ssoKeepInput(vm *SSOSettingsVM, in accounts.SSOInput) {
 	vm.Form.Name, vm.Form.ClientID, vm.Form.AMR, vm.Form.JIT = in.Name, in.ClientID, in.AcceptedAMR, in.JIT
+	vm.Form.SecretExpires = in.SecretExpires
 	if !vm.Form.IssuerLocked {
 		vm.Form.Issuer = in.Issuer
 	}

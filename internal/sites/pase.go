@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/secretbox"
 )
 
 // Un sitio que no es público se abre con dos firmas del mismo contenido: el pase, que jighub entrega en la dirección tras
@@ -67,13 +70,31 @@ func (c Claims) BoundTo(nonce string) bool {
 }
 
 // Signer firma y comprueba pases y cookies.
-type Signer struct{ key []byte }
+type Signer struct {
+	key []byte
+	old [][]byte // de la clave anterior mientras se rota: solo verifican, para no cerrar a nadie el sitio
+}
 
 // NewSigner deriva su clave de la clave maestra de la instalación.
 func NewSigner(master []byte) Signer {
-	m := hmac.New(sha256.New, master)
-	m.Write([]byte("jighub project sites v1"))
-	return Signer{key: m.Sum(nil)}
+	derive := func(master []byte) []byte {
+		m := hmac.New(sha256.New, master)
+		m.Write([]byte("jighub project sites v1"))
+		return m.Sum(nil)
+	}
+	s := Signer{key: derive(master)}
+	for _, old := range secretbox.Claves(master)[1:] {
+		s.old = append(s.old, derive(old))
+	}
+	return s
+}
+
+// signed dice si sig es la firma de payload con la clave o con la anterior.
+func (s Signer) signed(payload, sig []byte) bool {
+	if hmac.Equal(sig, s.mac(payload)) {
+		return true
+	}
+	return slices.ContainsFunc(s.old, func(key []byte) bool { return hmac.Equal(sig, Signer{key: key}.mac(payload)) })
 }
 
 func (s Signer) mac(payload []byte) []byte {
@@ -105,7 +126,7 @@ func (s Signer) Open(kind, token string, now time.Time) (Claims, bool) {
 		return Claims{}, false
 	}
 	mac, err := e.DecodeString(sig)
-	if err != nil || !hmac.Equal(mac, s.mac(payload)) {
+	if err != nil || !s.signed(payload, mac) {
 		return Claims{}, false
 	}
 	f := strings.Split(string(payload), "|")

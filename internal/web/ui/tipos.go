@@ -61,6 +61,7 @@ type ShellProps struct {
 	Visitante bool        // inicio sin cuenta: la cabecera es solo marca, Documentación y Entrar
 	// SesionSinLeer: no se sabe si hay sesión (User va nil): la cabecera no ofrece «Entrar».
 	SesionSinLeer bool
+	News          bool    // hay novedades de la versión sin leer: marca en el menú de la cuenta
 	Island        string  // "diff" o "": precarga el JS y CSS de la isla de esta página
 	Aviso         string  // aviso del mantenimiento, encima del contenido (vacío: ninguno)
 	Banner        *Banner // aviso con enlace, encima del Flash (nil: ninguno)

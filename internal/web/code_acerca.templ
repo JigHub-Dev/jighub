@@ -60,6 +60,20 @@ templ acercaPanel(a AcercaVM) {
 				<p class="acerca-nota">No hay un archivo de licencia en la raíz del proyecto. Sin una licencia declarada, el uso del código lo deciden sus autores.</p>
 			}
 		</section>
+		if len(a.Guias) > 0 {
+			<section class="acerca-b" aria-labelledby="acerca-guias">
+				<h3 id="acerca-guias">Guía para agentes</h3>
+				for _, g := range a.Guias {
+					<p>
+						<a class="acerca-chip" href={ templ.SafeURL(g.Href) }>
+							@ui.Icon("file")
+							<span>{ g.Nombre }</span>
+						</a>
+					</p>
+				}
+				<p class="acerca-nota">Cómo quiere este proyecto que trabajen los agentes. La escribe quien lo mantiene.</p>
+			</section>
+		}
 		<section class="acerca-b" aria-labelledby="acerca-act">
 			<h3 id="acerca-act">Actividad</h3>
 			if a.Cambios == 0 {
@@ -68,20 +82,20 @@ templ acercaPanel(a AcercaVM) {
 				<dl class="acerca-dl">
 					<div>
 						<dt>Cambios</dt>
-						<dd><a href={ templ.SafeURL(a.Base + "/tronco") }>{ strconv.FormatInt(a.Cambios, 10) }</a></dd>
+						<dd><a href={ templ.SafeURL(a.TroncoHref) }>{ strconv.FormatInt(a.Cambios, 10) }</a></dd>
 					</div>
 					<div>
 						<dt>Desde</dt>
 						<dd>
 							<time datetime={ fechaISO(a.Desde) } title={ ui.FechaHora(a.Desde.Local()) }>{ ui.Fecha(a.Desde.Local()) }</time>
-							<a class="mono" href={ templ.SafeURL(txHref(a.Base, a.Primero)) }>{ at(a.Primero) }</a>
+							<a class="mono" href={ templ.SafeURL(a.HrefPrimero) }>{ at(a.Primero) }</a>
 						</dd>
 					</div>
 					<div>
 						<dt>Hasta</dt>
 						<dd>
 							<time datetime={ fechaISO(a.Hasta) } title={ ui.FechaHora(a.Hasta.Local()) }>{ ui.Fecha(a.Hasta.Local()) }</time>
-							<a class="mono" href={ templ.SafeURL(txHref(a.Base, a.Ultimo)) }>{ at(a.Ultimo) }</a>
+							<a class="mono" href={ templ.SafeURL(a.HrefUltimo) }>{ at(a.Ultimo) }</a>
 						</dd>
 					</div>
 				</dl>
@@ -94,6 +108,9 @@ templ acercaPanel(a AcercaVM) {
 		if len(a.Agentes) > 0 {
 			<section class="acerca-b" aria-labelledby="acerca-ag">
 				<h3 id="acerca-ag">Quién más aportó</h3>
+				if a.Contados > 0 {
+					<p class="acerca-nota">En los últimos { strconv.FormatInt(a.Contados, 10) } cambios del tronco.</p>
+				}
 				<ul class="acerca-ag" role="list">
 					for _, g := range a.Agentes {
 						<li>
@@ -108,7 +125,7 @@ templ acercaPanel(a AcercaVM) {
 					}
 				</ul>
 				if a.MasAgentes > 0 {
-					<p class="acerca-nota">y { plural(int(a.MasAgentes), "agente más", "agentes más") }. <a href={ templ.SafeURL(a.Base + "/tronco") }>Ver el tronco</a></p>
+					<p class="acerca-nota">y { plural(int(a.MasAgentes), "agente más", "agentes más") }. <a href={ templ.SafeURL(a.TroncoHref) }>Ver el tronco</a></p>
 				}
 			</section>
 		}
@@ -173,8 +190,23 @@ templ fileTools(vm FileVM) {
 		@ui.Icon("copy")
 		<span>Copiar ruta</span>
 	</button>
+	<details class="menu-mas">
+		<summary class="btn btn-pequeno btn-fantasma">
+			<span>Copiar como</span>
+			@ui.Icon("chevron-down")
+		</summary>
+		<div class="menu-mas-cuerpo">
+			<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Markdown } data-copiar-ancla="md" data-copiado="Enlace en Markdown copiado">Enlace en Markdown</button>
+			if vm.Copias.Ver != "" {
+				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Ver } data-copiar-ancla="jh" data-copiado="Orden copiada">Orden jh para leerlo</button>
+			}
+			if vm.Copias.Bajar != "" {
+				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Bajar } data-copiado="Orden copiada">Orden jh para bajarlo</button>
+			}
+		</div>
+	</details>
 	if vm.copiable() {
-		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-contenido={ vm.L.Raw(vm.Path) } title="Copia el archivo entero">
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-archivo={ vm.L.Raw(vm.Path) } data-copiado="Contenido copiado" title="Copia el archivo entero">
 			@ui.Icon("copy")
 			<span>Copiar contenido</span>
 		</button>
@@ -204,6 +236,9 @@ templ fileTools(vm FileVM) {
 		<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } download={ vm.Name } data-sin-impulso hx-boost="false">
 			@ui.Icon("arrow-down")
 			<span>Descargar</span>
+		</a>
+		<a class="btn btn-pequeno btn-fantasma btn-compacta" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?suma=sha256") } title="La suma SHA-256 del archivo, para comprobar lo descargado" data-sin-impulso hx-boost="false">
+			<span>SHA-256</span>
 		</a>
 	}
 	<span class="sr" role="status" aria-live="polite" data-archivo-aviso></span>

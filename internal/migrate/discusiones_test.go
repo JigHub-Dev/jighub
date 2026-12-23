@@ -223,3 +223,20 @@ func TestDiscussionsWaitForTheLimitAndGoOn(t *testing.T) {
 		t.Errorf("tras esperar: %d discusiones, %d comentarios, %d nuevas: %s", e.discussionCount(), e.commentCount(), s.Created, s.Detail)
 	}
 }
+
+// Los `#N` de una discusión que apuntan a un issue también traído vuelven a enlazar.
+func TestDiscussionRefsToImportedIssuesLinkAgain(t *testing.T) {
+	e := newEnv(t)
+	newFakeDiscussions(e.gh)
+	req := e.existing(migrate.PieceIssues, migrate.PieceDiscussions)
+	req.Token = discToken
+	m := e.start(req)
+	e.run(m.ID)
+	if m = e.get(m.ID); m.State != migrate.StDone {
+		t.Fatalf("estado %s: %s", m.State, m.Error)
+	}
+	n := e.count("SELECT count(*) FROM conv_comments WHERE project_id = $1 AND subject_kind = 'discussion' AND role = 'description' AND body LIKE '%mira #%'", e.proj.ID)
+	if n != 2 {
+		t.Errorf("descripciones con el enlace = %d, quería 2", n)
+	}
+}

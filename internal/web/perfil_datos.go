@@ -46,6 +46,7 @@ type CalendarVM struct {
 	Active                   []string // los días con algo, en texto: lo que no se saca de un dibujo
 	Total                    int
 	Lands, Issues, Proposals int
+	Reviews, Reverted        int
 	Width, Height, ViewBox   string
 }
 
@@ -61,10 +62,16 @@ func activityText(a community.Activity) string {
 		parts = append(parts, countLabel(a.Lands, "cambio", "cambios"))
 	}
 	if a.Issues > 0 {
-		parts = append(parts, countLabel(a.Issues, "issue", "issues"))
+		parts = append(parts, countLabel(a.Issues, "issue resuelto", "issues resueltos"))
 	}
 	if a.Proposals > 0 {
-		parts = append(parts, countLabel(a.Proposals, "propuesta", "propuestas"))
+		parts = append(parts, countLabel(a.Proposals, "propuesta unida", "propuestas unidas"))
+	}
+	if a.Reviews > 0 {
+		parts = append(parts, countLabel(a.Reviews, "revisión", "revisiones"))
+	}
+	if a.Reverted > 0 {
+		parts = append(parts, countLabel(a.Reverted, "revertido", "revertidos"))
 	}
 	if len(parts) == 0 {
 		return "Sin actividad"
@@ -106,12 +113,14 @@ func calendar(days map[string]community.Activity, now time.Time) *CalendarVM {
 		}
 		title := activityText(a) + " · " + fechaLarga(d)
 		vm.Days = append(vm.Days, CalDayVM{X: strconv.Itoa(x), Y: strconv.Itoa(calTop + (i%7)*calStep), Level: strconv.Itoa(level), Title: title})
-		if n > 0 {
+		if n > 0 || a.Reverted > 0 {
 			vm.Active = append([]string{title}, vm.Active...)
 			vm.Total += n
 			vm.Lands += a.Lands
 			vm.Issues += a.Issues
 			vm.Proposals += a.Proposals
+			vm.Reviews += a.Reviews
+			vm.Reverted += a.Reverted
 		}
 	}
 	return vm

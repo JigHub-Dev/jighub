@@ -5,6 +5,8 @@ const (
 	SnippetCreated        = "snippet.create"
 	SnippetUpdated        = "snippet.update"
 	SnippetDeleted        = "snippet.delete"
+	SnippetTrashed        = "snippet.trash" // a la papelera: se puede recuperar
+	SnippetRestored       = "snippet.restore"
 	SnippetVersionDeleted = "snippet.version_delete"
 	SnippetCommentDeleted = "snippet.comment_delete" // borrar el comentario de otra persona
 	SnippetHidden         = "snippet.hide"

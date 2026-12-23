@@ -6,7 +6,8 @@ import "jighub/internal/authz"
 
 func init() {
 	e, i := projectGroup+"/issue-exports", projectGroup+"/issue-imports"
-	const who = " Solo un token personal (`jh_pat_…`) de quien mantiene el proyecto: los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403."
+	const who = " Con el permiso marcado: el token personal de quien mantiene el proyecto, la sesión de `jh` o el token de su agente " +
+		"(también por `/mcp`); los de CI y aplicaciones OAuth reciben 403."
 	for k, v := range map[string]opDoc{
 		"POST " + e: {Tag: tIssues, Summary: "Pedir la exportación de los issues", Perm: authz.IssuesExport, Resp: issueExportJSON{}, Status: 201,
 			Query: []Param{{Name: "images", In: "query", Type: "boolean", Desc: "`false`: el archivo no lleva imágenes (también lo lee una instalación que no las conozca)."}},

@@ -4,18 +4,21 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"strconv"
 	"strings"
 )
 
 // text_history: en qué cambios se añadió o se quitó un texto. Es GET …/text-history, con sus permisos y topes.
 
 type textHistoryInput struct {
-	Project string `json:"project" jsonschema:"organización/proyecto"`
-	Text    string `json:"text" jsonschema:"texto exacto de una línea, de 3 caracteres a 200 bytes; distingue mayúsculas"`
+	Project string `json:"project" jsonschema:"org/proyecto"`
+	Text    string `json:"text" jsonschema:"texto exacto (distingue mayúsculas), de 3 caracteres a 40 líneas"`
 	Path    string `json:"path,omitempty" jsonschema:"carpeta o archivo (aunque ya no exista); sin él, todo el proyecto"`
-	Change  uint64 `json:"change,omitempty" jsonschema:"mirar hacia atrás desde @N; sin él, la punta del tronco"`
+	Change  any    `json:"change,omitempty" jsonschema:"mirar hacia atrás desde @N o un marcador (verde, v1.0); sin él, la punta del tronco"`
 	Regex   bool   `json:"regex,omitempty" jsonschema:"text es una expresión regular RE2"`
+	Agent   string `json:"agent,omitempty" jsonschema:"solo los cambios de ese agente"`
+	Since   string `json:"since,omitempty" jsonschema:"solo desde ese día, AAAA-MM-DD"`
+	Until   string `json:"until,omitempty" jsonschema:"solo hasta ese día, incluido, AAAA-MM-DD"`
+	Trunk   string `json:"trunk,omitempty" jsonschema:"buscar en la historia de ese tronco de versión (change es entonces un @N suyo)"`
 	textInput
 }
 
@@ -37,8 +40,20 @@ func (s *session) textHistory(ctx context.Context, in textHistoryInput) (string,
 	if in.Regex {
 		q.Set("regex", "true")
 	}
-	if in.Change > 0 {
-		q.Set("ref", strconv.FormatUint(in.Change, 10))
+	ref, err := refArg(in.Change)
+	if err != nil {
+		return "", err
+	}
+	if ref != "" {
+		q.Set("ref", ref)
+	}
+	if in.Trunk != "" {
+		q.Set("trunk", in.Trunk)
+	}
+	for k, v := range map[string]string{"agent": in.Agent, "since": in.Since, "until": in.Until} {
+		if v != "" {
+			q.Set(k, v)
+		}
 	}
 	var d struct {
 		Tx      uint64 `json:"tx"`
@@ -59,9 +74,10 @@ func (s *session) textHistory(ctx context.Context, in textHistoryInput) (string,
 			} `json:"files"`
 			MoreFiles int `json:"more_files"`
 		} `json:"changes"`
-		Why    string   `json:"why"`
-		Unread []uint64 `json:"unread"`
-		Next   *struct {
+		Why        string   `json:"why"`
+		Unread     []uint64 `json:"unread"`
+		UnreadMore int      `json:"unread_more"`
+		Next       *struct {
 			Ref  uint64 `json:"ref"`
 			Path string `json:"path"`
 		} `json:"next"`
@@ -109,6 +125,9 @@ func (s *session) textHistory(ctx context.Context, in textHistoryInput) (string,
 	t.line("\n%s", d.Why)
 	if len(d.Unread) > 0 {
 		t.line("Con archivos demasiado grandes para leerlos (pueden faltar resultados): %v", d.Unread)
+		if d.UnreadMore > 0 {
+			t.line("(y %d cambios más con archivos así)", d.UnreadMore)
+		}
 	}
 	if n := d.Next; n != nil {
 		t.line("Para seguir: change=%d, path=%q.", n.Ref, n.Path)

@@ -39,7 +39,7 @@ func init() {
 		g.HandleFunc("POST /entrar/verificar", s.secondFactorSubmit)
 		g.HandleFunc("POST /entrar/verificar/cancelar", s.secondFactorCancel)
 		g.HandleFunc("GET /orgs/{org}/seguridad", s.acct(s.orgSecurity))
-		g.HandleFunc("POST /orgs/{org}/seguridad", s.acct(s.fresh(s.orgSecuritySave)))
+		g.HandleFunc("POST /orgs/{org}/seguridad", s.acct(s.orgSecuritySave))
 	})
 	for k, v := range map[string]string{
 		audit.TOTPEnabled:              "Activó la verificación en dos pasos",
@@ -96,6 +96,8 @@ type StrongAuthWallVM struct {
 type OrgSecurityVM struct {
 	OrgVM
 	Report accounts.StrongAuthReport
+	// Domain es la regla «solo miembros de tus dominios» (dominio_miembros.go).
+	Domain accounts.MemberDomainStatus
 	// AgentTokens son los tokens de agente que no cumplen; solo se miran con alguna política encendida.
 	AgentTokens []tokens.OrgAgentToken
 }
@@ -419,6 +421,9 @@ func (s *Server) strongAuthWall(w http.ResponseWriter, r *http.Request, org stor
 	if s.ssoWall(w, r, org, actor) { // política «exigir SSO» de la organización (sso.go)
 		return true
 	}
+	if s.sessionAgeWall(w, r, org, actor) { // duración máxima de la sesión (sesion_y_correo.go)
+		return true
+	}
 	if actor.IsAnonymous() || !org.RequireStrongAuth {
 		return false
 	}
@@ -465,6 +470,11 @@ func (s *Server) orgSecurity(w http.ResponseWriter, r *http.Request, u store.Use
 		s.finish(w, r, "/orgs", err, "")
 		return
 	}
+	domain, err := s.accounts.MemberDomain(r.Context(), c, org)
+	if err != nil {
+		s.failClosed(w, r, err)
+		return
+	}
 	var agents []tokens.OrgAgentToken
 	if rep.Required || org.RequireSso {
 		if agents, err = s.tokens.OrgNonCompliant(r.Context(), c, org); err != nil {
@@ -474,7 +484,7 @@ func (s *Server) orgSecurity(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Seguridad")
-	s.render(w, r, http.StatusOK, orgSecurityPage(OrgSecurityVM{OrgVM: base, Report: rep, AgentTokens: agents}))
+	s.render(w, r, http.StatusOK, orgSecurityPage(OrgSecurityVM{OrgVM: base, Report: rep, Domain: domain, AgentTokens: agents}))
 }
 
 func (s *Server) orgSecuritySave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

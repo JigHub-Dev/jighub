@@ -1,8 +1,10 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"jighub/internal/authz"
@@ -49,6 +51,57 @@ type TrunkViewVM struct {
 	Alert   string
 	// Aviso de lectura: lo que no se pudo leer de jig sin que la página deje de servir.
 	Notes []string
+	// Missing son los @N de principal más nuevos que el tronco no tiene, y MissingTotal cuántos faltan en total.
+	Missing      []store.TrunkIndex
+	MissingTotal int
+}
+
+// Lo que se mira y lo que se enseña de «qué le falta» a un tronco, como en `changes?missing_in`.
+const (
+	trunkMissingWindow = 5000
+	trunkMissingRows   = 30
+)
+
+// trunkMissing rellena qué cambios de principal no tiene un tronco que nació de él, o de otro que nació de él; ts es la lista
+// de List, por la que se siguen los injertos en cadena.
+func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.Trunk, vm *TrunkViewVM, tip uint64) {
+	origin, ok := trunks.FromPrincipal(ts, vm.T.Name)
+	if !ok || vm.T.State == "closed" {
+		return
+	}
+	from := origin + 1
+	if tip >= trunkMissingWindow {
+		from = max(from, tip-trunkMissingWindow+1)
+	}
+	if from > tip {
+		return
+	}
+	rows, err := s.q.ListTrunkRange(ctx, store.ListTrunkRangeParams{ProjectID: p.ID, Tx: int64(from), Tx_2: int64(tip)})
+	var txs []int64
+	if err == nil {
+		txs, err = s.trunks.Chain(p, ts).Missing(ctx, vm.T.Name, rows, origin)
+	}
+	if err != nil {
+		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos ver qué le falta de principal. Recarga en un momento.", err))
+		return
+	}
+	missing := map[int64]bool{}
+	for _, tx := range txs {
+		missing[tx] = true
+	}
+	vm.MissingTotal = len(missing)
+	for _, r := range rows {
+		if missing[r.Tx] {
+			vm.Missing = append(vm.Missing, r)
+		}
+	}
+	slices.SortFunc(vm.Missing, func(a, b store.TrunkIndex) int { return int(b.Tx - a.Tx) })
+	vm.Missing = vm.Missing[:min(len(vm.Missing), trunkMissingRows)]
+	motives := make([]*string, len(vm.Missing))
+	for i := range vm.Missing {
+		motives[i] = &vm.Missing[i].Motive
+	}
+	s.titleMotives(ctx, p.ID, motives...)
 }
 
 func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -96,5 +149,6 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref ProjectRe
 			vm.Markers = append(vm.Markers, s.markerRow(ctx, ref, name, m))
 		}
 	}
+	s.trunkMissing(ctx, ref.Project, ts, &vm, pg.Status.Tip)
 	s.render(w, r, http.StatusOK, trunkViewPage(vm))
 }

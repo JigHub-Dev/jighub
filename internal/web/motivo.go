@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"jighub/internal/jigd"
-	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
@@ -26,6 +25,10 @@ type motivoLinea struct {
 	Motive    string `json:"motive"`
 	At        int64  `json:"at"` // milisegundos Unix; 0 si jig no lo sabe
 	Href      string `json:"href"`
+	// Saltado es el cambio de solo formato que se saltó para llegar a Tx.
+	Saltado uint64 `json:"saltado,omitempty"`
+	// Cada: la respuesta vale solo para la línea preguntada, no para todas las añadidas.
+	Cada bool `json:"cada,omitempty"`
 }
 
 // motiveQuery lee `?archivo=&linea=&lado=`. Con lado=viejo (contexto y quitadas) linea es el número viejo y archivo, la ruta de
@@ -65,7 +68,12 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref Pr
 	}
 	cache := cacheSoloPublico(p, "private, max-age=86400")
 	if side == "viejo" {
-		s.motiveAt(ctx, w, ref, rel, line, show.Parent, cache) // Parent 0: el primer cambio no tiene líneas anteriores
+		s.motiveAt(ctx, w, ref, rel, line, show.Parent, cache, false) // Parent 0: el primer cambio no tiene líneas anteriores
+		return
+	}
+	// Un cambio de solo formato no es quien escribió sus líneas: cada una puede venir de un sitio.
+	if list, _ := s.ignored(ctx, p); list[tx] {
+		s.motiveAt(ctx, w, ref, rel, line, tx, cacheSoloPublico(p, "private, max-age=300"), true)
 		return
 	}
 	s.writeMotive(w, motivoLinea{Tx: show.Tx, Agent: show.Agent, Motive: show.Motive, At: show.TimeUnixMs, Href: ref.TxHref(show.Tx)}, cache)
@@ -99,7 +107,7 @@ func (s *Server) compareLineMotive(w http.ResponseWriter, r *http.Request, ref P
 	if a == b {
 		at = 0 // el mismo punto no enseña ninguna línea
 	}
-	s.motiveAt(ctx, w, ref, rel, line, at, cacheSoloPublico(p, "private, max-age=86400"))
+	s.motiveAt(ctx, w, ref, rel, line, at, cacheSoloPublico(p, "private, max-age=86400"), false)
 }
 
 // propLineMotive es motivo.json de una propuesta, para la versión `v`, la que pintó la página: con otra no se dice nada, porque
@@ -133,15 +141,7 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref Proj
 		s.noMotive(w)
 		return
 	}
-	got, err := memo(s.cache, fmt.Sprintf("thash:%s:%d:%s", scopeKey(ctx, p), base, rel), forever, func() (string, error) {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		b, _, err := s.jd.ReadFile(cctx, p.JigdProject, base, rel, proposals.MaxFileBytes)
-		if err != nil {
-			return "", err
-		}
-		return proposals.ContentHash(b), nil
-	})
+	got, err := s.contentHashAt(ctx, p, base, rel)
 	if err != nil {
 		s.motiveFail(w, err)
 		return
@@ -150,12 +150,12 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref Proj
 		s.noMotive(w)
 		return
 	}
-	s.motiveAt(ctx, w, ref, rel, line, base, "no-store")
+	s.motiveAt(ctx, w, ref, rel, line, base, "no-store", false)
 }
 
 // motiveAt responde quién escribió la línea de rel según `blame` en @tx, del tronco del contexto. Con tx=0 no hay respuesta (y
-// `blame` en @0 sería la punta).
-func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref ProjectRef, rel string, line int, tx uint64, cache string) {
+// `blame` en @0 sería la punta). Los cambios de solo formato que lista el proyecto se saltan, como en la vista de archivo.
+func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref ProjectRef, rel string, line int, tx uint64, cache string, each bool) {
 	if tx == 0 {
 		s.noMotive(w)
 		return
@@ -173,7 +173,11 @@ func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref Projec
 		if rg.Tx != nil {
 			from = *rg.Tx
 		}
-		s.writeMotive(w, motivoLinea{Tx: from, Agent: rg.Agent, Motive: rg.Motive, At: rg.TimeUnixMs, Href: ref.TxHref(from)}, cache)
+		out := motivoLinea{Tx: from, Agent: rg.Agent, Motive: rg.Motive, At: rg.TimeUnixMs, Href: ref.TxHref(from), Cada: each}
+		if older, to, skipped, ok := s.skipLine(ctx, ref.Project, rel, line, tx, br); ok {
+			out.Tx, out.Agent, out.Motive, out.At, out.Href, out.Saltado = to, older.Agent, older.Motive, older.TimeUnixMs, ref.TxHref(to), skipped
+		}
+		s.writeMotive(w, out, cache)
 		return
 	}
 	s.noMotive(w)

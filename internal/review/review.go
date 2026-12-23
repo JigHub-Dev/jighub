@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,12 +25,17 @@ import (
 	"jighub/internal/store"
 )
 
+// States son los estados de una revisión.
+var States = []string{"ok", "concern"}
+
 // Errores.
 var (
 	ErrState    = errors.New("el estado de la revisión debe ser ok o concern")
 	ErrNeedBody = errors.New("explica el reparo: qué ves y qué esperabas")
 	ErrNoLand   = errors.New("ese cambio no existe en el tronco")
 	ErrNotOpen  = errors.New("ese reparo ya está resuelto o no existe")
+	// ErrNothingToWithdraw: WithdrawOK sin un visto bueno propio vigente.
+	ErrNothingToWithdraw = errors.New("no tienes un visto bueno vigente en este cambio. Un reparo no se retira: si lo dejaste por error, resuélvelo y di por qué")
 	// ErrNotYourConcern: lo que actúa como agente intentó cerrar un reparo que no puso él (Resolve).
 	ErrNotYourConcern = errors.New("un agente solo cierra los reparos que puso él: en este contesta en la conversación del cambio («corregido en @N»), eso avisa a quien lo puso y lo cierra esa persona o agente, u otra persona con permiso")
 )
@@ -61,8 +67,11 @@ type Service struct {
 
 // jigNote es lo que se escribe en jig de una revisión: el resultado y dónde leerla. jig corta a 300 caracteres lo que enseña de
 // un reparo, así que no lleva nada más.
-func (s *Service) jigNote(p conv.Project, tx uint64, id uuid.UUID, state string) (kind, text string) {
+func (s *Service) jigNote(p conv.Project, tx uint64, id uuid.UUID, state, reviewerKind string) (kind, text string) {
 	kind, text = "review-ok", "Visto bueno"
+	if reviewerKind == "agent" { // en la historia del proyecto no se confunde con el de una persona
+		text = "Visto bueno de un agente"
+	}
 	if state == "concern" {
 		kind, text = "review-concern", "Con reparos"
 	}
@@ -96,7 +105,7 @@ func (s *Service) responsiblePerson(ctx context.Context, project uuid.UUID, tx u
 // lo suyo (ErrOwnChange, ver OwnChange); un reparo sí se puede dejar.
 func (s *Service) Add(ctx context.Context, p conv.Project, jigdProject string, tx uint64, actor conv.Actor, state, body string) (store.LandReview, error) {
 	body = strings.TrimSpace(body)
-	if state != "ok" && state != "concern" {
+	if !slices.Contains(States, state) {
 		return store.LandReview{}, ErrState
 	}
 	if state == "concern" && body == "" {
@@ -152,7 +161,7 @@ func (s *Service) Add(ctx context.Context, p conv.Project, jigdProject string, t
 		}
 	}
 	if s.Jig != nil {
-		jk, text := s.jigNote(p, tx, r.ID, state)
+		jk, text := s.jigNote(p, tx, r.ID, state, r.ReviewerKind)
 		jctx, cancel := jigContext(ctx)
 		defer cancel()
 		if id, err := s.Jig.Note(jctx, jigdProject, tx, jk, text, actor.Name); err != nil {
@@ -200,6 +209,53 @@ func (s *Service) Resolve(ctx context.Context, p conv.Project, jigdProject strin
 	return err
 }
 
+// WithdrawOK retira los vistos buenos de actor en @tx, dados por error. No borra nada: quedan como retirados, dejan de contar y
+// las solicitudes que dieron por hechas vuelven a esperar. Solo lo propio, y solo vistos buenos: retirar un reparo quitaría de
+// en medio la revisión, así que se cierra con Resolve. Un agente no retira lo que la cuenta dio como persona.
+func (s *Service) WithdrawOK(ctx context.Context, p conv.Project, jigdProject string, tx uint64, actor conv.Actor) error {
+	if actor.UserID == nil {
+		return ErrNothingToWithdraw
+	}
+	if err := s.conv.Writable(ctx, sub(p, tx)); err != nil {
+		return err
+	}
+	if err := s.conv.Charge(ctx, actor, p.ID, 0); err != nil {
+		return err
+	}
+	rows, err := s.q.WithdrawOkReviews(ctx, store.WithdrawOkReviewsParams{ProjectID: p.ID, Tx: int64(tx), ReviewerID: *actor.UserID, OnlyAgent: actor.Kind == "agent"})
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return ErrNothingToWithdraw
+	}
+	// Ya están retirados: lo que sigue sale aunque quien lo pidió se haya ido.
+	bg := context.WithoutCancel(ctx)
+	ids := make([]uuid.UUID, 0, len(rows))
+	var copied *store.LandReview
+	for i, r := range rows {
+		ids = append(ids, r.ID)
+		if r.JigNoteID != nil {
+			copied = &rows[i]
+		}
+	}
+	if err := s.q.ReopenReviewRequests(bg, store.ReopenReviewRequestsParams{ProjectID: p.ID, ReviewIds: ids}); err != nil {
+		slog.Warn("no se pudo reabrir la solicitud de revisión", "tx", tx, "error", err)
+	}
+	if err := s.conv.RecordEvent(bg, sub(p, tx), actor, "review_withdrawn", map[string]any{"review": ids[0].String()}); err != nil {
+		slog.Warn("la retirada del visto bueno no quedó en la conversación", "tx", tx, "error", err)
+	}
+	if s.Jig != nil && copied != nil { // jig no deja borrar la nota del visto bueno: se añade otra que lo dice
+		_, link := s.jigNote(p, tx, copied.ID, "ok", "user")
+		jctx, cancel := jigContext(ctx)
+		defer cancel()
+		if _, err := s.Jig.Note(jctx, jigdProject, tx, "info", "Visto bueno retirado"+link[strings.Index(link, ": "):], actor.Name); err != nil {
+			slog.Warn("no se pudo anotar en jig la retirada del visto bueno", "tx", tx, "error", err)
+		}
+	}
+	return nil
+}
+
 // Item es una revisión lista para pintar.
 type Item struct {
 	ID         uuid.UUID
@@ -207,14 +263,18 @@ type Item struct {
 	Reviewer   string
 	ReviewerID *uuid.UUID // la cuenta que revisó; nil si solo se sabe el nombre
 	AgentKind  bool
-	HTML       string
-	Raw        string
-	At         time.Time
-	Open       bool
-	ResolvedBy string
-	ResolvedAt *time.Time
-	Resolution string
-	JigNoteID  string // su nota en jig; "" si quedó solo aquí
+	// Responsible es quien responde por el agente que revisó: el handle de la persona o, si es de la organización del
+	// proyecto, su nombre corto. Vacío si no es un agente o no se sabe.
+	Responsible string
+	HTML        string
+	Raw         string
+	At          time.Time
+	Open        bool
+	ResolvedBy  string
+	ResolvedAt  *time.Time
+	Resolution  string
+	WithdrawnAt *time.Time // visto bueno retirado por quien lo dio: ya no cuenta
+	JigNoteID   string     // su nota en jig; "" si quedó solo aquí
 	// Eliminados para siempre (conv/purga_resenas.go).
 	BodyPurged, ResolutionPurged bool
 }
@@ -237,13 +297,27 @@ func (s *Service) items(ctx context.Context, p conv.Project, rows []store.LandRe
 	}
 	res := s.conv.NewResolver(ctx, p, texts...)
 	out := make([]Item, 0, len(rows))
+	backs := map[uuid.UUID]string{}
 	for _, r := range rows {
+		responsible := ""
+		if r.ReviewerKind == "agent" && r.ReviewerID != nil {
+			name, ok := backs[*r.ReviewerID]
+			if !ok {
+				name = s.responsibleName(ctx, p.OrgID, *r.ReviewerID)
+				backs[*r.ReviewerID] = name
+			}
+			responsible = name
+		}
 		html, _ := md.RenderRichWith([]byte(r.Body), res, md.RichOptions{Ctx: ctx, IDPrefix: "rv-" + r.ID.String() + "-"})
-		it := Item{ID: r.ID, State: r.State, Reviewer: r.ReviewerName, ReviewerID: r.ReviewerID, AgentKind: r.ReviewerKind == "agent", HTML: html, Raw: r.Body, At: r.CreatedAt.Time,
+		it := Item{ID: r.ID, State: r.State, Reviewer: r.ReviewerName, ReviewerID: r.ReviewerID, AgentKind: r.ReviewerKind == "agent", Responsible: responsible, HTML: html, Raw: r.Body, At: r.CreatedAt.Time,
 			Open: r.State == "concern" && !r.ResolvedAt.Valid, Resolution: r.Resolution,
 			BodyPurged: r.BodyPurgedAt.Valid, ResolutionPurged: r.ResolutionPurgedAt.Valid}
 		if r.JigNoteID != nil {
 			it.JigNoteID = *r.JigNoteID
+		}
+		if r.WithdrawnAt.Valid {
+			t := r.WithdrawnAt.Time
+			it.WithdrawnAt = &t
 		}
 		if r.ResolvedAt.Valid {
 			t := r.ResolvedAt.Time
@@ -257,9 +331,29 @@ func (s *Service) items(ctx context.Context, p conv.Project, rows []store.LandRe
 	return out
 }
 
-// Summary es el estado de revisión de un land. Resolved no cuenta los reparos de quien tiene parte: resueltos, el cambio sigue sin
-// revisar por otra persona.
-type Summary struct{ OK, Open, Resolved int }
+// responsibleName es quien responde por el agente agent. Una organización solo se nombra si es la del proyecto (org), que
+// quien lo lee ya conoce.
+func (s *Service) responsibleName(ctx context.Context, org, agent uuid.UUID) string {
+	a, err := s.q.GetUser(ctx, agent)
+	if err != nil {
+		return ""
+	}
+	if a.ResponsibleUserID != nil {
+		if u, err := s.q.GetUser(ctx, *a.ResponsibleUserID); err == nil {
+			return u.Handle
+		}
+	} else if a.ResponsibleOrgID != nil && *a.ResponsibleOrgID == org {
+		if o, err := s.q.GetOrg(ctx, org); err == nil {
+			return o.Slug
+		}
+	}
+	return ""
+}
+
+// Summary es el estado de revisión de un land. OK y Resolved son solo de personas: el visto bueno de un agente va aparte
+// (AgentOK) y no deja el cambio «revisado». Resolved tampoco cuenta los reparos de quien tiene parte: resueltos, el cambio sigue
+// sin revisar por otra persona. Los reparos abiertos (Open) cuentan los ponga quien los ponga.
+type Summary struct{ OK, Open, Resolved, AgentOK int }
 
 // State resume en una palabra: sin-revisar, revisado, con-reparos o reparos-resueltos.
 func (s Summary) State() string {
@@ -287,6 +381,9 @@ func (s Summary) Label() string {
 	case "reparos-resueltos":
 		return "Reparos resueltos"
 	}
+	if s.AgentOK > 0 {
+		return "Solo la revisó un agente"
+	}
 	return "Sin revisar por otra persona"
 }
 
@@ -305,7 +402,7 @@ func (s *Service) Summaries(ctx context.Context, p conv.Project, txs []uint64) (
 		return nil, err
 	}
 	for _, r := range rows {
-		out[uint64(r.Tx)] = Summary{OK: int(r.Ok), Open: int(r.OpenConcerns), Resolved: int(r.ResolvedConcerns)}
+		out[uint64(r.Tx)] = Summary{OK: int(r.Ok), Open: int(r.OpenConcerns), Resolved: int(r.ResolvedConcerns), AgentOK: int(r.AgentOk)}
 	}
 	return out, nil
 }

@@ -19,8 +19,8 @@ import (
 	"jighub/internal/store"
 )
 
-// /reportar: un solo formulario para lo que no tiene el suyo (issues, propuestas, organizaciones, aplicaciones y adjuntos) y el
-// formulario público para quien no tiene cuenta. No manda correo por cada envío.
+// /reportar: un solo formulario para lo que no tiene el suyo (issues, propuestas, organizaciones, aplicaciones, adjuntos, listas
+// y colecciones) y el formulario público para quien no tiene cuenta. No manda correo por cada envío.
 
 func init() {
 	reserved["reportar"] = true
@@ -174,6 +174,32 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 			out.Kind, out.TargetID, out.Label, out.TargetUser = "user", who.ID.String(), "@"+who.Handle, &who.ID
 		}
 		return out
+	case len(part) == 2 && part[0] == "colecciones":
+		if c, err := s.com.CollectionBySlug(ctx, part[1]); err == nil {
+			out.Kind, out.TargetID, out.Label = "collection", c.ID.String(), "la colección «"+c.Title+"»"
+		}
+		return out
+	case len(part) == 4 && part[2] == "listas" && (part[0] == "u" || part[0] == "orgs"):
+		// Una lista privada no se reconoce: la respuesta no dice si existe.
+		var owner community.Owner
+		var by *uuid.UUID
+		if part[0] == "u" {
+			who, err := s.userByHandle(ctx, part[1])
+			if err != nil || !s.canSeeProfile(ctx, u, who) {
+				return out
+			}
+			owner, by = community.UserOwner(who.ID), &who.ID
+		} else {
+			org, _, err := s.com.OrgTarget(ctx, actorOf(u), part[1], community.TieNone)
+			if err != nil {
+				return out
+			}
+			owner = community.OrgOwner(org.ID)
+		}
+		if l, err := s.com.ListBySlug(ctx, owner, part[3]); err == nil && l.Public {
+			out.Kind, out.TargetID, out.Label, out.TargetUser = "list", l.ID.String(), "la lista «"+l.Name+"»", by
+		}
+		return out
 	case len(part) == 1:
 		if org, _, err := s.com.OrgTarget(ctx, actorOf(u), part[0], community.TieNone); err == nil {
 			out.Kind, out.TargetID, out.Label = "org", org.ID.String(), "la organización "+org.Slug
@@ -202,8 +228,31 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 			out.Kind, out.TargetID, out.Label = "package", pkg.ID.String(), "el paquete @"+org.Slug+"/"+pkg.Name
 		}
 	}
+	if len(part) == 6 && part[2] == "wiki" && part[3] == "-" && part[4] == "imagen" {
+		if id, err := uuid.Parse(part[5]); err == nil {
+			if img, err := s.q.GetWikiImageUploader(ctx, store.GetWikiImageUploaderParams{ProjectID: p.ID, ID: id}); err == nil {
+				out.Kind, out.TargetID, out.Label, out.TargetUser = "wiki-image", id.String(), "la imagen «"+img.Name+"» de la wiki de "+name, img.UploadedBy
+			}
+		}
+	}
+	// Una sugerencia a la wiki solo la reconoce quien la puede leer (quien mantiene).
+	if len(part) == 6 && part[2] == "wiki" && part[3] == "-" && part[4] == "sugerencias" {
+		if n, err := strconv.ParseInt(part[5], 10, 32); err == nil {
+			if v, err := s.wiki.Suggestion(ctx, p, wikiWho(u), int32(n)); err == nil {
+				out.Kind, out.TargetID, out.Label, out.TargetUser = "wiki-suggestion", p.ID.String()+":"+part[5], "la sugerencia "+part[5]+" a la wiki de "+name, v.AuthorID
+			}
+		}
+	}
 	if len(part) == 4 {
 		switch part[2] {
+		case "ofrecimientos":
+			// Solo lo reconoce quien lo puede leer: quien lo hizo o quien mantiene.
+			if id, err := uuid.Parse(part[3]); err == nil && u != nil {
+				if o, err := s.com.HelpOfferByID(ctx, p, id); err == nil &&
+					(o.UserID == u.ID || o.RootID == u.ID || s.can(ctx, u, authz.ProjectSettings, ProjectRef{Org: org, Project: p})) {
+					out.Kind, out.TargetID, out.Label, out.TargetUser = "help-offer", id.String(), "el ofrecimiento de @"+o.Handle+" en "+name, &o.UserID
+				}
+			}
 		case "issues", "propuestas":
 			n, err := strconv.ParseInt(part[3], 10, 32)
 			if err != nil {

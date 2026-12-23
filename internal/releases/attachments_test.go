@@ -166,3 +166,41 @@ func TestAttachments(t *testing.T) {
 		t.Fatalf("la carpeta del borrador sigue: %v", err)
 	}
 }
+
+// Subir o quitar un adjunto de una versión publicada y marcarla como «la última» avisan; volver a marcarla, no.
+func TestAdjuntosYLaUltimaAvisan(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	org, _ := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "equipo", Name: "Equipo"})
+	p, _ := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "app", Name: "app", JigdProject: "app", Visibility: "public"})
+	ana, _ := q.CreateUser(ctx, store.CreateUserParams{Handle: "ana", DisplayName: "Ana"})
+	svc := releases.New(q, fakeJig{}, trunks.New(q, &markJig{}), nil, t.TempDir())
+	t.Cleanup(svc.Wait)
+	var seen []string
+	svc.OnEdit = func(_ context.Context, _ store.Project, rel releases.Release, by string, changed []string) {
+		seen = append(seen, rel.Tag+" "+by+" "+strings.Join(changed, ","))
+	}
+	who := trunks.Actor{Kind: "user", ID: &ana.ID, Name: "ana", ResponsibleID: &ana.ID}
+	cp := conv.Project{ID: p.ID, OrgID: org.ID, OrgSlug: "equipo", Slug: "app"}
+	rel, err := svc.Create(ctx, p, cp, who, 3, releases.Input{Tag: "v1.0", Tx: 3, Publish: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	att, err := svc.AddAttachment(ctx, p, rel, who, "app.bin", strings.NewReader("binario"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteAttachment(ctx, p, who, rel, att.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{true, true, false, false} {
+		if _, err := svc.SetLatest(ctx, p, who, "v1.0", on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"v1.0 ana assets", "v1.0 ana assets", "v1.0 ana latest", "v1.0 ana latest"}
+	if strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Fatalf("avisos: %q", seen)
+	}
+}

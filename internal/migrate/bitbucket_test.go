@@ -1,7 +1,6 @@
 package migrate_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,11 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
-	"jighub/internal/accounts"
-	"jighub/internal/authz"
 	"jighub/internal/migrate"
 )
 
@@ -26,8 +20,6 @@ type fakeBitbucket struct {
 	srv   *httptest.Server
 	auths []string
 	uris  []string
-	// account son los repositorios del workspace «acme».
-	account []map[string]any
 }
 
 func newFakeBitbucket(t *testing.T) *fakeBitbucket {
@@ -65,16 +57,6 @@ func (f *fakeBitbucket) handle(w http.ResponseWriter, r *http.Request) {
 	f.uris = append(f.uris, r.URL.RequestURI())
 	w.Header().Set("Content-Type", "application/json")
 	user := func(name string) map[string]any { return map[string]any{"nickname": name, "display_name": name} }
-	if r.URL.Path == "/repositories/acme" {
-		f.page(w, r, f.account)
-		return
-	}
-	for _, repo := range f.account {
-		if r.URL.Path == "/repositories/"+repo["full_name"].(string) {
-			_ = json.NewEncoder(w).Encode(repo)
-			return
-		}
-	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/repositories/acme/app")
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
@@ -108,10 +90,10 @@ func bitbucketEnv(t *testing.T) (*env, *fakeBitbucket) {
 	return e, f
 }
 
-// Sin issues ni wiki no es un error, y el commit de fusión abreviado se enlaza con su @N.
+// Sin issues no es un error, y el commit de fusión abreviado se enlaza con su @N.
 func TestBitbucketMigratesIntoAProject(t *testing.T) {
 	e, f := bitbucketEnv(t)
-	req := e.existing(migrate.PieceIssues, migrate.PiecePulls, migrate.PieceWiki)
+	req := e.existing(migrate.PieceIssues, migrate.PiecePulls)
 	req.Provider, req.Repo, req.Token = "bitbucket", "https://bitbucket.org/acme/app", bbToken
 	m := e.start(req)
 	if m.Source != "bitbucket.org/acme/app" || m.Repo != "acme/app" {
@@ -144,41 +126,6 @@ func TestBitbucketMigratesIntoAProject(t *testing.T) {
 	}
 }
 
-func TestBitbucketAccountVisibilityNeverRises(t *testing.T) {
-	e, f := bitbucketEnv(t)
-	e.svc.EnqueueAccount = func(context.Context, pgx.Tx, uuid.UUID) error { return nil }
-	f.account = []map[string]any{
-		{"full_name": "acme/abierto", "is_private": false, "size": 2048},
-		{"full_name": "acme/secreto", "is_private": true},
-		{"full_name": "acme/sinDato"},
-		{"full_name": "otro/ajeno", "is_private": false},
-	}
-	b, err := e.svc.ListAccount(e.ctx, e.caller(e.admin), migrate.AccountRequest{Provider: "bitbucket", Account: "bitbucket.org/acme", Token: bbToken, Org: e.org})
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := e.items(b)
-	if b.Server != "" || b.Account != "acme" || len(items) != 3 {
-		t.Fatalf("tanda: %q %q %d", b.Server, b.Account, len(items))
-	}
-	paths := []string{"acme/abierto", "acme/secreto", "acme/sinDato"}
-	choice := e.choice(b, authz.VisPublic, paths...)
-	choice.Pieces = []string{migrate.PiecePulls}
-	e.startAccount(e.admin, b, choice)
-	for _, p := range paths {
-		e.advance(b)
-		e.finishChild(b, p)
-	}
-	e.advance(b)
-	var got []string
-	for _, in := range e.code.started {
-		got = append(got, in.Name+"="+in.Visibility)
-	}
-	if strings.Join(got, " ") != "abierto=public secreto=private sindato=private" {
-		t.Errorf("visibilidades: %v", got)
-	}
-}
-
 func TestAbbreviatedCommitOnlyIfItIsUnique(t *testing.T) {
 	ix := migrate.NewIndex(2, map[string]uint64{
 		"abcdef0123450000000000000000000000000000": 1,
@@ -189,10 +136,4 @@ func TestAbbreviatedCommitOnlyIfItIsUnique(t *testing.T) {
 			t.Errorf("%s: @%d, se esperaba @%d", sha, got, want)
 		}
 	}
-}
-
-func TestBitbucketAccountThatDoesNotExist(t *testing.T) {
-	e, _ := bitbucketEnv(t)
-	_, err := e.svc.ListAccount(e.ctx, e.caller(e.admin), migrate.AccountRequest{Provider: "bitbucket", Account: "nadie", Org: e.org})
-	wantKind(t, err, accounts.KindInvalid)
 }

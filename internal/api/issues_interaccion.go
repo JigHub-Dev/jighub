@@ -1,14 +1,12 @@
 package api
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
@@ -37,11 +35,11 @@ type reactionOut struct {
 }
 
 type subscriptionIn struct {
-	State string `json:"state,omitempty"` // subscribed (por defecto) | muted
+	State string `json:"state,omitempty"` // subscribed (por defecto) | all (además, cada comentario) | muted
 }
 
 type subscriptionOut struct {
-	State string `json:"state"` // subscribed | muted
+	State string `json:"state"` // subscribed | all | muted
 }
 
 // reactionTarget comprueba permisos y devuelve el comentario (o la descripción) al que cuelga la reacción, y la petición con la
@@ -77,7 +75,7 @@ func (a *API) reactionTarget(w http.ResponseWriter, r *http.Request, c caller, c
 	if commentID != "" {
 		id, err := uuid.Parse(commentID)
 		if err != nil {
-			fail(w, http.StatusUnprocessableEntity, "invalid", "comment_id no es un identificador de comentario.")
+			failDetails(w, http.StatusUnprocessableEntity, "invalid", "comment_id no es un identificador de comentario.", badCommentID)
 			return r, uuid.Nil, false
 		}
 		cid = &id
@@ -91,6 +89,9 @@ func (a *API) reactionTarget(w http.ResponseWriter, r *http.Request, c caller, c
 }
 
 func (a *API) reactionDone(w http.ResponseWriter, r *http.Request, c caller, in reactionIn, target uuid.UUID, on, changed bool) {
+	if changed {
+		a.auditReaction(r, c, target, in.Emoji, on)
+	}
 	counts, err := a.iss.Conv.ReactionCounts(r.Context(), target)
 	if err != nil {
 		a.failIssue(w, err)
@@ -150,7 +151,7 @@ func (a *API) issueUnreact(w http.ResponseWriter, r *http.Request, c caller) {
 	a.reactionDone(w, r, c, in, target, false, changed)
 }
 
-// issueSubscribe: PUT /issues/{number}/subscription con {"state":"subscribed"|"muted"}. Sin cuerpo, suscribe.
+// issueSubscribe: PUT /issues/{number}/subscription con {"state":"subscribed"|"all"|"muted"}. Sin cuerpo, suscribe.
 func (a *API) issueSubscribe(w http.ResponseWriter, r *http.Request, c caller) {
 	_, _, cp, good := a.projectFor(w, r, c)
 	if !good {
@@ -161,10 +162,8 @@ func (a *API) issueSubscribe(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	var in subscriptionIn
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	// Un cuerpo vacío es «suscribirme»; si trae algo, debe ser JSON válido.
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido.")
+	if !readBody(w, r, &in, bodyRules{max: 4 << 10, optional: true}) {
 		return
 	}
 	if in.State == "" {
@@ -174,10 +173,12 @@ func (a *API) issueSubscribe(w http.ResponseWriter, r *http.Request, c caller) {
 	switch in.State {
 	case conv.SubSubscribed:
 		err = a.iss.Issues.Subscribe(r.Context(), cp, n, c.actor.ID)
+	case issues.SubAll:
+		err = a.iss.Issues.SubscribeAll(r.Context(), cp, n, c.actor.ID)
 	case conv.SubMuted:
 		err = a.iss.Issues.Mute(r.Context(), cp, n, c.actor.ID)
 	default:
-		err = conv.ErrBadSubscription
+		err = campoerr.Con(conv.ErrBadSubscription, campoerr.Dato{Field: "state", Allowed: []string{conv.SubSubscribed, issues.SubAll, conv.SubMuted}})
 	}
 	if err != nil {
 		a.failIssue(w, err)

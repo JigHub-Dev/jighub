@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -41,7 +42,11 @@ func (a *API) readable(h handler) handler {
 			known[id] = good
 			return good
 		}
-		h(w, r.WithContext(conv.WithReadable(r.Context(), f)), c)
+		member := func(ctx context.Context, id uuid.UUID) bool { // `cola:` en las búsquedas: la cola es de los miembros
+			p, err := a.d.Q.ProjectByID(ctx, id)
+			return err == nil && a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p))
+		}
+		h(w, r.WithContext(conv.WithMember(conv.WithReadable(r.Context(), f), member)), c)
 	}
 }
 
@@ -91,7 +96,8 @@ func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if in.Project == "" {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "Falta `project`: el proyecto al que se transfiere.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Falta `project`: el proyecto al que se transfiere.",
+			campoerr.Dato{Field: "project", Expected: "el slug de otro proyecto de la organización"})
 		return
 	}
 	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: in.Project})

@@ -38,21 +38,17 @@ type auditStreamJSON struct {
 
 func (a *API) auditStreamRoutes() {
 	a.handle("GET /api/v1/orgs/{org}/audit-streams", a.need(a.auditStreams))
+	a.auditLogRoutes() // auditoria_registro.go
 }
 
-// auditStreams pide lo mismo que la web: una persona dueña de la organización. Un token limitado a proyectos no sirve,
-// porque la auditoría es de toda la organización. Crear y cambiar destinos es de la web, con la identidad confirmada.
+// auditStreams pide lo mismo que leer la auditoría (authz.OrgAudit). Un token limitado a proyectos no sirve, porque la
+// auditoría es de toda la organización. Crear y cambiar destinos es de la web, con la identidad confirmada.
 func (a *API) auditStreams(w http.ResponseWriter, r *http.Request, c caller) {
 	org, good := a.readableOrg(w, r, c)
 	if !good {
 		return
 	}
-	role, err := a.d.Authz.OrgRole(r.Context(), c.actor, org.ID)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "server_error", "No se pudo comprobar tu rol.")
-		return
-	}
-	if !c.actor.IsHuman() || role != authz.RoleOwner || c.actor.Token != nil && len(c.actor.Token.ProjectIDs) > 0 {
+	if c.actor.Token.ProjectBounded(org.ID) || !a.d.Authz.Can(r.Context(), c.actor, authz.OrgAudit, authz.OrgRes(org.ID)) {
 		a.deny(w, r, c, authz.OrgAudit, "org", org.Slug)
 		return
 	}

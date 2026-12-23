@@ -142,7 +142,8 @@ func TestScimCambiosDeGrupoVanDeUnoEnUno(t *testing.T) {
 // turnoAjeno toma el turno de grupos de la organización como lo haría otro proceso.
 func (e *env) turnoAjeno(t *testing.T, ctx context.Context) *candado.Cerrojo {
 	t.Helper()
-	held, err := candado.Intentar(ctx, e.pool, "jighub:scim-grupos:"+e.org.ID.String())
+	// Esperar y no Intentar: PostgreSQL tarda un instante en soltar el turno del cambio anterior, que cierra su conexión.
+	held, err := candado.Esperar(ctx, e.pool, "jighub:scim-grupos:"+e.org.ID.String())
 	if err != nil || held == nil {
 		t.Fatalf("tomando el turno: %v %v", held, err)
 	}

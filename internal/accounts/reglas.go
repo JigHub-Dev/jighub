@@ -13,6 +13,8 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
+	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -21,7 +23,7 @@ import (
 const MaxRuleTokenDays = 90
 
 // errAboveRule lo dice la base (jighub_regla_de_visibilidad): la regla vive allí.
-var errAboveRule = invalid("La organización no admite esa visibilidad en sus proyectos (Organización, Reglas).")
+var errAboveRule = campoerr.Con(invalid("La organización no admite esa visibilidad en sus proyectos (Organización, Reglas)."), campoerr.Dato{Field: "visibility", Expected: "una que admita la organización"})
 
 func visibilityRank(v string) int {
 	switch v {
@@ -58,6 +60,9 @@ func RulesOfProject(ctx context.Context, q store.Querier, project uuid.UUID) (st
 
 // CheckVisibilityRule rechaza una visibilidad que la organización no admite. La usan las altas antes de escribir nada en jig.
 func CheckVisibilityRule(ctx context.Context, q store.Querier, org uuid.UUID, visibility string) error {
+	if err := CheckInstanceVisibility(ctx, q, visibility); err != nil {
+		return err
+	}
 	r, err := RulesOfOrg(ctx, q, org)
 	if err != nil {
 		return err
@@ -81,6 +86,8 @@ type OrgRulesInput struct {
 	MaxTokenDays  int
 	// ForbidPushMirror: ningún proyecto envía su código a un repositorio externo (docs/diseno/ESPEJO-SALIENTE.md).
 	ForbidPushMirror bool
+	// Review son los vistos buenos que la organización pide en todos sus proyectos (reglas_vistos.go); nil los deja como estén.
+	Review *ReviewFloor
 }
 
 // ProjectRulesInput es lo que endurece un proyecto.
@@ -140,6 +147,9 @@ func (s *Service) SetOrgRules(ctx context.Context, c Caller, org store.Organizat
 	if err != nil {
 		return err
 	}
+	if f := in.Review; f != nil && (f.MinApprovals < 0 || f.MinApprovals > MaxOrgApprovals) {
+		return &Error{Kind: KindInvalid, Msg: "Los vistos buenos de la organización van de 0 (no pedir) a 6."}
+	}
 	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
 		if _, err := q.LockOrgForQuota(ctx, org.ID); err != nil { // nadie abre un proyecto mientras tanto
@@ -154,6 +164,19 @@ func (s *Service) SetOrgRules(ctx context.Context, c Caller, org store.Organizat
 		if err != nil {
 			return err
 		}
+		detail := map[string]any{"antes": orgRuleDetail(before), "después": orgRuleDetail(after), "envío_externo_prohibido": in.ForbidPushMirror}
+		if in.Review != nil {
+			was, err := s.ReviewFloor(ctx, org.ID)
+			if err != nil {
+				return err
+			}
+			if err := s.saveReviewFloor(ctx, org.ID, *in.Review); err != nil {
+				return err
+			}
+			detail["vistos_buenos"] = map[string]any{"antes": was.MinApprovals, "después": in.Review.MinApprovals,
+				"caducan_antes": was.DismissOnPush, "caducan_después": in.Review.DismissOnPush,
+				"resueltas_antes": was.RequireResolved, "resueltas_después": in.Review.RequireResolved}
+		}
 		if err := q.SetOrgForbidPushMirror(ctx, store.SetOrgForbidPushMirrorParams{ID: org.ID, ForbidPushMirror: in.ForbidPushMirror}); err != nil {
 			return err
 		}
@@ -163,7 +186,7 @@ func (s *Service) SetOrgRules(ctx context.Context, c Caller, org store.Organizat
 			}
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgRulesChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": orgRuleDetail(before), "después": orgRuleDetail(after), "envío_externo_prohibido": in.ForbidPushMirror}}.By(c.Actor))
+			Detail: detail}.By(c.Actor))
 	})
 }
 
@@ -311,7 +334,7 @@ func (s *Service) CutProjectTokens(ctx context.Context, c Caller, p store.Projec
 // RuleReport es lo que hoy no cumple las reglas de la organización. Nada de esto se cambia solo.
 type RuleReport struct {
 	Projects []store.ListProjectsAboveMaxVisibilityRow // más abiertos que el tope
-	Reviews  []store.ListStoppedByReviewRow            // espejos y derivados: lo que la revisión detiene o detendría
+	Reviews  []store.ListStoppedByReviewRow            // derivados: lo que la revisión detiene o detendría
 	Tokens   []store.ListTokensOverOrgRuleRow
 	Grants   []store.ListGrantsOverOrgRuleRow
 	Scim     []store.ListScimTokensOverOrgRuleRow
@@ -393,5 +416,33 @@ func (s *Service) OrgRuleReport(ctx context.Context, c Caller, org store.Organiz
 			rep.NoStrongAuth++
 		}
 	}
+	outside, err := s.q.ListOrgOutsideFactors(ctx, org.ID)
+	if err != nil {
+		return rep, err
+	}
+	for _, m := range outside {
+		if !m.HasPasskey && !m.HasTotp {
+			rep.NoStrongAuth++
+		}
+	}
 	return rep, nil
+}
+
+// errAboveInstance: el tope de toda la instalación (internal/politica), que la organización no puede saltarse.
+var errAboveInstance = campoerr.Con(invalid("Esta instalación no admite proyectos, tableros ni fragmentos con esa visibilidad."), campoerr.Dato{Field: "visibility", Expected: "una que admita la instalación"})
+
+// CheckInstanceVisibility rechaza una visibilidad por encima del tope de la instalación. La base lo aplica igual (deja el valor
+// en el tope); esto es para decirlo antes.
+func CheckInstanceVisibility(ctx context.Context, q politica.Reader, visibility string) error {
+	if visibility == authz.VisPrivate {
+		return nil
+	}
+	most, err := politica.MaxVisibility(ctx, q)
+	if err != nil {
+		return err
+	}
+	if !(politica.Limits{MaxVisibility: most}).Allows(visibility) {
+		return errAboveInstance
+	}
+	return nil
 }

@@ -18,7 +18,6 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/motivo"
 	"jighub/internal/releases"
-	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -130,12 +129,6 @@ func (r *runner) labelsPiece(ctx context.Context, pr *progress) error {
 			pr.created++
 		case err == nil:
 			pr.existing++
-			// En un proyecto que crea la propia migración, la del origen gana a la homónima del juego por omisión.
-			if name := issues.CleanLabelName(l.Name); r.m.Target == TargetNew && name != "" {
-				if err := r.s.Labels.Yield(ctx, r.cp, labels.Input{Name: name, Color: normColor(l.Color), Description: issueimport.Clip(strings.TrimSpace(l.Description), 200)}); err != nil {
-					return err
-				}
-			}
 		case errors.Is(err, labels.ErrName), errors.Is(err, labels.ErrColor), errors.Is(err, labels.ErrDesc):
 			pr.failed++
 			r.addNote(ctx, PieceLabels, l.Name, "jighub no admite esa etiqueta: "+err.Error(), "", "")
@@ -155,9 +148,6 @@ func (r *runner) milestonesPiece(ctx context.Context, pr *progress) error {
 		}
 		m.Title, m.Description = issueimport.Clip(m.Title, 500), issueimport.Clip(m.Description, maxBodyText)
 		pr.total++
-		if err := r.openSection(ctx, pr, secciones.Issues); err != nil {
-			return err
-		}
 		created, err := r.s.Issues.EnsureMilestone(ctx, r.cp, issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.Due, Closed: m.Closed}, r.by)
 		switch {
 		case err != nil:
@@ -189,7 +179,11 @@ func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
 		}
 		pr.flush(ctx, false)
 	}
-	res, err := ii.ImportIssues(ctx, IssueEnv{Project: r.cp, IncludeClosed: r.m.IncludeClosed, By: r.by, Manager: r.s.IssueMgr, Check: r.canceled}, apply)
+	env := IssueEnv{Project: r.cp, IncludeClosed: r.m.IncludeClosed, By: r.by, Manager: r.s.IssueMgr, Check: r.canceled}
+	if r.user != nil {
+		env.ByID = *r.user
+	}
+	res, err := ii.ImportIssues(ctx, env, apply)
 	pr.total, pr.created, pr.existing, pr.failed = res.Total, res.Created, res.Unchanged+res.Updated, res.Failed
 	if res.Skipped > 0 { // el aviso de progreso solo sale cada segundo: una importación corta lo dejaría sin decir
 		pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", res.Skipped)
@@ -203,12 +197,25 @@ func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
 		}
 		pr.detail += "Sin token, GitLab no da los comentarios"
 	}
-	// También si la importación se cortó a medias: lo que ya entró no puede quedar escondido.
-	if res.Created+res.Updated+res.Unchanged > 0 {
-		if oerr := r.openSection(ctx, pr, secciones.Issues); oerr != nil && err == nil {
-			err = oerr
+	if res.Relations > 0 {
+		if pr.detail != "" {
+			pr.detail += "; "
 		}
+		pr.detail += fmt.Sprintf("%d %s entre issues", res.Relations, pluralWord(res.Relations, "relación", "relaciones"))
 	}
+	if res.Pictures > 0 {
+		if pr.detail != "" {
+			pr.detail += "; "
+		}
+		pr.detail += fmt.Sprintf("%d %s", res.Pictures, pluralWord(res.Pictures, "imagen copiada", "imágenes copiadas"))
+	}
+	if res.Files > 0 {
+		if pr.detail != "" {
+			pr.detail += "; "
+		}
+		pr.detail += fmt.Sprintf("%d %s", res.Files, pluralWord(res.Files, "archivo copiado", "archivos copiados"))
+	}
+	r.noteLeft(ctx, PieceIssues, res.Left)
 	for _, e := range res.Errors {
 		ref, msg, _ := strings.Cut(e, ": ")
 		r.addNote(ctx, PieceIssues, ref, "No se pudo traer: "+msg, "", "")
@@ -345,6 +352,9 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 				if err := att.bring(ctx, have, rel); err != nil {
 					return err
 				}
+				if err := r.noteFiles(ctx, who, have); err != nil {
+					return err
+				}
 			}
 			pr.detail = att.detail()
 			return pr.tick(ctx)
@@ -382,6 +392,9 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		case err == nil:
 			pr.created++
 			if err := att.bring(ctx, made, rel); err != nil {
+				return err
+			}
+			if err := r.noteFiles(ctx, who, made); err != nil {
 				return err
 			}
 			pr.detail = att.detail()
@@ -422,6 +435,9 @@ func (r *runner) person(login string) string {
 	}
 	return strings.ToLower(r.m.Provider) + ":" + login
 }
+
+// noReviewText es el cuerpo de una aprobación o petición de cambios que no escribió nada.
+const noReviewText = "Sin comentario."
 
 func verdictText(v string) string {
 	switch v {
@@ -588,6 +604,7 @@ func (r *runner) importMerged(ctx context.Context, p PullRequest, at Place) (pul
 		return pullResult{}, err
 	}
 	if known && !p.UpdatedAt.After(st.SourceUpdatedAt.Time) {
+		r.pullAssets(ctx, p.Number, int(st.Tx), 0) // lo que la vez anterior no se pudo copiar
 		return pullResult{unchanged: true}, nil
 	}
 	comments, err := r.conversationOf(ctx, p)
@@ -665,6 +682,9 @@ func (r *runner) importMerged(ctx context.Context, p PullRequest, at Place) (pul
 		}
 		return nil
 	})
+	if err == nil {
+		r.pullAssets(ctx, p.Number, int(tx), 0)
+	}
 	return res, err
 }
 
@@ -688,6 +708,9 @@ func (r *runner) importAsIssue(ctx context.Context, p PullRequest) (pullResult, 
 		return pullResult{}, err
 	}
 	if st.Known && (st.Moved || !p.UpdatedAt.After(st.SourceUpdated)) {
+		if !st.Moved {
+			r.pullAssets(ctx, p.Number, 0, st.Number)
+		}
 		return pullResult{unchanged: true}, nil
 	}
 	comments, err := r.conversationOf(ctx, p)
@@ -727,5 +750,6 @@ func (r *runner) importAsIssue(ctx context.Context, p PullRequest) (pullResult, 
 	if err != nil {
 		return pullResult{}, err
 	}
+	r.pullAssets(ctx, p.Number, 0, out.Number)
 	return pullResult{created: out.Created, unlinked: why}, nil
 }

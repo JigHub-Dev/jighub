@@ -37,6 +37,8 @@ type Writer struct {
 	// images e imageBytes son las imágenes ya escritas y lo que pesan.
 	images     int
 	imageBytes int64
+	files      int
+	fileBytes  int64
 }
 
 // capped corta el zip en su tope.
@@ -121,6 +123,32 @@ func (w *Writer) Image(comment, id uuid.UUID, data []byte) error {
 }
 
 func imageName(comment, id uuid.UUID) string { return ImagesDir + comment.String() + "_" + id.String() }
+
+// File escribe el adjunto id que publicó el comentario comment, con su nombre de descarga. Como Image, en su propia entrada.
+func (w *Writer) File(comment, id uuid.UUID, name string, data []byte) error {
+	if w.files++; w.files > w.max.Files {
+		return TooBig("hay más de %d archivos", w.max.Files)
+	}
+	if int64(len(data)) > w.max.FileBytes {
+		return TooBig("un archivo pasa de %d MiB", w.max.FileBytes>>20)
+	}
+	if w.fileBytes += int64(len(data)); w.fileBytes > w.max.FilesBytes {
+		return TooBig("los archivos pasan de %d MiB", w.max.FilesBytes>>20)
+	}
+	if w.total += int64(len(data)); w.total > w.max.TotalBytes {
+		return TooBig("descomprimido pasa de %d MiB", w.max.TotalBytes>>20)
+	}
+	if len(name) > maxNameBytes {
+		name = ""
+	}
+	e, err := w.zw.CreateHeader(&zip.FileHeader{Name: FilesDir + comment.String() + "_" + id.String(), Comment: name, Method: zip.Deflate, Modified: time.Now().UTC()})
+	w.entry = nil
+	if err != nil {
+		return err
+	}
+	_, err = e.Write(data)
+	return err
+}
 
 // Close escribe el manifiesto, que va el último porque lleva los conteos, y cierra el zip.
 func (w *Writer) Close(m Manifest) error {

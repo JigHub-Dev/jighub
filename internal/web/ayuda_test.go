@@ -22,7 +22,7 @@ func TestAyuda(t *testing.T) {
 	if len(h.Pages) < 15 {
 		t.Fatalf("faltan páginas de ayuda: %d", len(h.Pages))
 	}
-	for _, want := range []string{"empezar", "conectar-jig", "tronco", "enjambre", "para-mirar", "permisos", "tokens", "agentes", "comunidad", "derivados", "discusiones", "api", "de-github-a-jighub", "wiki"} {
+	for _, want := range []string{"empezar", "conectar-jig", "tronco", "enjambre", "para-mirar", "permisos", "tokens", "agentes", "comunidad", "derivados", "discusiones", "api", "de-github-a-jighub", "wiki", "orquestar-un-enjambre"} {
 		if _, ok := h.Page(want); !ok {
 			t.Errorf("falta la página de ayuda %q", want)
 		}
@@ -53,6 +53,15 @@ func TestAyuda(t *testing.T) {
 	// La guía «De GitHub a jighub» sale de docs/ (una sola fuente), con sus secciones, el hueco para el asistente y botón de copiar en los comandos.
 	gb := expect(t, e.get(t, "/ayuda/de-github-a-jighub"), 200, "De GitHub a jighub", "El mapa de conceptos", "Qué no existe o es distinto", "Migración asistida",
 		"git clone jig::mi-proyecto", "jig land", `data-copiar="export PATH=~/.jig/bin:$PATH`, `data-copiado="Comandos copiados"`)
+	// Quien se muda no tiene que adivinar el token, lo que se queda ni qué mirar antes de borrar el repositorio viejo.
+	for _, want := range []string{"Qué token crear", "read_api", "Contents", "Qué no se trae", "Pull requests abiertos", "Antes de borrar el repositorio viejo", "Lo que sigue apuntando al origen"} {
+		if !strings.Contains(gb, want) {
+			t.Errorf("la guía de GitHub no dice %q", want)
+		}
+	}
+	if strings.Contains(gb, "Sin wiki") {
+		t.Errorf("la guía niega la wiki, que existe")
+	}
 	if strings.Contains(gb, "# De GitHub a jighub") {
 		t.Errorf("el título markdown se coló al texto")
 	}

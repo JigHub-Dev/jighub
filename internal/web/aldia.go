@@ -14,16 +14,14 @@ import (
 	"strconv"
 	"strings"
 
-	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
 
-var errNoOrigin = errString("No hay un original a la vista del que traer.")
+var errNoOrigin = errString(proposals.ErrNoOrigin.Msg)
 
 // PullVM es la pantalla «Traer lo nuevo».
 type PullVM struct {
@@ -67,30 +65,15 @@ func (vm PullVM) excludedIf(mergeable bool) []string {
 	return out
 }
 
-var visibilityOpen = map[string]int{authz.VisPrivate: 0, authz.VisInternal: 1, authz.VisPublic: 2}
-
-// pullable dice si del original o puede pasar contenido al derivado p: de una organización a otra solo lo público, y nunca a un
-// derivado más visible que él.
-func pullable(p, o store.Project) bool {
-	if o.OrgID != p.OrgID && o.Visibility != authz.VisPublic {
-		return false
-	}
-	return visibilityOpen[p.Visibility] <= visibilityOpen[o.Visibility]
-}
-
 // pullOrigin es el original del que u puede traer a p; si no, nil, sin distinguir por qué.
 func (s *Server) pullOrigin(ctx context.Context, p store.Project, u *store.User) (*store.Project, *store.Organization) {
-	o, org := s.visibleOrigin(ctx, p, u)
-	if o == nil || !pullable(p, *o) {
-		return nil, nil
-	}
-	return o, org
+	return s.props.PullOrigin(ctx, p, func(ctx context.Context, _ authz.Action, o store.Project) bool { return s.canViewThere(ctx, o, u) })
 }
 
 // originAhead completa la portada del derivado: cuántos cambios va por delante el original. Quien llama ya comprobó que u lo ve.
 // Si algo falla, la portada se queda sin la frase.
 func (s *Server) originAhead(ctx context.Context, ref ProjectRef, o store.Project, u *store.User, ov *OriginVM) {
-	if !pullable(ref.Project, o) {
+	if !proposals.Pullable(ref.Project, o) {
 		return
 	}
 	writes := u != nil && !ref.Project.ArchivedAt.Valid && s.can(ctx, u, authz.ProjectLand, ref)
@@ -151,6 +134,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		until, _ := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("hasta")), "@"), 10, 64)
 		pull, err := s.props.PreviewPull(ctx, ref.Project, *o, until)
 		vm.Pull = pull
+		vm.MotiveRefs = s.conv.Autolinks(ctx, o.ID) // los motivos son del original
 		switch {
 		case proposals.IsUserError(err):
 			vm.Problem, status = err.Error(), http.StatusUnprocessableEntity
@@ -195,57 +179,17 @@ func zoneHoldText(zones, paths []string) string {
 	return "No entra directo. Toca " + name + strings.Join(zones, ", ") + " (" + list + "): al pulsar queda esperando en «Aprobaciones» y entra cuando lo apruebe alguien que no haya puesto nada en él."
 }
 
-// pullHistory es lo que queda en el historial de jig del derivado. Lo lee quien lee ese proyecto, vea o no el original, y no se
-// reescribe (D118): el nombre y el rango solo se escriben de un original público.
-func pullHistory(o store.Project, name string, from, to uint64) (motive, notes string) {
-	if o.Visibility != authz.VisPublic || o.JigdDoubtMs != nil {
-		return "Trae lo nuevo del original", ""
-	}
-	return fmt.Sprintf("Trae @%d..@%d de %s", from, to, name), fmt.Sprintf("Lo nuevo de [%s](/%s) entre @%d y @%d.", name, name, from, to)
-}
-
-// pullAllowed es la comprobación que se repite justo antes de entrar: la sesión, el derivado y el original tal como estén entonces.
+// pullAllowed es la comprobación que se repite justo antes de entrar: la sesión, y lo demás como en la API (PullStill).
 func (s *Server) pullAllowed(r *http.Request, ref ProjectRef, u store.User, origin store.Project) func(context.Context) error {
 	return func(ctx context.Context) error {
 		now, ok := s.currentUser(r)
 		if !ok || now.ID != u.ID {
 			return errString("Tu sesión se cerró. No entró nada.")
 		}
-		p, err := s.q.GetProjectByID(ctx, ref.Project.ID)
-		if err != nil {
-			return err
-		}
-		if p.JigdDoubtMs != nil {
-			return errString("Primero hay que decidir si el proyecto que tiene jig es este mismo. No entró nada.")
-		}
-		if p.ArchivedAt.Valid {
-			return errString("El proyecto se archivó y es de solo lectura. No entró nada.")
-		}
-		err = s.authz.Recheck(ctx, &u.ID, authz.ProjectLand, authz.ProjectRes(p))
-		if errors.Is(err, authz.ErrRevoked) || err == nil && !s.can(ctx, &now, authz.ProjectLand, ProjectRef{Org: ref.Org, Project: p}) {
-			return errString("Ya no tienes permiso para escribir en este proyecto. No entró nada.")
-		}
-		if err != nil {
-			return err
-		}
-		if blocked, _ := s.com.BlockedInProject(ctx, p.ID, now); blocked || s.com.CheckOrgBlock(ctx, p, now) != nil {
-			return errString("Quien mantiene este proyecto limitó tu participación. No entró nada.")
-		}
-		o, _ := s.pullOrigin(ctx, p, &now)
-		if o == nil || o.ID != origin.ID || o.JigdDoubtMs != nil {
-			return errNoOrigin
-		}
-		err = s.authz.Recheck(rls.WithOrg(ctx, o.OrgID), &u.ID, authz.ProjectRead, authz.ProjectRes(*o))
-		if errors.Is(err, authz.ErrRevoked) {
-			return errNoOrigin
-		}
-		if err != nil {
-			return err
-		}
-		if authz.DiskFull() {
-			return errString(authz.DiskFullMessage)
-		}
-		return nil
+		return s.props.PullStill(ctx, ref.Project.ID, origin.ID, u.ID, func(ctx context.Context, act authz.Action, p store.Project) bool {
+			there := rls.WithOrg(ctx, p.OrgID)
+			return s.authz.Recheck(there, &u.ID, act, authz.ProjectRes(p)) == nil && s.can(there, &now, act, ProjectRef{Org: ref.Org, Project: p})
+		})
 	}
 }
 
@@ -266,13 +210,9 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.finish(w, r, to, errString("Vuelve a mirar lo que entraría y pulsa otra vez."), "")
 		return
 	}
-	motive, notes := pullHistory(*o, org.Slug+"/"+o.Slug, from, until)
 	agent, human := s.webIdentity(ctx, u)
-	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: u.Handle})
-	out, err := s.props.ApplyPull(ctx, ref.Project, *o, proposals.PullRequest{
-		From: from, To: until, Agent: agent, Human: human,
-		Motive:     motive,
-		Notes:      notes,
+	out, err := s.props.BringUpstream(ctx, ref.Project, *o, org.Slug+"/"+o.Slug, proposals.PullOrder{
+		By: u, Actor: authz.ActorOf(u), Agent: agent, Human: human, From: from, To: until, IP: clientIP(r),
 		Allowed:    s.pullAllowed(r, ref, u, *o),
 		WithConfig: formVal(r, "con_jig") == "1",
 		Hold: func(ctx context.Context, bytes int64) (func(bool), error) {
@@ -300,8 +240,6 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.jigdFail(w, r, err)
 		return
 	}
-	s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &ref.Org.ID, Action: "project.pull_upstream", ResourceKind: "project", ResourceID: ref.Project.ID.String(),
-		Detail: map[string]any{"origin": o.ID.String(), "desde": from, "hasta": until, "tx": out.Tx, "aprobacion": out.Approval, "excluidos": out.Excluded, "con_jig": formVal(r, "con_jig") == "1"}, IP: clientIP(r)}.By(authz.ActorOf(u)))
 	left := ""
 	if len(out.Excluded) > 0 {
 		left = " Se dejó fuera " + strings.Join(out.Excluded, ", ") + ": sigue como estaba en tu derivado."
@@ -312,7 +250,6 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref ProjectRef
 	case out.Approval != "":
 		s.finish(w, r, ref.Base()+"/aprobaciones", nil, "El cambio toca una zona protegida: espera aprobación y todavía no entró."+left)
 	default:
-		s.registrarAutoria(ctx, ref.Project.ID, out.Tx, u.ID, u.ID)
 		s.finish(w, r, ref.Base()+"/cambio/"+strconv.FormatUint(out.Tx, 10), nil, "Lo nuevo del original ya entró."+left)
 	}
 }

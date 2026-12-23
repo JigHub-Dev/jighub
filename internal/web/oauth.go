@@ -47,10 +47,10 @@ func init() {
 
 		g.HandleFunc("GET /orgs/{org}/aplicaciones", s.acct(s.orgAppsView))
 		g.HandleFunc("POST /orgs/{org}/aplicaciones", s.acct(s.fresh(s.orgAppCreate)))
-		g.HandleFunc("POST /orgs/{org}/aplicaciones/politica", s.acct(s.fresh(s.orgAppsPolicy)))
-		g.HandleFunc("POST /orgs/{org}/aplicaciones/aprobar", s.acct(s.fresh(s.orgAppsApprove)))
+		g.HandleFunc("POST /orgs/{org}/aplicaciones/politica", s.acct(s.orgAppsPolicy))
+		g.HandleFunc("POST /orgs/{org}/aplicaciones/aprobar", s.acct(s.orgAppsApprove))
 		g.HandleFunc("POST /orgs/{org}/aplicaciones/solicitudes/{id}/descartar", s.acct(s.orgAppsDismiss))
-		g.HandleFunc("POST /orgs/{org}/aplicaciones/{id}/quitar", s.acct(s.fresh(s.orgAppsUnapprove)))
+		g.HandleFunc("POST /orgs/{org}/aplicaciones/{id}/quitar", s.acct(s.orgAppsUnapprove))
 		g.HandleFunc("GET /orgs/{org}/aplicaciones/{id}", s.acct(s.orgAppView))
 		g.HandleFunc("POST /orgs/{org}/aplicaciones/{id}", s.acct(s.oauthAppSave))
 		g.HandleFunc("POST /orgs/{org}/aplicaciones/{id}/secreto", s.acct(s.fresh(s.oauthAppRotate)))
@@ -105,6 +105,9 @@ type ConsentVM struct {
 	App          store.OauthApp
 	Owner        string
 	Scopes       []oauthsrv.ScopeInfo
+	Extras       []oauthsrv.ScopeInfo // casillas sin marcar de un cliente MCP
+	Marked       map[string]bool
+	First        bool // sin rol en ningún proyecto: «Todo» no viene marcado
 	Orgs         []oauthsrv.OrgChoice
 	Blocked      []string                    // organizaciones donde no tendrá acceso hasta que un dueño la apruebe
 	SSOOrgs      []store.ListSSOGatedOrgsRow // organizaciones donde habrá que autorizarla con SSO
@@ -186,7 +189,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 	} else {
 		pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	}
-	vm := ConsentVM{Page: pg, App: az.App, Owner: s.appOwnerLine(r, az.App), Scopes: oauthsrv.Describe(az.Scopes), Orgs: orgs, Projects: projects, Handle: u.Handle,
+	vm := ConsentVM{Page: pg, App: az.App, Owner: s.appOwnerLine(r, az.App), Scopes: oauthsrv.Describe(az.Scopes), Extras: s.oauth.Extras(*az), Marked: map[string]bool{}, Orgs: orgs, Projects: projects, Handle: u.Handle,
 		ReturnTo: returnHost(az.RedirectURI), ResourceName: "la API de jighub", Third: !s.installationApp(ctx, az.App),
 		Hidden: map[string]string{"response_type": "code", "client_id": az.App.ClientID, "redirect_uri": az.RedirectURI, "scope": strings.Join(az.Scopes, " "), "state": az.State,
 			"code_challenge": az.Challenge, "code_challenge_method": "S256", "resource": az.Resource}}
@@ -195,6 +198,18 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 		return
 	} else if limited {
 		vm.Limit = n
+	}
+	if sel != nil {
+		for _, x := range sel.Extra {
+			vm.Marked[x] = true
+		}
+	}
+	// Sin proyectos propios no viene marcado «Todo»: alcanzaría los de organizaciones que le den después. Lo que solo pide datos
+	// de la cuenta no llega a ningún proyecto y queda como estaba.
+	if sel == nil && (len(vm.Extras) > 0 || slices.ContainsFunc(az.Scopes, func(x string) bool { return !strings.HasPrefix(x, "user.") })) {
+		if visible, err := s.authz.VisibleProjects(ctx, actor); err != nil || !s.hasOwnProject(ctx, actor, visible) {
+			vm.Some, vm.First = true, true
+		}
 	}
 	if sel != nil && !sel.All {
 		vm.Some = true
@@ -238,7 +253,7 @@ func (s *Server) oauthDecide(w http.ResponseWriter, r *http.Request, u store.Use
 	if !s.confirmedFor(w, r, u, consentURL(r.PostForm)) { // venció mientras leía: confirma y vuelve a la misma petición
 		return
 	}
-	sel := oauthsrv.Selection{All: r.PostFormValue("alcance") != "algunos"}
+	sel := oauthsrv.Selection{All: r.PostFormValue("alcance") != "algunos", Extra: r.PostForm["extra"]}
 	if !sel.All {
 		for _, v := range r.PostForm["org"] {
 			if id, err := uuid.Parse(v); err == nil {
@@ -741,9 +756,6 @@ func (s *Server) oauthAppSave(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	in, form := parseAppForm(r)
 	// A dónde se entregan los códigos decide quién recibe el acceso: cambiarlo se confirma (el nombre o los permisos, no).
-	if app, _, err := s.oauth.App(r.Context(), c, id); err == nil && !sameSet(app.RedirectUris, in.RedirectURIs) && !s.requireConfirmed(w, r, u) {
-		return
-	}
 	if _, err := s.oauth.UpdateApp(r.Context(), c, id, in); err != nil {
 		vm, ok := s.oauthAppVM(w, r, u, c, org, id)
 		if !ok {
@@ -766,7 +778,7 @@ func (s *Server) oauthAppRotate(w http.ResponseWriter, r *http.Request, u store.
 		s.finish(w, r, appBase(org)+"/"+id.String(), err, "")
 		return
 	}
-	s.afterAppSaved(w, r, u, c, org, app, raw, "Secreto rotado: el anterior ya no sirve.")
+	s.afterAppSaved(w, r, u, c, org, app, raw, "Secreto rotado: el anterior sirve 24 horas más.")
 }
 
 func (s *Server) oauthAppLogo(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

@@ -1,6 +1,5 @@
-// Copiado de jig @294, crates/jig-server/src/net/http.rs (Apache-2.0).
-// Cambios: sin lo que `health` anota de cada identidad (es privado del motor), sin `hold` y sin
-// `project_server_exec`.
+// Copiado de jig 303, crates/jig-server/src/net/http.rs (Apache-2.0).
+// Cambios: sin `hold`, y `project_server_exec` se rechaza antes de llegar al motor.
 
 //! The HTTPS/HTTP2 transport: the same JSON messages as the socket, one per `POST /v1/<op>`, and the
 //! event diary as server-sent events on `GET /v1/events`. Authentication is per request (token and,
@@ -23,6 +22,7 @@ use tokio::sync::Semaphore;
 
 use super::audit::Access;
 use super::auth::{Authenticator, Credentials, Principal};
+use super::config::Topes as _;
 use super::config::{NetConfig, PublicLimits};
 use super::jwt::Denied;
 use super::limit::{Gate, PerIdentity, Refused, ip_key};
@@ -31,7 +31,7 @@ use super::scope::{self, Class, Where};
 use crate::events::Leave;
 use crate::server::Server;
 pub(super) use jig_net::auth::person_of;
-use jig_net::serve::{ClientGone, Conn, Mount, Observed, Permit};
+use jig_net::serve::{ClientGone, Mount, Observed, Permit};
 
 /// The largest request body, the same as a line of the socket.
 pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -39,7 +39,7 @@ pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
 const ANON_MAX_BODY: usize = 64 * 1024;
 const HEADER_READ: Duration = Duration::from_secs(10);
 
-pub(super) use jig_net::serve::{Body, body_of, json_reply, too_busy, unauthenticated};
+pub(super) use jig_net::serve::{Body, Conn, body_of, json_reply, too_busy, unauthenticated};
 
 /// State every connection shares.
 pub(crate) struct Shared {
@@ -186,6 +186,12 @@ impl Shared {
         unauthenticated(&self.auth.algs_hint())
     }
 
+    /// For `jig health`: how this identity compares with the `[[net.limits.identity]]` entries.
+    fn seen(&self, who: &Principal) {
+        self.server
+            .note_net_identity((&who.issuer, &who.iss), who.client_id.as_deref(), &who.sub);
+    }
+
     /// Validates the credentials of a request and uses up its proof, whatever is later refused of
     /// it. `Err` is the answer to send.
     fn authenticate(
@@ -221,6 +227,7 @@ impl Shared {
             .verify(&creds, self.now_ms())
             .map_err(|reason| self.denied(method, path, &reason.0, from))?;
         let Some(unspent) = unspent else {
+            self.seen(&who);
             return Ok(who);
         };
         let listed = self
@@ -228,7 +235,10 @@ impl Shared {
             .limits
             .lists_client(&who.issuer, who.client_id.as_deref());
         match self.auth.spend(&unspent, from, listed, || self.now_ms()) {
-            Ok(()) => Ok(who),
+            Ok(()) => {
+                self.seen(&who);
+                Ok(who)
+            }
             // Good credentials, but no room in the DPoP memory: not a 401, which would make the
             // client log in again.
             Err(Denied(reason, Some(busy))) => {
@@ -695,7 +705,8 @@ async fn api(
     };
     // Nada corre en este servidor: la orden que permitiría ejecutar en un proyecto no existe aquí.
     if prepared.op == "project_server_exec" {
-        let why = "este servidor no ejecuta comandos de ningún proyecto: las pruebas van en runners";
+        let why =
+            "este servidor no ejecuta comandos de ningún proyecto: las pruebas van en runners";
         let refusal =
             Refusal::new(422, "Unsupported", why).with_details(json!({"reason": "host_only"}));
         sh.audit(Audit {
@@ -811,6 +822,41 @@ async fn api(
             "total_bytes": bytes(limits.projects_total_quota_gb),
         });
     }
+    // The body may have taken longer than the token. Parts of an upload stay as they arrived: only
+    // what applies a write needs a token that is still good.
+    let uploads = matches!(prepared.op.as_str(), "blob_put" | "git_bundle_put");
+    if class != Some(Class::Read)
+        && !uploads
+        && let Some(reason) = super::all_events::lapsed(&sh, &who)
+    {
+        let error = crate::writer::lapsed(reason);
+        sh.audit(Audit {
+            who: Some(&who),
+            op: &prepared.op,
+            project: prepared.project.as_deref(),
+            folder: prepared.folder.as_deref(),
+            result: "Unauthenticated",
+            status: 401,
+            reason: Some(&error.message),
+            stream: false,
+            anonymous: false,
+        });
+        let refusal =
+            Refusal::new(401, "Unauthenticated", &error.message).with_details(error.details);
+        return refuse(&refusal, id);
+    }
+    // A wait for events ends at the latest when the token does.
+    let mut wait_cut = false;
+    if prepared.op == "events" {
+        let until_ms = sh.auth.good_until(&who).saturating_mul(1000);
+        let left_ms = until_ms.saturating_sub(sh.now_ms());
+        let asked = prepared.request["args"]["wait_ms"].as_u64();
+        if asked.is_some_and(|ms| ms > left_ms) {
+            prepared.request["args"]["wait_ms"] = json!(left_ms);
+            wait_cut = true;
+        }
+    }
+    let waited = prepared.op == "events" && prepared.request["args"]["wait_ms"].is_u64();
     let server = Arc::clone(&sh.server);
     let mut request = prepared.request.clone();
     if prepared.op == "project_copy" {
@@ -821,22 +867,53 @@ async fn api(
             .map(|e| e.copies);
         request["caller"]["copy"] = serde_json::json!({"key": person_of(&who), "cap": own_cap});
     }
+    // A pending upload of a new project is counted like a copy: per person.
+    if matches!(prepared.op.as_str(), "git_bundle_put" | "git_bundle_apply") {
+        request["caller"]["upload"] = serde_json::json!(person_of(&who));
+    }
     let gone = parts
         .extensions
         .get::<ClientGone>()
         .cloned()
         .unwrap_or_default();
     let leave = Leave::from_flag(gone.0);
+    let (shared, token) = (Arc::clone(&sh), who.clone());
     let mut response = tokio::task::spawn_blocking(move || {
-        leave.during(|| server.handle_value(request))
+        let check = move || super::all_events::lapsed(&shared, &token);
+        crate::writer::with_token(check, || leave.during(|| server.handle_value(request)))
     })
     .await
     .unwrap_or_else(|_| {
         Refusal::new(500, "Internal", "error interno al atender la petición").to_response(id)
     });
     policy::finish(&prepared, &who, &mut response);
+    let is_public = |name: &str| sh.server.project(name).is_ok_and(|p| p.is_public());
+    policy::hide_private_origin(&prepared.op, &who, &is_public, &mut response);
+    // What a wait found after the token stopped being good is not delivered: the same cursor asks
+    // for it again with a new one.
+    let lapsed = waited
+        .then(|| super::all_events::lapsed(&sh, &who))
+        .flatten();
+    if let Some(result) = response.get_mut("result").and_then(Value::as_object_mut) {
+        if let Some(reason) = lapsed {
+            result.insert("events".into(), json!([]));
+            result.insert("cursor".into(), prepared.request["args"]["after"].clone());
+            result.insert("more".into(), json!(true));
+            result.insert("reauth".into(), json!(reason));
+        } else if wait_cut
+            && result
+                .get("events")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        {
+            result.insert("reauth".into(), json!("token_expired"));
+        }
+    }
     if let Some(error) = response.get_mut("error") {
         sh.server.scrub(error);
+    }
+    if let Some(result) = response.get_mut("result") {
+        sh.server.scrub_result(&prepared.op, result);
     }
     let ok = response.get("ok").and_then(Value::as_bool) == Some(true);
     let code = response
@@ -1145,7 +1222,8 @@ async fn sse(
                 return;
             }
             // Short, so that a revoked token is seen without waiting for news.
-            let wait = keepalive.min(RECHECK_MS);
+            let left_ms = who.exp.saturating_mul(1000).saturating_sub(sh.now_ms());
+            let wait = keepalive.min(RECHECK_MS).min(left_ms);
             let p = Arc::clone(&project);
             let waiting = leave.clone();
             let page = tokio::task::spawn_blocking(move || {
@@ -1165,6 +1243,7 @@ async fn sse(
                     {
                         let mut event = event.clone();
                         policy::redact_event(&who.scopes, &mut event);
+                        sh.server.scrub_kept(&mut event);
                         let wanted = types.as_ref().is_none_or(|set| {
                             event
                                 .get("type")
@@ -1191,7 +1270,8 @@ async fn sse(
                     }
                 }
                 Ok(Err(e)) => {
-                    let data = json!({"code": e.code, "message": e.message, "details": e.details});
+                    let mut data = crate::server::error_value(&e);
+                    sh.server.scrub(&mut data);
                     send!(sse_event("error", &data));
                     return;
                 }
@@ -1267,6 +1347,9 @@ impl Mount for Routes {
     }
 
     fn observed(&self, what: Observed<'_>) {
+        if let Some(who) = what.who {
+            self.0.seen(who);
+        }
         let record = Audit {
             who: what.who,
             op: what.op,

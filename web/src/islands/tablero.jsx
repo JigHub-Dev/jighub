@@ -253,6 +253,8 @@ function Tarjeta({ k, iconos, puede, ordena, marca, marcable, arrastrada, onTecl
 
 // Cuántos ítems tiene la columna, se vean o no, y si pasa su límite (avisa; no impide nada).
 const enTotal = (c, lista) => lista.length + (c.resto || 0) + (c.fuera || 0)
+// Lo que suman las tarjetas de la columna, contando las que el tope no pinta. Se redondea por los decimales de un campo numérico.
+const sumaPuntos = (c, lista) => Math.round(lista.reduce((n, k) => n + (k.puntos || 0), c.puntosResto || 0) * 100) / 100
 const pasa = (c, lista) => !!c.limite && enTotal(c, lista) > c.limite
 
 // Tras «Añadir aquí» se recarga la página; esto recuerda en qué columna se estaba.
@@ -664,6 +666,7 @@ function Tablero({ datos, iconos }) {
           return (
             <section class={'tab-col' + (destino && !destino.pestana && destino.col === c.id ? ' tab-col-sobre' : '')} key={c.id} data-col={c.id} aria-label={c.titulo}>
               <h2>{c.titulo} <span class="tab-n">{lista.length + (c.resto || 0)}</span></h2>
+              {datos.unidad && <p class="tab-ayuda">{datos.unidad}: {sumaPuntos(c, lista)}</p>}
               {c.ayuda && <p class="tab-ayuda">{c.ayuda}</p>}
               {c.limite > 0 && (
                 <p class={'tab-ayuda' + (pasa(c, lista) ? ' tab-pasado' : '')}>

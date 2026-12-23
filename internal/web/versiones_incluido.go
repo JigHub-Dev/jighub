@@ -8,11 +8,10 @@ import (
 
 	"jighub/internal/deployments"
 	"jighub/internal/store"
-	"jighub/internal/trunks"
 )
 
 // En qué versión publicada salió un cambio (lo que GitHub enseña bajo el commit). Con un tronco lineal es la primera versión
-// cortada en ese @N o después, saltando las que ya lo tenían revertido.
+// cortada en ese @N o después; las de un tronco de versión, si su corte lo tiene (releases.Containing).
 
 // ReleaseRef es una versión nombrada desde la página de un cambio.
 type ReleaseRef struct {
@@ -53,28 +52,28 @@ func (s *Server) salidaDe(ctx context.Context, ref ProjectRef, u *store.User, tx
 
 // changeReleases es nil cuando el proyecto no tiene nada que decir: ninguna versión estable publicada y ninguna que lo incluya.
 func (s *Server) changeReleases(ctx context.Context, ref ProjectRef, tx uint64) (*ChangeReleases, error) {
-	rows, err := s.q.ReleasesContaining(ctx, store.ReleasesContainingParams{ProjectID: ref.Project.ID, Trunk: trunks.Principal, Since: int64(tx)})
-	if err != nil {
-		return nil, err
-	}
 	reverts, err := s.q.RevertsFrom(ctx, store.RevertsFromParams{ProjectID: ref.Project.ID, Since: int64(tx)})
 	if err != nil {
 		return nil, err
 	}
 	out := &ChangeReleases{Reverted: deployments.Undone(reverts, tx, math.MaxInt64)}
-	for _, r := range rows {
-		if deployments.Undone(reverts, tx, uint64(r.Tx)) {
-			continue
-		}
-		rel := &ReleaseRef{Tag: r.Tag, Href: ref.Base() + "/versiones/" + url.PathEscape(r.Tag), Prerelease: r.Prerelease}
-		if out.First == nil {
-			out.First = rel
-		}
-		if !r.Prerelease {
-			out.Stable = rel
-			break
+	found, err := s.rels.Containing(ctx, ref.Project, tx, nil, func(upTo uint64) bool { return !deployments.Undone(reverts, tx, upTo) })
+	if err != nil {
+		return nil, err
+	}
+	if found.TrunkErr != nil {
+		slog.WarnContext(ctx, "versiones: no se pudo saber de las de un tronco", "proyecto", ref.Project.Slug, "error", found.TrunkErr)
+		if found.First == nil { // sin saberlo no se dice que no salió
+			return nil, nil
 		}
 	}
+	link := func(r *store.ReleasesContainingRow) *ReleaseRef {
+		if r == nil {
+			return nil
+		}
+		return &ReleaseRef{Tag: r.Tag, Href: ref.Base() + "/versiones/" + url.PathEscape(r.Tag), Prerelease: r.Prerelease}
+	}
+	out.First, out.Stable = link(found.First), link(found.Stable)
 	if out.First == nil {
 		if latest, err := s.rels.Latest(ctx, ref.Project.ID); err != nil || latest == nil {
 			return nil, err

@@ -5,8 +5,8 @@ import (
 	"jighub/internal/web/ui"
 )
 
-// signInWays nombra las formas de entrar de la instalación: solo las configuradas.
-func signInWays(providers []ProviderLink) string {
+// signInProviders nombra las formas de entrar de la instalación: solo las configuradas.
+func signInProviders(providers []ProviderLink) string {
 	out := "una passkey"
 	for i, p := range providers {
 		if i == 0 {
@@ -46,7 +46,7 @@ templ signupPage(vm SignupVM) {
 						<p>Ahora mismo no se pueden crear cuentas nuevas. Vuelve a probar más adelante.</p>
 					}
 				} else {
-					<p class="mut">No hay contraseñas: entrarás con { signInWays(vm.Providers) }. Una passkey es la huella, la cara o el PIN de tu equipo.</p>
+					<p class="mut">No hay contraseñas: entrarás con { signInProviders(vm.Providers) }. Una passkey es la huella, la cara o el PIN de tu equipo.</p>
 				}
 			case auth.SignupClosed:
 				<h1>No se admiten cuentas nuevas</h1>
@@ -55,6 +55,7 @@ templ signupPage(vm SignupVM) {
 				<h1>Las cuentas nuevas son con invitación</h1>
 				<p class="mut">Pide un enlace a quien administra tu organización. Si ya lo tienes, pégalo aquí.</p>
 		}
+		@ui.SignInNotice()
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
 		}

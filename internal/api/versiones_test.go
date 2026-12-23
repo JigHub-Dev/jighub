@@ -209,6 +209,16 @@ func TestReleasesAPI(t *testing.T) {
 	if code, o, _ := f.send("POST", base+"/releases/generate-notes", maint, `{"previous_tag":"no-existe"}`); code != 422 {
 		t.Fatalf("notas desde una que no existe: %d %v", code, o)
 	}
+	// El número que toca: pide land, no crea nada y, sin versiones, es el primero.
+	if code, o, _, _ := f.get(base+"/next-release", reader); code != 403 || errCode(o) != "forbidden" {
+		t.Fatalf("siguiente con solo lectura: %d %v", code, o)
+	}
+	if code, o, _, _ := f.get(base+"/next-release?tx=4", maint); code != 200 || o["tag"] != "v0.1.0" || o["level"] != "primera" {
+		t.Fatalf("siguiente: %d %v", code, o)
+	}
+	if code, _, _, _ := f.get(base+"/next-release?tx=nada", maint); code != 422 {
+		t.Fatalf("siguiente con un tx que no es número: %d", code)
+	}
 	// Un borrador solo lo ven quienes pueden hacer land.
 	code, o, _ := f.send("POST", base+"/releases", maint, `{"tag":"v0.1","title":"Primera","notes":"Notas **dos**.","tx":4}`)
 	if code != 201 || o["state"] != "draft" || o["tx"] != float64(4) || o["notes"] != "Notas **dos**." {
@@ -264,6 +274,29 @@ func TestReleasesAPI(t *testing.T) {
 	if code, o, _, _ := f.get(base+"/releases/latest", ""); code != 200 || o["tag"] != "v0.2" {
 		t.Fatalf("última: %d %v", code, o)
 	}
+	// «La última» va por número de versión; una anterior solo si se fija a mano.
+	if code, o, _ := f.send("PATCH", base+"/releases/v0.1", maint, `{"latest":true}`); code != 422 {
+		t.Fatalf("fijar una preliminar: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PATCH", base+"/releases/v0.1", maint, `{"prerelease":false,"latest":true}`); code != 200 || o["marked_latest"] != true || o["trunk"] != "principal" {
+		t.Fatalf("fijar la anterior: %d %v", code, o)
+	}
+	if code, o, _, _ := f.get(base+"/releases/latest", ""); code != 200 || o["tag"] != "v0.1" {
+		t.Fatalf("la fijada: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PATCH", base+"/releases/v0.1", maint, `{"latest":false}`); code != 200 || o["marked_latest"] != nil {
+		t.Fatalf("dejar de fijar: %d %v", code, o)
+	}
+	if code, o, _, _ := f.get(base+"/releases/latest", ""); code != 200 || o["tag"] != "v0.2" {
+		t.Fatalf("vuelve a mandar el número: %d %v", code, o)
+	}
+	// Desde un tronco que no existe no se crea nada, y `tag` ya trae el suyo.
+	if code, o, _ := f.send("POST", base+"/releases", maint, `{"tag":"v0.2.1","trunk":"nada"}`); code != 422 || errCode(o) != "invalid" {
+		t.Fatalf("tronco inexistente: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/releases/generate-notes", maint, `{"tag":"v0.2","trunk":"v1"}`); code != 422 {
+		t.Fatalf("notas con tag y trunk: %d %v", code, o)
+	}
 	var assets []any
 	for i := 0; i < 100; i++ {
 		_, o, _, _ = f.get(base+"/releases/v0.1", "")
@@ -280,6 +313,9 @@ func TestReleasesAPI(t *testing.T) {
 	if a0["state"] != "ready" || len(a0["sha256"].(string)) != 64 || a0["size"].(float64) <= 0 ||
 		a0["download_url"] != "https://hub.example.com/acme/abierto/versiones/v0.1/descargar/"+a0["name"].(string) {
 		t.Fatalf("archivo: %v", a0)
+	}
+	if n, ok := a0["downloads"].(float64); !ok || n != 0 {
+		t.Fatalf("descargas: %v", a0["downloads"])
 	}
 	// Una versión publicada no se borra; un borrador sí.
 	if code, o, _ := f.send("DELETE", base+"/releases/v0.1", maint, ""); code != 409 || errCode(o) != "conflict" {
@@ -340,12 +376,38 @@ func TestProtectedMarkersAPI(t *testing.T) {
 	}
 }
 
+// El token de un agente con project.settings añade patrones protegidos, pero no los quita; la persona sí.
+func TestProtectedMarkersAgentAPI(t *testing.T) {
+	f := setup(t)
+	f.withReleases(t)
+	f.maintains(t, f.ana, f.pub)
+	f.maintains(t, f.bot, f.pub)
+	path := "/api/v1/projects/acme/abierto/protected-markers"
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectSettings)
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectSettings)
+
+	if code, o, _ := f.send("PUT", path, bot, `{"patterns":["v*"]}`); code != 200 {
+		t.Fatalf("el agente añade: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PUT", path, bot, `{"patterns":[]}`); code != 403 || errCode(o) != "forbidden" {
+		t.Fatalf("el agente quita: %d %v", code, o)
+	}
+	if code, o, _, _ := f.get(path, ana); code != 200 || len(o["patterns"].([]any)) != 1 {
+		t.Fatalf("sigue puesto: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PUT", path, ana, `{"patterns":[]}`); code != 200 {
+		t.Fatalf("la persona quita: %d %v", code, o)
+	}
+}
+
 func TestMarkersAndTrunksAPI(t *testing.T) {
 	f := setup(t)
 	f.withReleases(t)
 	base := "/api/v1/projects/acme/abierto"
 	reader := f.token(t, f.ana, f.ana, authz.ProjectRead)
-	maint := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand)
+	maint := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectTrunks)
+	// old es un token de antes del permiso de troncos: lleva todo lo que entonces bastaba.
+	old := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectSettings)
 
 	code, _, arr, _ := f.get(base+"/markers", "")
 	if code != 200 || len(arr) != 1 || arr[0].(map[string]any)["name"] != "verde" || arr[0].(map[string]any)["kind"] != "server" {
@@ -409,7 +471,13 @@ func TestMarkersAndTrunksAPI(t *testing.T) {
 	if _, has := o["supports_trunks"]; has {
 		t.Fatalf("jig ya tiene troncos: no hay bandera de soporte: %v", o)
 	}
-	// Crear un tronco pide project.land.
+	// Crear un tronco pide project.land y, aparte, project.trunks: un token de antes no lo gana.
+	if code, o, _ := f.send("POST", base+"/trunks", old, `{"name":"v1","purpose":"mantenimiento"}`); code != 403 || errCode(o) != "forbidden" {
+		t.Fatalf("crear con un token de antes: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", base+"/trunks", f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectTrunks), `{"name":"v1","purpose":"mantenimiento"}`); code != 403 {
+		t.Fatalf("solo project.trunks no basta: %d %v", code, o)
+	}
 	if code, _, _ := f.send("POST", base+"/trunks", reader, `{"name":"v1","purpose":"mantenimiento"}`); code != 403 {
 		t.Fatalf("crear con solo lectura: %d", code)
 	}
@@ -436,6 +504,9 @@ func TestMarkersAndTrunksAPI(t *testing.T) {
 	if code, _, _ := f.send("POST", base+"/trunks/v1/close", reader, `{}`); code != 403 {
 		t.Fatalf("cerrar con solo lectura: %d", code)
 	}
+	if code, o, _ := f.send("POST", base+"/trunks/v1/close", old, `{}`); code != 403 {
+		t.Fatalf("cerrar con un token de antes: %d %v", code, o)
+	}
 	if code, o, _ := f.send("POST", base+"/trunks/v1/close", maint, `{"reason":"ya no hace falta","grafted_to":"principal"}`); code != 200 || o["state"] != "closed" || o["grafted_to"] != "principal" || o["close_reason"] != "ya no hace falta" {
 		t.Fatalf("cerrar: %d %v", code, o)
 	}
@@ -450,6 +521,16 @@ func TestMarkersAndTrunksAPI(t *testing.T) {
 	}
 	if code, o, _ := f.send("POST", base+"/trunks/principal/close", maint, ""); code != 422 {
 		t.Fatalf("principal no se cierra: %d %v", code, o)
+	}
+	// Los ajustes de troncos, con el rol que hace falta: lo que decide es el permiso del token.
+	if err := f.q.UpsertOrgMember(context.Background(), store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.ana.ID, Role: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, o, _ := f.send("PATCH", base+"/trunk-settings", old, `{"per_owner":3}`); code != 403 {
+		t.Fatalf("ajustar con un token de antes: %d %v", code, o)
+	}
+	if code, o, _ := f.send("PATCH", base+"/trunk-settings", f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectSettings, authz.ProjectTrunks), `{"per_owner":3}`); code != 200 {
+		t.Fatalf("ajustar con los dos permisos: %d %v", code, o)
 	}
 }
 

@@ -30,4 +30,7 @@ trap restaurar EXIT
 } >"$tmp/parche.toml"
 
 cd "$motor"
-JIGHUBD_PARCHE="$tmp/parche.toml" cargo --config "$tmp/parche.toml" "$@"
+# `--config` va detrás de la orden: delante no llega a las que son otro programa, como `cargo clippy`.
+orden="$1"
+shift
+JIGHUBD_PARCHE="$tmp/parche.toml" cargo "$orden" --config "$tmp/parche.toml" "$@"

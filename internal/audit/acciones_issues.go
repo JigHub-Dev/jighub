@@ -5,6 +5,9 @@ const (
 	// IssueTransferred registra la transferencia de un issue a otro proyecto de la misma organización. ResourceID es
 	// `org/proyecto#N` del origen; el detalle lleva el destino.
 	IssueTransferred = "issue.transferred"
+	// DiscussionTransferred registra el traslado de una discusión. ResourceID es `id del proyecto de origen:N`, como en las demás
+	// acciones de discusiones; el detalle lleva el destino.
+	DiscussionTransferred = "discussion.transferred"
 	// ChangeMarkRefused: entró un cambio con la marca de una unión que no es el suyo, y no cerró nada. ResourceID es
 	// `org/proyecto@N`; el detalle lleva la propuesta, el agente de jig y por qué.
 	ChangeMarkRefused = "change.mark.refused"

@@ -71,6 +71,10 @@ func (s *Service) mustAcceptProject(ctx context.Context, q *store.Queries, c Cal
 	if n, err := q.CountDirectProjectRoles(ctx, store.CountDirectProjectRolesParams{Project: p.ID, Member: u.ID}); err != nil || n > 0 {
 		return false, err
 	}
+	// Quien pidió el acceso ya dijo que lo quiere.
+	if _, err := q.GetPendingAccessRequest(ctx, store.GetPendingAccessRequestParams{ProjectID: p.ID, UserID: u.ID}); !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
 	return s.mustAccept(ctx, q, c, p.OrgID, u)
 }
 
@@ -203,10 +207,11 @@ func scimOff(ctx context.Context, q *store.Queries, org uuid.UUID, u store.User)
 
 // RevokeMemberInvite retira una invitación pendiente a la organización.
 func (s *Service) RevokeMemberInvite(ctx context.Context, c Caller, org store.Organization, id uuid.UUID) error {
-	if err := s.must(ctx, c, authz.OrgMembersManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+	act, res, kind, name := linkPerm(c, org, nil) // con un token, org.invites marcado
+	if err := s.must(ctx, c, act, res, &org.ID, kind, name); err != nil {
 		return err
 	}
-	return s.revokeInvite(ctx, c, org.ID, nil, id, authz.OrgMembersManage, authz.OrgRes(org.ID), "org", org.Slug)
+	return s.revokeInvite(ctx, c, org.ID, nil, id, act, res, kind, name)
 }
 
 // RevokeProjectInvite retira una invitación pendiente a un proyecto.
@@ -220,7 +225,7 @@ func (s *Service) RevokeProjectInvite(ctx context.Context, c Caller, p store.Pro
 // revokeInvite solo toca las del ámbito que se autorizó: project nulo son las de la organización. Va con el cerrojo de acceso,
 // el mismo que aceptar y que dar o quitar acceso, y ya con él vuelve a mirar el permiso.
 func (s *Service) revokeInvite(ctx context.Context, c Caller, org uuid.UUID, project *uuid.UUID, id uuid.UUID, act authz.Action, res authz.Resource, kind, name string) error {
-	return s.locked(ctx, org, s.allowed(c, act, res, org, kind, name), nil, func(ctx context.Context, q *store.Queries) error {
+	err := s.locked(ctx, org, s.allowed(c, act, res, org, kind, name), nil, func(ctx context.Context, q *store.Queries) error {
 		inv, err := q.GetMemberInvite(ctx, store.GetMemberInviteParams{ID: id, OrgID: org})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && !sameProject(inv.ProjectID, project) {
 			return notFound(InviteGone)
@@ -240,6 +245,10 @@ func (s *Service) revokeInvite(ctx context.Context, c Caller, org uuid.UUID, pro
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.InvitationRevoked, ResourceKind: "invitation", ResourceID: id.String(), IP: c.IP}.By(c.Actor))
 	})
+	if err == nil && s.OnInviteClosed != nil {
+		s.OnInviteClosed(ctx, id)
+	}
+	return err
 }
 
 func sameProject(a, b *uuid.UUID) bool {
@@ -415,5 +424,14 @@ func (s *Service) stillMayInvite(ctx context.Context, q *store.Queries, inv stor
 		return err == nil, err
 	}
 	role, err := s.az.ProjectRole(ctx, authz.ActorOf(u), authz.ProjectRes(p))
-	return role.AtLeast(authz.RoleOwner), err
+	if err != nil || !role.AtLeast(authz.RoleOwner) {
+		return false, err
+	}
+	// «Solo los dueños invitan a gente de fuera» (privilegios.go): una invitación de antes tampoco vale.
+	invited, err := q.GetUser(ctx, inv.UserID)
+	if err != nil {
+		return false, err
+	}
+	blocked, err := outsideBlocked(ctx, q, authz.ActorOf(u), inv.OrgID, invited)
+	return !blocked, err
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -38,6 +39,8 @@ type communitySet struct {
 	Files   []community.ResolvedFile
 	Root    map[string]string // la raíz del propio proyecto
 	Profile *ProjectRef       // el proyecto `perfil` de la organización, si existe y quien mira lo puede ver; nil si no
+	// ProfileRoot es la raíz de ese proyecto.
+	ProfileRoot map[string]string
 }
 
 // profileSource es el proyecto `perfil` de la organización de ref, si ref no es él y quien mira lo puede ver.
@@ -60,7 +63,7 @@ func (s *Server) communitySetOf(ctx context.Context, ref ProjectRef, u *store.Us
 	if pr, ok := s.profileSource(ctx, ref, u); ok {
 		set.Profile = &pr
 		if info, err := s.rootInfoOf(ctx, pr.Project); err == nil {
-			profile = info.Files
+			profile, set.ProfileRoot = info.Files, info.Root
 		}
 	}
 	set.Files = community.ResolveFiles(own.Files, profile)
@@ -101,6 +104,8 @@ type StandardVM struct {
 	FromHref  string
 	FixLabel  string // cómo añadirlo, si falta
 	FixHref   string
+	// CreateHref abre el editor de la web con la ruta ya puesta; solo para quien mantiene y puede editar.
+	CreateHref string
 }
 
 // standardsHelp es la ayuda que explica cómo añadir cada ítem.
@@ -113,6 +118,7 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 	in := community.StandardInput{Description: p.Description, Files: set.Files, Root: set.Root, Topics: p.Topics, DiscussionsOn: p.DiscussionsOn}
 	if set.Profile != nil {
 		in.ProfileName = set.Profile.Org.Slug + "/" + set.Profile.Project.Slug
+		in.ProfileRoot = set.ProfileRoot
 	}
 	if f, err := s.q.GetProjectFacets(ctx, p.ID); err == nil {
 		in.License = f.License
@@ -132,6 +138,10 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 		}
 		if st.Done && st.Key == "plantilla-propuesta" && st.Detail != "" {
 			vm.SeeHref = ref.Base() + "/archivo/" + st.Detail
+			if st.Inherited && set.Profile != nil {
+				vm.SeeHref = set.Profile.Base() + "/archivo/" + st.InheritedPath
+				vm.From, vm.FromHref = set.Profile.Org.Slug+"/"+set.Profile.Project.Slug, set.Profile.Base()
+			}
 		}
 		if !st.Done {
 			switch {
@@ -142,11 +152,24 @@ func (s *Server) standardVMs(ctx context.Context, ref ProjectRef, set communityS
 				}
 			default:
 				vm.FixLabel, vm.FixHref = "Cómo añadirlo", standardsHelp
+				if path := community.StandardPath(st.Key); path != "" && maintainer && !p.ArchivedAt.Valid && !codeClosed(ctx) {
+					vm.CreateHref = createCommunityHref(ref, path, st.Key)
+				}
 			}
 		}
 		out = append(out, vm)
 	}
 	return out
+}
+
+// createCommunityHref abre el editor con la ruta puesta y, si la hay, con el texto de partida.
+func createCommunityHref(ref ProjectRef, path, key string) string {
+	href := ref.Base() + "/crear/?archivo=" + url.QueryEscape(path)
+	// El Léame abre el editor vacío: ahí se eligen las plantillas de README.
+	if _, ok := community.StarterText(key, ""); ok && key != "readme" {
+		href += "&plantilla=comunidad-" + key
+	}
+	return href
 }
 
 // standardsSummary es «N de M»: solo la ve quien mantiene el proyecto.

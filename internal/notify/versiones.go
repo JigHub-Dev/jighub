@@ -7,4 +7,6 @@ const (
 	KindMarker  Kind = "marcador-movido"
 	// KindPath: cambió un archivo o una carpeta que alguien sigue (internal/pathwatch).
 	KindPath Kind = "ruta-cambiada"
+	// KindSearch: apareció algo nuevo para una búsqueda de código guardada (internal/searchwatch).
+	KindSearch Kind = "busqueda-nueva"
 )

@@ -18,6 +18,16 @@ templ issueDiscussionBanner(vm IssueVM) {
 				<span>Se convirtió en la discusión #{ strconv.Itoa(vm.ToDisc.Number) }, que ahora no está a la vista.</span>
 			}
 		</p>
+		if vm.ToDisc.CanUndo {
+			<details class="editor">
+				<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("messages-square")<span>Deshacer la conversión…</span></summary>
+				<form method="post" action={ templ.SafeURL(vm.Base + "/deshacer-conversion") }>
+					<p class="mut">El issue se reabre si lo cerró la conversión. La discusión conserva sus comentarios y enlaces.</p>
+					<label><input type="checkbox" name="confirmar" value="si" required/> Sí, deshacer la conversión</label>
+					<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Deshacer la conversión</button></div>
+				</form>
+			</details>
+		}
 	}
 }
 
@@ -54,7 +64,7 @@ templ issueToDiscForm(vm IssueVM) {
 						<option value={ c.Slug } selected?={ c.Slug == "general" }>{ c.Name }</option>
 					}
 				</select>
-				<p class="mut">Se abre una discusión a tu nombre con el título y la descripción. El issue queda cerrado, con sus comentarios, y no se reabre.</p>
+				<p class="mut">Se abre una discusión a tu nombre con el título y la descripción. El issue queda cerrado, con sus comentarios; quien mantiene puede deshacerlo.</p>
 				<label><input type="checkbox" name="confirmar" value="si" required/> Sí, convertir este issue</label>
 				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Convertir en discusión</button></div>
 			</form>

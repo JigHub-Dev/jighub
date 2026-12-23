@@ -62,9 +62,9 @@ var Never = []string{
 	"Correos de las cuentas, miembros, equipos, accesos y roles.",
 	"Reportes y avisos de seguridad, resultados de análisis y secretos detectados.",
 	"El texto de lo oculto por moderación, aunque tú puedas verlo en la web.",
-	"Lo borrado, las versiones anteriores de los textos, los borradores de revisión sin enviar y los borradores de versión de otras personas.",
-	"Los otros troncos del código y las etiquetas de jig.",
-	"Filtros, paquetes, fragmentos, sitio web, despliegues, entornos, tareas, automatizaciones (tampoco los issues que se repiten) y resultados de CI.",
+	"Lo borrado, las versiones anteriores de los textos (menos las de las páginas de la wiki), los borradores de revisión sin enviar y los borradores de versión de otras personas.",
+	"El código de los otros troncos y las etiquetas de jig (los marcadores de la web van, como lista).",
+	"Filtros, paquetes (sus archivos se bajan con `jh paquete bajar`), fragmentos, sitio web, tareas y resultados de CI.",
 	"De las discusiones: las ocultas, quién votó, las reacciones, las imágenes y la línea de tiempo.",
 	"De los tableros: los que no puedes ver, las tarjetas de otros proyectos, los borradores, las tarjetas archivadas, la descripción, las vistas y las reglas.",
 	"De las propuestas: las versiones anteriores, las reacciones, las imágenes y la línea de tiempo, menos las revisiones enviadas.",
@@ -97,6 +97,7 @@ type index struct {
 	Discussions []indexEntry      `json:"discusiones"`
 	Boards      []indexEntry      `json:"tableros"`
 	Releases    []indexEntry      `json:"versiones"`
+	Changes     *changeCounts     `json:"cambios,omitempty"`
 	Wiki        []indexEntry      `json:"wiki"`
 	Notes       []string          `json:"recortado"`
 	Never       []string          `json:"nunca_va"`
@@ -149,6 +150,9 @@ func (w *writing) all(ctx context.Context) ([]uuid.UUID, error) {
 	if err := w.proposals(ctx); err != nil {
 		return nil, fmt.Errorf("propuestas: %w", err)
 	}
+	if err := w.changes(ctx); err != nil {
+		return nil, fmt.Errorf("cambios: %w", err)
+	}
 	if err := w.releases(ctx); err != nil {
 		return nil, fmt.Errorf("versiones: %w", err)
 	}
@@ -160,6 +164,12 @@ func (w *writing) all(ctx context.Context) ([]uuid.UUID, error) {
 	}
 	if err := w.boards(ctx); err != nil {
 		return nil, fmt.Errorf("tableros: %w", err)
+	}
+	if err := w.rest(ctx); err != nil {
+		return nil, fmt.Errorf("marcadores, incidentes y portada: %w", err)
+	}
+	if err := w.settings(ctx); err != nil {
+		return nil, fmt.Errorf("ajustes: %w", err)
 	}
 	// La última: lo que ocupe no quita sitio a lo demás.
 	if err := w.history(ctx); err != nil {
@@ -388,7 +398,36 @@ type proposalDoc struct {
 	Note       string     `json:"nota_de_la_version,omitempty"`
 	BaseTx     int64      `json:"base,omitempty"`
 	Files      []fileDoc  `json:"archivos"`
+	proposalExtra
 }
+
+// proposalExtra es lo que cuelga de la propuesta: cadena, reparto, etiquetas, responsables y enlaces dentro del proyecto (los
+// que van a otro proyecto no salen: quien exporta puede no verlo).
+type proposalExtra struct {
+	Below     *int32    `json:"encima_de,omitempty"`
+	Depends   []int32   `json:"depende_de,omitempty"`
+	Split     *string   `json:"grupo_de_reparto,omitempty"`
+	Labels    []string  `json:"etiquetas,omitempty"`
+	Assignees []string  `json:"responsables,omitempty"`
+	Links     []linkDoc `json:"enlaces,omitempty"`
+}
+
+type linkDoc struct {
+	Rel  string `json:"relacion"`
+	Kind string `json:"clase"`
+	Key  string `json:"clave"`
+}
+
+const proposalExtraQuery = `SELECT jsonb_build_object('encima_de', p.below_number, 'depende_de', p.depends_on, 'grupo_de_reparto', p.split_group,
+	'etiquetas', COALESCE((SELECT jsonb_agg(l.name ORDER BY lower(l.name)) FROM label_applications a JOIN labels l ON l.id = a.label_id
+		WHERE a.project_id = p.project_id AND a.subject_kind = 'proposal' AND a.subject_key = p.number::text), '[]'::jsonb),
+	'responsables', COALESCE((SELECT jsonb_agg(r.name ORDER BY r.name) FROM proposal_assignees r
+		WHERE r.project_id = p.project_id AND r.number = p.number AND NOT EXISTS (SELECT 1 FROM users u
+			WHERE u.id = r.user_id AND (u.deleted_at IS NOT NULL OR u.quarantined_at IS NOT NULL))), '[]'::jsonb),
+	'enlaces', COALESCE((SELECT jsonb_agg(jsonb_build_object('relacion', k.rel, 'clase', k.target_kind, 'clave', k.target_key) ORDER BY k.id)
+		FROM conv_links k WHERE k.project_id = p.project_id AND k.target_project_id = p.project_id
+			AND k.subject_kind = 'proposal' AND k.subject_key = p.number::text), '[]'::jsonb))
+	FROM proposals p WHERE p.id = $1`
 
 type fileDoc struct {
 	Path    string `json:"ruta"`
@@ -416,7 +455,9 @@ type commentDoc struct {
 	Hidden     bool       `json:"oculto,omitempty"`
 }
 
+// reviewDoc es historia: nada de revisiones.jsonl vale como visto bueno al montar el proyecto en otro sitio.
 type reviewDoc struct {
+	Kind   string          `json:"que"`
 	Author string          `json:"autor"`
 	At     time.Time       `json:"fecha"`
 	Data   json.RawMessage `json:"datos"`
@@ -480,6 +521,13 @@ func (w *writing) proposals(ctx context.Context) error {
 			for _, c := range changes {
 				doc.Files = append(doc.Files, fileDoc{Path: c.Path, OldPath: c.OldPath, Op: c.Op, Binary: c.IsBinary, Added: c.Added, Removed: c.Removed})
 				size += int64(len(c.Diff))
+			}
+			var extra []byte
+			if err := tx.QueryRow(ctx, proposalExtraQuery, r.ID).Scan(&extra); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(extra, &doc.proposalExtra); err != nil {
+				return err
 			}
 			if err := w.b.json(dir+"/propuesta.json", doc); err != nil {
 				return err
@@ -608,7 +656,7 @@ func (w *writing) conversation(ctx context.Context, q *store.Queries, dir string
 			if !json.Valid(data) {
 				data = json.RawMessage("{}")
 			}
-			if err := enc.Encode(reviewDoc{Author: e.ActorName, At: e.CreatedAt.Time.UTC(), Data: data}); err != nil {
+			if err := enc.Encode(reviewDoc{Kind: e.Kind, Author: e.ActorName, At: e.CreatedAt.Time.UTC(), Data: data}); err != nil {
 				return 0, err
 			}
 		}
@@ -621,17 +669,25 @@ func (w *writing) conversation(ctx context.Context, q *store.Queries, dir string
 // ---------- versiones ----------
 
 type releaseDoc struct {
-	Tag         string          `json:"etiqueta"`
-	Title       string          `json:"titulo"`
-	Trunk       string          `json:"tronco"`
-	Tx          int64           `json:"cambio"`
-	PrevTag     string          `json:"anterior,omitempty"`
-	Draft       bool            `json:"borrador,omitempty"`
-	Prerelease  bool            `json:"previa,omitempty"`
-	By          string          `json:"autor"`
-	CreatedAt   time.Time       `json:"creada"`
-	PublishedAt *time.Time      `json:"publicada,omitempty"`
-	Attachments []attachmentDoc `json:"adjuntos"`
+	Tag         string     `json:"etiqueta"`
+	Title       string     `json:"titulo"`
+	Trunk       string     `json:"tronco"`
+	Tx          int64      `json:"cambio"`
+	PrevTag     string     `json:"anterior,omitempty"`
+	Draft       bool       `json:"borrador,omitempty"`
+	Prerelease  bool       `json:"previa,omitempty"`
+	By          string     `json:"autor"`
+	CreatedAt   time.Time  `json:"creada"`
+	PublishedAt *time.Time `json:"publicada,omitempty"`
+	Base        int64      `json:"base,omitempty"` // el @N de principal del que nace su tronco
+	PrevTrunk   string     `json:"tronco_del_anterior,omitempty"`
+	Latest      bool       `json:"marcada_como_ultima,omitempty"`
+	// Una versión retirada no se puede leer como buena: va su marca. ScheduledAt es cuándo se publicará un borrador.
+	WithdrawnAt     *time.Time      `json:"retirada,omitempty"`
+	WithdrawnReason string          `json:"motivo_de_retirada,omitempty"`
+	ScheduledAt     *time.Time      `json:"publicacion_programada,omitempty"`
+	ScheduledCloses bool            `json:"cierra_su_hito_al_publicarse,omitempty"`
+	Attachments     []attachmentDoc `json:"adjuntos"`
 }
 
 type attachmentDoc struct {
@@ -682,7 +738,12 @@ func (w *writing) drafts(ctx context.Context) error {
 
 func (w *writing) release(ctx context.Context, r store.Release, used *int64) error {
 	doc := releaseDoc{Tag: r.Tag, Title: r.Title, Trunk: r.Trunk, Tx: r.Tx, PrevTag: r.PrevTag, Draft: r.State == "draft",
-		Prerelease: r.Prerelease, By: r.CreatedBy, CreatedAt: r.CreatedAt.Time.UTC(), PublishedAt: when(r.PublishedAt), Attachments: []attachmentDoc{}}
+		Prerelease: r.Prerelease, By: r.CreatedBy, CreatedAt: r.CreatedAt.Time.UTC(), PublishedAt: when(r.PublishedAt), Attachments: []attachmentDoc{},
+		Base: r.BaseTx, Latest: r.LatestMarkedAt.Valid, WithdrawnAt: when(r.WithdrawnAt), WithdrawnReason: r.WithdrawnReason, ScheduledAt: when(r.PublishAt),
+		ScheduledCloses: r.PublishAt.Valid && r.PublishCloseMilestone}
+	if r.PrevTag != "" {
+		doc.PrevTrunk = r.PrevTrunk
+	}
 	atts, err := w.s.Q.ListReleaseAttachments(ctx, r.ID)
 	if err != nil {
 		return err
@@ -766,6 +827,7 @@ func (w *writing) wiki(ctx context.Context) error {
 		return err
 	}
 	pages, hidden := []pageDoc{}, 0
+	var history wikiHistory
 	for _, it := range items {
 		if it.Hidden {
 			hidden++
@@ -794,6 +856,13 @@ func (w *writing) wiki(ctx context.Context) error {
 		}
 		pages = append(pages, pageDoc{Number: page.Number, Slug: page.Slug, Title: page.Title, Path: actual, UpdatedAt: page.UpdatedAt.UTC(), By: page.By})
 		w.idx.Wiki = append(w.idx.Wiki, indexEntry{Name: page.Slug, Title: page.Title, Path: actual})
+		if err := w.wikiVersions(ctx, who, page, &history); err != nil {
+			return err
+		}
+	}
+	if history.cut > 0 {
+		w.note("Páginas de la wiki cuya historia no va entera porque entre todas pasa de %d versiones o de %d MiB: %d.",
+			w.max.WikiVersions, w.max.WikiHistoryBytes>>20, history.cut)
 	}
 	if hidden > 0 {
 		w.note("Páginas de la wiki ocultas por moderación, que no van: %d.", hidden)
@@ -850,14 +919,20 @@ func readme(x index) string {
 	if x.Issues != nil {
 		fmt.Fprintf(&b, "- `issues/`: %d issues y %d comentarios, con etiquetas, hitos y línea de tiempo (JSON por líneas).\n", x.Issues.Issues, x.Issues.Comments)
 	}
-	fmt.Fprintf(&b, "- `propuestas/`: %d propuestas; cada carpeta lleva `propuesta.json`, `comentarios.jsonl`, `revisiones.jsonl` y, si hay, `cambios.diff`.\n", len(x.Proposals))
+	fmt.Fprintf(&b, "- `propuestas/`: %d propuestas; cada carpeta lleva `propuesta.json`, `comentarios.jsonl`, `revisiones.jsonl` (revisiones y vistos buenos, como historia: en otro sitio no aprueban nada) y, si hay, `cambios.diff`.\n", len(x.Proposals))
 	fmt.Fprintf(&b, "- `versiones/`: %d versiones (`.json` y notas en `.md`), con sus adjuntos en `versiones/adjuntos/`.\n", len(x.Releases))
-	fmt.Fprintf(&b, "- `wiki/`: %d páginas en Markdown.\n", len(x.Wiki))
+	fmt.Fprintf(&b, "- `wiki/`: %d páginas en Markdown; `wiki/historial/` lleva las versiones de cada una (JSON por líneas, la más nueva primero).\n", len(x.Wiki))
 	fmt.Fprintf(&b, "- `discusiones/`: %d discusiones; cada carpeta lleva `discusion.json` y `comentarios.jsonl`, donde el texto de la discusión es el de papel `description`.\n", len(x.Discussions))
 	fmt.Fprintf(&b, "- `tableros/`: las tarjetas de este proyecto en %d tableros de la organización, con sus campos.\n", len(x.Boards))
 	if x.History.Included {
 		fmt.Fprintf(&b, "- `%s`: la historia del código hasta @%d, para Git.\n", x.History.File, x.History.Tip)
 	}
+	if c := x.Changes; c != nil {
+		fmt.Fprintf(&b, "- `cambios/`: lo dicho de los cambios ya dentro: `registro.jsonl` (%d cambios con su motivo y sus notas), `revisiones.jsonl` (%d), `peticiones.jsonl` (%d) y, de los %d cambios comentados, `cambios/N/comentarios.jsonl`. Solo están los archivos que tienen algo.\n",
+			c.Logged, c.Reviews, c.Requests, c.Commented)
+	}
+	b.WriteString("- `ajustes.json`: cómo está configurado (datos, secciones, reglas, participación, propuestas, troncos, agentes, entornos, referencias automáticas, respuestas guardadas, issues que se repiten y automatizaciones).\n- `despliegues.json`: qué @N se desplegó en cada entorno, cuándo y quién lo pidió (solo si hubo alguno).\n")
+	b.WriteString("- `marcadores.jsonl`, `incidentes/notas.jsonl` y `portada`: los marcadores con su motivo, las notas de los incidentes y la imagen de portada (solo si los hay).\n")
 	b.WriteString("- `indice.json`: esto mismo para leerlo con un programa.\n\n")
 	b.WriteString("El código y los textos van tal como están, incluidas las rutas que `jig.toml` marca `[export] private` y cualquier clave que alguien haya escrito dentro. Revísalo antes de pasárselo a nadie.\n\n")
 	if h := x.History; h.Included {

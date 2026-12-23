@@ -6,7 +6,7 @@ import "jighub/internal/authz"
 // de la suya y solo cambian el resumen y el permiso.
 
 func init() {
-	const who = " Solo un token personal (`jh_pat_…`) con `org.webhooks`, de quien es dueño de la organización y sin recortar a proyectos; los de agentes, CI, aplicaciones OAuth y `/mcp` reciben 403."
+	const who = " Con `org.webhooks` marcado y sin recortar a proyectos: el token personal de quien es dueño de la organización, su sesión de `jh` (90 días desde que se aprobó) o el token de su agente (también por `/mcp`); los de CI y aplicaciones OAuth reciben 403."
 	from, to := projectGroup+"/webhooks", "/api/v1/orgs/{org}/webhooks"
 	for _, r := range []struct{ method, tail, summary string }{
 		{"GET ", "", "Webhooks de la organización"},

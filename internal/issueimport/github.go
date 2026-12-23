@@ -19,8 +19,9 @@ const DefaultGitHubBase = "https://api.github.com"
 
 var (
 	errGitHubRepo     = newErr(ErrRepoName, "escribe el repositorio como dueño/repo, por ejemplo golang/go")
-	errGitHubNotFound = newErr(ErrNotFound, "GitHub no encontró ese repositorio. Si es privado, hace falta un token con acceso")
+	errGitHubNotFound = newErr(ErrNotFound, "GitHub no encontró ese repositorio. Si es privado, hace falta un token con acceso a él (en uno de permisos finos, con ese repositorio elegido)")
 	errGitHubAuth     = newErr(ErrAuth, "GitHub rechazó el token: revisa que sea válido y tenga acceso al repositorio")
+	errGitHubScope    = newErr(ErrAuth, "Al token de GitHub le falta un permiso. En uno de permisos finos, sobre ese repositorio, pon en Read-only Issues, Pull requests, Contents (las versiones y sus archivos) y, si traes las discusiones, Discussions")
 )
 
 // Repo identifica un repositorio de GitHub.
@@ -57,6 +58,11 @@ func ParseRepo(s string) (Repo, error) {
 
 // GitHub lee los issues de un repositorio con la API REST de GitHub.
 type GitHub struct {
+	// pictureIssue, o pictureHTML si no es un issue, y signed son de aquello cuyas imágenes se copian (imagenes_github.go).
+	pictureIssue int
+	pictureHTML  func(context.Context) ([]string, error)
+	signed       map[string]string
+
 	*Core
 	repo Repo
 }
@@ -86,6 +92,7 @@ func NewGitHub(token string, repo Repo) *GitHub {
 		},
 		notFound:  errGitHubNotFound,
 		auth:      errGitHubAuth,
+		scope:     errGitHubScope,
 		anonymous: "60 peticiones por hora sin token",
 	})}
 }
@@ -142,6 +149,15 @@ type ghIssue struct {
 	ClosedAt    *time.Time       `json:"closed_at"`
 	PullRequest *struct{}        `json:"pull_request"`
 	Reactions   ghReactions      `json:"reactions"`
+	// Los resúmenes dicen si merece la pena pedir sus sub-issues y lo que lo bloquea.
+	SubIssues *struct {
+		Total int `json:"total"`
+	} `json:"sub_issues_summary"`
+	Dependencies *struct {
+		BlockedBy int `json:"total_blocked_by"`
+	} `json:"issue_dependencies_summary"`
+	Locked     bool   `json:"locked"`
+	LockReason string `json:"active_lock_reason"`
 }
 
 type ghComment struct {
@@ -152,6 +168,9 @@ type ghComment struct {
 	CreatedAt time.Time   `json:"created_at"`
 	Reactions ghReactions `json:"reactions"`
 }
+
+// ghLockReasons traduce el motivo del bloqueo de GitHub; el que no está queda sin motivo.
+var ghLockReasons = map[string]string{"off-topic": "fuera-de-tema", "too heated": "acalorado", "resolved": "resuelto", "spam": "ruido"}
 
 func ghLogin(u *ghUser) string {
 	if u == nil {
@@ -186,6 +205,11 @@ func (g *GitHub) neutral(i ghIssue) Issue {
 	if i.Type != nil {
 		out.Type = i.Type.Name
 	}
+	if i.Locked {
+		out.Locked, out.LockReason = true, ghLockReasons[i.LockReason]
+	}
+	out.rel.children = i.SubIssues != nil && i.SubIssues.Total > 0
+	out.rel.blockers = i.Dependencies != nil && i.Dependencies.BlockedBy > 0
 	return out
 }
 

@@ -148,6 +148,9 @@ templ pkgView(vm PkgVM) {
 									<span class="rel-titulo mono">{ v.Version }</span>
 									@ui.PillIcon("aviso", "triangle-alert", "retirada")
 								}
+								if !v.Trashed.IsZero() && v.Retracted.IsZero() {
+									@ui.PillIcon("aviso", "triangle-alert", "en la papelera")
+								}
 							</div>
 							<p class="rel-meta">
 								<a class="mono" href={ templ.SafeURL(txHref(vm.Proj.Base(), v.Tx)) }>{ txs(v.Tx) }</a>

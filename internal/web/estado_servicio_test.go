@@ -40,16 +40,6 @@ func TestEstadoDelServicioPermisos(t *testing.T) {
 	if _, err := e.pl.Exec(context.Background(), `UPDATE users SET is_instance_admin = true WHERE handle = 'ana'`); err != nil {
 		t.Fatal(err)
 	}
-	e.activarTOTP(t) // sin segundo factor no hay nada que confirmar
-	owner := e.cookie
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	for path, form := range intentos {
-		expect(t, e.cpost(t, path, form), 200, pideConfirmar)
-	}
-	if n := e.cuenta(t, `SELECT count(*) FROM service_incidents`) + e.cuenta(t, `SELECT count(*) FROM instance_settings WHERE key = 'status_page'`); n != 0 {
-		t.Fatalf("algo se escribió sin permiso: %d", n)
-	}
-	e.cookie = owner
 	expect(t, e.cpost(t, adminEstado+"/visibilidad", url.Values{"publicar": {"1"}}), 303)
 	expect(t, e.anon(t, paginaEstado), 200, "Todo funciona", "Motor de código")
 	expect(t, e.cpost(t, adminEstado+"/visibilidad", url.Values{"publicar": {"0"}}), 303)

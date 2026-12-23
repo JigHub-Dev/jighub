@@ -6,12 +6,15 @@ package geojson
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/ajeno"
 )
 
 const (
@@ -91,12 +94,19 @@ type reader struct {
 	full       bool // se acabaron los vértices o las geometrías
 }
 
-// Parse lee data. Un elemento que no cabe en los topes se cuenta en Cut; no se dibuja a medias.
+// Parse lee un GeoJSON o un TopoJSON. Un elemento que no cabe en los topes se cuenta en Cut; no se dibuja a medias.
 func Parse(data []byte) (*Map, error) {
+	return ajeno.Analizar(context.Background(), "geojson", len(data), ajeno.Tope, ajeno.Plazo, func() (*Map, error) { return parseHere(data) })
+}
+
+func parseHere(data []byte) (*Map, error) {
 	if len(data) > MaxBytes {
 		return nil, ErrTooBig
 	}
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	return parse(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+}
+
+func parse(data []byte) (*Map, error) {
 	var top object
 	if err := json.Unmarshal(data, &top); err != nil {
 		var te *json.UnmarshalTypeError
@@ -107,6 +117,8 @@ func Parse(data []byte) (*Map, error) {
 	}
 	r := &reader{}
 	switch text(top.Type) {
+	case "Topology":
+		return parseTopology(data)
 	case "FeatureCollection":
 		ok := each(top.Features, func(raw json.RawMessage) bool {
 			r.m.Total++
@@ -394,6 +406,7 @@ func clip(s string, n int) string {
 // project pasa lo leído a trazos: cilíndrica equidistante, con la longitud estrechada por el coseno de la latitud central.
 func (r *reader) project() {
 	m := &r.m
+	r.unwrap()
 	w, s, e, n := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	see := func(ps []pos) {
 		for _, p := range ps {
@@ -415,6 +428,12 @@ func (r *reader) project() {
 		return
 	}
 	m.West, m.South, m.East, m.North = w, s, e, n
+	if m.West > 180 {
+		m.West -= 360
+	}
+	if m.East > 180 {
+		m.East -= 360
+	}
 	k := math.Cos(min(max((s+n)/2, -maxLat), maxLat) * math.Pi / 180)
 	wide, high := (e-w)*k, n-s
 	span := max(wide, high, minSpan)

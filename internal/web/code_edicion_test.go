@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -174,8 +175,10 @@ func (j *edToy) landArg(i int, k string) string {
 }
 
 // changes son los archivos que cambió @tx respecto a @tx-1.
-func (j *edToy) changes(tx int) []map[string]any {
-	old, cur := j.trees[tx-1], j.trees[tx]
+func (j *edToy) changes(tx int) []map[string]any { return edBetween(j.trees[tx-1], j.trees[tx]) }
+
+// edBetween es lo que cambia de un árbol a otro.
+func edBetween(old, cur map[string]string) []map[string]any {
 	seen := map[string]bool{}
 	var paths []string
 	for _, m := range []map[string]string{old, cur} {
@@ -256,6 +259,9 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 	case "verify_status":
 		return map[string]any{"enabled": true, "mode": "manual", "tip": tip, "reverts": []any{}}, nil
 	case "log":
+		if args["trunk"] == "v1" && args["kind"] == "revert" && j.troncos != nil {
+			return j.troncoOp(op, args)
+		}
 		from, to, limit := int(num(args["from"])), int(num(args["to"])), int(num(args["limit"]))
 		out := []map[string]any{}
 		for n := tip; n >= 1; n-- {
@@ -302,7 +308,7 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 			}
 			return nil, &jigd.Error{Code: "NotFound", Message: "no existe " + path}
 		}
-		info := map[string]any{"tx": tx, "path": path, "kind": "file", "size": len(content), "hash": "h" + strconv.Itoa(tx) + path, "mode": "0644"}
+		info := map[string]any{"tx": tx, "path": path, "kind": "file", "size": len(content), "hash": "h" + strconv.Itoa(tx) + path, "mode": j.mode(path)}
 		if args["inline"] == true {
 			raw := []byte(content)
 			off, ln := int(num(args["offset"])), int(num(args["length"]))
@@ -459,7 +465,13 @@ func (j *edToy) land(args map[string]any) (any, *jigd.Error) {
 			return nil, &jigd.Error{Code: "Conflict", Message: "el tronco cambió " + p}
 		}
 	}
-	if maps.Equal(cur, next) {
+	modeChanged := slices.ContainsFunc(files, func(one any) bool { // cambiar solo el permiso de ejecución también entra
+		f := one.(map[string]any)
+		x, sent := f["executable"].(bool)
+		p, _ := f["path"].(string)
+		return sent && f["delete"] != true && x != j.exec[p]
+	})
+	if maps.Equal(cur, next) && !modeChanged {
 		return map[string]any{"landed": false, "nothing_to_land": true}, nil
 	}
 	if j.hold {
@@ -660,6 +672,34 @@ func TestEdicionSinPermisoProponeEnVezDeEntrar(t *testing.T) {
 	edNoCambio(t, toy, 2)
 	if n := toy.lands(); n != 0 {
 		t.Errorf("una propuesta no debe llamar a land: %d", n)
+	}
+}
+
+// Quien puede entrar al tronco puede elegir proponer: no se llama a land y sale la propuesta, aunque el tronco haya avanzado.
+func TestEdicionPudiendoEntrarSePuedeProponer(t *testing.T) {
+	e, toy := newEdEnv(t)
+	h2 := edHash(edA2)
+	expect(t, e.get(t, "/equipo/jig/editar/a.go"), 200, "Guardar en el tronco", `name="accion" value="proponer"`)
+	nuevo := "package a\n\nfunc A() { x() }\nfunc B() { y() }\n"
+	expect(t, e.postForm(t, "/equipo/jig/editar", edForm("proponer", 2, h2, "a.go", "a.go", nuevo, "")), 422, "Escribe el motivo del cambio")
+	toy.externo("bea", "B llama a z", "a.go", "package a\n\nfunc A() { x() }\nfunc B() { z() }\n", false)
+	edRedirect(t, e.postForm(t, "/equipo/jig/editar", edForm("proponer", 2, h2, "a.go", "a.go", nuevo, "B llama a y")), "/equipo/jig/propuestas/1")
+	edNoCambio(t, toy, 3)
+	if n := toy.lands(); n != 0 {
+		t.Errorf("proponer no debe llamar a land: %d", n)
+	}
+}
+
+// Eliminar y restaurar ofrecen lo mismo: proponer aunque se pueda entrar.
+func TestEliminarSePuedeProponer(t *testing.T) {
+	e, toy := newEdEnv(t)
+	h := gesAbrir(t, e, "/equipo/jig/eliminar/logo.png", "Eliminar el archivo", "Proponer para revisión")
+	f := edDelForm(2, h, "logo.png", "ya no se usa")
+	f.Set("accion", "proponer")
+	edRedirect(t, e.postForm(t, "/equipo/jig/eliminar", f), "/equipo/jig/propuestas/1")
+	edNoCambio(t, toy, 2)
+	if n := toy.lands(); n != 0 {
+		t.Errorf("proponer no debe llamar a land: %d", n)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/boards"
+	"jighub/internal/campoerr"
 )
 
 type boardLimitsIn struct {
@@ -45,7 +46,7 @@ func (a *boardAPI) boardLimitsSet(w http.ResponseWriter, r *http.Request, c call
 	for ref, n := range in.Limits {
 		id, ok := columnID(f, ref)
 		if !ok {
-			a.failBoard(w, boards.ErrOption)
+			a.failBoard(w, campoerr.Con(boards.ErrOption, campoerr.Dato{Field: "limits", Expected: "por columna del campo, por nombre o id"}))
 			return
 		}
 		if n != nil {

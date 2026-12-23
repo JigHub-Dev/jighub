@@ -1,4 +1,4 @@
-// Package lockfile lee archivos de bloqueo de dependencias y los reduce a una lista de paquetes con los nombres y las
+// Package lockfile lee archivos de bloqueo de dependencias (y los manifiestos que dicen una versión exacta) y los reduce a una lista de paquetes con los nombres y las
 // versiones tal como los usa OSV. Es puro: sin base de datos, sin red y sin ejecutar nada del proyecto.
 //
 // El contenido es entrada hostil: hay tope de tamaño (MaxBytes), de paquetes, de aristas y de anidado, y el coste es
@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"jighub/internal/ajeno"
 )
 
 // Package es un paquete del que depende un archivo de bloqueo.
@@ -23,6 +25,7 @@ type Package struct {
 	Direct    bool
 	Dev       bool
 	Requires  []string // "nombre@versión" de otros paquetes del mismo archivo; vacío si el formato no lo dice
+	License   string   // tal como la escribe el archivo; vacío si no la dice (license.go)
 }
 
 // File es lo leído de un archivo de bloqueo. Truncated dice que se alcanzó algún tope y falta algo.
@@ -114,8 +117,12 @@ func formatOf(base string) (format, bool) {
 	case strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt"):
 		return format{"PyPI", requirementsParser(base)}, true
 	}
-	return format{}, false
+	return declaredFormat(base)
 }
+
+// Pattern casa las rutas cuyo nombre puede ser de dependencias. Vale para PostgreSQL (`~`) y para regexp: es un filtro previo
+// para no traer todas las rutas de un @N; manda Recognizes.
+const Pattern = `(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|go\.mod|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|Gemfile|pom\.xml|composer\.lock|composer\.json|build\.gradle|build\.gradle\.kts|Directory\.Packages\.props|Directory\.Build\.props|packages\.config|[^/]*gradle\.lockfile|packages\.[^/]*lock\.json|requirements[^/]*\.txt|[^/]*\.versions\.toml|[^/]*\.(csproj|fsproj|vbproj))$`
 
 // ignoredDirs son carpetas de dependencias instaladas, cachés y datos de prueba: sus archivos no son del proyecto.
 var ignoredDirs = map[string]bool{
@@ -125,7 +132,18 @@ var ignoredDirs = map[string]bool{
 	".gradle": true, ".m2": true, "testdata": true,
 }
 
-// Recognizes dice si la ruta (con "/") es un archivo de bloqueo del proyecto que Parse sabe leer.
+// Ignored dice si la ruta está en una carpeta que no es del proyecto (copias de terceros, datos de prueba).
+func Ignored(path string) bool {
+	parts := strings.Split(path, "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if ignoredDirs[dir] {
+			return true
+		}
+	}
+	return false
+}
+
+// Recognizes dice si la ruta (con "/") es un archivo de dependencias del proyecto que Parse sabe leer: de bloqueo o manifiesto.
 func Recognizes(path string) bool {
 	for {
 		dir, rest, found := strings.Cut(path, "/")
@@ -154,11 +172,7 @@ func Parse(ctx context.Context, path string, data []byte) (file File, err error)
 	if err := ctx.Err(); err != nil {
 		return File{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			file, err = File{}, fmt.Errorf("lockfile: %s: no se pudo leer: %v", base, r)
-		}
-	}()
+	defer ajeno.Red("lockfile", func(e error) { file, err = File{}, fmt.Errorf("lockfile: %s: %w", base, e) })
 	b := newBuilder()
 	if err := f.parse(ctx, b, bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))); err != nil {
 		return File{}, fmt.Errorf("lockfile: %s: %w", base, err)

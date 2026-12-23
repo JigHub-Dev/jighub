@@ -174,3 +174,38 @@ func TestArbol(t *testing.T) {
 		}
 	}
 }
+
+func TestCloverXML(t *testing.T) {
+	const doc = `<?xml version="1.0" encoding="UTF-8"?><coverage generated="1" clover="3.2.0"><project timestamp="1">
+<file name="solo.js" path="/w/repo/src/solo.js"><line num="1" type="stmt" count="2"/><line num="2" type="stmt" count="0"/>
+<line num="3" type="method" count="1"/><line num="4" type="cond" count="0" truecount="1" falsecount="0"/></file>
+<package name="P"><file name="/w/repo/src/P.php"><class name="P"><metrics/></class><line num="7" type="stmt" count="0"/></file></package>
+</project><testproject><package name="t"><file name="/w/repo/src/P.php"><line num="9" type="stmt" count="1"/></file></package></testproject></coverage>`
+	cov, paths, err := matchXML(t, FormatClover, doc, "", "", "src/P.php", "src/solo.js")
+	if err != nil || !slices.Equal(paths, []string{"src/P.php", "src/solo.js"}) {
+		t.Fatalf("%v %+v %v", paths, cov, err)
+	}
+	if f := cov.Files[0]; !slices.Equal(f.Miss, []int32{7, 7}) || len(f.Hit) != 0 {
+		t.Errorf("P.php: las de <testproject> no cuentan: %+v", f)
+	}
+	if f := cov.Files[1]; !slices.Equal(f.Hit, []int32{1, 1, 4, 4}) || !slices.Equal(f.Miss, []int32{2, 2}) {
+		t.Errorf("solo.js: %+v", f)
+	}
+}
+
+func TestJaCoCoAgregadoPorModulo(t *testing.T) {
+	file := `<package name="com/ej"><sourcefile name="A.java"><line nr="1" mi="0" ci="1"/></sourcefile></package>`
+	doc := `<report name="r"><group name="uno">` + file + `</group><group name="dos">` + strings.Replace(file, `nr="1"`, `nr="2"`, 1) +
+		`</group><group name="otro">` + file + `</group></report>`
+	tree := []string{"dos/src/main/java/com/ej/A.java", "uno/src/main/java/com/ej/A.java"}
+	cov, paths, err := matchXML(t, FormatJaCoCo, doc, "", "", tree...)
+	if err != nil || !slices.Equal(paths, []string{tree[0], tree[1]}) || cov.Unmatched != 1 {
+		t.Fatalf("%v %+v %v", paths, cov, err)
+	}
+	if !slices.Equal(cov.Files[0].Hit, []int32{2, 2}) || !slices.Equal(cov.Files[1].Hit, []int32{1, 1}) {
+		t.Errorf("cada módulo a su archivo: %+v", cov.Files)
+	}
+	if !slices.Equal(cov.UnmatchedFiles, []string{"com/ej/A.java"}) { // el nombre, sin el módulo
+		t.Errorf("sin casar: %v", cov.UnmatchedFiles)
+	}
+}

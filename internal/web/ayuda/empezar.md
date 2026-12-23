@@ -21,7 +21,7 @@ Lo demás te va a sonar: issues, versiones, discusiones, estrellas y perfiles.
 
 ## Empieza por aquí
 
-1. [Crea un proyecto o tráelo de GitHub](/ayuda/crear-proyecto).
+1. [Crea un proyecto o trae el que ya tienes](/ayuda/crear-proyecto).
 2. [Haz un cambio en la web](/ayuda/cambios).
 
 Los proyectos públicos se leen sin cuenta. Para crear o proponer hace falta una, y se entra con passkey, sin contraseña.

@@ -13,13 +13,15 @@ Pulsa `?` en cualquier pantalla para ver los atajos de ese momento.
 | `Esc` | En todas | Cierra la ayuda o un menú |
 | `Ctrl+K` o `⌘K` | En cualquier pantalla | Abre la paleta: proyectos, archivos, cambios (`@12`), issues (`#45`) y personas (`@ana`). Al final ofrece buscar lo escrito en el código o en los motivos de todos los proyectos y, dentro de uno, quién lo añadió o quitó |
 | `⌘↵` o `Ctrl+↵` | En la paleta | Abre la opción en otra pestaña |
-| `t` | En un proyecto | Ir a un archivo por su nombre o su ruta (también el botón «Ir a un archivo» de las carpetas). Busca en la punta de `principal` |
+| `t` | En un proyecto | Ir a un archivo por su nombre o su ruta (también el botón «Ir a un archivo» de las carpetas). Busca en la punta de `principal`; si miras otro tronco, en la suya, y allí las palabras tienen que estar en la ruta tal cual |
 | `l` | En un archivo que se ve como código | Ir a una línea (`120`) o marcar un tramo (`10-20`) |
 | `e` | En un archivo, si sale «Editar» | Abre el editor |
 | `b` | En un archivo con autoría | Muestra u oculta quién escribió cada línea |
 | `y` | En un archivo | Fija la dirección a la de este `@N` |
 | `r` | En una conversación, con texto de un comentario seleccionado | Lo [cita](/ayuda/cambios) en tu respuesta |
 | `j` y `k` | En un diff | Archivo siguiente o anterior |
+| `n` y `p` | En un diff | Cambio siguiente o anterior, pasando de archivo al acabar |
+| `h` y `H` | En un diff | Comentario sin resolver siguiente o anterior |
 | `/` | En un diff | Busca dentro del archivo (haz clic antes en el diff), también lo plegado |
 | `↑` y `↓` | En un diff | Mueve el cursor por las líneas y sale [quién escribió cada una y por qué](/ayuda/autoria) |
 | `c` o `Intro` | En un diff, con una línea elegida | [Comenta](/ayuda/cambios) la línea, o las líneas elegidas |
@@ -29,6 +31,7 @@ Pulsa `?` en cualquier pantalla para ver los atajos de ese momento.
 | `Flecha izquierda` y `Flecha derecha` | En un diff en dos columnas | Cambia de columna; con `Mayús`, enseña el resto de las líneas largas |
 | `.` | En un archivo o un diff, con una línea elegida | Muestra sus nombres: [definición, usos y por qué](/ayuda/simbolos) |
 | `j`, `k` y `e` | En [Para mirar](/para-mirar) | Aviso siguiente, anterior y marcar como hecho |
+| `m` | En [Para mirar](/para-mirar) | Silencia la conversación del aviso elegido |
 | `j`, `k`, `x` y `Intro` u `o` | En la lista de issues | Siguiente, anterior, marcar y abrir |
 | `c` | En la lista de issues | Nuevo issue |
 | `/` | En la lista de issues | Busca |

@@ -2,9 +2,12 @@ package proposals
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +19,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
@@ -23,7 +27,7 @@ import (
 
 // «Unir cuando pase» (docs/diseno/UNIR-CUANDO-PASE.md). Quien puede unir deja pedida la unión de la versión que vio; cuando su
 // verificación previa queda en verde, la une MergeSeen, el mismo camino que el botón «Unir», con su cuenta y, si lo pidió con un
-// token, con el alcance de ese token. Aquí no se decide ningún permiso que allí no se decida otra vez.
+// token o desde una aplicación conectada, con ese alcance. Aquí no se decide ningún permiso que allí no se decida otra vez.
 
 // AutoMerge es la petición viva de una propuesta.
 type AutoMerge struct {
@@ -47,6 +51,7 @@ type autoWiring struct {
 	queue   func(ctx context.Context, project, proposal uuid.UUID) error
 	session func(ctx context.Context, u store.User, session uuid.UUID) (context.Context, store.User, bool, error)
 	closes  func(ctx context.Context, p store.Project, merger store.User, pr Proposal, asked []issues.Confirmado) ([]issues.Confirmado, error)
+	app     func(ctx context.Context, account, grant uuid.UUID, asked []string) (authz.TokenScope, bool, error)
 }
 
 // SetAutoMergeQueue dice cómo se encola la evaluación de una petición. Sin cola no se evalúa nada solo.
@@ -63,6 +68,62 @@ func (s *Service) SetAutoMergeSession(f func(ctx context.Context, u store.User, 
 // se cierra ninguno.
 func (s *Service) SetAutoMergeCloses(f func(ctx context.Context, p store.Project, merger store.User, pr Proposal, asked []issues.Confirmado) ([]issues.Confirmado, error)) {
 	s.auto.closes = f
+}
+
+// SetAutoMergeApp dice a qué llega hoy la autorización de una aplicación conectada (oauthsrv.LiveScope); false si ya no vale. Sin
+// ella no se une nada pedido desde una.
+func (s *Service) SetAutoMergeApp(f func(ctx context.Context, account, grant uuid.UUID, asked []string) (authz.TokenScope, bool, error)) {
+	s.auto.app = f
+}
+
+// autoCred es con qué se pidió la unión: un token personal o de agente, la sesión web o la autorización de una aplicación
+// conectada (grant, con scope, a qué llegaba entonces; token es ahí su token de acceso, que no está entre los tokens).
+type autoCred struct {
+	token, session, grant *uuid.UUID
+	scope                 []byte
+}
+
+func credOf(row store.GetProposalAutoMergeRow) autoCred {
+	return autoCred{token: row.TokenID, session: row.SessionID, grant: row.GrantID, scope: row.AppScope}
+}
+
+// askedWith es la credencial con la que a está pidiendo. Lo que no sea ni token ni autorización de una aplicación (una credencial
+// de CI) queda como un token que no está, y requester lo rechaza.
+func (s *Service) askedWith(ctx context.Context, a authz.Actor, session *uuid.UUID) (autoCred, error) {
+	c := autoCred{session: session}
+	if a.Token == nil {
+		return c, nil
+	}
+	id := a.Token.ID
+	c.token = &id
+	switch _, err := s.q.GetToken(ctx, id); {
+	case err == nil:
+		return c, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return c, err
+	}
+	grant, err := s.q.GetOAuthGrantOfToken(rls.Maintenance(ctx, "unir cuando pase: de qué autorización sale el token"), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	c.grant = &grant
+	c.scope, err = json.Marshal(a.Token)
+	return c, err
+}
+
+// sameReach dice si now alcanza en la organización org lo mismo que then: ni menos ni más.
+func sameReach(then, now authz.TokenScope, org uuid.UUID) bool {
+	a, capped := then.Ceilings[org]
+	b, capsNow := now.Ceilings[org]
+	return then.PerProject == nil && now.PerProject == nil &&
+		maps.Equal(then.Permissions, now.Permissions) && maps.Equal(then.ProjectIDs, now.ProjectIDs) && maps.Equal(then.OrgIDs, now.OrgIDs) &&
+		then.DenyOrgs[org] == now.DenyOrgs[org] &&
+		(then.Only == nil) == (now.Only == nil) && maps.Equal(then.Only, now.Only) &&
+		capped == capsNow && a.ScopesOnly == b.ScopesOnly && maps.Equal(a.Permissions, b.Permissions) &&
+		(a.Projects == nil) == (b.Projects == nil) && maps.Equal(a.Projects, b.Projects)
 }
 
 // autoKey marca el contexto de una unión pedida «cuando pase»; lleva la petición.
@@ -154,6 +215,16 @@ func (s *Service) AutoMergeBlocked(ctx context.Context, p store.Project, pr Prop
 	case !s.DelegatesAuthor(ctx, p):
 		return ActAsMessage
 	}
+	if err := s.inOrder(ctx, pr); IsUserError(err) {
+		return err.Error()
+	} else if err != nil {
+		return "No se pudo leer la propuesta de abajo. Prueba otra vez."
+	}
+	if err := s.depsMet(ctx, pr); IsUserError(err) {
+		return err.Error()
+	} else if err != nil {
+		return "No se pudieron leer las propuestas de las que depende. Prueba otra vez."
+	}
 	if need, err := s.RequiresResolved(ctx, p); err != nil {
 		return "No se pudieron leer los ajustes del proyecto. Prueba otra vez."
 	} else if need {
@@ -205,12 +276,11 @@ func (s *Service) RequestAutoMerge(ctx context.Context, p store.Project, merger 
 	if err := s.mergeable(ctx, pr, in.Version); err != nil {
 		return AutoMerge{}, err
 	}
-	var tokenID *uuid.UUID
-	if in.Actor.Token != nil {
-		id := in.Actor.Token.ID
-		tokenID = &id
+	cred, err := s.askedWith(ctx, in.Actor, in.Session)
+	if err != nil {
+		return AutoMerge{}, err
 	}
-	act, _, lost, err := s.autoRequester(ctx, p, merger.ID, tokenID, in.Session)
+	act, _, lost, err := s.autoRequester(ctx, p, merger.ID, cred)
 	if err != nil {
 		return AutoMerge{}, err
 	}
@@ -244,8 +314,20 @@ func (s *Service) RequestAutoMerge(ctx context.Context, p store.Project, merger 
 	if err := s.titleSeen(ctx, p, pr, in.Title); err != nil {
 		return AutoMerge{}, err
 	}
+	// Con cambios pedidos no se deja pedida. Los vistos buenos que falten sí se esperan (tryAutoMerge), como el «auto-merge» de GitHub.
+	st, err := s.ReviewState(ctx, p, pr)
+	if err != nil {
+		return AutoMerge{}, err
+	}
+	if why := st.vetoed(true); why != "" {
+		return AutoMerge{}, fail("%s", why)
+	}
+	if _, err := overridable(ctx, merger, st); err != nil {
+		return AutoMerge{}, err
+	}
 	arg := store.UpsertProposalAutoMergeParams{ProposalID: pr.ID, ProjectID: p.ID, Rev: int32(pr.Rev), TitleHash: titleHash(pr.Title),
-		RequestedBy: merger.ID, TokenID: tokenID, SessionID: in.Session, CloseProjects: []uuid.UUID{}, CloseNumbers: []int32{}}
+		RequestedBy: merger.ID, TokenID: cred.token, SessionID: cred.session, GrantID: cred.grant, AppScope: cred.scope,
+		CloseProjects: []uuid.UUID{}, CloseNumbers: []int32{}}
 	for _, c := range in.Closes {
 		arg.CloseProjects = append(arg.CloseProjects, c.Project)
 		arg.CloseNumbers = append(arg.CloseNumbers, int32(c.Number))
@@ -409,8 +491,40 @@ func (s *Service) tellAutoOff(ctx context.Context, p store.Project, row store.Ge
 }
 
 // autoRequester comprueba que account pueda hoy dejar unir, como si pulsara ahora, y devuelve el contexto con el que actúa.
-// lost dice por qué ya no; err es que no se pudo comprobar. tokenID es el token con el que se pidió.
-func (s *Service) autoRequester(ctx context.Context, p store.Project, account uuid.UUID, tokenID, sessionID *uuid.UUID) (context.Context, store.User, string, error) {
+// lost dice por qué ya no; err es que no se pudo comprobar. c es con qué se pidió. Desde una aplicación conectada, además, su
+// autorización tiene que seguir viva y llegar hoy a lo mismo que entonces; si no se puede saber, no.
+func (s *Service) autoRequester(ctx context.Context, p store.Project, account uuid.UUID, c autoCred) (context.Context, store.User, string, error) {
+	if c.grant == nil && c.scope == nil {
+		return s.requester(ctx, p, account, c.token, c.session, nil)
+	}
+	var none store.User
+	if c.grant == nil || c.scope == nil || s.auto.app == nil {
+		return ctx, none, "no se puede comprobar la autorización de la aplicación con la que se pidió", nil
+	}
+	var then authz.TokenScope
+	if err := json.Unmarshal(c.scope, &then); err != nil {
+		return ctx, none, "", err
+	}
+	asked := make([]string, 0, len(then.Permissions))
+	for perm := range then.Permissions {
+		asked = append(asked, string(perm))
+	}
+	slices.Sort(asked)
+	now, live, err := s.auto.app(ctx, account, *c.grant, asked)
+	switch {
+	case err != nil:
+		return ctx, none, "", err
+	case !live:
+		return ctx, none, "la aplicación conectada con la que se pidió ya no tiene acceso (revocado, caducado o retirado)", nil
+	case !sameReach(then, now, p.OrgID):
+		return ctx, none, "la autorización de la aplicación conectada ya no tiene el mismo alcance que cuando se pidió", nil
+	}
+	return s.requester(ctx, p, account, nil, c.session, &now)
+}
+
+// requester es autoRequester para un token o una sesión; app, sin token, es el alcance de la credencial de una aplicación
+// conectada o de CI, ya comprobada por quien llama.
+func (s *Service) requester(ctx context.Context, p store.Project, account uuid.UUID, tokenID, sessionID *uuid.UUID, app *authz.TokenScope) (context.Context, store.User, string, error) {
 	u, err := s.q.GetUser(ctx, account)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ctx, u, "la cuenta que lo pidió ya no existe", nil
@@ -436,6 +550,9 @@ func (s *Service) autoRequester(ctx context.Context, p store.Project, account uu
 			if org.RequireSso {
 				return ctx, u, "la sesión con la que se pidió se cerró y la organización exige SSO", nil
 			}
+			if org.SessionMaxHours > 0 {
+				return ctx, u, "la sesión con la que se pidió se cerró y la organización limita cuánto vale una sesión", nil
+			}
 		}
 	}
 	actor := authz.ActorOf(u)
@@ -443,7 +560,7 @@ func (s *Service) autoRequester(ctx context.Context, p store.Project, account uu
 		tok, err := s.q.GetToken(ctx, *tokenID)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			return ctx, u, "una aplicación conectada o una credencial de CI no pueden dejar una unión pendiente", nil
+			return ctx, u, "una credencial de CI no puede dejar una unión pendiente", nil
 		case err != nil:
 			return ctx, u, "", err
 		case tok.UserID != u.ID || tok.RevokedAt.Valid:
@@ -452,6 +569,8 @@ func (s *Service) autoRequester(ctx context.Context, p store.Project, account uu
 			return ctx, u, "el token con el que se pidió venció", nil
 		}
 		actor = actor.WithToken(tokens.ScopeOf(tok))
+	} else if app != nil {
+		actor = actor.WithToken(*app)
 	}
 	ctx = authz.WithActor(ctx, func() authz.Actor { return actor })
 	if s.community != nil {
@@ -531,7 +650,7 @@ func (s *Service) stillAuto(ctx context.Context, p store.Project, pr Proposal) e
 	if !row.CreatedAt.Time.Equal(want.CreatedAt.Time) {
 		return errAutoGone
 	}
-	_, _, lost, err := s.autoRequester(ctx, p, row.RequestedBy, row.TokenID, row.SessionID)
+	_, _, lost, err := s.autoRequester(ctx, p, row.RequestedBy, credOf(row))
 	if err != nil {
 		return err
 	}
@@ -600,7 +719,7 @@ func (s *Service) tryAutoMerge(ctx context.Context, p store.Project, base string
 	case p.ArchivedAt.Valid:
 		return "el proyecto está archivado", nil
 	}
-	act, u, lost, err := s.autoRequester(ctx, p, row.RequestedBy, row.TokenID, row.SessionID)
+	act, u, lost, err := s.autoRequester(ctx, p, row.RequestedBy, credOf(row))
 	if err != nil || lost != "" {
 		return lost, err
 	}
@@ -610,6 +729,16 @@ func (s *Service) tryAutoMerge(ctx context.Context, p store.Project, base string
 	green, why, err := s.autoReady(act, p, pr)
 	if err != nil || why != "" || !green {
 		return why, err
+	}
+	review, err := s.ReviewState(act, p, pr)
+	if err != nil {
+		return "", err
+	}
+	if review.AwaitsApproval() { // en verde, pero aún sin los vistos buenos: la petición se queda
+		return "", nil
+	}
+	if held, err := s.analysisHeld(act, p, pr); err != nil || held != "" { // un umbral que bloquea: se espera igual
+		return "", err
 	}
 	var closes []issues.Confirmado
 	if s.auto.closes != nil && len(row.CloseNumbers) > 0 {

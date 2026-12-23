@@ -66,7 +66,7 @@ func (d *disco) viejas(t *testing.T, n, kb int) {
 	}
 }
 
-func (d *disco) respaldar(t *testing.T) (codigo int, salida string) {
+func (d *disco) respaldar(t *testing.T, extra ...string) (codigo int, salida string) {
 	t.Helper()
 	cmd := exec.Command("bash", "backup.sh", "once")
 	cmd.Env = []string{
@@ -79,6 +79,7 @@ func (d *disco) respaldar(t *testing.T) (codigo int, salida string) {
 		fmt.Sprintf("FALSO_TOTAL=%d", d.total), fmt.Sprintf("FALSO_OTROS=%d", d.otros),
 		fmt.Sprintf("FALSO_BASE=%d", d.base), fmt.Sprintf("FALSO_COPIA=%d", d.copia),
 	}
+	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState == nil {
 		t.Fatal(err)
@@ -109,6 +110,45 @@ func TestDiscoLlenoPorOtrosNoBorraNada(t *testing.T) {
 	}
 	if c := d.copias(t); len(c) != 5 || c[0] != "jighub-20260101T000000Z" {
 		t.Fatalf("se tocaron las copias: %v\n%s", c, salida)
+	}
+}
+
+// Con el número, el tope y el libre en los extremos se quedan las 2 más nuevas, la última con usuarios y las nombradas.
+func TestLaPodaNoBorraLoQueSeConserva(t *testing.T) {
+	for _, extra := range []string{"BACKUP_KEEP=0", "BACKUP_KEEP=1", "BACKUP_KEEP=abc", "BACKUP_MAX_PCT=0"} {
+		d := nuevoDisco(t, disco{total: 100 * mb, base: mb, copia: mb})
+		d.viejas(t, 5, mb)
+		for _, i := range []int{3, 4, 5} {
+			info := filepath.Join(d.raiz, "copias", fmt.Sprintf("jighub-202601%02dT000000Z", i), "INFO.txt")
+			if err := os.WriteFile(info, []byte("usuarios: 0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		codigo, salida := d.respaldar(t, extra, "BACKUP_CONSERVAR=jighub-20260101T000000Z:")
+		if codigo != 0 {
+			t.Fatalf("%s: salió con %d\n%s", extra, codigo, salida)
+		}
+		// La nueva tiene usuarios (el psql de mentira contesta 1), así que la última con usuarios es ella.
+		c := d.copias(t)
+		if len(c) != 3 || c[0] != "jighub-20260101T000000Z" || c[1] != "jighub-20260105T000000Z" {
+			t.Fatalf("%s: quedaron %v\n%s", extra, c, salida)
+		}
+	}
+}
+
+func TestSinSitioNoBorraLaUltimaConUsuarios(t *testing.T) {
+	// La copia nueva solo cabría borrando la primera, que es la única con usuarios: no se borra nada ni se copia.
+	d := nuevoDisco(t, disco{total: 100 * mb, otros: 30 * mb, base: 30 * mb, copia: 30 * mb})
+	d.viejas(t, 3, 10*mb)
+	for _, i := range []int{2, 3} {
+		info := filepath.Join(d.raiz, "copias", fmt.Sprintf("jighub-202601%02dT000000Z", i), "INFO.txt")
+		if err := os.WriteFile(info, []byte("usuarios: 0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	codigo, salida := d.respaldar(t)
+	if c := d.copias(t); codigo != 3 || len(c) != 3 {
+		t.Fatalf("salió con %d y quedaron %v\n%s", codigo, c, salida)
 	}
 }
 
@@ -312,6 +352,62 @@ func TestProbarRestauracion(t *testing.T) {
 		if !strings.Contains(string(hecho), `drop database if exists "jighub_prueba_`) {
 			t.Errorf("%s: no borra la base de prueba:\n%s", nombre, hecho)
 		}
+	}
+}
+
+// «ensayo» prueba la copia más nueva y deja la marca que lee jighub; con una buena reciente no repite.
+func TestEnsayoSemanal(t *testing.T) {
+	for _, programa := range []string{"bash", "sha256sum"} {
+		if _, err := exec.LookPath(programa); err != nil {
+			t.Skipf("sin %s", programa)
+		}
+	}
+	raiz := t.TempDir()
+	copia, estado := filepath.Join(raiz, "jighub-20260101T000000Z"), filepath.Join(raiz, "estado")
+	for _, dir := range []string{copia, estado, filepath.Join(raiz, "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(copia, "jighub.pgdump"), []byte("volcado"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	suma := exec.Command("bash", "-c", "sha256sum jighub.pgdump >MANIFEST.sha256")
+	suma.Dir = copia
+	if out, err := suma.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for programa, cuerpo := range map[string]string{
+		"psql":       `case "$*" in *rolcreatedb*) echo t ;; *pg_database_size*) echo 1 ;; *) echo "2 cuentas" ;; esac`,
+		"pg_restore": `exit "$(cat "$SALIDA")"`,
+	} {
+		if err := os.WriteFile(filepath.Join(raiz, "bin", programa), []byte("#!/bin/sh\n"+cuerpo+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	salida := filepath.Join(raiz, "salida")
+	ensayar := func(codigo string) (string, error) {
+		if err := os.WriteFile(salida, []byte(codigo), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "backup.sh", "ensayo")
+		cmd.Env = []string{"PATH=" + filepath.Join(raiz, "bin") + ":" + os.Getenv("PATH"), "SALIDA=" + salida,
+			"BACKUP_DIR=" + raiz, "BACKUP_STATUS_DIR=" + estado, "BACKUP_MIN_FREE_PCT=0", "JIG_HOME=" + filepath.Join(raiz, "home")}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	existe := func(nombre string) bool {
+		_, err := os.Stat(filepath.Join(estado, nombre))
+		return err == nil
+	}
+	if out, err := ensayar("1"); err == nil || !existe("restauracion_fallo") || existe("restauracion_ok") {
+		t.Fatalf("un fallo no quedó anotado: %v\n%s", err, out)
+	}
+	if out, err := ensayar("0"); err != nil || existe("restauracion_fallo") || !existe("restauracion_ok") {
+		t.Fatalf("mientras falla se repite, y al salir bien se quita la marca: %v\n%s", err, out)
+	}
+	if out, err := ensayar("1"); err != nil || existe("restauracion_fallo") {
+		t.Fatalf("con una buena reciente no toca repetir: %v\n%s", err, out)
 	}
 }
 

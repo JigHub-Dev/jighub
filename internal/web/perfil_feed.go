@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/xml"
 	"net/http"
 	"sort"
 	"strconv"
@@ -46,6 +45,9 @@ type feedItem struct {
 
 func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle string) {
 	ctx := r.Context()
+	if !s.anonFeeds(w, r) {
+		return
+	}
 	who, err := s.userByHandle(ctx, handle)
 	if err != nil || !s.canSeeProfile(ctx, nil, who) {
 		s.notFound(w, r)
@@ -151,7 +153,6 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		Lang: "es", ID: site, Title: "Actividad pública de " + who.DisplayName + " (@" + who.Handle + ") en jighub",
 		Subtitle: "Lands que siguen en el tronco, proyectos destacados y creados, discusiones abiertas y versiones publicadas, solo de proyectos públicos.",
 		Links:    []atomLink{{Rel: "self", Type: "application/atom+xml", Href: site + ".atom"}, {Rel: "alternate", Type: "text/html", Href: site}},
-		Updated:  atomTime(newest),
 	}
 	for _, it := range items {
 		feed.Entries = append(feed.Entries, atomEntry{
@@ -161,19 +162,5 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		})
 	}
 
-	h := w.Header()
-	h.Set("Content-Type", "application/atom+xml; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "public, max-age=300")
-	h.Set("Last-Modified", newest.UTC().Format(http.TimeFormat))
-	if ims := r.Header.Get("If-Modified-Since"); ims != "" {
-		if t, err := http.ParseTime(ims); err == nil && !newest.UTC().Truncate(time.Second).After(t) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-	}
-	_, _ = w.Write([]byte(xml.Header))
-	enc := xml.NewEncoder(w)
-	enc.Indent("", "  ")
-	_ = enc.Encode(feed)
+	writeAtom(w, r, feed, newest, false)
 }

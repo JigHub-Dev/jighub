@@ -13,9 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
-	"jighub/internal/authz"
 	"jighub/internal/jigd"
-	"jighub/internal/onboarding"
 )
 
 // daily pone un cupo de n con un reloj que la prueba mueve.
@@ -62,9 +60,6 @@ func TestCupoDiarioCrearYBorrarEnBucle(t *testing.T) {
 	if e.jig.writes != 3 || e.rows(t, "project_reservations") != 0 {
 		t.Errorf("lo rechazado no llega a jig ni deja reserva: %d escrituras", e.jig.writes)
 	}
-	// Importar también mira el cupo antes de empezar.
-	_, err = e.svc.StartImport(e.ctx, e.c, onboarding.ImportRequest{Org: e.org, URL: "https://git.example.com/x.git", Name: "imp", Visibility: authz.VisPrivate})
-	rated(t, err)
 	*now = now.Add(24*time.Hour + time.Second)
 	if _, err := e.create("otro"); err != nil {
 		t.Fatalf("pasado un día vuelve a caber: %v", err)

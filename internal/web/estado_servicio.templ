@@ -101,11 +101,11 @@ templ adminStatusPage(vm ServiceStatusAdminVM) {
 							Publicada en <a href={ templ.SafeURL(statusPath) }>{ statusPath }</a>: la ve cualquiera, sin entrar.
 						</span>
 						<input type="hidden" name="publicar" value="0"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de publicarla", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de publicarla", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La página de estado dejará de verse. ¿Continuar?"}})
 					} else {
 						<span>No está publicada: <span class="mono">{ statusPath }</span> responde como una dirección que no existe.</span>
 						<input type="hidden" name="publicar" value="1"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Publicar la página", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Publicar la página", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Cualquiera podrá ver la página de estado. ¿Publicarla?"}})
 					}
 				</form>
 			</section>

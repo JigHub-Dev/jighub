@@ -36,6 +36,7 @@ func (a *API) registerSymbols() {
 	a.handle("GET "+b+"/symbols", a.any(a.symbolSearch))
 	a.handle("GET "+b+"/symbols/outline", a.any(a.symbolOutline))
 	a.handle("GET "+b+"/symbols/definition", a.any(a.symbolDefinition))
+	a.registerSymbolCalls() // simbolos_llamadas.go
 }
 
 type symbolJSON struct {
@@ -50,6 +51,7 @@ type symbolJSON struct {
 }
 
 type symbolSearchJSON struct {
+	Trunk   string           `json:"trunk,omitempty"` // solo si no es principal
 	Tx      uint64           `json:"tx"`
 	Query   string           `json:"query"`
 	Symbols []symbolJSON     `json:"symbols"`
@@ -69,14 +71,24 @@ type outlineSymbolJSON struct {
 }
 
 type symbolOutlineJSON struct {
-	Path string `json:"path"`
-	Tx   uint64 `json:"tx"`
-	Lang string `json:"lang"`
+	Trunk string `json:"trunk,omitempty"`
+	Path  string `json:"path"`
+	Tx    uint64 `json:"tx"`
+	Lang  string `json:"lang"`
 	// Skipped es por qué el archivo no se indexa (grande, generado, minificado, binario, ilegible); Truncated, que se indexó en
 	// parte.
 	Skipped   string              `json:"skipped,omitempty"`
 	Truncated bool                `json:"truncated,omitempty"`
 	Symbols   []outlineSymbolJSON `json:"symbols"`
+	// Imports son las importaciones del archivo; `path` solo va en las que traen algo del propio proyecto (solo en principal).
+	Imports []symbolImportJSON `json:"imports,omitempty"`
+}
+
+type symbolImportJSON struct {
+	Name   string `json:"name"`
+	Line   int    `json:"line"`
+	Path   string `json:"path,omitempty"` // archivo o carpeta del proyecto; "." es la raíz
+	Folder bool   `json:"folder,omitempty"`
 }
 
 type symbolChangeJSON struct {
@@ -90,7 +102,16 @@ type symbolChangeJSON struct {
 
 type symbolCandidateJSON struct {
 	symbolJSON
+	// Match dice que esta candidata es del tipo del valor sobre el que se llama: «sure» (el tipo está escrito) o «possible».
+	Match      string            `json:"match,omitempty"`
 	LastChange *symbolChangeJSON `json:"last_change"`
+}
+
+// symbolReceiverJSON es lo deducido del valor que va delante del punto.
+type symbolReceiverJSON struct {
+	Value   string `json:"value"`
+	Type    string `json:"type"`
+	Package string `json:"package,omitempty"`
 }
 
 type symbolUseJSON struct {
@@ -117,15 +138,18 @@ type symbolRefsJSON struct {
 }
 
 type symbolDefinitionJSON struct {
-	Name string `json:"name"`
-	Tx   uint64 `json:"tx"`
+	Trunk string `json:"trunk,omitempty"`
+	Name  string `json:"name"`
+	Tx    uint64 `json:"tx"`
 	// Candidates son todas las definiciones con ese nombre: se compara el nombre, no los tipos, así que con más de una
 	// cualquiera puede ser la buscada.
 	Candidates []symbolCandidateJSON `json:"candidates"`
-	More       bool                  `json:"more"`
-	References *symbolRefsJSON       `json:"references,omitempty"`
-	Index      symbols.Coverage      `json:"index"`
-	Incomplete bool                  `json:"incomplete,omitempty"`
+	// Receiver solo va con `line`, si se sabe el tipo del valor y alguna candidata es de él.
+	Receiver   *symbolReceiverJSON `json:"receiver,omitempty"`
+	More       bool                `json:"more"`
+	References *symbolRefsJSON     `json:"references,omitempty"`
+	Index      symbols.Coverage    `json:"index"`
+	Incomplete bool                `json:"incomplete,omitempty"`
 }
 
 func (a *API) symbolService() *symbols.Service { return &symbols.Service{Q: a.d.Q, JD: a.t.JD} }
@@ -246,6 +270,34 @@ func (a *API) symbolIndex(ctx context.Context, s symbolSnap) symbols.Coverage {
 	return cover
 }
 
+// symbolImports resuelve las importaciones de un archivo; whole es false si jig falló y la respuesta no debe recordarse.
+func (a *API) symbolImports(ctx context.Context, c caller, s symbolSnap, rel string, size int64) (out []symbolImportJSON, whole bool) {
+	if size > symbols.MaxBytes {
+		return nil, true
+	}
+	bctx, cancel := symbolBudget(ctx, c)
+	defer cancel()
+	data, _, err := a.t.JD.ReadFile(bctx, s.p.JigdProject, s.tx, rel, symbols.MaxBytes)
+	if err != nil {
+		return nil, false
+	}
+	imports, err := a.symbolService().Imports(bctx, s.p, s.tx, rel, data)
+	for _, im := range imports {
+		out = append(out, symbolImportJSON{Name: im.Name, Line: im.Line, Path: im.Path, Folder: im.Dir})
+	}
+	return out, err == nil
+}
+
+// symbolLine es el `line` de la petición; 0 si no viene o no es un número.
+func symbolLine(r *http.Request) int {
+	n, _ := strconv.Atoi(r.URL.Query().Get("line"))
+	return max(n, 0)
+}
+
+func receiverOf(r symbols.Receiver) *symbolReceiverJSON {
+	return &symbolReceiverJSON{Value: r.Value, Type: r.Type, Package: r.Pkg}
+}
+
 func symbolOf(d symbols.Def) symbolJSON {
 	return symbolJSON{Name: d.Name, Kind: d.Kind, Lang: d.Lang, Path: d.Path, Line: d.Line, Col: d.Col, Scope: d.Scope, Sig: d.Sig}
 }
@@ -273,20 +325,27 @@ func (a *API) symbolSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		limit = min(n, symbolsMaxResults)
 	}
+	if !knownChoice(w, http.StatusUnprocessableEntity, "invalid", "match", q.Get("match"), []string{"contains", "prefix"}) {
+		return
+	}
 	query := symbols.Query{Text: text, Contains: q.Get("match") != "prefix", Limit: limit + 1}
 	if k := q.Get("kind"); k != "" {
 		if !slices.Contains(symbols.Kinds, k) {
-			fail(w, http.StatusBadRequest, "invalid_request", "kind debe ser uno de: "+strings.Join(symbols.Kinds, ", ")+".")
+			failChoice(w, http.StatusBadRequest, "invalid_request", "kind", symbols.Kinds)
 			return
 		}
 		query.Kinds = []string{k}
 	}
 	if l := q.Get("lang"); l != "" {
 		if !slices.Contains(symbols.Langs, l) {
-			fail(w, http.StatusBadRequest, "invalid_request", "lang debe ser uno de: "+strings.Join(symbols.Langs, ", ")+".")
+			failChoice(w, http.StatusBadRequest, "invalid_request", "lang", symbols.Langs)
 			return
 		}
 		query.Langs = []string{l}
+	}
+	if t := symbolTrunkName(r); t != "" {
+		a.symbolTrunkSearch(w, r, c, t, query, limit) // simbolos_troncos.go
+		return
 	}
 	s, r, done, good := a.symbolAt(w, r, c)
 	if !good {
@@ -320,6 +379,10 @@ func (a *API) symbolOutline(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid_request", "Falta path (la ruta de un archivo).")
 		return
 	}
+	if t := symbolTrunkName(r); t != "" {
+		a.symbolTrunkOutline(w, r, c, t, rel)
+		return
+	}
 	s, r, done, good := a.symbolAt(w, r, c)
 	if !good {
 		return
@@ -335,7 +398,7 @@ func (a *API) symbolOutline(w http.ResponseWriter, r *http.Request, c caller) {
 	out := symbolOutlineJSON{Path: rel, Tx: s.tx, Lang: lang, Symbols: []outlineSymbolJSON{}}
 	lt, err := a.d.Q.LatestTouch(ctx, store.LatestTouchParams{ProjectID: s.p.ID, Path: rel, Tx: int64(s.tx)})
 	if err != nil || lt.Op == "delete" {
-		fail(w, http.StatusNotFound, "not_found", "Ese archivo no existe en este @N.")
+		fail(w, http.StatusNotFound, "not_found", "Ese archivo no existe en este @N."+findFileHint)
 		return
 	}
 	if lang == "" {
@@ -361,7 +424,9 @@ func (a *API) symbolOutline(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, sy := range fs.Symbols {
 		out.Symbols = append(out.Symbols, outlineSymbolJSON{Name: sy.Name, Kind: sy.Kind, Line: sy.Line, Col: sy.Col, Scope: sy.Scope, Sig: sy.Sig})
 	}
-	if s.fixed && fs.Indexed {
+	imports, whole := a.symbolImports(ctx, c, s, rel, lt.Size)
+	out.Imports = imports
+	if s.fixed && fs.Indexed && whole {
 		immutable(w, s.p)
 	}
 	ok(w, out)
@@ -376,7 +441,11 @@ func (a *API) symbolDefinition(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	from, good := cleanPath(q.Get("path"))
 	if !good {
-		fail(w, http.StatusBadRequest, "invalid_request", "path no es una ruta válida.")
+		fail(w, http.StatusBadRequest, "invalid_request", msgBadPath)
+		return
+	}
+	if t := symbolTrunkName(r); t != "" {
+		a.symbolTrunkDefinition(w, r, c, t, name, from)
 		return
 	}
 	s, r, done, good := a.symbolAt(w, r, c)
@@ -398,11 +467,13 @@ func (a *API) symbolDefinition(w http.ResponseWriter, r *http.Request, c caller)
 	if len(defs) > symbolsMaxDefs {
 		out.More, defs = true, defs[:symbolsMaxDefs]
 	}
-	symbols.Rank(defs, from)
+	if rv, found := svc.RankFrom(bctx, s.p, s.tx, defs, from, symbolLine(r)); found {
+		out.Receiver = receiverOf(rv)
+	}
 	wctx, wcancel := symbolBudget(ctx, c)
 	defer wcancel()
 	for i, change := range svc.Why(wctx, s.p, defs) {
-		out.Candidates = append(out.Candidates, symbolCandidateJSON{symbolJSON: symbolOf(defs[i]), LastChange: symbolChange(change)})
+		out.Candidates = append(out.Candidates, symbolCandidateJSON{symbolJSON: symbolOf(defs[i]), Match: defs[i].Match, LastChange: symbolChange(change)})
 	}
 	if q.Get("references") != "false" {
 		rctx, rcancel := symbolBudget(ctx, c)

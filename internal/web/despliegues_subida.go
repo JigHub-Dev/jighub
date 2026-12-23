@@ -84,7 +84,7 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref ProjectRef,
 			s.depBroken(w, r, err)
 			return
 		}
-		to, past = d.Tx, true
+		to, past = d.Tx, d.State == deployments.StateOK
 	} else {
 		ok := true
 		if raw := strings.TrimSpace(q.Get("desde")); raw != "" {

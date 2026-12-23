@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/secret"
 	"jighub/internal/store"
@@ -170,13 +171,22 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 		return store.OauthApp{}, serverErr()
 	}
 	if app.Confidential {
-		if pass == "" || !secret.Equal(secret.Hash(pass), app.SecretHash) {
+		if pass == "" || !clientSecretOK(app, pass, now) {
 			return reject("secreto de cliente", &app)
 		}
 	} else if pass != "" {
 		return reject("un cliente público no lleva secreto", &app)
 	}
 	return app, nil
+}
+
+// clientSecretOK acepta el secreto vigente y, durante un día desde que se rotó, el anterior.
+func clientSecretOK(app store.OauthApp, pass string, now time.Time) bool {
+	h := secret.Hash(pass)
+	if secret.Equal(h, app.SecretHash) {
+		return true
+	}
+	return app.PreviousSecretUntil.Valid && now.Before(app.PreviousSecretUntil.Time) && secret.Equal(h, app.PreviousSecretHash)
 }
 
 // ---- PKCE (RFC 7636) ----
@@ -284,6 +294,7 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 	if err := tx.Commit(ctx); err != nil {
 		return zero, serverErr()
 	}
+	accounts.MailPendingApproval(ctx, s.q, grant.ID)
 	return resp, nil
 }
 
@@ -361,7 +372,8 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	if app.Builtin {
 		return s.refreshMachine(ctx, tx, app, row, jkt, ip)
 	}
-	scopes := intersect(row.TokenScopes, app.Scopes) // lo que la aplicación ya no puede pedir, tampoco lo recupera al refrescar
+	// Lo que la aplicación ya no puede llevar, tampoco lo recupera al refrescar.
+	scopes := intersect(row.TokenScopes, s.appCap(app.Dynamic, row.Resource, app.Scopes))
 	if len(scopes) == 0 {
 		return zero, invalidGrant("la aplicación ya no tiene los permisos de esta autorización")
 	}

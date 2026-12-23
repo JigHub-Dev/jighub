@@ -162,7 +162,25 @@ const copia = async (texto, aviso) => {
     jighub.toast('No se pudo copiar: hazlo a mano.', 'peligro')
   }
 }
+// El contenido de un archivo se pide al pulsar. A ClipboardItem se le da la promesa porque Safari solo deja escribir si la
+// llamada sale del clic. Una respuesta redirigida (la página de entrar) no es el archivo.
+const copiaArchivo = async (url, aviso) => {
+  const datos = fetch(url, { credentials: 'same-origin' }).then((r) => {
+    if (!r.ok || r.redirected) throw new Error(r.status)
+    return r.text()
+  })
+  try {
+    if (window.ClipboardItem && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': datos.then((t) => new Blob([t], { type: 'text/plain' })) })])
+    } else await navigator.clipboard.writeText(await datos)
+    jighub.toast(aviso, 'ok')
+  } catch {
+    jighub.toast('No se pudo copiar: descarga el archivo.', 'peligro')
+  }
+}
 document.addEventListener('click', (e) => {
+  const ar = e.target.closest && e.target.closest('[data-copiar-archivo]')
+  if (ar) return copiaArchivo(ar.dataset.copiarArchivo, ar.dataset.copiado)
   const cp = e.target.closest && e.target.closest('[data-copiar-enlace]')
   if (cp) return copia(location.origin + cp.dataset.base + location.hash, cp.dataset.copiado)
   const fijo = e.target.closest && e.target.closest('[data-copiar],[data-copiar-lista]')
@@ -171,7 +189,10 @@ document.addEventListener('click', (e) => {
   if (!fijo) return
   fijo.closest('.com-menu')?.removeAttribute('open')
   const d = fijo.dataset
-  const x = d.copiar
+  let x = d.copiar
+  // data-copiar-ancla añade las líneas elegidas (#L3-L9): al enlace en Markdown, o como --lineas a una orden de jh.
+  const tramo = d.copiarAncla && /^#L(\d+)(?:-L(\d+))?$/.exec(location.hash)
+  if (tramo) x = d.copiarAncla === 'md' ? x.replace(/\)$/, () => location.hash + ')') : `${x} --lineas ${tramo[1]}${tramo[2] ? '-' + tramo[2] : ''}`
   copia(x == null ? fijo.closest('section').querySelector('ul').innerText : (x[0] == '/' ? location.origin : '') + x, d.copiado)
 })
 
@@ -253,9 +274,11 @@ document.addEventListener('htmx:afterSettle', (e) => {
   montaIslas()
   limpiaIslas()
 })
-// Los sondeos marcados con data-pausa-oculta se detienen mientras la pestaña está en segundo plano o hay un menú de «Posponer» abierto.
+// Los sondeos marcados con data-pausa-oculta se detienen mientras la pestaña está en segundo plano, hay un menú de «Posponer»
+// abierto o una respuesta a medias (data-responder, como en islands/vivo-sse.js).
 document.addEventListener('htmx:beforeRequest', (e) => {
-  if ((document.hidden || document.querySelector('[data-posponer][open]')) && e.target.closest && e.target.closest('[data-pausa-oculta]')) e.preventDefault()
+  const ocupado = '[data-posponer][open], [data-responder]:focus-within, [data-responder] textarea:not(:placeholder-shown), [data-responder] input:checked'
+  if ((document.hidden || document.querySelector(ocupado)) && e.target.closest && e.target.closest('[data-pausa-oculta]')) e.preventDefault()
 })
 
 // ---------- islas: carga bajo demanda de JS y CSS ----------
@@ -341,6 +364,16 @@ document.addEventListener('focusin', (e) => e.target.tagName === 'TEXTAREA' && c
 // Un observador cubre todo lo que trae HTML después (htmx, la vista previa del editor, los comentarios del diff).
 const diagramas = document.getElementsByClassName('diagrama')
 const miraDiagramas = () => diagramas.length && cargaIsla('diagrama').then((m) => m.dibuja(), () => {})
+
+// Lo mismo con las citas de código: un comentario del diff se pinta después de que porPagina ya haya mirado. Cargado el guion,
+// se vigila solo.
+const prosas = document.getElementsByClassName('prosa')
+let conCitas = false
+const miraCitas = () => {
+  if (conCitas || !prosas.length || !$('.prosa a[href*="/archivo/"][href*="#L"]')) return
+  conCitas = true
+  cargaIsla('lineas').catch(() => (conCitas = false))
+}
 
 // ---------- paleta ⌘K: se descarga en un rato libre (así ⌘K no espera ni pierde teclas) y se monta al pedirla ----------
 addEventListener('load', () => setTimeout(() => $('[data-island=paleta]') && cargaIsla('paleta').catch(() => {}), 500))
@@ -444,6 +477,21 @@ addEventListener('DOMContentLoaded', anclaDeUsuario)
 // Al navegar con boost no hay ninguno de los dos, y htmx busca el id sin «u-».
 document.addEventListener('htmx:afterSettle', (e) => e.detail.boosted && anclaDeUsuario())
 
+// Cada título de un README o de la wiki lleva al lado un enlace a su sección, como en GitHub. Solo los que pintó jighub desde
+// un documento («u-»); se pone aquí para que el texto del encabezado siga siendo el del documento en el HTML servido.
+const anclasDeSeccion = () => {
+  for (const h of $$('.prosa :is(h1, h2, h3, h4, h5, h6)[id^="u-"]')) {
+    if (h.querySelector(':scope > .md-ancla')) continue
+    const a = document.createElement('a')
+    a.className = 'md-ancla'
+    a.href = '#' + h.id
+    a.textContent = '#'
+    a.setAttribute('aria-label', 'Enlace a la sección ' + h.textContent.trim())
+    h.append(a)
+  }
+}
+addEventListener('htmx:load', anclasDeSeccion)
+
 // Una conversación larga llega por tramos, igual que las revisiones de un cambio: un enlace a un comentario o a una revisión
 // que no vino en la página pide el suyo (`?comentario=`, `?revision=`).
 const anclaDeComentario = () => {
@@ -472,7 +520,7 @@ const arranque = () => {
   montaIslas()
   anotaVisita()
   cargaPorPagina()
-  new MutationObserver(miraDiagramas).observe(H, { childList: true, subtree: true })
+  new MutationObserver(() => (miraDiagramas(), miraCitas())).observe(H, { childList: true, subtree: true })
   miraDiagramas()
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arranque)

@@ -130,6 +130,11 @@ func (s *Server) needsLogin(ctx context.Context, org store.Organization, actor a
 			return blocked, err
 		}
 	}
+	if org.SessionMaxHours > 0 {
+		if blocked, err := s.authz.SessionTooOld(ctx, actor, org.ID); err != nil || blocked {
+			return blocked, err
+		}
+	}
 	if org.RequireStrongAuth {
 		return s.authz.StrongAuthBlocked(ctx, actor, org.ID)
 	}

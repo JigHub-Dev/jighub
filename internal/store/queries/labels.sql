@@ -37,6 +37,7 @@ GROUP BY subject_key HAVING count(DISTINCT label_id) >= $4::int;
 -- Las discusiones ocultas no cuentan: el número lo ve quien no puede verlas.
 SELECT a.label_id, count(*)::bigint AS n FROM label_applications a WHERE a.project_id = $1
   AND NOT (a.subject_kind = 'discussion' AND EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = a.project_id AND d.number::text = a.subject_key AND d.hidden))
+  AND jighub_asunto_abierto(a.project_id, a.subject_kind) -- ni lo de una sección apagada
 GROUP BY a.label_id;
 
 -- name: MarkLabelsSeeded :execrows

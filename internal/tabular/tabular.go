@@ -4,12 +4,15 @@ package tabular
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"jighub/internal/ajeno"
 )
 
 // Table es el resultado de leer un archivo. Header es la primera fila, completada hasta Cols; Rows, el resto, cada una con
@@ -33,7 +36,12 @@ const maxCellLines = 200
 
 // DetectSeparator elige el separador que da un número de columnas parejo (y mayor que uno) en las primeras filas.
 // Con empate gana el orden `,` `;` tab `|`. Si ninguno parte el texto, devuelve la coma.
-func DetectSeparator(data []byte) rune {
+func DetectSeparator(data []byte) (sep rune) {
+	defer ajeno.Red("tabular.separador", func(error) { sep = ',' })
+	return detectSeparatorHere(data)
+}
+
+func detectSeparatorHere(data []byte) rune {
 	data = trimBOM(data)
 	sample := data
 	if len(sample) > 64<<10 {
@@ -92,6 +100,10 @@ var errTooBig = errors.New("es demasiado ancha o demasiado larga para verla como
 
 // Parse lee todo el archivo. Con sep == 0 lo detecta. Un archivo vacío o con bytes nulos es un error de formato.
 func Parse(data []byte, sep rune) (*Table, error) {
+	return ajeno.Analizar(context.Background(), "tabular", len(data), ajeno.Tope, ajeno.Plazo, func() (*Table, error) { return parseHere(data, sep) })
+}
+
+func parseHere(data []byte, sep rune) (*Table, error) {
 	data = trimBOM(data)
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("el archivo está vacío")

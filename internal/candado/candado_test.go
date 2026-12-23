@@ -189,7 +189,13 @@ func TestRelevo(t *testing.T) {
 		t.Fatalf("corrió=%v err=%v", corrio, err)
 	}
 	c.Soltar(ctx)
-	if err := candado.ASolas(ctx, pool, "otro", func(context.Context) error { corrio = true; return nil }); err != nil || !corrio {
-		t.Fatalf("corrió=%v err=%v", corrio, err)
+	// Soltar cierra la conexión: PostgreSQL libera el cerrojo un instante después.
+	for limite := time.Now().Add(5 * time.Second); !corrio && time.Now().Before(limite); time.Sleep(20 * time.Millisecond) {
+		if err := candado.ASolas(ctx, pool, "otro", func(context.Context) error { corrio = true; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !corrio {
+		t.Fatal("ASolas no corrió con el cerrojo ya suelto")
 	}
 }

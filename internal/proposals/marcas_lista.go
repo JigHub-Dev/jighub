@@ -89,6 +89,8 @@ func (s *Service) ListMarksAcross(ctx context.Context, list []AcrossItem) (map[u
 // que la lista no se quede con lo anterior. Sin sitio o sin jig se queda lo que había.
 func (s *Service) recheck(ctx context.Context, p store.Project, number int) {
 	if pr, err := s.Get(ctx, p, number); err == nil && pr.State == StateOpen && !pr.Draft {
-		_, _ = s.Checks(ctx, p, pr)
+		if cs, err := s.Checks(ctx, p, pr); err == nil {
+			s.tellBroken(ctx, p, pr, cs)
+		}
 	}
 }

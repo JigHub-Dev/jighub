@@ -10,7 +10,9 @@ ON CONFLICT (project_id, tx) DO UPDATE SET
 SELECT * FROM trunk_index WHERE project_id = $1 AND tx <= $2 ORDER BY tx DESC LIMIT $3;
 
 -- name: ListTrunkByAgent :many
-SELECT * FROM trunk_index WHERE project_id = $1 AND tx <= $2 AND agent = $3 ORDER BY tx DESC LIMIT $4;
+-- El agente no distingue mayúsculas, como al filtrar junto con texto o fechas.
+SELECT * FROM trunk_index WHERE project_id = sqlc.arg(project_id) AND tx <= sqlc.arg(tx) AND lower(agent) = lower(sqlc.arg(agent)::text)
+ORDER BY tx DESC LIMIT sqlc.arg('limit');
 
 -- name: GetTrunkRecord :one
 SELECT * FROM trunk_index WHERE project_id = $1 AND tx = $2;

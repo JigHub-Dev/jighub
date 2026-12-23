@@ -6,6 +6,7 @@ package issueload
 import (
 	"regexp"
 	"strconv"
+	"time"
 
 	"jighub/internal/issuefile"
 	"jighub/internal/issues"
@@ -85,6 +86,12 @@ func (l *loading) eventData(kind string, in map[string]any) (out map[string]any,
 			s := str(v, 200)
 			if (kind == "retyped" && (k == "from" || k == "to")) || (kind == "moved") {
 				s = oneOf(s, "todo", "doing", "review", "issue", "pregunta", "idea")
+			}
+			// En un cambio de fecha límite, los extremos son días o nada.
+			if kind == "due" {
+				if _, err := time.Parse(time.DateOnly, s); err != nil {
+					s = ""
+				}
 			}
 			out[k] = s
 		case "color":

@@ -18,7 +18,7 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarks))
-		g.HandleFunc("POST /orgs/{org}/seguridad/scim/bajas", s.acct(s.fresh(s.scimMarkLift)))
+		g.HandleFunc("POST /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarkLift))
 	})
 	auditLabels[audit.ScimMarkLifted] = "Levantó una marca de baja SCIM"
 	auditLabels[audit.ScimMarkNotice] = "Un dueño levantó una marca de baja SCIM"

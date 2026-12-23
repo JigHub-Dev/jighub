@@ -26,7 +26,7 @@ Cada `@N` entra con su **motivo**: la frase que dice por qué. Buscar ahí sirve
 
 Las palabras se buscan en el motivo, en la tarea y en las notas largas, sin distinguir mayúsculas ni tildes; si una está solo en las notas, el resultado lo dice. Los filtros solos también buscan: `agente:ana desde:2026-12-01`. Para buscar algo que empieza por guion, ponlo entre comillas: `"--notes"`.
 
-Entre proyectos valen además `org:acme` y `proyecto:acme/web`, y `antes:@N` pide `proyecto:`, porque cada proyecto tiene sus propios `@N`. En el Tronco vale además `etiqueta:`, y la ruta se escribe en su campo.
+Entre proyectos valen además `org:acme` y `proyecto:acme/web`, y `antes:@N` pide `proyecto:`, porque cada proyecto tiene sus propios `@N`. `ruta:carpeta` (o un archivo, sin comodines) deja los cambios que tocaron algo ahí. En el Tronco vale además `etiqueta:`, y la ruta se escribe en su campo.
 
 ## Qué se mira y hasta dónde
 
@@ -40,3 +40,5 @@ Un proyecto que no puedes ver no se mira ni se cuenta.
 ## Por la API y para agentes
 
 `GET /api/v1/search/changes?q=…` con un token, y la herramienta `search_changes` de [MCP](/ayuda/agentes). Solo alcanzan los proyectos que el token puede leer. Ver [API](/ayuda/api).
+
+Lo dicho al revisar un cambio (sus comentarios y su descripción) no está en el motivo: se busca con `GET /api/v1/search/change-comments?q=…`. `search_changes` y `jh buscar-cambios` lo añaden al final cuando la consulta son palabras, con `org:` o `proyecto:`.

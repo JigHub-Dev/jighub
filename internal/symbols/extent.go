@@ -1,10 +1,13 @@
 package symbols
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"strings"
+
+	"jighub/internal/ajeno"
 )
 
 // maxExtent es lo más que se sigue una definición buscando dónde acaba.
@@ -14,62 +17,97 @@ const maxExtent = 2000
 // escribió alguna de sus líneas. No se guarda: se calcula del texto solo para lo que alguien mira. Si no se puede saber,
 // devuelve `line`.
 func Extent(lang string, src []byte, line int) int {
-	text := strings.ReplaceAll(string(src), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	if line < 1 || line > strings.Count(text, "\n")+1 {
-		return line
-	}
-	if lang == Go {
-		if end, ok := goExtent(text, line); ok {
-			return end
-		}
-	}
-	masked := text
-	if cfg, ok := maskOf(lang); ok {
-		masked = mask(text, cfg)
-	}
-	lines := strings.Split(masked, "\n")
-	switch lang {
-	case Python:
-		return indentExtent(lines, line, false)
-	case Ruby:
-		return indentExtent(lines, line, true)
-	}
-	return braceExtent(lines, line)
+	return Extender(lang, src)(line)
 }
 
-// goExtent usa el árbol del analizador: la declaración cuyo nombre está en `line`.
-func goExtent(text string, line int) (int, bool) {
+// Extender es Extent para preguntar muchas veces por el mismo archivo: lo normaliza, analiza y enmascara una sola vez. Quien
+// pregunta por cada definición de un archivo usa esta: con Extent, mil definiciones eran mil pasadas enteras.
+func Extender(lang string, src []byte) func(line int) int {
+	inner, err := ajeno.Analizar(context.Background(), "symbols.extent", len(src), ajeno.Tope, ajeno.Plazo, func() (func(int) int, error) { return extenderHere(lang, src), nil })
+	if err != nil {
+		return func(line int) int { return line }
+	}
+	return func(line int) (end int) {
+		defer ajeno.Red("symbols.extent", func(error) { end = line })
+		return inner(line)
+	}
+}
+
+func extenderHere(lang string, src []byte) func(line int) int {
+	text := normalize(src)
+	total := strings.Count(text, "\n") + 1
+	var goEnds map[int]int
+	if lang == Go {
+		goEnds = goExtents(text)
+	}
+	var lines []string // enmascaradas; solo si hacen falta
+	seen := map[int]int{}
+	return func(line int) int {
+		if line < 1 || line > total {
+			return line
+		}
+		if end, ok := goEnds[line]; ok {
+			return end
+		}
+		if end, ok := seen[line]; ok {
+			return end
+		}
+		if lines == nil {
+			masked := text
+			if cfg, ok := maskOf(lang); ok {
+				masked = mask(text, cfg)
+			}
+			lines = strings.Split(masked, "\n")
+		}
+		var end int
+		switch lang {
+		case Python:
+			end = indentExtent(lines, line, false)
+		case Ruby:
+			end = indentExtent(lines, line, true)
+		default:
+			end = braceExtent(lines, line)
+		}
+		seen[line] = end
+		return end
+	}
+}
+
+// goExtents usa el árbol del analizador: por cada línea con el nombre de una declaración, dónde acaba la primera de ellas.
+func goExtents(text string) map[int]int {
 	fset := token.NewFileSet()
 	f, _ := parser.ParseFile(fset, "x.go", text, parser.SkipObjectResolution)
 	if f == nil {
-		return 0, false
+		return nil
 	}
-	at := func(p token.Pos) int { return fset.Position(p).Line }
+	// Sin las directivas `//line`: las líneas son las del archivo.
+	at := func(p token.Pos) int { return fset.PositionFor(p, false).Line }
+	out := map[int]int{}
+	put := func(name, end token.Pos) {
+		if line := at(name); out[line] == 0 {
+			out[line] = at(end)
+		}
+	}
 	for _, d := range f.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
-			if d.Name != nil && at(d.Name.Pos()) == line {
-				return at(d.End()), true
+			if d.Name != nil {
+				put(d.Name.Pos(), d.End())
 			}
 		case *ast.GenDecl:
 			for _, sp := range d.Specs {
 				switch sp := sp.(type) {
 				case *ast.TypeSpec:
-					if at(sp.Name.Pos()) == line {
-						return at(sp.End()), true
-					}
+					put(sp.Name.Pos(), sp.End())
 				case *ast.ValueSpec:
 					for _, n := range sp.Names {
-						if at(n.Pos()) == line {
-							return at(sp.End()), true
-						}
+						put(n.Pos(), sp.End())
 					}
 				}
 			}
 		}
 	}
-	return 0, false
+	return out
 }
 
 // braceExtent cuenta llaves desde la línea de la declaración: acaba donde se cierra la primera que abre, o en la propia línea

@@ -31,7 +31,7 @@ func init() {
 		"DELETE " + base + "/{id}": {Tag: tIssues, Summary: "Borrar un filtro", Perm: authz.ProjectRead, NoContent: true,
 			Desc: "Los compartidos piden `project.land`. Se apagan sus avisos."},
 		"PUT " + base + "/{id}/alert": {Tag: tIssues, Summary: "Avisarme de lo nuevo de un filtro", Perm: authz.ProjectRead, NoContent: true,
-			Desc: "Lo que ya cumple no se avisa. Hasta 10 por proyecto (409 `conflict`); con más de 500 resultados, 422 `invalid`. Es idempotente."},
+			Desc: "Lo que ya cumple no se avisa. Hasta 10 por proyecto (409 `conflict`); con más de 500 resultados, 422 `invalid`. Es idempotente. Encendido con un token queda limitado a él (lo de otros proyectos cuenta solo si el token los lee) y se apaga si se revoca o vence."},
 		"DELETE " + base + "/{id}/alert": {Tag: tIssues, Summary: "Dejar de avisarme de un filtro", Perm: authz.ProjectRead, NoContent: true},
 	} {
 		docs[k] = v
@@ -86,7 +86,7 @@ func (a *API) filterCall(w http.ResponseWriter, r *http.Request, c caller) (stor
 	}
 	who := issues.FilterUser{}
 	if !c.actor.IsAnonymous() {
-		who = issues.FilterUser{ID: c.actor.ID, Name: c.actor.Handle, Triage: a.can(r.Context(), c, authz.ProjectLand, p)}
+		who = issues.FilterUser{ID: c.actor.ID, Name: c.actor.Handle, Triage: a.can(r.Context(), c, authz.ProjectLand, p), Token: c.actor.Token}
 	}
 	return org, p, cp, who, true
 }
@@ -97,8 +97,10 @@ func (a *API) failFilter(w http.ResponseWriter, r *http.Request, c caller, p sto
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, issues.ErrFilterTriage):
 		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
+	case errors.Is(err, issues.ErrFilterToken):
+		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, issues.ErrFilterTaken), errors.Is(err, issues.ErrFilterLimit), errors.Is(err, issues.ErrFilterAlertLimit):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case errors.Is(err, issues.ErrFilterName), errors.Is(err, issues.ErrFilterSearch), errors.Is(err, issues.ErrFilterBroad), errors.Is(err, issues.ErrFilterTerms):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:
@@ -182,7 +184,7 @@ func (a *API) issueFilterDelete(w http.ResponseWriter, r *http.Request, c caller
 	if !good {
 		return
 	}
-	if err := a.iss.Issues.DeleteFilter(r.Context(), cp, who, id); err != nil {
+	if err := a.iss.Issues.DeleteFilter(r.Context(), cp, who, c.actor, id); err != nil {
 		a.failFilter(w, r, c, p, err)
 		return
 	}

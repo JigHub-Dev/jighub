@@ -28,8 +28,35 @@ func (p *peticion) adjuntoRuta(nombre string) (string, error) {
 	return ruta + "/assets/" + url.PathEscape(nombre), nil
 }
 
+// versionSubir admite varios archivos, como «gh release upload».
 func (p *peticion) versionSubir() error {
-	origen := p.args[2]
+	origenes := p.args[2:]
+	if len(origenes) > 1 {
+		if p.valores["nombre"] != "" || p.json() {
+			return uso("--nombre, --json y --campos van con un solo archivo.")
+		}
+		// Se miran todos antes de subir ninguno: quedarse a medias por una errata es peor que no empezar.
+		nombres := map[string]bool{}
+		for _, origen := range origenes {
+			if st, err := os.Stat(origen); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+				return uso("No se pudo leer «" + linea(origen) + "» o está vacío: no se subió nada.")
+			}
+			if n := filepath.Base(origen); nombres[n] {
+				return uso("Dos archivos se llaman «" + linea(n) + "»: no se subió nada.")
+			} else {
+				nombres[n] = true
+			}
+		}
+	}
+	for _, origen := range origenes {
+		if err := p.subirAdjunto(origen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *peticion) subirAdjunto(origen string) error {
 	nombre := p.valores["nombre"]
 	if nombre == "" {
 		nombre = filepath.Base(origen)
@@ -68,7 +95,7 @@ func (p *peticion) versionSubir() error {
 	}
 	req.ContentLength = st.Size()
 	req.Header.Set("Authorization", "Bearer "+s.Token)
-	req.Header.Set("User-Agent", "jighub-terminal")
+	req.Header.Set("User-Agent", agenteHTTP())
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Expect", "100-continue") // lo que se va a rechazar se sabe antes de mandar el archivo

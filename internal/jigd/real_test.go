@@ -353,6 +353,23 @@ func TestRealTrunksAndMarkers(t *testing.T) {
 		t.Fatalf("borrado: %+v", ms)
 	}
 
+	// Y en el otro sentido: lo llevado de `principal` a un tronco de versión sale en la fila de `principal`.
+	jd.Land(p, "", "arreglo", map[string]string{"src/arreglo.go": "package src\n"})
+	lg, err := c.Log(ctx, p, 0, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back jigd.Grafted
+	raw = jd.Call("graft", map[string]any{"project": p, "trunk": "v1", "agent": "ana", "source": fmt.Sprintf("principal@%d", lg.Tip), "motive": "lleva el arreglo", "author": "Ana <ana@x>"})
+	if err := json.Unmarshal(raw, &back); err != nil || !back.Landed {
+		t.Fatalf("graft a v1: %+v %v", back, err)
+	}
+	list, err = c.Trunks(ctx, p)
+	base, _ := list.Find(jigd.Principal)
+	if err != nil || len(base.GraftedChanges) != 1 || base.GraftedChanges[0].Trunk != "v1" || base.GraftedChanges[0].Tx != back.Tx || base.GraftedChanges[0].From != lg.Tip {
+		t.Fatalf("injertos de principal: %+v %v", base.GraftedChanges, err)
+	}
+
 	// Cerrar: solo lectura y no se reabre.
 	if err := c.TrunkClose(ctx, p, jigd.TrunkCloseInput{Name: "v1", GraftedTo: jigd.Principal, By: "ana"}); err != nil {
 		t.Fatal(err)

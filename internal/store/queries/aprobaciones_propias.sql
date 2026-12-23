@@ -33,6 +33,13 @@ UPDATE proposals SET contributors = ARRAY(SELECT DISTINCT unnest(contributors ||
 SELECT r.by_name, r.note, pr.contributors FROM proposal_revisions r JOIN proposals pr ON pr.id = r.proposal_id
 WHERE pr.project_id = $1 AND pr.merged_tx > sqlc.arg(after)::bigint AND pr.merged_tx <= sqlc.arg(upto)::bigint;
 
+-- name: ListDeletedUsersByHandle :many
+-- Las cuentas borradas que se llamaron así alguna vez: user_handles guarda sus nombres y el borrado no los libera. Solo sirve
+-- para quitar el derecho a aprobar.
+SELECT u.* FROM users u
+WHERE u.deleted_at IS NOT NULL
+  AND u.id IN (SELECT h.user_id FROM user_handles h WHERE h.handle = lower(sqlc.arg(handle)::text));
+
 -- name: ListAgentLaunchers :many
 -- Quién dio a un agente una credencial (token, `jig login` o política de CI) viva entre esos dos momentos; sin momentos, alguna
 -- vez. Sale de agent_backings, que no se borra ni se reescribe. Diez minutos de margen: el token hacia jigd vale cinco.

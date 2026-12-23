@@ -58,6 +58,8 @@ type Window struct {
 	Reason    string
 	Exempt    []uuid.UUID
 	CreatedBy string // @cuenta; vacío si ya no existe
+	Weekly    bool   // al acabar se pone la siguiente, una semana después (repetir.go)
+	FromOrg   bool   // la puso la organización (organizacion.go): se quita allí
 	// ExemptHandles y Passes los rellena List.
 	ExemptHandles []string
 	Passes        []Pass
@@ -74,6 +76,31 @@ type Pass struct {
 	Expires time.Time
 	// Pending lo rellena OpenPass: jig aplica las ventanas y aún no sabe de este pase.
 	Pending bool
+}
+
+// Lo que le pasa a un pase (PassEvent.State). PassAsked es pedirlo; los demás son su resultado.
+const (
+	PassAsked     = ""
+	PassOpened    = "opened" // lo abrió quien ya podía
+	PassApproved  = "approved"
+	PassRejected  = "rejected"
+	PassWithdrawn = "withdrawn" // lo retiró quien lo pidió
+)
+
+// PassEvent es lo que se cuenta de un pase (Service.OnPass). No lleva el motivo: es texto de quien lo pidió.
+type PassEvent struct {
+	ID      uuid.UUID
+	Window  uuid.UUID
+	Handle  string // para quién es
+	State   string
+	By      string    // quién lo hizo
+	Expires time.Time // cero si no hay pase abierto
+}
+
+func (s *Service) passed(ctx context.Context, projectID uuid.UUID, ev PassEvent) {
+	if s.OnPass != nil {
+		s.OnPass(ctx, projectID, ev)
+	}
 }
 
 // Active dice si rige en t.
@@ -108,7 +135,12 @@ type Service struct {
 	// TrunkScope dice si jigd entiende `land:<tronco>` (jigd.Client.LandTrunkScope). nil: no.
 	TrunkScope func(ctx context.Context) (bool, error)
 	Now        func() time.Time
-	locks      sync.Map // un candado por proyecto para lo que se manda a jig
+	// OnChange, si no es nil, se llama por cada proyecto al que se le pone (ended false) o se le quita una ventana, ya
+	// guardada; by es quien lo hizo («» si es la serie semanal). Los webhooks se enganchan aquí.
+	OnChange func(ctx context.Context, projectID uuid.UUID, w Window, by string, ended bool)
+	// OnPass, si no es nil, se llama cuando alguien pide un pase, lo abre o se decide su petición, ya guardado.
+	OnPass func(ctx context.Context, projectID uuid.UUID, ev PassEvent)
+	locks  sync.Map // un candado por proyecto para lo que se manda a jig
 }
 
 // New crea el servicio.
@@ -237,7 +269,8 @@ func (s *Service) Freno() tokens.Freno {
 func (s *Service) List(ctx context.Context, projectID uuid.UUID) ([]Window, error) {
 	now := s.Now()
 	rows, err := s.db().Query(ctx, `SELECT w.id, w.trunk, w.starts_at, w.ends_at, w.reason, w.exempt, COALESCE(u.handle, ''),
-  ARRAY(SELECT e.handle FROM users e WHERE e.id = ANY(w.exempt) ORDER BY e.handle)::text[], w.jig_id, w.jig_exempt, w.jig_error
+  ARRAY(SELECT e.handle FROM users e WHERE e.id = ANY(w.exempt) ORDER BY e.handle)::text[], w.jig_id, w.jig_exempt, w.jig_error, w.repeat_weekly,
+  COALESCE(w.org_freeze_org = w.org_id, false)
 FROM freeze_windows w LEFT JOIN users u ON u.id = w.created_by
 WHERE w.project_id = $1 AND w.cancelled_at IS NULL AND w.ends_at > $2 ORDER BY w.starts_at, w.id`, projectID, now)
 	if err != nil {
@@ -249,7 +282,7 @@ WHERE w.project_id = $1 AND w.cancelled_at IS NULL AND w.ends_at > $2 ORDER BY w
 		var w Window
 		var id *int64
 		var exempt []string
-		err := r.Scan(&w.ID, &w.Trunk, &w.Starts, &w.Ends, &w.Reason, &w.Exempt, &w.CreatedBy, &w.ExemptHandles, &id, &exempt, &w.JigError)
+		err := r.Scan(&w.ID, &w.Trunk, &w.Starts, &w.Ends, &w.Reason, &w.Exempt, &w.CreatedBy, &w.ExemptHandles, &id, &exempt, &w.JigError, &w.Weekly, &w.FromOrg)
 		jigIDs[w.ID], jigExempt[w.ID] = id, exempt
 		return w, err
 	})
@@ -320,6 +353,7 @@ type Input struct {
 	Starts, Ends time.Time
 	Reason       string
 	Exempt       []string // cuentas, con o sin @
+	Weekly       bool     // repetirla cada semana
 }
 
 func refuse(kind accounts.Kind, format string, a ...any) error {
@@ -394,6 +428,28 @@ func (s *Service) exempt(ctx context.Context, p store.Project, in []string) ([]u
 	return ids, handles, nil
 }
 
+// span son las fechas de una ventana que se pide, ya comprobadas, y la hora de ahora.
+func (s *Service) span(in Input) (now, starts, ends time.Time, err error) {
+	now = s.Now().UTC()
+	starts, ends = in.Starts.UTC(), in.Ends.UTC()
+	if in.Starts.IsZero() || starts.Before(now) { // no se congela hacia atrás
+		starts = now
+	}
+	switch {
+	case in.Ends.IsZero():
+		err = refuse(accounts.KindInvalid, "Di hasta cuándo dura.")
+	case !ends.After(starts):
+		err = refuse(accounts.KindInvalid, "El final tiene que ser posterior al principio y a la hora de ahora (%s).", When(now))
+	case ends.Sub(starts) > MaxDuration:
+		err = refuse(accounts.KindInvalid, "Una ventana dura como mucho %d días.", int(MaxDuration.Hours()/24))
+	case in.Weekly && ends.Sub(starts) > MaxWeekly:
+		err = refuse(accounts.KindInvalid, "Una ventana que se repite cada semana dura como mucho %d días.", int(MaxWeekly.Hours()/24))
+	case starts.Sub(now) > MaxAhead:
+		err = refuse(accounts.KindInvalid, "Una ventana se pone con un año de antelación como mucho.")
+	}
+	return now, starts, ends, err
+}
+
 // Create pone una ventana.
 func (s *Service) Create(ctx context.Context, c accounts.Caller, p store.Project, in Input) (Window, error) {
 	if !s.manages(ctx, c.Actor, p) {
@@ -406,20 +462,9 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, p store.Project
 	if err != nil {
 		return Window{}, err
 	}
-	now := s.Now().UTC()
-	starts, ends := in.Starts.UTC(), in.Ends.UTC()
-	if in.Starts.IsZero() || starts.Before(now) { // no se congela hacia atrás
-		starts = now
-	}
-	switch {
-	case in.Ends.IsZero():
-		return Window{}, refuse(accounts.KindInvalid, "Di hasta cuándo dura.")
-	case !ends.After(starts):
-		return Window{}, refuse(accounts.KindInvalid, "El final tiene que ser posterior al principio y a la hora de ahora (%s).", When(now))
-	case ends.Sub(starts) > MaxDuration:
-		return Window{}, refuse(accounts.KindInvalid, "Una ventana dura como mucho %d días.", int(MaxDuration.Hours()/24))
-	case starts.Sub(now) > MaxAhead:
-		return Window{}, refuse(accounts.KindInvalid, "Una ventana se pone con un año de antelación como mucho.")
+	now, starts, ends, err := s.span(in)
+	if err != nil {
+		return Window{}, err
 	}
 	trunk, err := s.trunk(ctx, p, in.Trunk)
 	if err != nil {
@@ -429,31 +474,39 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, p store.Project
 	if err != nil {
 		return Window{}, err
 	}
-	w := Window{Trunk: trunk, Starts: starts, Ends: ends, Reason: reason, Exempt: ids, ExemptHandles: handles, CreatedBy: c.Actor.Handle}
+	w := Window{Trunk: trunk, Starts: starts, Ends: ends, Reason: reason, Exempt: ids, ExemptHandles: handles, CreatedBy: c.Actor.Handle, Weekly: in.Weekly}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "freeze:"+p.ID.String()); err != nil {
 			return err
 		}
 		var live int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM freeze_windows WHERE project_id = $1 AND cancelled_at IS NULL AND ends_at > $2`, p.ID, now).Scan(&live); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM freeze_windows WHERE project_id = $1 AND cancelled_at IS NULL AND ends_at > $2
+AND org_freeze IS NULL`, p.ID, now).Scan(&live); err != nil {
 			return err
 		}
 		if live >= MaxLive {
 			return refuse(accounts.KindConflict, "El proyecto ya tiene %d ventanas sin acabar, que son el máximo. Quita alguna.", MaxLive)
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO freeze_windows (project_id, trunk, starts_at, ends_at, reason, exempt, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, p.ID, w.Trunk, w.Starts, w.Ends, w.Reason, w.Exempt, c.Actor.ID).Scan(&w.ID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO freeze_windows (project_id, trunk, starts_at, ends_at, reason, exempt, created_by, repeat_weekly)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, p.ID, w.Trunk, w.Starts, w.Ends, w.Reason, w.Exempt, c.Actor.ID, w.Weekly).Scan(&w.ID); err != nil {
 			return err
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezeCreated, ResourceKind: "project",
 			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": w.ID.String(), "tronco": w.Trunk, "desde": w.Starts,
-				"hasta": w.Ends, "motivo": w.Reason, "excepciones": handles}}.By(c.Actor))
+				"hasta": w.Ends, "motivo": w.Reason, "excepciones": handles, "semanal": w.Weekly}}.By(c.Actor))
 	})
 	if err != nil {
 		return Window{}, err
 	}
 	w.Jig, w.Pending = s.push(ctx, p.ID, w.ID)
+	s.changed(ctx, p.ID, w, c.Actor.Handle, false)
 	return w, nil
+}
+
+func (s *Service) changed(ctx context.Context, projectID uuid.UUID, w Window, by string, ended bool) {
+	if s.OnChange != nil {
+		s.OnChange(ctx, projectID, w, by, ended)
+	}
 }
 
 // End quita una ventana antes de que acabe, esté rigiendo o por venir.
@@ -462,10 +515,20 @@ func (s *Service) End(ctx context.Context, c accounts.Caller, p store.Project, i
 		return refuse(accounts.KindForbidden, onlyManagers)
 	}
 	now := s.Now().UTC()
+	gone := Window{ID: id}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var trunk, reason string
-		err := tx.QueryRow(ctx, `UPDATE freeze_windows SET cancelled_at = $3, cancelled_by = $4, jig_removing = true
-WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETURNING trunk, reason`, id, p.ID, now, c.Actor.ID).Scan(&trunk, &reason)
+		var fromOrg bool
+		err := tx.QueryRow(ctx, `SELECT COALESCE(org_freeze_org = org_id, false) FROM freeze_windows WHERE id = $1 AND project_id = $2`,
+			id, p.ID).Scan(&fromOrg)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if fromOrg {
+			return refuse(accounts.KindForbidden, "Esta ventana la puso la organización: un dueño la quita entera, en la congelación de la organización.")
+		}
+		err = tx.QueryRow(ctx, `UPDATE freeze_windows SET cancelled_at = $3, cancelled_by = $4, jig_removing = true
+WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETURNING trunk, reason, starts_at, ends_at`,
+			id, p.ID, now, c.Actor.ID).Scan(&gone.Trunk, &gone.Reason, &gone.Starts, &gone.Ends)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refuse(accounts.KindNotFound, "Esa ventana no existe, ya acabó o ya la quitaron.")
 		}
@@ -473,10 +536,11 @@ WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETU
 			return err
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezeEnded, ResourceKind: "project",
-			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": id.String(), "tronco": trunk, "motivo": reason}}.By(c.Actor))
+			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": id.String(), "tronco": gone.Trunk, "motivo": gone.Reason}}.By(c.Actor))
 	})
 	if err == nil {
 		s.push(ctx, p.ID, id)
+		s.changed(ctx, p.ID, gone, c.Actor.Handle, true)
 	}
 	return err
 }
@@ -492,6 +556,7 @@ func (s *Service) OpenPass(ctx context.Context, c accounts.Caller, p store.Proje
 	}
 	now := s.Now().UTC()
 	out := Pass{Handle: c.Actor.Handle, Reason: reason, Created: now}
+	var passID uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var starts, ends time.Time
 		var exempt []uuid.UUID
@@ -514,8 +579,8 @@ WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 FOR 
 		if ends.Before(out.Expires) {
 			out.Expires = ends
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO freeze_passes (project_id, window_id, user_id, reason, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6)`, p.ID, id, c.Actor.ID, reason, now, out.Expires); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO freeze_passes (project_id, window_id, user_id, reason, created_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, p.ID, id, c.Actor.ID, reason, now, out.Expires).Scan(&passID); err != nil {
 			return err
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezePass, ResourceKind: "project",
@@ -529,5 +594,6 @@ VALUES ($1, $2, $3, $4, $5, $6)`, p.ID, id, c.Actor.ID, reason, now, out.Expires
 		return Pass{}, err
 	}
 	_, out.Pending = s.push(ctx, p.ID, id)
+	s.passed(ctx, p.ID, PassEvent{ID: passID, Window: id, Handle: c.Actor.Handle, State: PassOpened, By: c.Actor.Handle, Expires: out.Expires})
 	return out, nil
 }

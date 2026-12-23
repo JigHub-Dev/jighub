@@ -645,3 +645,37 @@ func TestHoldCopyKeepsTheRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// run siembra una ejecución terminada con un archivo y un trozo de registro.
+func (e *env) run(p store.Project, file, log int) uuid.UUID {
+	e.t.Helper()
+	var id uuid.UUID
+	if err := e.pool.QueryRow(context.Background(), `INSERT INTO task_runs (project_id, task, tx, trigger_kind, state, finished_at)
+		VALUES ($1, 'revisar', 1, 'manual', 'ok', now()) RETURNING id`, p.ID).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	e.exec("INSERT INTO task_run_files (run_id, path, size, sha256) VALUES ($1, 'informe', $2, 'x')", id, file)
+	e.exec("INSERT INTO task_run_log (run_id, pos, data) VALUES ($1, 0, convert_to(repeat('x', $2), 'UTF8'))", id, log)
+	return id
+}
+
+// Las ejecuciones cuentan en el espacio de su proyecto, una vez, y en el rechazo de un traspaso.
+func TestEjecucionesPorProyecto(t *testing.T) {
+	e := newEnv(t, 5)
+	ana, bea := e.person("ana"), e.person("bea")
+	org, other := e.org("ana", "gratis", ana), e.org("bea", "gratis", bea)
+	app := e.project(org, "app")
+	e.run(app, 2*mb, mb)
+	e.run(app, mb, 0)
+	ov, err := e.svc.Overview(context.Background(), espacio.Person(ana.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Used() != 4*mb || ov.Other.TaskFiles != 4*mb || len(ov.Runs) != 1 || ov.Runs[0].Bytes != 4*mb || ov.Runs[0].Runs != 2 {
+		t.Fatalf("ejecuciones: %d %+v", ov.Used(), ov.Runs)
+	}
+	e.jig.bytes["bea-lib"] = 2 * mb
+	e.project(other, "lib")
+	e.balance(espacio.Person(bea.ID))
+	wantFull(t, e.svc.TransferFits(context.Background(), app, other.ID))
+}

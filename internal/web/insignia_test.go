@@ -277,7 +277,7 @@ func TestBadgeRouteServesEachStateToAnonymousReaders(t *testing.T) {
 		if h.Get("Content-Type") != "image/svg+xml; charset=utf-8" {
 			t.Errorf("%s: Content-Type %q", slug, h.Get("Content-Type"))
 		}
-		if h.Get("Cache-Control") != "public, max-age=60" {
+		if h.Get("Cache-Control") != "public, no-cache" {
 			t.Errorf("%s: Cache-Control %q", slug, h.Get("Cache-Control"))
 		}
 		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "script-src") {

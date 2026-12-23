@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,11 +19,17 @@ const (
 )
 
 type searchCodeInput struct {
-	Query string `json:"query" jsonschema:"el texto que buscar; admite los filtros org:, proyecto:organización/nombre, ruta:, -ruta:, lenguaje: y agente: (el del último cambio del archivo)"`
+	Query string `json:"query" jsonschema:"texto; filtros org:, proyecto:, ruta:, archivo:, lenguaje:, agente: (con - excluyen); tronco:v1 con proyecto:"`
 	Regex bool   `json:"regex,omitempty" jsonschema:"true: query es una expresión regular RE2"`
 	Case  bool   `json:"case,omitempty" jsonschema:"true: distinguir mayúsculas"`
 	Word  bool   `json:"word,omitempty" jsonschema:"true: solo palabras completas"`
-	After string `json:"after,omitempty" jsonschema:"para seguir con los proyectos que faltan: el valor que dio la respuesta anterior"`
+	After string `json:"after,omitempty" jsonschema:"cursor de la respuesta anterior"`
+	Skip  int    `json:"skip,omitempty" jsonschema:"solo con proyecto: en la consulta: cuántos archivos con coincidencias saltar (lo dice la respuesta anterior)"`
+	Ref   string `json:"ref,omitempty" jsonschema:"solo con proyecto: en la consulta: @N, marcador o tronco (35, verde, v1@tip)"`
+	// FilesOnly ahorra contexto cuando solo interesa saber dónde.
+	FilesOnly bool `json:"files_only,omitempty" jsonschema:"true: solo los archivos y cuántas coincidencias tiene cada uno, sin las líneas"`
+	Context   int  `json:"context,omitempty" jsonschema:"líneas de alrededor de cada coincidencia, 1 o 2 (ahorra un read_file)"`
+	MaxLines  int  `json:"max_lines,omitempty" jsonschema:"tope de líneas coincidentes en la respuesta"`
 	textInput
 }
 
@@ -38,12 +45,14 @@ type searchResult struct {
 	Stopped   string `json:"stopped"`
 	Next      string `json:"next"`
 	Truncated bool   `json:"truncated"`
+	Hint      string `json:"hint"`
 }
 
 type searchProject struct {
 	Org     string `json:"org"`
 	Project string `json:"project"`
 	Tx      uint64 `json:"tx"`
+	Trunk   string `json:"trunk"`
 	Files   []struct {
 		Path    string `json:"path"`
 		Matches int    `json:"matches"`
@@ -60,6 +69,7 @@ type searchProject struct {
 		} `json:"last"`
 	} `json:"files"`
 	MoreFiles int  `json:"more_files"`
+	NextSkip  int  `json:"next_skip"`
 	Cut       bool `json:"cut"`
 	Partial   bool `json:"partial"`
 }
@@ -76,6 +86,12 @@ func (s *session) searchCode(ctx context.Context, in searchCodeInput) (string, e
 	if query == "" {
 		return "", errors.New("falta «query», el texto que buscas")
 	}
+	if in.Context < 0 || in.Context > 2 {
+		return "", errors.New("«context» es 1 o 2; para ver más, read_file con offset y limit")
+	}
+	if in.MaxLines < 0 {
+		return "", errors.New("«max_lines» no puede ser negativo")
+	}
 	q := url.Values{"q": {query}}
 	for name, on := range map[string]bool{"regex": in.Regex, "case": in.Case, "word": in.Word} {
 		if on {
@@ -85,20 +101,42 @@ func (s *session) searchCode(ctx context.Context, in searchCodeInput) (string, e
 	if in.After != "" {
 		q.Set("after", in.After)
 	}
+	if in.Skip > 0 {
+		q.Set("skip", strconv.Itoa(in.Skip))
+	}
+	if ref := strings.TrimSpace(in.Ref); ref != "" {
+		q.Set("ref", ref)
+	}
 	var d searchResult
 	if err := s.get(ctx, "/api/v1/search/code?"+q.Encode(), &d); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
 	t.line("%s", d.headline(in.After != ""))
+	if d.Hint != "" {
+		t.line("%s", t.inline(d.Hint, 400))
+	}
 	next := d.Next
+	view := &searchShow{filesOnly: in.FilesOnly, context: in.Context, left: in.MaxLines}
+	if in.MaxLines == 0 {
+		view.left = -1
+	}
 	for i, p := range d.Projects {
 		if i > 0 && t.b.Len() >= searchOutput {
 			next = d.Projects[i-1].name()
 			t.line("\nPor el tamaño de la respuesta faltan por enseñar %d proyectos con coincidencias.", len(d.Projects)-i)
 			break
 		}
-		t.searchProject(p)
+		if view.left == 0 {
+			view.cut = true
+			break
+		}
+		t.searchProject(p, view)
+	}
+	if view.cut {
+		// Sin «after»: seguiría por los proyectos de después y lo cortado no volvería a salir.
+		next = ""
+		t.line("\nCortado por max_lines: acota con proyecto: o ruta:, usa files_only o sube max_lines.")
 	}
 	if d.Truncated {
 		t.line("\nAlgunas líneas no cabían en la respuesta: acota con proyecto: o ruta:.")
@@ -142,11 +180,24 @@ func (d searchResult) headline(following bool) string {
 	return found + ". " + looked + "."
 }
 
-// searchProject escribe las líneas que coinciden de un proyecto, sin las de contexto. Rutas y código son texto ajeno.
-func (t *text) searchProject(p searchProject) {
-	t.line("\n%s @%d", p.name(), p.Tx)
-	if p.MoreFiles > 0 {
-		t.line("(%d archivos más con coincidencias: acota con proyecto:%s y ruta:)", p.MoreFiles, p.name())
+// searchShow es cuánto se enseña de cada coincidencia.
+type searchShow struct {
+	filesOnly bool
+	context   int  // líneas de alrededor
+	left      int  // líneas coincidentes que aún caben; -1: sin tope
+	cut       bool // se llegó al tope
+}
+
+// searchProject escribe las líneas que coinciden de un proyecto y, con context, las de alrededor. Rutas y código son texto
+// ajeno.
+func (t *text) searchProject(p searchProject, view *searchShow) {
+	filesOnly := view.filesOnly
+	t.line("\n%s %s@%d", p.name(), t.inline(p.Trunk, 100), p.Tx)
+	switch {
+	case p.NextSkip > 0:
+		t.line("(%d archivos más con coincidencias: repite la misma búsqueda con skip=%d)", p.MoreFiles, p.NextSkip)
+	case p.MoreFiles > 0:
+		t.line("(%d archivos más con coincidencias: añade proyecto:%s para verlos, o acota con ruta:)", p.MoreFiles, p.name())
 	}
 	if p.Cut {
 		t.line("(se dejó de buscar al llegar a su parte de las líneas: puede haber más)")
@@ -164,15 +215,31 @@ func (t *text) searchProject(p searchProject) {
 			}
 		}
 		count := strconv.Itoa(f.Matches) + " coincidencia(s)"
-		if shown < f.Matches {
+		if shown < f.Matches && !filesOnly {
 			count += ", se ven " + strconv.Itoa(shown)
 		}
 		t.line("%s (%s)", t.path(f.Path), count)
+		if filesOnly {
+			continue
+		}
 		if f.Last != nil {
 			t.line("  último cambio @%d, %s: %s", f.Last.Tx, t.path(f.Last.Agent), clip(t.path(f.Last.Motive), searchLine))
 		}
+		var hits []int // las coincidencias que se enseñan
 		for _, l := range f.Lines {
 			if !l.Match {
+				continue
+			}
+			if view.left == 0 {
+				view.cut = true
+				break
+			}
+			view.left--
+			hits = append(hits, l.Line)
+		}
+		for _, l := range f.Lines {
+			near := slices.ContainsFunc(hits, func(n int) bool { return l.Line >= n-view.context && l.Line <= n+view.context })
+			if !near || l.Match && !slices.Contains(hits, l.Line) {
 				continue
 			}
 			if t.b.Len() >= searchOutput {
@@ -183,7 +250,11 @@ func (t *text) searchProject(p searchProject) {
 			if l.Clipped {
 				line += "…"
 			}
-			t.line("  %d: %s", l.Line, line)
+			mark := ":"
+			if !l.Match {
+				mark = "-"
+			}
+			t.line("  %d%s %s", l.Line, mark, line)
 		}
 	}
 }

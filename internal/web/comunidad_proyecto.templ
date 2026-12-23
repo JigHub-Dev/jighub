@@ -67,10 +67,12 @@ templ communityPageView(vm CommunityVM) {
 				<div>
 					<h1>Comunidad de { vm.Ref.Project.Name }</h1>
 					<p>Quién lo sigue de cerca y qué reglas tiene para quien quiera aportar.</p>
+					@screenHelp("comunidad-proyecto")
 				</div>
 				<div class="pagina-acciones">
 					if vm.CanModerate {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: modLabel(vm.OpenReports), Href: vm.Ref.Base() + "/moderacion", Icon: "shield-check"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Esperan respuesta", Href: vm.Ref.Base() + "/esperan", Icon: "message-square"})
 					}
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Reportar el proyecto", Href: vm.Ref.Base() + "/reportar", Icon: "flag"})
 				</div>
@@ -126,12 +128,43 @@ templ communityPageView(vm CommunityVM) {
 								} else {
 									@ui.Pill("neutro", "Falta")
 									<a href={ templ.SafeURL(st.FixHref) }>{ st.FixLabel }</a>
+									if st.CreateHref != "" {
+										<a href={ templ.SafeURL(st.CreateHref) }>Crear el archivo</a>
+									}
 								}
 							</div>
 						</li>
 					}
 				</ul>
 			</section>
+			if vm.CanModerate {
+				<section class="seccion" aria-labelledby="saludo-aj-t">
+					<h2 id="saludo-aj-t">Saludo a quien llega</h2>
+					<p class="mut">
+						jighub se lo enseña, solo a esa persona o agente, cuando abre su primera discusión, su primer issue o su primera propuesta aquí, y le deja una vez un aviso en su bandeja, sin correo. Es el archivo <span class="mono">.jighub/bienvenida.md</span> del tronco.
+						if vm.WelcomeHref == "" {
+							Todavía no hay ninguno.
+						} else if vm.WelcomeFrom != "" {
+							Vale el de <span class="mono">{ vm.WelcomeFrom }</span>.
+						}
+					</p>
+					<p>
+						if vm.WelcomeHref != "" {
+							<a href={ templ.SafeURL(vm.WelcomeHref) }>Ver el saludo</a>
+						}
+						if vm.WelcomeHref != "" && vm.WelcomeChange != "" {
+							{ " · " }
+						}
+						if vm.WelcomeChange != "" {
+							if vm.WelcomeHref != "" && vm.WelcomeFrom == "" {
+								<a href={ templ.SafeURL(vm.WelcomeChange) }>Cambiarlo</a>
+							} else {
+								<a href={ templ.SafeURL(vm.WelcomeChange) }>Escribir el de este proyecto</a>
+							}
+						}
+					</p>
+				</section>
+			}
 			<section class="seccion" aria-labelledby="sal-t">
 				<h2 id="sal-t">Archivos de comunidad</h2>
 				<p class="mut">
@@ -179,6 +212,7 @@ templ communityPageView(vm CommunityVM) {
 					}
 				</ul>
 			</section>
+			@pulseLinks(vm.Ref.Base())
 			if vm.AgentFilter.On || hasAgent(vm.Stargazers) || hasAgent(vm.Watching) {
 				@agentFilterChip(vm.AgentFilter)
 			}

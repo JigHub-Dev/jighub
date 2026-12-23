@@ -117,6 +117,15 @@ func TestGaleriaEnNubeSoloPublicosListados(t *testing.T) {
 	nada(t, "/ en la nube", b, "/equipo/secreto", "Frase reservada", "/otra/abierto", "boveda")
 }
 
+// La pestaña «Esta semana» existe y, sin nada verificado, lo dice en vez de enseñar proyectos.
+func TestGaleriaEstaSemanaSinNadaVerificado(t *testing.T) {
+	e := newEnv(t)
+	seedGaleria(t, e)
+	e.login(t)
+	b := expect(t, e.get(t, "/?orden=semana"), 200, "Nada verificado esta semana", "Esta semana")
+	nada(t, "/?orden=semana", b, `href="/equipo/jig/"`)
+}
+
 func TestGaleriaSinNadaPublicoPideEntrar(t *testing.T) {
 	e := newEnv(t)
 	anon := &env{h: e.h, q: e.q}

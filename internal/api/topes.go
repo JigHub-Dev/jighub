@@ -36,6 +36,11 @@ func bounded(w http.ResponseWriter, r *http.Request) (*http.Request, context.Can
 	if r.Method == http.MethodPost && IsReleaseAssetUpload(r.URL.EscapedPath()) {
 		d = issueUploadDeadline // el mismo plazo: es otro archivo grande
 	}
+	// El archivo del código tarda lo que tarde en salir: como en la web, va sin plazo, y a quien lee a gotas lo corta tope.Sender.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (isCodeArchive(r.URL.EscapedPath()) || isRawFile(r)) {
+		ctx, cancel := context.WithCancel(r.Context())
+		return r.WithContext(ctx), cancel, true
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), d)
 	return r.WithContext(ctx), cancel, true
 }
@@ -62,9 +67,12 @@ func rateKey(payer uuid.UUID) string { return "actor:" + payer.String() }
 // BadToken cuenta un token no válido desde esa dirección, con el cupo de un anónimo. Con ok falso ya no hay que anotarlo en
 // la auditoría ni contestar otra cosa que 429. Lo comparten la API y /mcp.
 func (a *API) BadToken(ip string) (retry time.Duration, ok bool) {
-	_, reset, ok := a.lim.take("bad:"+tope.OriginKey(ip), a.d.AnonPerMinute)
+	_, reset, ok := a.lim.take("bad:"+tope.OriginKey(ip), a.anonLimit())
 	if ok {
 		return 0, true
 	}
 	return max(time.Until(reset), time.Second), false
 }
+
+// BadTokensPerMinute es cuántos tokens no válidos por minuto admite una dirección (BadToken): el ritmo de un anónimo.
+func (a *API) BadTokensPerMinute() int { return a.anonLimit() }

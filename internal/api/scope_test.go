@@ -25,7 +25,7 @@ func TestRutasDeLaAPIEstanClasificadas(t *testing.T) {
 		})
 		kind, slug, why := a.Scope(httptest.NewRequest(method, sample, nil))
 		switch {
-		case strings.Contains(path, "{org}"):
+		case strings.Contains(path, "{org}") && !strings.HasPrefix(path, "/api/v1/instance/"): // las de quien administra cruzan organizaciones
 			if kind != api.ScopePinned || slug != "acme" {
 				t.Errorf("%s lleva {org} y debía fijar la organización: kind=%v slug=%q", pattern, kind, slug)
 			}

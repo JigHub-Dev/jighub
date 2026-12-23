@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"jighub/internal/store"
 	"jighub/internal/symbols"
 )
 
@@ -28,7 +29,7 @@ const (
 
 func familyOf(path string) string {
 	switch symbols.LangOf(path) {
-	case symbols.Go:
+	case symbols.Go, symbols.Templ:
 		return famGo
 	case symbols.JavaScript, symbols.TypeScript:
 		return famJS
@@ -37,20 +38,23 @@ func familyOf(path string) string {
 	case symbols.Rust:
 		return famRust
 	}
-	return ""
+	return extraFamilyOf(symbols.LangOf(path))
 }
 
 // familyLangs son los lenguajes del índice en los que se busca una familia.
 func familyLangs(f string) []string {
 	switch f {
 	case famGo:
-		return []string{symbols.Go}
+		return []string{symbols.Go, symbols.Templ}
 	case famJS:
 		return []string{symbols.JavaScript, symbols.TypeScript}
 	case famPython:
 		return []string{symbols.Python}
 	case famRust:
 		return []string{symbols.Rust}
+	}
+	if x := families[f]; x != nil {
+		return x.langs
 	}
 	return nil
 }
@@ -88,6 +92,13 @@ type Origin struct {
 	goModule  string // módulo de go.mod
 	goInside  string // si el paquete está en internal/, solo lo importa lo que cuelga de aquí
 	isDefault bool   // export default (JS)
+	namedToo  bool   // y la entrada lo saca además con su nombre (JS)
+	scope     string // lo que contiene la definición («Fuera.Dentro»)
+	sig       string // su primera línea
+
+	home   store.Project // el proyecto que lo define
+	header string        // C y C++: la cabecera que lo declara
+	word   string        // palabra del índice que delata a quien importa el paquete
 }
 
 // within dice si spec es el paquete del origen o algo de dentro.
@@ -122,6 +133,8 @@ type File struct {
 	Why       []string `json:"why,omitempty"` // por qué es «posible» y no «seguro»
 	Lines     []Line   `json:"lines"`         // líneas que lo usan (las primeras)
 	Count     int      `json:"count"`         // cuántos usos se contaron
+
+	at []int // todas las líneas que lo usan o lo importan
 }
 
 // maxLines son las líneas de usos que se enseñan de cada archivo, y maxImports las de importaciones.
@@ -137,6 +150,7 @@ type found struct {
 	sure    []int // líneas de usos con importación exacta
 	maybe   []int
 	why     []string
+	seen    map[string][]int // lo ya buscado (search)
 }
 
 func newFound(src string) *found { return &found{lines: strings.Split(src, "\n")} }
@@ -183,6 +197,7 @@ func (f *found) file(o *Origin, declared string) (File, bool) {
 		out.Why = f.why
 	}
 	slices.Sort(f.imports)
+	out.at = append(all, f.imports...)
 	for _, n := range f.imports[:min(len(f.imports), maxImports)] {
 		out.Imports = append(out.Imports, f.text(n))
 	}
@@ -201,8 +216,42 @@ func (f *found) file(o *Origin, declared string) (File, bool) {
 	return out, true
 }
 
-// lineAt es la línea (desde 1) del byte off de src.
-func lineAt(src string, off int) int { return 1 + strings.Count(src[:min(off, len(src))], "\n") }
+// lineCounter da la línea (desde 1) del byte off de src. Cuenta desde la posición anterior, así que pedirlas en orden recorre
+// el texto una vez: antes cada aparición de un nombre volvía a contar desde el principio.
+func lineCounter(src string) func(off int) int {
+	at, line := 0, 1
+	return func(off int) int {
+		off = max(min(off, len(src)), 0)
+		if off >= at {
+			line += strings.Count(src[at:off], "\n")
+		} else {
+			line -= strings.Count(src[off:at], "\n")
+		}
+		at = off
+		return line
+	}
+}
+
+// maxSearches son los nombres distintos que se buscan en un archivo: cada uno es una pasada entera, y un archivo puede importar
+// miles.
+const maxSearches = 500
+
+// search recuerda lo que dio cada búsqueda en el archivo (key dice cuál): con la misma importación repetida se recorre una vez.
+// Pasado el tope de búsquedas distintas, las nuevas no dan nada.
+func (f *found) search(key string, find func() []int) []int {
+	if lines, ok := f.seen[key]; ok {
+		return lines
+	}
+	if len(f.seen) >= maxSearches {
+		return nil
+	}
+	if f.seen == nil {
+		f.seen = map[string][]int{}
+	}
+	lines := find()
+	f.seen[key] = lines
+	return lines
+}
 
 func isIdent(c byte) bool {
 	return c == '_' || c == '$' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80
@@ -254,10 +303,11 @@ func inSpans(spans [][2]int, off int) bool {
 
 // bare son las líneas donde name aparece suelto (no como miembro de otra cosa), fuera de skip.
 func bare(masked, name string, skip [][2]int) []int {
+	line := lineCounter(masked)
 	var out []int
 	eachWord(masked, name, func(at int) {
 		if !inSpans(skip, at) && before(masked, at) != '.' && before(masked, at) != ':' {
-			out = append(out, lineAt(masked, at))
+			out = append(out, line(at))
 		}
 	})
 	return out
@@ -265,10 +315,11 @@ func bare(masked, name string, skip [][2]int) []int {
 
 // members son las líneas donde name aparece como miembro (`x.name`), fuera de skip.
 func members(masked, name string, skip [][2]int) []int {
+	line := lineCounter(masked)
 	var out []int
 	eachWord(masked, name, func(at int) {
 		if !inSpans(skip, at) && before(masked, at) == '.' {
-			out = append(out, lineAt(masked, at))
+			out = append(out, line(at))
 		}
 	})
 	return out

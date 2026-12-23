@@ -163,3 +163,35 @@ func TestCellLimit(t *testing.T) {
 		t.Fatalf("tope de celdas: %v %d %d", err, len(nb.Cells), nb.Total)
 	}
 }
+
+// Salidas ricas: el SVG como imagen, markdown y fórmulas para pintar, JSON con sangría; y un objeto en `data` (los widgets) ya no
+// hace que el cuaderno entero se lea como JSON inválido.
+func TestRichOutputs(t *testing.T) {
+	nb, err := Parse([]byte(`{"nbformat": 4, "metadata": {}, "cells": [{"cell_type": "code", "source": "", "outputs": [
+		{"output_type": "display_data", "data": {"image/svg+xml": ["<?xml version=\"1.0\"?>\n", "<svg/>"], "text/plain": "<Figure>"}},
+		{"output_type": "display_data", "data": {"text/markdown": "**x**", "text/plain": "<IPython.core.display.Markdown object>"}},
+		{"output_type": "display_data", "data": {"text/latex": "\\frac{1}{2}"}},
+		{"output_type": "display_data", "data": {"application/json": {"a": [1, 2]}}},
+		{"output_type": "display_data", "data": {"application/vnd.jupyter.widget-view+json": {"model_id": "x"}, "text/plain": "100%"}},
+		{"output_type": "display_data", "data": {"application/json": [{"b": 1}]}}
+	]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := nb.Cells[0].Outputs
+	if len(o) != 6 {
+		t.Fatalf("salidas: %+v", o)
+	}
+	if o[0].Kind != OutImage || o[0].Mime != "image/svg+xml" {
+		t.Errorf("svg: %+v", o[0])
+	}
+	if o[1].Rich != "markdown" || o[1].Text != "**x**" {
+		t.Errorf("markdown: %+v", o[1])
+	}
+	if o[2].Rich != "markdown" || o[2].Text != "$$\n\\frac{1}{2}\n$$" {
+		t.Errorf("fórmula: %+v", o[2])
+	}
+	if o[3].Text != "{\n  \"a\": [\n    1,\n    2\n  ]\n}" || o[4].Text != "100%" || o[5].Kind != OutText || o[5].Rich != "" {
+		t.Errorf("json y widgets: %+v", o[3:])
+	}
+}

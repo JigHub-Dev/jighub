@@ -97,14 +97,22 @@ func secretView(base string, f store.LeakedSecret, markedBy string) secretJSON {
 	return j
 }
 
+// secretStateKeys son los estados de un hallazgo.
+var secretStateKeys = []string{claves.StateOpen, claves.StateFalse, claves.StateRotated}
+
 func (a *API) secretList(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, good := a.secretProject(w, r, c, authz.ProjectLand)
 	if !good {
 		return
 	}
 	state := r.URL.Query().Get("state")
-	if state != "" && !slices.Contains([]string{claves.StateOpen, claves.StateFalse, claves.StateRotated}, state) {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "`state` es open, false_positive o rotated.")
+	if state != "" && !slices.Contains(secretStateKeys, state) {
+		failChoice(w, http.StatusUnprocessableEntity, "invalid", "state", secretStateKeys)
+		return
+	}
+	path := r.URL.Query().Get("path")
+	tx, good := txQuery(w, r)
+	if !good {
 		return
 	}
 	rows, err := a.d.Q.ListLeakedSecrets(r.Context(), store.ListLeakedSecretsParams{ProjectID: p.ID, MaxRows: claves.MaxList})
@@ -115,7 +123,7 @@ func (a *API) secretList(w http.ResponseWriter, r *http.Request, c caller) {
 	base := a.d.BaseURL + "/" + org.Slug + "/" + p.Slug
 	out := make([]secretJSON, 0, len(rows))
 	for _, f := range rows {
-		if state != "" && f.State != state {
+		if state != "" && f.State != state || path != "" && f.Path != path || tx != 0 && uint64(max(f.Tx, 0)) != tx {
 			continue
 		}
 		out = append(out, secretView(base, store.LeakedSecret{ID: f.ID, Rule: f.Rule, Path: f.Path, Line: f.Line, Tx: f.Tx, Agent: f.Agent,
@@ -149,7 +157,7 @@ func (a *API) secretMark(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese hallazgo.")
 		return
 	case errors.Is(err, claves.ErrState):
-		fail(w, http.StatusUnprocessableEntity, "invalid", "`state` es open, false_positive o rotated.")
+		failChoice(w, http.StatusUnprocessableEntity, "invalid", "state", secretStateKeys)
 		return
 	case err != nil:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo marcar el hallazgo.")

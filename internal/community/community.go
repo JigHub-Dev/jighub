@@ -65,8 +65,16 @@ type Service struct {
 	Daily *accounts.DailyLimit
 	// Meter son los topes de lo que se escribe (nil: sin topes).
 	Meter conv.Meter
+	// First retiene la discusión de quien nunca ha participado (primeras.go); lo conecta la capa web. nil: nada espera.
+	First FirstPosts
 	// Revoked avisa a jigd de los runners que un veto revocó (accounts.Service); lo conecta la capa web. nil: nadie avisa.
 	Revoked func(ctx context.Context, runners []uuid.UUID, reason string)
+	// OnLimit cuenta fuera que se puso (who no vacío) o se quitó el límite de quién puede participar en un proyecto; lo conecta
+	// la capa web. nil: nadie avisa.
+	OnLimit func(ctx context.Context, p store.Project, who string, until time.Time)
+	// OnOrgLimit es lo mismo para el límite de toda la organización: se llama una vez por cada proyecto al que alcanza
+	// (org_limits.go). nil: nadie avisa.
+	OnOrgLimit func(ctx context.Context, p store.Project, who string, until time.Time)
 }
 
 // New crea el servicio.

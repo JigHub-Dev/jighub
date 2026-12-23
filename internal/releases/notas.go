@@ -14,11 +14,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
 	"jighub/internal/issues"
 	"jighub/internal/store"
-	"jighub/internal/trunks"
 )
 
 const (
@@ -38,7 +35,8 @@ const notesCut = "_Hay más cambios de los que caben en estas notas: los demás 
 // NotesRequest es lo que pide unas notas generadas.
 type NotesRequest struct {
 	Tx    uint64 // hasta este @N, incluido (0: la punta)
-	Tip   uint64
+	Trunk string // el tronco de Tx; vacío: principal
+	Tip   uint64 // la punta de principal
 	Since string // etiqueta de una versión publicada anterior; vacío: la publicada anterior
 	Link  string // dirección absoluta del proyecto, sin barra final; vacío: referencias sin enlace
 }
@@ -48,109 +46,218 @@ type NotesDraft struct {
 	Markdown  string
 	PrevTag   string
 	PrevTx    uint64
+	PrevTrunk string // el tronco de PrevTx
 	Tx        uint64
-	Changes   int // cambios que entraron y siguen dentro
-	Excluded  int // de ellos, los que una etiqueta deja fuera
+	Trunk     string // el tronco de Tx
+	Changes   int    // cambios que entraron y siguen dentro
+	Excluded  int    // de ellos, los que una etiqueta deja fuera
 	Truncated bool
 }
 
 // GenerateNotes arma el borrador. No guarda nada. Quien llama ya comprobó que puede hacer land en p.
 func (s *Service) GenerateNotes(ctx context.Context, p store.Project, in NotesRequest) (NotesDraft, error) {
-	out := NotesDraft{Tx: in.Tx}
-	if out.Tx == 0 {
-		out.Tx = in.Tip
+	n, err := s.noted(ctx, p, in)
+	out := NotesDraft{Tx: n.tx, Trunk: n.trunk}
+	if err != nil {
+		return out, err
 	}
-	if out.Tx < 1 || out.Tx > in.Tip {
-		return out, fail("El @N de la versión debe existir en el tronco (el último es @%d).", in.Tip)
+	if n.prev != nil {
+		out.PrevTag, out.PrevTx, out.PrevTrunk = n.prev.Tag, n.prev.Tx, TrunkName(n.prev.Trunk)
 	}
+	out.Truncated, out.Changes = n.truncated, n.changes
+	if n.empty() {
+		return out, nil
+	}
+	for _, r := range n.lands {
+		if n.rules.excludes(n.tags.tx[r.Tx]) {
+			out.Excluded++
+		}
+	}
+	var first map[string]bool
+	if n.prev != nil {
+		if first, err = s.firstTimers(ctx, p, n.lands, n.props); err != nil {
+			return out, err
+		}
+	}
+	out.Markdown, out.Truncated = writeNotes(out, in.Link, n.rules, n.tags, n.c, n.lands, n.gone, n.removed, n.cancelled, n.props, n.closed, first)
+	out.Markdown = s.thankHelpers(ctx, p, n.prev, out.Markdown) // reconocidas.go
+	return out, nil
+}
+
+// noted es lo leído de un rango para contarlo. Lo usan las notas generadas y el número de versión que se sugiere.
+type noted struct {
+	tx    uint64
+	trunk string
+	prev  *Release // la versión desde la que se cuenta; nil: desde el principio
+	c     changes
+	// changes son los cambios que entraron y siguen dentro; lands, los más viejos primero, hasta MaxNoteChanges de ellos.
+	changes int
+	lands   []store.TrunkIndex
+	gone    map[int64]bool // los @N que no se cuentan como novedad
+	// removed: lo que ya traía la versión anterior y esta quita. cancelled: lo que entró y se deshizo sin llegar a salir.
+	removed, cancelled []undoPair
+	props              []store.ReleaseNoteProposalsRow
+	closed             []store.ReleaseNoteIssuesRow
+	rules              NoteRules
+	tags               noteTags
+	truncated          bool
+}
+
+// empty dice que no hay nada que contar.
+func (n noted) empty() bool { return len(n.lands) == 0 && len(n.removed) == 0 && len(n.cancelled) == 0 }
+
+func (s *Service) noted(ctx context.Context, p store.Project, in NotesRequest) (noted, error) {
+	out := noted{tx: in.Tx, gone: map[int64]bool{}}
+	l, err := s.lineOf(ctx, p, in.Trunk, in.Tx, in.Tip, true)
+	if err != nil {
+		return out, err
+	}
+	out.trunk, out.tx = l[0].trunk, l[0].upper
+	var prev *Release
+	var sp span
 	if since := strings.TrimSpace(in.Since); since != "" {
-		prev, err := s.Get(ctx, p.ID, since)
-		if errors.Is(err, ErrNotFound) || (err == nil && (prev.Draft || prev.Trunk != trunks.Principal)) {
+		x, err := s.Get(ctx, p.ID, since)
+		if errors.Is(err, ErrNotFound) || (err == nil && x.Draft) {
 			return out, fail("No hay una versión publicada «%s».", since)
 		}
 		if err != nil {
 			return out, err
 		}
-		if prev.Tx >= out.Tx {
-			return out, fail("«%s» apunta a @%d: no es anterior a @%d.", prev.Tag, prev.Tx, out.Tx)
+		var ok bool
+		if sp, ok = spanFrom(l, &x); !ok {
+			return out, fail("«%s» apunta a %s: no es anterior a %s.", x.Tag, x.Ref(), TxRef(out.trunk, out.tx))
 		}
-		out.PrevTag, out.PrevTx = prev.Tag, prev.Tx
+		prev = &x
 	} else {
-		prev, err := s.q.PreviousRelease(ctx, store.PreviousReleaseParams{ProjectID: p.ID, Trunk: trunks.Principal, Tx: int64(out.Tx)})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if prev, err = s.previous(ctx, p, l); err != nil {
 			return out, err
 		}
-		if err == nil {
-			out.PrevTag, out.PrevTx = prev.Tag, uint64(prev.Tx)
+		var ok bool
+		if sp, ok = spanFrom(l, prev); !ok {
+			prev = nil
+			sp, _ = spanFrom(l, nil)
 		}
 	}
+	out.prev = prev
 
-	rows, err := s.q.ListTrunkRange(ctx, store.ListTrunkRangeParams{ProjectID: p.ID, Tx: int64(out.PrevTx + 1), Tx_2: int64(out.Tx)})
+	c, err := s.gather(ctx, p, sp)
 	if err != nil {
 		return out, err
 	}
-	reverted := map[int64]bool{}
-	for _, r := range rows {
-		if r.Kind == "revert" && r.OfTx != nil {
-			reverted[*r.OfTx] = true
-		}
+	out.truncated = c.truncated
+	undo, err := s.undoingOf(ctx, p, c)
+	if err != nil {
+		return out, err
 	}
-	var lands, undone []store.TrunkIndex // undone: reversiones de algo que ya traía la versión anterior
+	out.c = c
 	var txs, oldTxs []int64
-	for _, r := range rows { // del más nuevo al más viejo
+	keep := func(list []undoPair, of, by int64) []undoPair {
+		if len(list) == MaxNoteChanges {
+			out.truncated = true
+			return list
+		}
+		oldTxs = append(oldTxs, of) // para callar lo de una propuesta oculta
+		return append(list, undoPair{of: of, by: by})
+	}
+	for _, r := range c.rows { // del más nuevo al más viejo
+		of, undoes := undo.of[r.Tx]
+		by, dead := undo.deadBy(r.Tx)
+		if undoes || dead {
+			out.gone[r.Tx] = true
+		}
 		switch {
-		case r.Kind == "land" && !reverted[r.Tx]:
-			out.Changes++
-			if len(lands) < MaxNoteChanges {
-				lands = append(lands, r)
+		case undoes && c.shipped[of]:
+			if !dead {
+				out.removed = keep(out.removed, of, r.Tx)
+			}
+		case undoes:
+		case r.Kind == "land" && dead:
+			out.cancelled = keep(out.cancelled, r.Tx, by)
+		case r.Kind == "land":
+			out.changes++
+			if len(out.lands) < MaxNoteChanges {
+				out.lands = append(out.lands, r)
 				txs = append(txs, r.Tx)
 			} else {
-				out.Truncated = true
-			}
-		case r.Kind == "revert" && r.OfTx != nil && uint64(*r.OfTx) <= out.PrevTx:
-			if len(undone) < MaxNoteChanges {
-				undone = append(undone, r)
-				oldTxs = append(oldTxs, *r.OfTx) // para callar la reversión de una propuesta oculta
-			} else {
-				out.Truncated = true
+				out.truncated = true
 			}
 		}
 	}
-	if len(lands) == 0 && len(undone) == 0 {
+	if out.empty() {
 		return out, nil
 	}
-	slices.Reverse(lands)
-	slices.Reverse(undone)
+	slices.Reverse(out.lands)
+	slices.Reverse(out.removed)
+	slices.Reverse(out.cancelled)
 
-	props, err := s.q.ReleaseNoteProposals(ctx, store.ReleaseNoteProposalsParams{ProjectID: p.ID, Txs: slices.Concat(txs, oldTxs)})
+	out.props, err = s.q.ReleaseNoteProposals(ctx, store.ReleaseNoteProposalsParams{ProjectID: p.ID, Txs: slices.Concat(txs, oldTxs)})
 	if err != nil {
 		return out, err
 	}
 	// También lo que cerraron los cambios revertidos: sus etiquetas deciden si la reversión se cuenta.
-	closed, err := s.q.ReleaseNoteIssues(ctx, store.ReleaseNoteIssuesParams{ProjectID: p.ID, Txs: slices.Concat(txs, oldTxs)})
+	out.closed, err = s.q.ReleaseNoteIssues(ctx, store.ReleaseNoteIssuesParams{ProjectID: p.ID, Txs: slices.Concat(txs, oldTxs)})
 	if err != nil {
 		return out, err
 	}
-	rules, _, err := s.NoteRules(ctx, p.ID)
-	if err != nil {
+	if out.rules, _, err = s.NoteRules(ctx, p.ID); err != nil {
 		return out, err
 	}
-	tags, err := s.noteLabels(ctx, p, slices.Concat(txs, oldTxs), props, closed)
-	if err != nil {
-		return out, err
-	}
+	out.tags, err = s.noteLabels(ctx, p, slices.Concat(txs, oldTxs), out.props, out.closed)
+	return out, err
+}
+
+// undoPair es un cambio deshecho (of) y quien lo deshizo (by).
+type undoPair struct{ of, by int64 }
+
+// firstTimers son los nombres de lands (agente o persona, como están en el tronco) y de quien propuso lo que entró con ellos
+// que no habían entrado ni propuesto nada antes del primero de ellos en principal. Lo de un tronco de versión no cuenta: su
+// numeración es otra.
+func (s *Service) firstTimers(ctx context.Context, p store.Project, lands []store.TrunkIndex, props []store.ReleaseNoteProposalsRow) (map[string]bool, error) {
+	before := int64(0)
+	first := map[string]bool{}
+	entered := map[int64]bool{}
 	for _, r := range lands {
-		if rules.excludes(tags.tx[r.Tx]) {
-			out.Excluded++
+		if r.Tx <= 0 {
+			continue
+		}
+		if before == 0 || r.Tx < before {
+			before = r.Tx
+		}
+		entered[r.Tx] = true
+		if r.Agent != "" {
+			first[r.Agent] = true
+		}
+		if r.Human != nil && *r.Human != "" {
+			first[*r.Human] = true
 		}
 	}
-	out.Markdown, out.Truncated = writeNotes(out, in.Link, rules, tags, lands, undone, props, closed)
-	return out, nil
+	// Lo propuesto entra a nombre de quien lo une: quien lo propuso solo sale de la propuesta.
+	for _, pr := range props {
+		if !pr.Hidden && entered[pr.MergedTx] && pr.AuthorName != "" {
+			first[pr.AuthorName] = true
+		}
+	}
+	if len(first) == 0 {
+		return first, nil
+	}
+	names := make([]string, 0, len(first))
+	for n := range first {
+		names = append(names, n)
+	}
+	earlier, err := s.q.ReleaseNoteEarlierAuthors(ctx, store.ReleaseNoteEarlierAuthorsParams{ProjectID: p.ID, Before: before, Names: names})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range earlier {
+		delete(first, r.Agent)
+		delete(first, r.Human)
+	}
+	return first, nil
 }
 
 // writeNotes escribe el markdown. Devuelve además si algo se quedó fuera (por número o por tamaño). Sin nada etiquetado para
 // ninguna sección, los apartados son por clase de cosa; si algo lo está, son las secciones y «Otros» con lo demás.
-func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, lands, undone []store.TrunkIndex, props []store.ReleaseNoteProposalsRow, closed []store.ReleaseNoteIssuesRow) (string, bool) {
+func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c changes, lands []store.TrunkIndex, gone map[int64]bool, removed, cancelled []undoPair, props []store.ReleaseNoteProposalsRow, closed []store.ReleaseNoteIssuesRow, first map[string]bool) (string, bool) {
 	ref := func(label, path string) string {
 		if link == "" {
 			return label
@@ -158,6 +265,10 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, lands
 		return "[" + label + "](" + link + path + ")"
 	}
 	at := func(tx int64) string {
+		if r, mine := c.own[tx]; mine { // solo existe en un tronco de versión: enlaza a lo que cambió allí
+			slug := strings.ReplaceAll(r.trunk, "/", "~")
+			return ref(TxRef(r.trunk, r.tx), "/comparar/"+slug+"@"+strconv.FormatUint(max(r.tx, 1)-1, 10)+".."+strconv.FormatUint(r.tx, 10))
+		}
 		n := strconv.FormatInt(tx, 10)
 		return ref("@"+n, "/cambio/"+n)
 	}
@@ -212,7 +323,7 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, lands
 			silent[pr.MergedTx] = true
 			continue
 		}
-		if pr.MergedTx <= int64(d.PrevTx) { // solo se pidió por si su reversión está en el rango
+		if c.shipped[pr.MergedTx] || gone[pr.MergedTx] { // solo se pidió por si hay que callarlo
 			continue
 		}
 		proposed[pr.MergedTx] = true
@@ -379,14 +490,21 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, lands
 		}
 	}
 
-	var lines []string
-	for _, r := range undone {
-		if silent[*r.OfTx] || rules.excludes(tags.tx[*r.OfTx]) {
-			continue
+	said := func(list []undoPair, line func(undoPair) string) (lines []string) {
+		for _, u := range list {
+			if silent[u.of] || rules.excludes(tags.tx[u.of]) {
+				continue
+			}
+			lines = append(lines, line(u))
 		}
-		lines = append(lines, "- Se revirtió "+at(*r.OfTx)+" en "+at(r.Tx)+"\n")
+		return lines
 	}
-	section("\n### Revertido\n\n", lines)
+	section("\n### Revertido\n\n", said(removed, func(u undoPair) string {
+		return "- Se revirtió " + at(u.of) + " en " + at(u.by) + "\n"
+	}))
+	section("\n### Deshecho antes de esta versión\n\n", said(cancelled, func(u undoPair) string {
+		return "- " + at(u.of) + " entró y se deshizo en " + at(u.by) + ": no está en esta versión\n"
+	}))
 
 	if b.Len() == 0 {
 		return "", cut
@@ -403,6 +521,17 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, lands
 			names = names[:maxNoteAuthors]
 		}
 		add("\nAutores: " + strings.Join(names, ", ") + more + "\n")
+	}
+	// Solo nombres que ya salen en «Autores»: lo oculto y lo que una etiqueta deja fuera no se asoma por aquí.
+	var news []string
+	for n := range first {
+		if shown := noteText(n); authors[shown] && !slices.Contains(news, shown) {
+			news = append(news, shown)
+		}
+	}
+	slices.Sort(news)
+	if len(news) > 0 {
+		add("Gracias a quien contribuye por primera vez: " + strings.Join(news[:min(len(news), maxNoteAuthors)], ", ") + "\n")
 	}
 	title := "## Qué trae\n"
 	if d.PrevTag != "" {

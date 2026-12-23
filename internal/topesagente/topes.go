@@ -87,6 +87,9 @@ type Service struct {
 	// Hub avisa a quien responde por el agente; sin él se para igual, sin avisar.
 	Hub Publisher
 	Now func() time.Time
+	// OnStop se llama tras cada cambio visto de un agente que está parado, con el proyecto del cambio que lo paró; quien lo
+	// reciba no repite la misma parada (webhooks).
+	OnStop func(ctx context.Context, project uuid.UUID, agent store.User, st State, at time.Time)
 
 	mu    sync.Mutex
 	cache map[uuid.UUID]cached
@@ -225,9 +228,9 @@ func (s *Service) Freno() tokens.Freno {
 	}
 }
 
-// OnLand mira, tras un cambio que jighub vio entrar, si su agente quedó parado, y avisa. No devuelve error: quien observa el
+// OnLand mira, tras un cambio que jighub vio entrar en p, si su agente quedó parado, y avisa. No devuelve error: quien observa el
 // tronco no se detiene por un aviso.
-func (s *Service) OnLand(ctx context.Context, handle string) {
+func (s *Service) OnLand(ctx context.Context, p store.Project, handle string) {
 	ctx = s.maintenance(ctx)
 	agent, err := s.Q.GetUserByHandle(ctx, handle)
 	if err != nil || agent.Kind != "agent" || agent.Handle != handle {
@@ -245,8 +248,12 @@ func (s *Service) OnLand(ctx context.Context, handle string) {
 	}
 	// Un aviso por cambio grande y, por la hora, uno como mucho en cada hora de reloj.
 	key := "hora:" + ahora.UTC().Format("2006010215")
+	where := p.ID
 	if st.Big != nil {
-		key = fmt.Sprintf("archivos:%s:%d", st.Big.Project, st.Big.Tx)
+		key, where = fmt.Sprintf("archivos:%s:%d", st.Big.Project, st.Big.Tx), st.Big.Project
+	}
+	if s.OnStop != nil {
+		s.OnStop(ctx, where, agent, st, ahora)
 	}
 	s.Tell(ctx, agent, agent.Handle+" está parado por un tope", st.Motivo(), key)
 }
@@ -258,21 +265,10 @@ func (s *Service) Tell(ctx context.Context, agent store.User, title, body, key s
 		return
 	}
 	ctx = s.maintenance(ctx)
-	var to []uuid.UUID
-	switch {
-	case agent.ResponsibleUserID != nil:
-		to = []uuid.UUID{*agent.ResponsibleUserID}
-	case agent.ResponsibleOrgID != nil:
-		rows, err := s.Q.ListOrgMemberIDs(ctx, *agent.ResponsibleOrgID)
-		if err != nil {
-			slog.WarnContext(ctx, "topes: no se supo a quién avisar", "agente", agent.Handle, "error", err)
-			return
-		}
-		for _, r := range rows {
-			if r.Role == string(authz.RoleOwner) {
-				to = append(to, r.UserID)
-			}
-		}
+	to, err := authz.Responsibles(ctx, s.Q, agent)
+	if err != nil {
+		slog.WarnContext(ctx, "topes: no se supo a quién avisar", "agente", agent.Handle, "error", err)
+		return
 	}
 	if len(to) == 0 {
 		return

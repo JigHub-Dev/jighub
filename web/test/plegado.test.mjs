@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sangria, bloques } from '../src/js/plegado.js'
+import { SIGUE, sangria, sangrias, bloques, queda } from '../src/js/plegado.js'
 
 const de = (codigo) => [...bloques(codigo.split('\n').map((l) => sangria(l)))]
 const orden = (b) => b.sort((x, y) => x[0] - y[0])
@@ -26,4 +26,38 @@ test('por sangría: los bloques llegan hasta el final del archivo', () => {
 test('sin sangrado no hay nada que plegar', () => {
   assert.deepEqual(de('a\nb\n\nc'), [])
   assert.deepEqual(de(''), [])
+})
+
+const l = (texto, pintado = '', extra = {}) => ({ texto, pintado, arranca: false, comentario: false, ...extra })
+
+test('queda: comillas y comentarios que siguen abiertos', () => {
+  assert.equal(queda('`SELECT'), '`')
+  assert.equal(queda('FROM x`', '`'), '')
+  assert.equal(queda('"""Explica'), '"""')
+  assert.equal(queda('"a\\"b"'), '')
+  assert.equal(queda('/* uno'), '*/')
+  assert.equal(queda("// no abre lo de l'apóstrofo"), '')
+  assert.equal(queda("# tampoco l'otro"), '')
+})
+
+test('una cadena de varias líneas sin sangrar no corta el bloque que la contiene', () => {
+  const lineas = [l('func a() {'), l('\tq := `SELECT', '`SELECT'), l('FROM x', 'FROM x', { arranca: true }), l('`', '`', { arranca: true }), l('\treturn q'), l('}')]
+  assert.deepEqual(sangrias(lineas), [0, 4, SIGUE, SIGUE, 4, 0])
+  assert.deepEqual(orden([...bloques(sangrias(lineas))]), [[0, 4], [1, 3]])
+})
+
+test('una racha de comentarios se pliega y las líneas sueltas coloreadas como texto no', () => {
+  const c = { arranca: true, comentario: true }
+  assert.deepEqual([...bloques(sangrias([l('// a', '// a', c), l('// b', '// b', c), l('// c', '// c', c), l('var x = 1')]))], [[0, 2]])
+  const sueltas = [l('dist', 'dist', { arranca: true }), l('node_modules', 'node_modules', { arranca: true })]
+  assert.deepEqual([...bloques(sangrias(sueltas))], [])
+})
+
+test('un archivo enorme o una línea sin fin no cuelgan la vista', () => {
+  const antes = Date.now()
+  const n = 100_000
+  assert.equal(bloques(Array.from({ length: n }, (_, i) => i)).size, n - 1) // cada línea más honda que la anterior
+  assert.equal(queda('"'.repeat(1_000_001)), '"""') // un número impar de triples
+  assert.equal(queda('/*' + '<img onerror=x>'.repeat(100_000)), '*/')
+  assert.ok(Date.now() - antes < 3000)
 })

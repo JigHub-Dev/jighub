@@ -2,6 +2,7 @@ package escritura
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -45,6 +46,21 @@ func (t *Tree) list(ctx context.Context, dir string) (map[string]jigd.TreeEntry,
 	}
 	t.dirs[dir] = m
 	return m, nil
+}
+
+// Entry es lo que hay en la ruta exacta p; false si no está (o un tramo de la ruta no es una carpeta).
+func (t *Tree) Entry(ctx context.Context, p string) (jigd.TreeEntry, bool, error) {
+	dir, name := path.Split(p)
+	entries, err := t.list(ctx, strings.TrimSuffix(dir, "/"))
+	if err != nil {
+		var je *jigd.Error
+		if jigd.IsNotFound(err) || errors.As(err, &je) && je.Code == "InvalidArgument" {
+			return jigd.TreeEntry{}, false, nil
+		}
+		return jigd.TreeEntry{}, false, err
+	}
+	e, ok := entries[name]
+	return e, ok, nil
 }
 
 // folded indexa una carpeta por nombre plegado, una sola vez.

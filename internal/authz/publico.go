@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/politica"
 )
 
 // Lo público de una organización (hoy, sus tableros públicos) se sirve sin pedir un rol, pero no sin sus políticas: a quien
@@ -23,7 +25,8 @@ func (a *Authorizer) SeesPublic(ctx context.Context, actor Actor, org uuid.UUID)
 		return false
 	}
 	if actor.IsAnonymous() {
-		return true
+		private, err := politica.PrivateMode(ctx, a.q) // en modo privado nada es público
+		return err == nil && !private
 	}
 	if ok, err := a.Usable(ctx, actor); err != nil || !ok {
 		return false
@@ -52,7 +55,7 @@ func (a *Authorizer) Shuts(ctx context.Context, actor Actor, org uuid.UUID) (str
 }
 
 // shut es lo que la organización impone a una cuenta y la deja fuera de todo lo suyo, también de lo público: 2FA o passkey,
-// SSO con la sesión y el tope de días de las credenciales. Vacío: la deja pasar. project es uuid.Nil si no se pregunta por
+// SSO con la sesión, la duración máxima de la sesión y el tope de días de las credenciales. Vacío: la deja pasar. project es uuid.Nil si no se pregunta por
 // ninguno.
 func (a *Authorizer) shut(ctx context.Context, actor Actor, org, project uuid.UUID) (string, error) {
 	blocked, err := a.StrongAuthBlocked(ctx, actor, org)
@@ -67,6 +70,11 @@ func (a *Authorizer) shut(ctx context.Context, actor Actor, org, project uuid.UU
 	} else if blocked {
 		return "la organización exige iniciar sesión con su inicio de sesión único (SSO)", nil
 	}
+	if blocked, err = a.SessionTooOld(ctx, actor, org); err != nil { // duración máxima de la sesión (duracion_sesion.go)
+		return "", err
+	} else if blocked {
+		return SessionTooOldReason, nil
+	}
 	if actor.Token.dated() { // tope de días de las credenciales (reglas.go)
 		whole, out, err := a.outOfDays(ctx, actor.Token, org, []uuid.UUID{project})
 		if err != nil {
@@ -79,10 +87,11 @@ func (a *Authorizer) shut(ctx context.Context, actor Actor, org, project uuid.UU
 	return "", nil
 }
 
-// KeepsOwn dice si quien actúa puede guardar cosas suyas sobre algo de la organización que lee (hoy, sus vistas de un
-// tablero): es una persona, la organización no la deja fuera y no cuenta como nadie. Los permisos de lectura se miran aparte.
-func (a *Authorizer) KeepsOwn(ctx context.Context, actor Actor, org uuid.UUID) bool {
-	if !actor.IsHuman() || actor.Disabled {
+// KeepsViews dice si quien actúa, persona o agente, puede guardar sus vistas de un tablero de la organización: la cuenta
+// sigue activa (la de un agente, también la de quien responde por él), la organización no la deja fuera y no cuenta como
+// nadie. Los permisos de lectura se miran aparte.
+func (a *Authorizer) KeepsViews(ctx context.Context, actor Actor, org uuid.UUID) bool {
+	if actor.IsAnonymous() || actor.Disabled {
 		return false
 	}
 	got, _, err := a.fromNetwork(ctx, seenFrom(ctx, actor, org), org)

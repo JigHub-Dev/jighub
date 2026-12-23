@@ -25,7 +25,7 @@ SELECT hash, src, octet_length(data)::int AS size FROM profile_design_images WHE
 
 -- name: GetProfileDesignImage :one
 SELECT i.content_type, i.data, i.public FROM profile_design_images i JOIN users u ON u.id = i.user_id
-WHERE i.user_id = $1 AND i.hash = $2 AND u.disabled_at IS NULL;
+WHERE i.user_id = $1 AND i.hash = $2 AND u.disabled_at IS NULL AND u.quarantined_at IS NULL;
 
 -- name: HideProfileDesignImages :exec
 UPDATE profile_design_images SET public = false WHERE user_id = $1 AND public;

@@ -119,8 +119,11 @@ templ privacyPage(vm LegalVM) {
 				<p>Todavía no puedes borrar tu cuenta aquí; escríbenos (contacto, abajo).</p>
 			}
 			<h2>Al borrar tu cuenta</h2>
-			<p>Se borran en el acto tu perfil, tus correos, tus formas de entrar, sesiones, tokens, aplicaciones, preferencias y avisos; tus agentes se cierran y tus runners se revocan. Los proyectos que solo tú administrabas se borran o, antes, los dejas a otra persona.</p>
+			<p>Se borran en el acto tu perfil, tus correos, tus formas de entrar, sesiones, tokens, aplicaciones, preferencias, avisos, reacciones y votos; tus agentes se cierran y tus runners se revocan. Los proyectos que solo tú administrabas se borran o, antes, los dejas a otra persona.</p>
 			<p>Se queda, firmado como «cuenta borrada», lo que escribiste en proyectos de otros, también el texto que se conserva en el historial de los comentarios que habías borrado, que solo puede leer quien modera el proyecto. También la historia de jig con el nombre con el que firmaste cada cambio, el texto de otras personas que te nombre, tu nombre de usuario donde solo quedó escrito como texto (quién cerró o resolvió algo en la actividad), la auditoría, las condiciones que aceptaste (sin la IP), tu antiguo nombre de usuario para que nadie lo vuelva a usar, el respaldo que jig hace de un proyecto al borrarlo y las copias de seguridad: no caducan por tiempo, y las que están fuera del servidor no se borran solas.</p>
+			if closingOpen {
+				<p>Si al borrarla tenías una sanción o un bloqueo vigente, guardamos una huella de tu correo, no la dirección, para que sigan valiendo si vuelves a registrarte con él.</p>
+			}
 			<h2>Contacto</h2>
 			@legalContact(vm)
 		</article>

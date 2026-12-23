@@ -1,0 +1,50 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// El formulario para repartir una propuesta en varias (proposals/repartir.go): a qué grupo va cada archivo.
+
+templ propSplitView(vm PropSplitVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-angosta">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ "Repartir " + propN(vm.Number) + " en varias" }</h1>
+					<p>Cada grupo sale como una propuesta nueva. Lo que no pongas en ninguno se queda en { propN(vm.Number) }; si no queda nada, se cierra. Salen todas o ninguna.</p>
+				</div>
+			</header>
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			<form class="prop-form form-com" hx-boost="false" method="post" action={ templ.SafeURL(vm.Base + "/repartir") }>
+				<input type="hidden" name="version" value={ strconv.Itoa(vm.Version) }/>
+				for i, f := range vm.Files {
+					<div class="campo">
+						<label class="mono" for={ "rep-a" + strconv.Itoa(i) }>{ f.Path }</label>
+						<select class="entrada" id={ "rep-a" + strconv.Itoa(i) } name={ splitFileField + f.Path }>
+							<option value="0">{ "Se queda en " + propN(vm.Number) }</option>
+							for g := range vm.Titles {
+								<option value={ strconv.Itoa(g + 1) } selected?={ f.Group == g+1 }>{ "Grupo " + strconv.Itoa(g+1) }</option>
+							}
+						</select>
+					</div>
+				}
+				for g, title := range vm.Titles {
+					<div class="campo">
+						<label for={ "rep-t" + strconv.Itoa(g+1) }>{ "Título del grupo " + strconv.Itoa(g+1) } <span class="opcional">(si le das archivos)</span></label>
+						<input class="entrada" id={ "rep-t" + strconv.Itoa(g+1) } type="text" name={ splitTitleField + strconv.Itoa(g+1) } value={ title } maxlength="200" autocomplete="off"/>
+					</div>
+				}
+				<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="encadenar" value="1" checked?={ vm.Chained }/> <span>Encadenarlas: cada grupo va encima del anterior, en ese orden.</span></label>
+				<div class="form-acciones">
+					<button class="btn btn-primario" type="submit">Repartir</button>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>Cancelar</a>
+				</div>
+			</form>
+		</div>
+	}
+}

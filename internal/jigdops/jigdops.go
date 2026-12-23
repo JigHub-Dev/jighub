@@ -10,13 +10,15 @@ func init() {
 	for _, ops := range [][]string{
 		// Comunes a los dos programas.
 		{"ping", "health", "projects", "project_create", "project_copy", "project_delete", "project_info", "derivatives",
-			"git_import", "import_status", "git_mirror", "git_index", "git_bundle", "git_push", "blob_missing", "blob_put", "land", "graft", "revert",
+			"git_mirror", "git_index", "git_bundle", "blob_missing", "blob_put", "land", "graft", "revert",
 			"log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "folders", "queue", "runs", "tests",
 			"concerns", "note", "markers", "mark_create", "mark_move", "mark_delete", "trunks", "trunk_create", "trunk_close",
 			"approvals", "approval", "approval_policy", "zone_for", "approve", "reject",
 			"verify_status", "verify_now", "verify_cancel", "verify_dismiss", "verify_accept_rules", "verify_forget",
 			"stats", "cuts", "cuts_report", "cuts_resolve", "gc", "presence", "notices", "notice_claim", "notice_close",
 			"freeze_set", "freeze_remove", "freezes"},
+		// jighub ya no la pide; el servidor de las pruebas la usa para sembrar proyectos grandes (internal/jigdtest).
+		{"git_import"},
 		// Solo del servidor: red, tokens, cuotas y runners.
 		{"project_access", "project_group", "project_quota", "usage", "trunk_tree", "trunk_records", "trunk_blobs",
 			"runner_list", "runner_allow", "runner_revoke", "runner_claim", "runner_heartbeat", "job_tree", "blob_get", "runner_result"},

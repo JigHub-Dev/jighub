@@ -94,8 +94,9 @@ type spec struct {
 	limits    func(h http.Header) Limit
 	notFound  error
 	auth      error
-	forbidden bool // un 403 que no es de límite es de acceso: se informa como token rechazado
-	underBase bool // además de la máquina, la dirección tiene que colgar de la ruta de Base (una instalación bajo una subruta)
+	forbidden bool  // un 403 que no es de límite es de acceso: se informa como token rechazado
+	scope     error // el 403 «Resource not accessible» de un token al que le falta un permiso (GitHub)
+	underBase bool  // además de la máquina, la dirección tiene que colgar de la ruta de Base (una instalación bajo una subruta)
 	anonymous string
 }
 
@@ -206,6 +207,9 @@ func (c *Core) exchange(ctx context.Context, rawURL string, payload []byte) (htt
 
 type smallKey struct{}
 
+// acceptKey lleva en el contexto otro Accept para una petición (GitHub: pedir el HTML de un texto).
+type acceptKey struct{}
+
 // checkBytes es lo más que se lee al comprobar un origen antes de tener turno.
 const checkBytes = 1 << 20
 
@@ -234,6 +238,9 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	c.spec.headers(req.Header, c.token)
+	if accept, ok := ctx.Value(acceptKey{}).(string); ok {
+		req.Header.Set("Accept", accept)
+	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -290,6 +297,8 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 			rl.Reset = c.Now().Add(time.Duration(ra) * time.Second)
 		}
 		return nil, nil, rl
+	case resp.StatusCode == http.StatusForbidden && c.token != "" && c.spec.scope != nil && bytes.Contains(body, []byte("Resource not accessible")):
+		return nil, nil, c.spec.scope
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, nil, c.spec.notFound
 	case resp.StatusCode == http.StatusUnauthorized || (resp.StatusCode == http.StatusForbidden && c.spec.forbidden):

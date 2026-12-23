@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/ajeno"
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
@@ -48,6 +49,14 @@ type Search struct {
 	Q     store.Querier
 	DB    codesearch.DB
 	JD    Reader
+
+	memo    map[string]manifestList // manifiestos ya leídos en esta petición (nil: sin recordar)
+	headers map[string]header       // C y C++: cabeceras ya seguidas en esta petición (nil: no se siguen)
+}
+
+type manifestList struct {
+	list    []manifest
+	partial bool
 }
 
 // Query es por qué símbolo se pregunta. Project ya está autorizado por quien llama.
@@ -56,6 +65,7 @@ type Query struct {
 	Name    string
 	Path    string // dónde se define; obligatorio si el nombre se define en varios archivos
 	Line    int    // con varias en el mismo archivo, cuál
+	Tx      uint64 // mirar la definición como era en ese @N; 0 es la punta
 	Range   codesearch.Range
 }
 
@@ -126,6 +136,9 @@ func (s Search) origin(ctx context.Context, in Query) (*Origin, Result, error) {
 		return nil, res, err
 	}
 	res.Tx = uint64(st.TouchTip)
+	if in.Tx > 0 && in.Tx < res.Tx {
+		res.Tx = in.Tx
+	}
 	svc := &symbols.Service{Q: s.Q}
 	if in.Path == "" {
 		defs, err := svc.Defs(ctx, p, res.Tx, in.Name, 100)
@@ -180,10 +193,10 @@ func (s Search) origin(ctx context.Context, in Query) (*Origin, Result, error) {
 		return nil, res, ErrNoDefinition
 	}
 	res.Line, res.Kind, res.Lang = def.Line, def.Kind, fs.Lang
-	o := &Origin{Name: in.Name, Kind: def.Kind, Path: in.Path, Line: def.Line, Family: familyOf(in.Path), Member: def.Scope != ""}
+	o := &Origin{Name: in.Name, Kind: def.Kind, Path: in.Path, Line: def.Line, Family: familyOf(in.Path), Member: def.Scope != "", scope: def.Scope, sig: def.Sig, home: p}
 	res.Member = o.Member
 	if o.Family == "" {
-		res.Note = "De momento se analizan Go, TypeScript, JavaScript, Python y Rust. Para lo demás, busca el nombre en el código de todos los proyectos."
+		res.Note = "De momento se analizan " + Analyzed + ". Para lo demás, busca el nombre en el código de todos los proyectos."
 		return nil, res, nil
 	}
 	read := func(path string) string { return s.read(ctx, p, res.Tx, path) }
@@ -202,11 +215,13 @@ func (s Search) origin(ctx context.Context, in Query) (*Origin, Result, error) {
 		res.Note = pyOrigin(o, manifests, isPackage, read)
 	case famRust:
 		res.Note = rustOrigin(o, cargos(manifests), src, read)
+	default:
+		res.Note = families[o.Family].origin(o, manifests, src)
 	}
 	if p.OriginProjectID != nil {
 		o.Doubt = append(o.Doubt, "este proyecto es un derivado: quien importa ese paquete puede estar usando el original")
 	}
-	res.Package, res.Modules = o.Package, o.Exact
+	res.Package, res.Modules, res.Member = o.Package, o.Exact, o.Member
 	return o, res, nil
 }
 
@@ -259,9 +274,25 @@ func (s Search) versions(ctx context.Context, sql string, args ...any) ([]versio
 
 // manifests lee los manifiestos vigentes de una familia, los de más arriba primero. partial: había más o alguno no se leyó.
 func (s Search) manifests(ctx context.Context, p store.Project, family string) (out []manifest, partial bool, err error) {
+	defer ajeno.Red("usos.manifiestos", func(e error) { out, partial, err = nil, true, e })
+	return s.manifestsHere(ctx, p, family)
+}
+
+func (s Search) manifestsHere(ctx context.Context, p store.Project, family string) (out []manifest, partial bool, err error) {
+	key := p.ID.String() + " " + family
+	if m, ok := s.memo[key]; ok {
+		return m.list, m.partial, nil
+	}
+	names, like := manifestNames[family], []string{}
+	if family == famPython {
+		like = []string{"requirements%.txt"}
+	}
+	if x := families[family]; x != nil {
+		names, like = x.manifests, append(like, x.like...)
+	}
 	list, err := s.versions(ctx, `SELECT path, tx FROM path_current
-		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR ($3::bool AND name_lower LIKE 'requirements%.txt'))
-		ORDER BY length(path), path LIMIT $4`, p.ID, manifestNames[family], family == famPython, maxManifests+1)
+		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
+		ORDER BY length(path), path LIMIT $4`, p.ID, names, like, maxManifests+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -278,6 +309,9 @@ func (s Search) manifests(ctx context.Context, p store.Project, family string) (
 			continue
 		}
 		out = append(out, manifest{Path: v.path, Src: string(data)})
+	}
+	if s.memo != nil {
+		s.memo[key] = manifestList{out, partial}
 	}
 	return out, partial, nil
 }
@@ -316,6 +350,7 @@ func (s Search) Find(ctx context.Context, actor authz.Actor, in Query) (Result, 
 	defer done()
 	wall, cancel := context.WithTimeout(ctx, codesearch.GlobalWall)
 	defer cancel()
+	s.memo, s.headers = map[string]manifestList{}, map[string]header{}
 	o, res, err := s.origin(wall, in)
 	if err != nil || o == nil || res.Note != "" {
 		return res, err
@@ -402,52 +437,69 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 		return out, "", err
 	}
 	// Los que además nombran el paquete van primero: con un nombre corriente son los que importan.
-	hint := o.Package
-	if o.Family == famGo {
-		hint = o.goName
+	hint := o.hint()
+	// Un archivo con las importaciones apuntadas que no importa el paquete no se lee. Y lo exportado por omisión se importa con
+	// cualquier nombre: ahí basta con que importe el paquete.
+	key := o.importKey()
+	// byAlias: también los que no importan el paquete por su nombre, que pueden hacerlo por un alias de tsconfig.
+	candidates := func(byAlias bool) ([]versionOf, error) {
+		return s.versions(ctx, `SELECT f.path, f.tx FROM symbol_file f
+			JOIN path_current c ON c.project_id = f.project_id AND c.path = f.path AND c.tx = f.tx AND c.live
+			WHERE f.project_id = $1 AND f.lang = ANY($3::text[])
+			  AND (f.words @> ARRAY[$2::text] OR ($7::bool AND f.words @> ARRAY[$6::text]))
+			  AND ($9::bool OR $6::text = '' OR NOT f.words @> ARRAY[$8::text] OR f.words @> ARRAY[$6::text])
+			ORDER BY (f.words @> ARRAY[$6::text]) DESC, (f.words @> ARRAY[$4::text]) DESC, f.path LIMIT $5`,
+			p.ID, o.Name, familyLangs(o.Family), hint, maxCandidates+1, key, o.isDefault && key != "", symbols.ImportsKnown, byAlias)
 	}
-	cands, err := s.versions(ctx, `SELECT f.path, f.tx FROM symbol_file f
-		JOIN path_current c ON c.project_id = f.project_id AND c.path = f.path AND c.tx = f.tx AND c.live
-		WHERE f.project_id = $1 AND f.words @> ARRAY[$2::text] AND f.lang = ANY($3::text[])
-		ORDER BY (f.words @> ARRAY[$4::text]) DESC, f.path LIMIT $5`,
-		p.ID, o.Name, familyLangs(o.Family), hint, maxCandidates+1)
-	if err != nil || len(cands) == 0 {
+	mayAlias := o.Family == famJS
+	cands, err := candidates(mayAlias)
+	if err != nil {
 		return out, "", err
+	}
+	// Por un alias, lo exportado por omisión se importa sin nombrar nada: se miran los tsconfig de quien depende del paquete.
+	byDefault := mayAlias && o.isDefault && key != ""
+	if len(cands) == 0 {
+		if !byDefault {
+			return out, "", nil
+		}
+		manifests, _, err := s.manifests(ctx, p, o.Family)
+		if err != nil || !dependsJS(manifests, []string{o.Package}) {
+			return out, "", err
+		}
+	}
+	// Los tsconfig solo se leen si algún archivo nombra el símbolo.
+	var aliases tsProject
+	if mayAlias {
+		var partial bool
+		if aliases, partial, err = s.projectAliases(ctx, p, []string{o.Package}, reads); err != nil {
+			return out, "", err
+		}
+		out.Partial = out.Partial || partial
+		if aliases == nil {
+			if cands, err = candidates(false); err != nil || len(cands) == 0 {
+				return out, "", err
+			}
+		} else if byDefault {
+			more, err := s.aliasedFiles(ctx, p, aliases, []string{o.Package})
+			if err != nil {
+				return out, "", err
+			}
+			cands = withFirst(more, cands)
+		}
 	}
 	if len(cands) > maxCandidates {
 		cands, out.Partial = cands[:maxCandidates], true
-	}
-	// Python: un proyecto con un paquete propio de ese nombre importa el suyo.
-	if o.Family == famPython {
-		top := o.Package
-		own, err := s.versions(ctx, `SELECT path, tx FROM path_current WHERE project_id = $1 AND live AND path = ANY($2::text[]) LIMIT 1`,
-			p.ID, []string{top + ".py", "src/" + top + ".py", top + "/__init__.py", "src/" + top + "/__init__.py"})
-		if err != nil || len(own) > 0 {
-			return out, "", err
-		}
 	}
 	manifests, partial, err := s.manifests(ctx, p, o.Family)
 	if err != nil {
 		return out, "", err
 	}
 	out.Partial = out.Partial || partial
-	var analyze func(path, src string) (File, bool)
-	switch o.Family {
-	case famGo:
-		mods := goMods(manifests)
-		analyze = func(path, src string) (File, bool) { return goUses(o, mods, path, src) }
-	case famJS:
-		pkgs := jsPkgs(manifests)
-		analyze = func(path, src string) (File, bool) { return jsUses(o, pkgs, path, src) }
-	case famPython:
-		if slices.ContainsFunc(manifests, func(m manifest) bool { n := m.name(); return n != "" && pyDist(n) == o.Dist }) {
-			return out, "", nil // publica ese mismo paquete: es su copia
-		}
-		analyze = func(_, src string) (File, bool) { return pyUses(o, manifests, src) }
-	case famRust:
-		crates := cargos(manifests)
-		analyze = func(path, src string) (File, bool) { return rustUses(o, crates, path, src) }
+	analyze, err := s.analyzer(ctx, o, p, manifests)
+	if err != nil || analyze == nil {
+		return out, "", err
 	}
+	analyze = aliases.uses(analyze)
 	for _, c := range cands {
 		if ctx.Err() != nil || *reads >= maxReads {
 			out.Partial = true
@@ -464,7 +516,12 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 			out.Files = append(out.Files, f)
 		}
 	}
-	// Los seguros primero.
+	trimFiles(&out)
+	return out, "", nil
+}
+
+// trimFiles deja los seguros primero y como mucho maxFiles.
+func trimFiles(out *Project) {
 	slices.SortStableFunc(out.Files, func(a, b File) int {
 		if a.Certainty != b.Certainty {
 			return strings.Compare(b.Certainty, a.Certainty) // «seguro» va después de «posible» en el alfabeto
@@ -474,5 +531,53 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 	if len(out.Files) > maxFiles {
 		out.More, out.Files = len(out.Files)-maxFiles, out.Files[:maxFiles]
 	}
-	return out, "", nil
+}
+
+// guarded es analyze con su red (internal/ajeno): el archivo con el que falla no da usos.
+func guarded(analyze func(path, src string) (File, bool)) func(path, src string) (File, bool) {
+	if analyze == nil {
+		return nil
+	}
+	return func(path, src string) (f File, ok bool) {
+		defer ajeno.Red("usos", func(error) { f, ok = File{}, false })
+		return analyze(path, src)
+	}
+}
+
+// analyzer es cómo se mira un archivo del proyecto p en busca de o, con sus manifiestos. Es nil si lo que p importa con ese
+// nombre es lo suyo. ctx ya lleva la organización de p.
+func (s Search) analyzer(ctx context.Context, o *Origin, p store.Project, manifests []manifest) (out func(path, src string) (File, bool), err error) {
+	defer ajeno.Red("usos.manifiestos", func(e error) { out, err = nil, e })
+	out, err = s.analyzerHere(ctx, o, p, manifests)
+	return guarded(out), err
+}
+
+func (s Search) analyzerHere(ctx context.Context, o *Origin, p store.Project, manifests []manifest) (func(path, src string) (File, bool), error) {
+	switch o.Family {
+	case famGo:
+		mods := goMods(manifests)
+		return func(path, src string) (File, bool) { return goUses(o, mods, path, src) }, nil
+	case famJS:
+		pkgs := jsPkgs(manifests)
+		return func(path, src string) (File, bool) { return jsUses(o, pkgs, path, src) }, nil
+	case famPython:
+		// Un proyecto con un paquete propio de ese nombre, o que publica esa distribución, importa el suyo.
+		top := o.Package
+		own, err := s.versions(ctx, `SELECT path, tx FROM path_current WHERE project_id = $1 AND live AND path = ANY($2::text[]) LIMIT 1`,
+			p.ID, []string{top + ".py", "src/" + top + ".py", top + "/__init__.py", "src/" + top + "/__init__.py"})
+		if err != nil || len(own) > 0 {
+			return nil, err
+		}
+		if slices.ContainsFunc(manifests, func(m manifest) bool { n := m.name(); return n != "" && pyDist(n) == o.Dist }) {
+			return nil, nil
+		}
+		return func(_, src string) (File, bool) { return pyUses(o, manifests, src) }, nil
+	case famRust:
+		crates := cargos(manifests)
+		return func(path, src string) (File, bool) { return rustUses(o, crates, path, src) }, nil
+	}
+	if x := families[o.Family]; x != nil {
+		return x.analyzer(ctx, s, o, p, manifests)
+	}
+	return nil, nil
 }

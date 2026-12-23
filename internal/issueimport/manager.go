@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +22,9 @@ import (
 	"jighub/internal/tope"
 )
 
+// ActiveLimit es cuántas importaciones caben a la vez en el servidor.
+func ActiveLimit() int { return maxActive }
+
 // Estado de una importación.
 const (
 	Running     = "running"
@@ -33,7 +37,7 @@ const (
 var (
 	ErrBusy    = errors.New("ya hay una importación en marcha en este proyecto: espera a que termine")
 	ErrPerson  = errors.New("ya tienes una importación en marcha: espera a que termine")
-	ErrTooMany = errors.New("hay demasiadas importaciones a la vez en este servidor: prueba en unos minutos")
+	ErrTooMany = fmt.Errorf("hay demasiadas importaciones a la vez en este servidor (caben %d en marcha, y %d comprobándose desde una misma dirección): prueba en unos minutos", maxActive, maxCheckingPerAddress)
 	errOrigin  = newErr(ErrOrigin, "elige de dónde importar: GitHub o GitLab")
 )
 
@@ -64,6 +68,8 @@ type Run struct {
 	Authenticated bool
 	By            string
 	ByID          uuid.UUID
+	ByAgent       bool      // quien importa es una cuenta de agente
+	Turn          uuid.UUID // a quién cuenta: la persona que responde por el agente, o ByID
 	Status        string
 	Total         int // 0 si el origen no lo dijo
 	Created       int
@@ -71,6 +77,10 @@ type Run struct {
 	Unchanged     int
 	Skipped       int // pull requests de GitHub, issues confidenciales de GitLab
 	Comments      int
+	Relations     int    // padres, sub-issues y bloqueos puestos
+	Pictures      int    // imágenes del origen copiadas aquí
+	Files         int    // y adjuntos que no son imágenes
+	Left          []Left // lo que se intentó copiar y no entró (copiar.go)
 	Failed        int
 	Errors        []string
 	Omitted       []string // lo que quedó fuera por un tope
@@ -111,10 +121,24 @@ type run struct {
 	mu       sync.Mutex
 	r        Run
 	done     chan struct{}
+	// pending son los issues guardados a los que les falta algo por traer (completar.go).
+	pending []pendingIssue
 	// lostReactions y lo de los asignados de un CSV solo los toca la goroutine que importa.
 	lostReactions int
 	textOnly      []string // asignados del archivo que no se asignaron (unos cuantos nombres)
 	textOnlyOn    int      // y en cuántos issues
+	// placed son las filas de un CSV que ya están en el proyecto, por número de fila (csv_relaciones.go).
+	placed map[int]csvPlaced
+	// Las relaciones juntadas para anotarlas al final (relaciones.go); también solo de esa goroutine.
+	links        []originLink
+	seenLinks    map[originLink]bool
+	linksOutside int
+	linksLost    int
+	linkFails    int // seguidos
+	linksOver    bool
+	pics         Tally             // copiar.go
+	columns      map[int]boardItem // tablero.go
+	withRefs     []int             // issues de aquí con `#N` neutralizados (referencias.go)
 }
 
 func (x *run) snap() Run {
@@ -123,6 +147,7 @@ func (x *run) snap() Run {
 	out := x.r
 	out.Errors = append([]string(nil), x.r.Errors...)
 	out.Omitted = append([]string(nil), x.r.Omitted...)
+	out.Left = append([]Left(nil), x.r.Left...)
 	return out
 }
 
@@ -153,6 +178,10 @@ type Manager struct {
 	GitHubBase string
 	// GiteaBase es la API de Gitea o Forgejo (vacío: la del servidor que escribe quien importa). Solo para pruebas.
 	GiteaBase string
+	// Hop es el transporte de las descargas fuera de la API (imágenes); nil: solo direcciones públicas. Solo para pruebas.
+	Hop http.RoundTripper
+	// Pictures guarda las imágenes de lo importado (imagenes.go); nil: siguen apuntando al origen.
+	Pictures PictureStore
 	// AllowPrivate deja que el servidor de GitLab o Gitea que escribe quien importa esté en la red interna (JIGHUB_IMPORT_ALLOW_PRIVATE).
 	AllowPrivate bool
 	// OnFinish se llama al terminar con el resumen (la web escribe ahí la auditoría).
@@ -183,6 +212,9 @@ type StartInput struct {
 	By            string
 	ByID          uuid.UUID
 	From          string // dirección de quien pide (tope.OriginKey); limita las comprobaciones a la vez
+	ByAgent       bool
+	// Turn es a quién cuenta el «una a la vez» y el turno; vacío es ByID.
+	Turn uuid.UUID
 	// Source es un origen ya preparado (un archivo CSV); con él no se miran Kind, Repo, Server ni Token.
 	Source Provider
 }
@@ -238,10 +270,13 @@ func (m *Manager) Start(ctx context.Context, p conv.Project, in StartInput) (Run
 	if err != nil {
 		return Run{}, err
 	}
+	if in.Turn == uuid.Nil {
+		in.Turn = in.ByID
+	}
 	o := prov.Origin()
 	x := &run{done: make(chan struct{}), check: in.Check, from: in.From, r: Run{
 		ID: uuid.NewString(), ProjectID: p.ID, OrgID: p.OrgID, Kind: o.Kind, Name: o.Name, Repo: o.Repo, Server: o.Server,
-		IncludeClosed: in.IncludeClosed, Authenticated: prov.Authenticated(), By: in.By, ByID: in.ByID, Status: Running, StartedAt: m.Now(),
+		IncludeClosed: in.IncludeClosed, Authenticated: prov.Authenticated(), By: in.By, ByID: in.ByID, ByAgent: in.ByAgent, Turn: in.Turn, Status: Running, StartedAt: m.Now(),
 	}}
 	// Se puede cancelar desde que se publica, también mientras se comprueba el origen.
 	base, cancel := context.WithCancel(rls.WithOrg(context.Background(), p.OrgID))
@@ -267,7 +302,7 @@ func (m *Manager) Start(ctx context.Context, p conv.Project, in StartInput) (Run
 					fromHere++
 				}
 			}
-			if in.ByID != uuid.Nil && s.ByID == in.ByID {
+			if in.Turn != uuid.Nil && s.Turn == in.Turn {
 				m.mu.Unlock()
 				return Run{}, ErrPerson
 			}
@@ -348,12 +383,12 @@ func (m *Manager) Cancel(id string) bool {
 	return true
 }
 
-// Busy dice si esa persona tiene una importación de issues en marcha.
+// Busy dice si esa persona, o un agente suyo, tiene una importación de issues en marcha.
 func (m *Manager) Busy(id uuid.UUID) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, x := range m.runs {
-		if s := x.snap(); s.Status == Running && s.ByID == id {
+		if s := x.snap(); s.Status == Running && (s.ByID == id || s.Turn == id) {
 			return true
 		}
 	}
@@ -436,7 +471,7 @@ func (m *Manager) execute(base context.Context, x *run, prov Provider, p conv.Pr
 	err := func() (err error) {
 		defer obs.Rescue("issueimport", &err)
 		x.update(func(r *Run) { r.Queued = true })
-		leased, release, err := Reserve(base, s.ByID, queueTimeout)
+		leased, release, err := Reserve(base, s.Turn, queueTimeout)
 		x.update(func(r *Run) { r.Queued = false })
 		if err != nil {
 			return err
@@ -485,10 +520,19 @@ func (m *Manager) execute(base context.Context, x *run, prov Provider, p conv.Pr
 	close(x.done)
 }
 
+// Prepare le pone a un cliente del origen lo que comparten los de este gestor (Hop). Las migraciones lo usan también con los
+// clientes de las piezas que no son los issues.
+func (m *Manager) Prepare(client any) {
+	if h, ok := client.(interface{ useHop(http.RoundTripper) }); ok && m.Hop != nil {
+		h.useHop(m.Hop)
+	}
+}
+
 // importAll trae los issues. check, si no es nil, se mira al empezar, cada recheckEvery issues y antes de escribir si ya pasó
 // recheckAfter: si falla, se para.
 func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.Project, includeClosed bool, by string, check func(context.Context) error) error {
 	seen := 0
+	m.Prepare(prov)
 	total := prov.Count(ctx, includeClosed)
 	x.update(func(r *Run) { r.Total = total })
 	o := prov.Origin()
@@ -511,6 +555,8 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 			// Va aunque la lista esté llena: es lo único que dice que se perdió el tipo.
 			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
 		}
+		x.linkOmissions()
+		x.pictureOmissions()
 		if n := prov.Oversized() - skipped; n > 0 {
 			x.omit(fmt.Sprintf("elementos de %s de más de %d MiB, que se saltaron: %d", o.Name, max.ElementBytes>>20, n))
 		}
@@ -528,7 +574,8 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 		checked = m.Now()
 		return nil
 	}
-	return prov.Issues(ctx, includeClosed, func(i Issue) error {
+	x.readBoard(ctx, prov)
+	err := prov.Issues(ctx, includeClosed, func(i Issue) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -614,6 +661,18 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 		})
 		return nil
 	})
+	// Con el cupo o un tope agotados se anota lo que ya está; cancelada o sin permiso no se escribe nada más.
+	var rl *RateLimitError
+	if lost == nil && ctx.Err() == nil && (err == nil || errors.As(err, &rl) || errors.Is(err, ErrLimit)) {
+		if lerr := m.applyLinks(ctx, x, p, by, still); lerr != nil && err == nil {
+			err = lerr
+		}
+		m.restoreRefs(ctx, x, p, prov.Origin())
+		if serr := m.settle(ctx, x, p, err == nil); serr != nil && err == nil {
+			err = serr
+		}
+	}
+	return err
 }
 
 // failed cuenta un issue que no entró. De un archivo CSV se listan todas las filas; de los demás orígenes, las primeras.
@@ -665,6 +724,12 @@ func (m *Manager) importRow(ctx context.Context, x *run, p conv.Project, o Origi
 		return res, false, 0, err
 	}
 	if st.Known {
+		if !st.Moved && len(i.csv.links) > 0 {
+			if err := still(false); err != nil {
+				return res, false, 0, err
+			}
+			m.relate(ctx, x, p, i.csv, csvPlaced{number: st.Number}, by)
+		}
 		return issues.ImportResult{Number: st.Number}, true, 0, nil
 	}
 	in, err := csvInput(ctx, o.Repo, i, by)
@@ -695,8 +760,9 @@ func (m *Manager) importRow(ctx context.Context, x *run, p conv.Project, o Origi
 		x.omit(fmt.Sprintf("Fila %d, %s", i.Number, why))
 	}
 	if n := i.csv.moreNotes; n > 0 {
-		x.omit(fmt.Sprintf("Fila %d: %d comentarios más", i.Number, n))
+		x.omit(fmt.Sprintf("Fila %d: %d avisos más", i.Number, n))
 	}
+	m.relate(ctx, x, p, i.csv, csvPlaced{number: res.Number, created: res.Created}, by)
 	return res, false, res.NewComments, nil
 }
 
@@ -714,7 +780,15 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 	// GitLab no da las notas sin token: lo importado así se quedó sin ellas y se recogen al volver con uno.
 	owed := st.Known && st.Comments == 0 && i.Comments > 0 && o.Kind == KindGitLab && prov.Authenticated()
 	if st.Known && (st.Moved || (stale && !owed)) {
-		return issues.ImportResult{Number: st.Number}, true, 0, nil
+		res = issues.ImportResult{Number: st.Number}
+		if !st.Moved { // lo que la vez anterior no se pudo completar se vuelve a intentar
+			if st.Pending {
+				err = m.finishIssue(ctx, x, prov, p, i, st.Number, still)
+			} else {
+				m.bringPictures(ctx, x, prov, p, st.Number, i.Number)
+			}
+		}
+		return res, err == nil, 0, err
 	}
 	var cs []Comment
 	// La cuenta sola no basta: con uno borrado y otro nuevo es la misma. Lo ya guardado se reconoce por su id.
@@ -734,7 +808,11 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 		}
 	}
 	if stale && len(cs) == 0 { // sin nada que recoger no se vuelven a poner etiquetas ni asignados
-		return issues.ImportResult{Number: st.Number}, true, 0, nil
+		res = issues.ImportResult{Number: st.Number}
+		if st.Pending {
+			err = m.finishIssue(ctx, x, prov, p, i, st.Number, still)
+		}
+		return res, err == nil, 0, err
 	}
 	if err := still(false); err != nil { // pedir el hilo puede haber llevado mucho
 		return res, false, 0, err
@@ -750,17 +828,46 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 		}
 		i.Reactions = got
 	}
+	links, err := x.readLinks(ctx, prov, i)
+	if err != nil {
+		return res, false, 0, err
+	}
 	matched, unmatched, err := m.svc.MatchAssignees(ctx, p, i.Assignees)
 	if err != nil {
 		return res, false, 0, err
+	}
+	board := x.columns[i.Number]
+	if board.Fields != "" {
+		i.Body = strings.TrimSpace(i.Body + "\n\nEn GitHub Projects: " + board.Fields + ".")
 	}
 	in, err := ToInput(o, i, cs, matched, unmatched, by)
 	if err != nil {
 		return res, false, 0, err
 	}
+	if board.Column != "" { // el tablero manda sobre las etiquetas
+		in.Column = board.Column
+	}
+	if in.Due == "" {
+		in.Due = board.Due
+	}
+	if in.Estimate == nil {
+		in.Estimate = board.Estimate
+	}
+	escaped := strings.Contains(in.Body, `\#`) || slices.ContainsFunc(in.Comments, func(c issues.ImportComment) bool { return strings.Contains(c.Body, `\#`) })
+	in.Pending = escaped || links.lost || len(links.list) > 0
 	res, err = m.svc.Import(ctx, p, in)
 	if err != nil {
 		return res, false, 0, err
+	}
+	x.keepLinks(links)
+	if res.Created || res.NewComments > 0 || st.Pending {
+		m.bringPictures(ctx, x, prov, p, res.Number, i.Number)
+		if escaped {
+			x.withRefs = append(x.withRefs, res.Number)
+		}
+	}
+	if (in.Pending || st.Pending) && !links.lost {
+		x.pending = append(x.pending, pendingIssue{source: in.Source, number: in.SourceNumber, others: escaped || len(links.list) > 0})
 	}
 	return res, false, res.NewComments, nil
 }

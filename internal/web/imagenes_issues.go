@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -22,6 +24,7 @@ import (
 	"jighub/internal/imaging"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
+	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -40,6 +43,13 @@ func issueImagesOn(ctx context.Context) bool {
 func (s *Server) routesIssueImages(p *http.ServeMux) {
 	b := "/{org}/{proj}/issues/-"
 	p.HandleFunc("GET "+b+"/imagen/{id}", s.project(s.issueImage))
+	// Los archivos copiados del origen: también con token, para que un agente o jh los puedan bajar.
+	p.HandleFunc("GET "+b+"/archivo/{id}", sinCopia(s.projectBearer(s.issueFile)))
+	// Lo mismo desde la página de una discusión: su texto nombra `-/imagen/{id}` con la ruta relativa, que así sigue valiendo
+	// si se traslada a otro proyecto. Se apagan con las discusiones (internal/secciones).
+	d := "/{org}/{proj}/discusiones/-"
+	p.HandleFunc("GET "+d+"/imagen/{id}", s.project(s.issueImage))
+	p.HandleFunc("GET "+d+"/archivo/{id}", sinCopia(s.projectBearer(s.issueFile)))
 	if s.cfg.IssueImages {
 		p.HandleFunc("POST "+b+"/imagenes", s.project(s.issueImageUpload))
 	}
@@ -59,6 +69,7 @@ func (s *Server) issueImage(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
+	v.SinIssues = secciones.Off(ref.Project, secciones.Issues)
 	mime, data, err := s.conv.IssueImage(ctx, ref.Project.ID, id, v)
 	if errors.Is(err, conv.ErrNotFound) {
 		s.notFound(w, r)
@@ -76,6 +87,42 @@ func (s *Server) issueImage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Content-Disposition", "inline")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	_, _ = w.Write(data)
+}
+
+// issueFile entrega un adjunto copiado del origen, con la regla de issueImage. Venga como venga, es una descarga: nada de lo
+// que se copia de fuera se interpreta en este dominio.
+func (s *Server) issueFile(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	ctx := r.Context()
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
+	v.SinIssues = secciones.Off(ref.Project, secciones.Issues)
+	name, data, err := s.conv.IssueFile(ctx, ref.Project.ID, id, v)
+	if errors.Is(err, conv.ErrNotFound) {
+		s.notFound(w, r)
+		return
+	}
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el archivo", "Vuelve a intentarlo en unos segundos.")
+		return
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", disposition)
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	_, _ = w.Write(data)
 }

@@ -1,0 +1,25 @@
+package web
+
+import (
+	"jighub/internal/prevision"
+	"jighub/internal/web/ui"
+)
+
+// «Cuánto queda»: las frases las arma internal/prevision; los nombres de agentes que lleven se pintan como texto.
+
+templ swarmForecastPanel(f *prevision.Forecast) {
+	if f != nil {
+		@ui.Panel(ui.PanelProps{Title: "Cuánto queda (estimación)"}) {
+			@swarmForecastLines(f)
+		}
+	}
+}
+
+templ swarmForecastLines(f *prevision.Forecast) {
+	<ul class="lista-agentes" role="list">
+		for _, l := range f.Lines() {
+			<li><p class="sub-hecho">{ l }</p></li>
+		}
+	</ul>
+	<p class="caja-nota">{ f.Note }</p>
+}

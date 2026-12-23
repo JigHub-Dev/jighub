@@ -53,3 +53,33 @@ func PathAuthors(ctx context.Context, db querier, project uuid.UUID, rel string,
 		return a, err
 	})
 }
+
+// MaxRecentChanges son los cambios que se dan como «lo que entró hace poco» en una ruta.
+const MaxRecentChanges = 5
+
+// RecentChange es un cambio de principal que tocó una ruta.
+type RecentChange struct {
+	Tx                  int64
+	Kind, Agent, Motive string
+	LandedAt            time.Time
+}
+
+const recentChangesSQL = `SELECT i.tx, i.kind, i.agent, i.motive, i.landed_at FROM trunk_index i
+WHERE i.project_id = $1 AND i.tx <= $2 AND i.kind <> 'import'
+  AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx
+      AND (t.path = $3 OR (t.path ~>=~ ($3 || '/') AND t.path ~<~ ($3 || '0'))))
+ORDER BY i.tx DESC LIMIT $4`
+
+// RecentChanges son los últimos cambios hasta upTo que tocaron rel, el más nuevo primero. El motivo va como se escribió: quien
+// lo enseña le tapa las claves.
+func RecentChanges(ctx context.Context, db querier, project uuid.UUID, rel string, upTo int64) ([]RecentChange, error) {
+	rows, err := db.Query(ctx, recentChangesSQL, project, upTo, rel, MaxRecentChanges)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (RecentChange, error) {
+		var c RecentChange
+		err := row.Scan(&c.Tx, &c.Kind, &c.Agent, &c.Motive, &c.LandedAt)
+		return c, err
+	})
+}

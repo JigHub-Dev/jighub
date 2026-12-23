@@ -57,7 +57,7 @@ func TestReleaseFeedLatestAndTokenDownload(t *testing.T) {
 		t.Fatalf("tipo del feed: %q", ct)
 	}
 	b = expect(t, w, 200, "<entry>", "http://localhost:8080/equipo/jig/versiones/v0.1", "<title>Primera</title>", "&lt;strong&gt;a mano&lt;/strong&gt;", `term="preliminar"`, `rel="self"`)
-	if w.Header().Get("Last-Modified") == "" || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Header().Get("ETag") == "" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("cabeceras del feed de un proyecto privado: %v", w.Header())
 	}
 	// «Última» salta a la última publicada que no es preliminar.

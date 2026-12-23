@@ -370,7 +370,7 @@ func TestBorrarLaCuentaSoloBorraLoQueSeVio(t *testing.T) {
 	t.Cleanup(web.OpenAccountClosingForTest())
 	e := newEnv(t)
 	e.login(t)
-	svc, _ := e.withOnboarding(t)
+	svc := e.withOnboarding(t)
 	jd := &jigConID{memJigd: &memJigd{names: []string{"solo-uno", "solo-dos"}}, ids: map[string]string{"solo-uno": "id-uno", "solo-dos": "id-dos"}}
 	svc.JD = jd
 	// Beto se queda con la instalación; ana es la única de «solo», así que sus dos proyectos se van con ella.

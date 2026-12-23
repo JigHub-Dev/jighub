@@ -50,7 +50,7 @@ func (s *Server) ownCard(w http.ResponseWriter, r *http.Request, ref ProjectRef)
 	etag := `"imagen-` + version + `"`
 	h := w.Header()
 	h.Set("ETag", etag)
-	h.Set("Cache-Control", "public, max-age="+strconv.Itoa(cardMaxAge))
+	h.Set("Cache-Control", "public, no-cache")
 	if etagMatch(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return true

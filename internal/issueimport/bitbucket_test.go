@@ -29,16 +29,6 @@ func TestBitbucketParse(t *testing.T) {
 			t.Errorf("%q no debería aceptarse: %+v", in, r)
 		}
 	}
-	for _, in := range []string{"acme", "bitbucket.org/acme", "https://bitbucket.org/acme/", "https://bitbucket.org/acme/workspace/repositories"} {
-		if ws, err := issueimport.ParseBitbucketWorkspace(in); err != nil || ws != "acme" {
-			t.Errorf("%q: %q, %v", in, ws, err)
-		}
-	}
-	for _, in := range []string{"", "acme/app", "https://otro.test/acme", "a b"} {
-		if ws, err := issueimport.ParseBitbucketWorkspace(in); err == nil {
-			t.Errorf("%q no debería aceptarse: %q", in, ws)
-		}
-	}
 }
 
 func TestBitbucketVisibilityInDoubtIsPrivate(t *testing.T) {
@@ -83,7 +73,7 @@ func TestBitbucketNextPageNeverLeavesTheAPI(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"values": []any{map[string]any{"full_name": "acme/app"}}, "next": other.URL + "/repositories/acme?page=2"})
 	}))
 	t.Cleanup(srv.Close)
-	_, _, err := bitbucketClient(srv.URL, "secreto-de-prueba").AccountRepos(context.Background())
+	err := bitbucketClient(srv.URL, "secreto-de-prueba").Items(context.Background(), "/pullrequests", nil, 0, func(json.RawMessage) error { return nil })
 	if err == nil {
 		t.Error("una página siguiente en otra máquina no se sigue")
 	}

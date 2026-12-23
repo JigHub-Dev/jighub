@@ -76,7 +76,8 @@ func (s *Service) SAMLConfig(conn store.SsoConnection, ref string) (sso.SAMLConf
 		return sso.SAMLConfig{}, errors.New("la conexión no es SAML")
 	}
 	cfg := sso.SAMLConfig{IDPEntityID: conn.Issuer, SSOURL: conn.SamlSsoUrl, IDPCerts: conn.SamlIdpCerts, SPEntityID: sso.SPEntityID(d.BaseURL, ref),
-		ACSURL: sso.SPACS(d.BaseURL, ref), SignRequests: conn.SamlSignRequests, AttrEmail: conn.SamlAttrEmail, AttrName: conn.SamlAttrName}
+		ACSURL: sso.SPACS(d.BaseURL, ref), SignRequests: conn.SamlSignRequests, AttrEmail: conn.SamlAttrEmail, AttrName: conn.SamlAttrName,
+		AttrGroups: conn.GroupsAttr}
 	open := func(sealed []byte, cert string) (*sso.SPKey, error) {
 		der, err := secretbox.Open(d.MasterKey, samlAAD(conn.ID), sealed)
 		if err != nil {
@@ -259,6 +260,9 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 				SamlSpCertExpires: pgtype.Timestamptz{Time: k.Expires, Valid: true}}); err != nil {
 				return err
 			}
+			if err := q.SetSAMLCertExpiry(ctx, store.SetSAMLCertExpiryParams{ID: conn.ID, Expires: pgtype.Timestamptz{Time: latestExpiry(idp.Certs), Valid: true}}); err != nil {
+				return err
+			}
 			return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSOConnectionCreated, ResourceKind: "sso_connection", ResourceID: conn.ID.String(), IP: c.IP,
 				Detail: map[string]any{"protocolo": "saml", "emisor": conn.Issuer, "dominios": domains, "rol": conn.DefaultRole, "huellas": fingerprints(idp.Certs),
 					"firma_peticiones": in.SignRequests, "iniciada_por_el_proveedor": in.IdPInitiated}}.By(c.Actor))
@@ -292,6 +296,9 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 		if conn, err = q.UpdateSAMLConnection(ctx, store.UpdateSAMLConnectionParams{ID: cur.ID, Name: in.Name, AllowedDomains: domains, DefaultRole: string(in.DefaultRole), JitEnabled: in.JIT,
 			AcceptedAmr: nonNil(amr), SessionHours: int32(in.SessionHours), SamlSsoUrl: idp.SSOURL, SamlIdpCerts: certs, SamlMetadataUrl: idp.MetadataURL, SamlAttrEmail: in.AttrEmail,
 			SamlAttrName: in.AttrName, SamlSignRequests: in.SignRequests, SamlIdpInitiated: in.IdPInitiated, TestedAt: tested}); err != nil {
+			return err
+		}
+		if err := q.SetSAMLCertExpiry(ctx, store.SetSAMLCertExpiryParams{ID: cur.ID, Expires: pgtype.Timestamptz{Time: latestExpiry(idp.Certs), Valid: true}}); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSOConnectionUpdated, ResourceKind: "sso_connection", ResourceID: conn.ID.String(), IP: c.IP,

@@ -354,13 +354,16 @@ func TestTraspasoConservaLaFecha(t *testing.T) {
 
 // Una consulta que lea project_roles a secas daría por bueno un acceso vencido. Las de esta lista necesitan la tabla entera
 // (borrar, fechar, contar lo que queda guardado o entregar a alguien sus propios datos). DeleteVetoedProjectRoles solo borra,
-// antes de un traspaso, a quien el destino vetó: por la vista se dejaría las filas vencidas y viajarían con el proyecto.
+// antes de un traspaso, a quien el destino vetó: por la vista se dejaría las filas vencidas y viajarían con el proyecto. Lo mismo
+// DropAgentProjectRolesOutside con los de un agente que cambia de responsable. ListCustomRoles cuenta los titulares guardados y
+// ListCustomRoleProjects mira también los vencidos: quien edita un rol propio debe tener lo que añade allí donde se puede reactivar.
 func TestNadieLeeLosAccesosVencidos(t *testing.T) {
 	entera := map[string]bool{
 		"ListDatedProjectRoles": true, "ListExpiredProjectRoles": true, "DeleteExpiredProjectRole": true, "GetProjectRoleChain": true,
 		"CountAccessLeft": true, "DeleteProjectRole": true, "DeleteDirectProjectRoles": true,
 		"BajaBloquearOrgs": true, "BajaPertenencias": true, "CortarRolesEnOrg": true, "MisDatosAccesos": true, "ScimDeleteProjectRolesOfUser": true,
-		"DeleteVetoedProjectRoles": true,
+		"DeleteVetoedProjectRoles":     true,
+		"DropAgentProjectRolesOutside": true, "ListCustomRoles": true, "ListCustomRoleProjects": true,
 	}
 	files, err := filepath.Glob("../store/queries/*.sql")
 	if err != nil || len(files) == 0 {

@@ -24,6 +24,9 @@ type pathWatchVM struct {
 	Page
 	Base  string // la dirección de esta página
 	Paths []pathWatchRow
+	// Lo seguido dentro de los archivos (avisos_codigo.go), lo que viene escrito en la dirección y a dónde va el formulario.
+	Code                                     []codeWatchRow
+	CodeAction, PrePath, PreSymbol, PreLines string
 }
 
 type pathWatchRow struct{ Path, History string }
@@ -43,6 +46,19 @@ func (s *Server) pathWatchPage(w http.ResponseWriter, r *http.Request, ref Proje
 	for _, p := range paths {
 		vm.Paths = append(vm.Paths, pathWatchRow{Path: p, History: codeLinks{Base: ref.Base(), AtTip: true}.History(p)})
 	}
+	code, err := s.codeWatches().List(r.Context(), ref.Project.ID, u.ID)
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus avisos", "Vuelve a cargar en unos segundos.")
+		return
+	}
+	for _, c := range code {
+		vm.Code = append(vm.Code, codeWatchRow{ID: c.ID.String(), Path: c.Path, What: codeWhat(c), Lost: c.Lost, Users: c.Users,
+			History: codeLinks{Base: ref.Base(), AtTip: true}.History(c.Path)})
+	}
+	q := r.URL.Query()
+	vm.CodeAction = ref.Base() + "/avisos-de-codigo"
+	vm.PrePath, vm.PreSymbol, vm.PreLines = q.Get("ruta"), q.Get("funcion"), q.Get("lineas")
 	s.render(w, r, http.StatusOK, pathWatchView(vm))
 }
 

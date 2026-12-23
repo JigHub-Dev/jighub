@@ -49,6 +49,7 @@ type SAMLConfig struct {
 	ForceAuthn bool
 	AttrEmail  string
 	AttrName   string
+	AttrGroups string
 	// Now permite fijar la hora en las pruebas; vacío es time.Now.
 	Now func() time.Time
 }
@@ -380,7 +381,7 @@ func checkSAMLResponse(cfg SAMLConfig, sp *saml2.SAMLServiceProvider, resp *type
 	if len(name) > 200 {
 		name = name[:200]
 	}
-	cl := Claims{Issuer: cfg.IDPEntityID, Subject: subject, Email: email, Name: strings.TrimSpace(name), AMR: samlAMR(&a, names)}
+	cl := Claims{Issuer: cfg.IDPEntityID, Subject: subject, Email: email, Name: strings.TrimSpace(name), AMR: samlAMR(&a, names), Groups: samlGroups(names, cfg.AttrGroups)}
 	if st := a.AuthnStatement; st != nil && st.AuthnInstant != nil {
 		cl.AuthTime = *st.AuthnInstant
 	}

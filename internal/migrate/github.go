@@ -278,8 +278,11 @@ func (g *GitHub) Conversation(ctx context.Context, number int) ([]Comment, error
 	}
 	add := func(kind string) func(c) error {
 		return func(x c) error {
-			if strings.TrimSpace(x.Body) == "" { // una reseña sin texto (solo «aprobado») no dice nada que guardar
-				return nil
+			if strings.TrimSpace(x.Body) == "" { // de lo que no trae texto solo se guarda quién aprobó o pidió cambios
+				if kind != CommentReview || (x.State != "APPROVED" && x.State != "CHANGES_REQUESTED") {
+					return nil
+				}
+				x.Body = noReviewText
 			}
 			cm := Comment{Kind: kind, ID: x.ID, Author: login(x.User), Body: x.Body, URL: x.HTMLURL, Path: x.Path, CreatedAt: x.CreatedAt}
 			cm.Line = x.Line
@@ -315,9 +318,9 @@ func (g *GitHub) ImportIssues(ctx context.Context, env IssueEnv, progress func(I
 		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."}
 	}
 	neutral := func(x issueimport.Run) IssueProgress {
-		return IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Errors: x.Errors, Omitted: x.Omitted}
+		return IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Relations: x.Relations, Pictures: x.Pictures, Files: x.Files, Left: x.Left, Errors: x.Errors, Omitted: x.Omitted}
 	}
-	run, err := env.Manager.ImportIssues(ctx, g.gh, env.Project, env.IncludeClosed, env.By, env.Check, func(x issueimport.Run) {
+	run, err := env.Manager.ImportIssues(ctx, g.gh, env.Project, env.IncludeClosed, env.By, env.ByID, env.Check, func(x issueimport.Run) {
 		if progress != nil {
 			progress(neutral(x))
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/issueimport"
@@ -47,6 +48,7 @@ func (s *Server) importManager() *issueimport.Manager {
 		s.imp = issueimport.NewManager(s.issues)
 		s.imp.AllowPrivate = s.cfg.ImportAllowPrivate || s.cfg.Dev
 		s.imp.OnFinish = s.issueImportFinished
+		s.imp.Pictures = importedPictures{s}
 	}
 	return s.imp
 }
@@ -64,12 +66,28 @@ func (s *Server) issueImportFinished(r issueimport.Run) {
 	}
 	detail := map[string]any{
 		"origen": r.Kind, "servidor": r.Server, "repo": r.Repo, "estado": r.Status, "importados": r.Created, "actualizados": r.Updated, "sin_cambios": r.Unchanged,
-		"comentarios": r.Comments, "errores": r.Failed, "con_token": r.Authenticated, "incluye_cerrados": r.IncludeClosed,
+		"comentarios": r.Comments, "relaciones": r.Relations, "imagenes": r.Pictures, "archivos": r.Files, "errores": r.Failed, "con_token": r.Authenticated, "incluye_cerrados": r.IncludeClosed,
+	}
+	kind := "person"
+	if r.ByAgent {
+		kind = "agent"
 	}
 	s.audit.Log(rls.WithOrg(context.Background(), r.OrgID), audit.Event{
-		OrgID: &r.OrgID, ActorID: r.ByID, ActorKind: "person", Action: auditIssuesImportFinish, ResourceKind: "project", ResourceID: r.ProjectID.String(),
+		OrgID: &r.OrgID, ActorID: r.ByID, ActorKind: kind, Action: auditIssuesImportFinish, ResourceKind: "project", ResourceID: r.ProjectID.String(),
 		Result: res, Detail: detail,
 	})
+}
+
+// issueSourceTools es lo que la API usa para importar lo mismo que esta pantalla (api/issues_importar.go).
+func (s *Server) issueSourceTools() api.IssueSourceTools {
+	return api.IssueSourceTools{Manager: s.importManager, Check: s.importCheck,
+		// s.mig se conecta después de armar la API (SetMigrations): se mira en cada petición.
+		Claim: func(ctx context.Context, account uuid.UUID) (func(), error) {
+			if s.mig == nil {
+				return func() {}, nil
+			}
+			return s.mig.Claim(ctx, account)
+		}}
 }
 
 // IssueImportVM es el dato del formulario de importación.

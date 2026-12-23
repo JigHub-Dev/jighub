@@ -64,3 +64,21 @@ SELECT EXISTS (
     SELECT 1 FROM task_secret_runners t JOIN runners r ON r.id = t.runner_id
     WHERE t.project_id = $1 AND t.runner_id = $2 AND r.revoked_at IS NULL
 );
+
+-- name: ProjectUsesSecretRunner :one
+-- Si alguna máquina asignada al proyecto y sin revocar recibe secretos, de este proyecto o de otro.
+SELECT EXISTS (
+    SELECT 1 FROM runner_projects rp
+    JOIN runners r ON r.id = rp.runner_id
+    JOIN task_secret_runners t ON t.runner_id = rp.runner_id
+    WHERE rp.project_id = $1 AND r.revoked_at IS NULL
+);
+
+-- name: GetTaskRetention :one
+SELECT run_days, file_days FROM task_retention WHERE project_id = $1;
+
+-- name: UpsertTaskRetention :exec
+INSERT INTO task_retention (project_id, run_days, file_days, updated_by)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (project_id) DO UPDATE
+SET run_days = EXCLUDED.run_days, file_days = EXCLUDED.file_days, updated_by = EXCLUDED.updated_by, updated_at = now();

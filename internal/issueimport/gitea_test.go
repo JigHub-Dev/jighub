@@ -62,21 +62,6 @@ func TestGiteaParse(t *testing.T) {
 			t.Errorf("%q %q no debería aceptarse: %+v", c.server, c.repo, p)
 		}
 	}
-	for _, c := range []struct{ server, account string }{
-		{"", "https://codeberg.org/acme"}, {"", "codeberg.org/acme"}, {"codeberg.org", "acme"},
-	} {
-		p, err := issueimport.ParseGiteaAccount(c.server, c.account)
-		if err != nil || p.Server != "https://codeberg.org" || p.Path != "acme" {
-			t.Errorf("%q %q: %+v, %v", c.server, c.account, p, err)
-		}
-	}
-	for _, c := range []struct{ server, account string }{
-		{"", "acme"}, {"", "http://codeberg.org/acme"}, {"https://otro.test", "https://codeberg.org/acme"}, {"codeberg.org", "acme/app"},
-	} {
-		if p, err := issueimport.ParseGiteaAccount(c.server, c.account); err == nil {
-			t.Errorf("%q %q no debería aceptarse: %+v", c.server, c.account, p)
-		}
-	}
 }
 
 // La dirección que se guarda para volver a abrir un repositorio tiene que dar el mismo.
@@ -92,10 +77,6 @@ func TestGiteaRefOpensTheSameRepository(t *testing.T) {
 				t.Errorf("%q: %+v se vuelve %+v, %v", p.Ref(), p, q, err)
 			}
 		}
-	}
-	p, err := issueimport.ParseGiteaAccount("", "https://git.ejemplo.test/gitea/acme")
-	if err != nil || p.Server != "https://git.ejemplo.test/gitea" || p.Path != "acme" {
-		t.Errorf("cuenta: %+v, %v", p, err)
 	}
 }
 

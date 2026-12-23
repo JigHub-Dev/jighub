@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	ErrLimit = errors.New("llegaste al tope de rutas seguidas: quita alguna antes de añadir otra")
+	ErrLimit = errors.New("llegaste al tope de rutas seguidas (" + strconv.Itoa(MaxPerProject) + " por proyecto y " + strconv.Itoa(MaxTotal) + " en total): quita alguna antes de añadir otra")
 	ErrPath  = errors.New("esa ruta no vale: escribe la de un archivo o una carpeta, como src/web o docs/API.md")
 )
 

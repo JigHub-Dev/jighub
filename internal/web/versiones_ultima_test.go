@@ -47,6 +47,8 @@ func TestReleaseLatestDownload(t *testing.T) {
 	goes(e, "jig-v0.1.zip", "/v0.1/descargar/jig-v0.1.zip")
 	goes(e, "Herramienta.BIN", "/v0.1/descargar/herramienta.bin")
 	goes(e, "herramienta.bin.sha256", "/v0.1/descargar/herramienta.bin.sha256")
+	goes(e, "SHA256SUMS", "/v0.1/descargar/SHA256SUMS")
+	expect(t, e.get(t, base+"/v0.1/descargar/SHA256SUMS"), 200, "  herramienta.bin")
 
 	// Lo que la última no tiene es 404, también lo de otra versión y lo que intenta salirse.
 	for _, name := range []string{"nada.zip", "jig-v0.2-rc1.zip", "codigo.rar", "..%2F..%2Fv0.2-rc1", "%2F%2Fejemplo.test", ".sha256"} {
@@ -57,7 +59,8 @@ func TestReleaseLatestDownload(t *testing.T) {
 	}
 
 	// La página de la última enseña la dirección fija; la de otra, no.
-	expect(t, e.get(t, base+"/v0.1"), 200, "/equipo/jig/versiones/ultima/descargar/codigo.tar.gz")
+	expect(t, e.get(t, base+"/v0.1"), 200, "/equipo/jig/versiones/ultima/descargar/codigo.tar.gz",
+		"/v0.1/descargar/SHA256SUMS", "subido por ") // las sumas enlazadas y quién subió el adjunto
 	if b := body(e.get(t, base+"/v0.2-rc1")); strings.Contains(b, "versiones/ultima/descargar/") {
 		t.Fatal("una preliminar enseña la dirección de la última")
 	}

@@ -1,0 +1,47 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/proposals"
+)
+
+// Propuestas encadenadas (proposals/cadena.go): el orden de la cadena en la página de una propuesta.
+
+func propChainHref(vm PropVM, number int) string {
+	return vm.CV.Proj.Base() + "/propuestas/" + strconv.Itoa(number)
+}
+
+templ propChainLink(vm PropVM, l proposals.Link) {
+	<a href={ templ.SafeURL(propChainHref(vm, l.Number)) } title={ l.Title }>{ propN(l.Number) }</a>
+	if l.State == proposals.StateMerged {
+		{ " (entró)" }
+	} else if l.State == proposals.StateClosed {
+		{ " (cerrada)" }
+	} else if l.State == proposals.StateDraft {
+		{ " (borrador)" }
+	}
+}
+
+templ propChain(vm PropVM) {
+	if len(vm.Cadena.Below) > 0 || len(vm.Cadena.Above) > 0 {
+		<p class="mut">
+			Cadena, de abajo arriba:
+			for _, l := range vm.Cadena.Below {
+				@propChainLink(vm, l)
+				{ " → " }
+			}
+			<strong>esta</strong>
+			for _, l := range vm.Cadena.Above {
+				{ " → " }
+				@propChainLink(vm, l)
+			}
+		</p>
+		if vm.Cadena.Status != "" {
+			<p class="mut" role="status">{ vm.Cadena.Status }</p>
+		}
+	}
+	if vm.SignedIn && vm.P.State == proposals.StateOpen {
+		<p><a href={ templ.SafeURL(vm.CV.Proj.Base() + "/propuestas/nueva?sobre=" + strconv.Itoa(vm.P.Number)) }>Proponer encima de esta</a></p>
+	}
+}

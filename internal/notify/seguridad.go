@@ -25,6 +25,7 @@ var securityActions = []string{
 	audit.TokenRotated, audit.OAuthGrantCreated, audit.AccountEmailChangeRequested, audit.AccountEmailChanged, audit.LoginEmailRecovery,
 	audit.DeviceApproved, audit.DeviceReuse, audit.AccessCut, audit.InstanceAdminGranted, audit.UserDisabled, audit.ProjectTransferNotice,
 	audit.SSOTokenRequired, audit.AccountRenamed, audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkNotice,
+	audit.RecoveryLinkCreated,
 }
 
 // Quién cambió la dirección, cuando no fue la propia persona desde sus ajustes (detalle «origen» de la auditoría).
@@ -163,6 +164,12 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 			title = "Se borró un webhook de una organización tuya"
 			end = ". Ese destino deja de recibir los eventos: si no lo esperabas, habla con quien lo hizo."
 		}
+		if text("limitado") != "" && text("cambio") != "borró" {
+			end += " Como lo hizo un agente, solo entrega lo de los proyectos que ese agente puede ver hoy; el límite se quita cuando una persona dueña escribe otra vez el destino."
+		}
+		if handle := text("responsable"); handle != "" {
+			end += " Por ese agente responde @" + handle + "."
+		}
 		who := "Alguien"
 		if handle := text("por"); handle != "" {
 			who = "@" + handle
@@ -186,6 +193,9 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 		return "Se levantó una baja SCIM en tu organización", "@" + text("por") + " levantó la marca de baja de " + text("correo") + " en " + text("organización") +
 			". Si no lo esperabas, revisa la auditoría de la organización.", "/orgs/" + text("organización") + "/auditoria"
 	// Los dos los hace otra persona: sin su IP ni el consejo de «si no fuiste tú».
+	case audit.RecoveryLinkCreated:
+		return "Se creó un enlace para entrar en tu cuenta", "Quien administra el servidor creó un enlace de un solo uso, que vale 15 minutos y abre tu cuenta. " +
+			"Si no lo pediste, habla con quien administra la instalación y revisa tus sesiones.", "/ajustes/sesiones"
 	case audit.InstanceAdminGranted:
 		return "Ahora administras esta instalación", "Si no lo esperabas, revísalo con quien administra la instalación.", "/ajustes/seguridad"
 	case audit.UserDisabled:
@@ -276,5 +286,7 @@ func (h *Hub) PublishSecurity(ctx context.Context) (int, error) {
 			sent++
 		}
 	}
-	return sent, nil
+	// Y los cambios sensibles de una organización, a sus dueños (organizacion.go).
+	org, err := h.publishOrgChanges(ctx)
+	return sent + org, err
 }

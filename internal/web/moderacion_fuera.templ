@@ -1,0 +1,59 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/community"
+	"jighub/internal/web/ui"
+)
+
+// outsidePanel: lo abierto por cuentas sin rol en el proyecto, para revisarlo y cerrarlo de una vez.
+templ outsidePanel(a *AdvVM) {
+	<section class="seccion" aria-labelledby="fu-t">
+		<h2 id="fu-t">Lo que llega de fuera</h2>
+		if len(a.Outside.Issues)+len(a.Outside.Discussions)+len(a.Outside.Proposals) == 0 {
+			<p class="mut">No hay nada abierto por cuentas sin rol en el proyecto.</p>
+		} else {
+			<p class="mut">Lo abierto por cuentas sin rol en el proyecto. Marca lo que no va a seguir y ciérralo de una vez; se puede reabrir.</p>
+			if a.Outside.More {
+				<p class="mut">Hay más cosas abiertas de las que se miran: aparecen al cerrar estas.</p>
+			}
+			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/fuera") }>
+				@outsideList("Issues", "issue", a.ProjectBase+"/issues/", a.Outside.Issues)
+				@outsideList("Discusiones", "discusion", a.ProjectBase+"/discusiones/", a.Outside.Discussions)
+				@outsideList("Propuestas", "propuesta", a.ProjectBase+"/propuestas/", a.Outside.Proposals)
+				<fieldset class="opciones">
+					<legend>Motivo</legend>
+					<label class="opcion">
+						<input type="radio" name="motivo" value="no-se-hara" checked/>
+						<span>No se va a hacer</span>
+					</label>
+					<label class="opcion">
+						<input type="radio" name="motivo" value="resuelto"/>
+						<span>Ya está resuelto</span>
+					</label>
+				</fieldset>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar lo marcado", Type: "submit"})
+				</div>
+			</form>
+		}
+	</section>
+}
+
+templ outsideList(title, field, base string, items []community.OutsideItem) {
+	if len(items) > 0 {
+		<fieldset class="opciones">
+			<legend>{ title }</legend>
+			for _, x := range items {
+				<label class="opcion">
+					<input type="checkbox" name={ field } value={ strconv.Itoa(x.Number) }/>
+					<span>
+						<a href={ templ.SafeURL(base + strconv.Itoa(x.Number)) }>{ "#" + strconv.Itoa(x.Number) } { x.Title }</a>
+						<small>{ outsideAuthor(x) }, { x.CreatedAt.UTC().Format("2006-01-02") }</small>
+					</span>
+				</label>
+			}
+		</fieldset>
+	}
+}

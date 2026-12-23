@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/accounts"
 	"jighub/internal/api"
 	"jighub/internal/config"
@@ -25,42 +23,43 @@ import (
 // rlsMaint son los primeros segmentos reservados que cruzan organizaciones. La razón de cada uno es la de
 // docs/diseno/RLS-INVENTARIO.md; quien usa mantenimiento sigue autorizando con authz y filtrando en sus consultas.
 var rlsMaint = map[string]string{
-	"":              "portada: lo público de todas las organizaciones",
-	"proyectos":     "lista de proyectos visibles para la persona, de varias organizaciones",
-	"issues":        "issues de la persona, de varias organizaciones",
-	"propuestas":    "propuestas de la persona y las que puede revisar, de varias organizaciones",
-	"para-mirar":    "bandeja de la persona, de varias organizaciones",
-	"hoy":           "resumen del día de la persona, de varias organizaciones",
-	"preguntas":     "preguntas de agentes que la persona puede contestar, de varias organizaciones",
-	"avisos":        "avisos de la persona, de varias organizaciones",
-	"actividad":     "actividad de la persona, de varias organizaciones",
-	"ajustes":       "cuenta personal: sesiones, tokens, passkeys y agentes propios",
-	"dispositivo":   "aprobar una máquina: sus proyectos, y con ellos la organización, se eligen en el formulario",
-	"orgs":          "lista y alta de las organizaciones de la persona (con {org} en la dirección se fija esa organización)",
-	"nuevo":         "crear un proyecto: la organización se elige en el formulario",
-	"importar":      "importar un proyecto: la organización se elige en el formulario",
-	"importaciones": "importaciones de la persona, de varias organizaciones",
-	"tableros":      "entrada a los tableros de la persona, de varias organizaciones",
-	"colecciones":   "colecciones de proyectos públicos de cualquier organización",
-	"para-empezar":  "issues propuestas de proyectos públicos de cualquier organización",
-	"buscar":        "búsqueda en lo público y en lo de la persona",
-	"paleta":        "⌘K: proyectos, issues, cambios, archivos y personas visibles para la persona, de varias organizaciones",
-	"u":             "perfil de una persona o agente: sus proyectos están en varias organizaciones",
-	"moderacion":    "moderación: reportes de todos los proyectos que modera la persona",
-	"admin":         "administración de la instalación",
-	"sitemap":       "índice público para buscadores",
-	"sitemap.xml":   "índice público para buscadores",
-	"temas.atom":    "feed de los proyectos públicos de un tema, de cualquier organización",
-	"tarjeta.png":   "tarjeta de vista previa pública",
-	"entrar":        "identidad: la organización se descubre en el flujo (invitación, SSO)",
-	"registro":      "identidad: la organización se descubre en el flujo (invitación, SSO)",
-	"recuperar":     "identidad: la organización se descubre en el flujo (invitación, SSO)",
-	"invitacion":    "identidad: la invitación se busca por su token, en todas las organizaciones",
-	"oauth":         "intercambio de tokens: el proyecto pedido decide la organización",
-	"bienvenida":    "primeros pasos de la persona: lo que ya hizo en todas sus organizaciones",
-	"migrar":        "migrar desde otra plataforma: la organización de destino se elige en el formulario",
-	"migraciones":   "migraciones de la persona, por su identificador: la fila decide la organización y el contexto no puede saberla antes de leerla",
-	"traer":         "traer una cuenta entera: la organización de destino se elige en el formulario y la tanda se abre por su identificador",
+	"":             "portada: lo público de todas las organizaciones",
+	"proyectos":    "lista de proyectos visibles para la persona, de varias organizaciones",
+	"issues":       "issues de la persona, de varias organizaciones",
+	"propuestas":   "propuestas de la persona y las que puede revisar, de varias organizaciones",
+	"para-mirar":   "bandeja de la persona, de varias organizaciones",
+	"por-revisar":  "lo que le toca revisar a la persona, de varias organizaciones",
+	"hoy":          "resumen del día de la persona, de varias organizaciones",
+	"preguntas":    "preguntas de agentes que la persona puede contestar, de varias organizaciones",
+	"avisos":       "avisos de la persona, de varias organizaciones",
+	"actividad":    "actividad de la persona, de varias organizaciones",
+	"ajustes":      "cuenta personal: sesiones, tokens, passkeys y agentes propios",
+	"dispositivo":  "aprobar una máquina: sus proyectos, y con ellos la organización, se eligen en el formulario",
+	"orgs":         "lista y alta de las organizaciones de la persona (con {org} en la dirección se fija esa organización)",
+	"nuevo":        "crear un proyecto: la organización se elige en el formulario",
+	"importar":     "importar un proyecto: la organización se elige en el formulario",
+	"tableros":     "entrada a los tableros de la persona, de varias organizaciones",
+	"colecciones":  "colecciones de proyectos públicos de cualquier organización",
+	"para-empezar": "issues propuestas de proyectos públicos de cualquier organización",
+	"agentes":      "directorio de agentes públicos y su trabajo en proyectos públicos",
+	"buscar":       "búsqueda en lo público y en lo de la persona",
+	"paleta":       "⌘K: proyectos, issues, cambios, archivos y personas visibles para la persona, de varias organizaciones",
+	"u":            "perfil de una persona o agente: sus proyectos están en varias organizaciones",
+	"moderacion":   "moderación: reportes de todos los proyectos que modera la persona",
+	"admin":        "administración de la instalación",
+	"sitemap":      "índice público para buscadores",
+	"sitemap.xml":  "índice público para buscadores",
+	"temas.atom":   "feed de los proyectos públicos de un tema, de cualquier organización",
+	"temas":        "lista de temas de los proyectos públicos de cualquier organización; seguir es de la persona",
+	"tarjeta.png":  "tarjeta de vista previa pública",
+	"entrar":       "identidad: la organización se descubre en el flujo (invitación, SSO)",
+	"registro":     "identidad: la organización se descubre en el flujo (invitación, SSO)",
+	"recuperar":    "identidad: la organización se descubre en el flujo (invitación, SSO)",
+	"invitacion":   "identidad: la invitación se busca por su token, en todas las organizaciones",
+	"oauth":        "intercambio de tokens: el proyecto pedido decide la organización",
+	"bienvenida":   "primeros pasos de la persona: lo que ya hizo en todas sus organizaciones",
+	"migrar":       "migrar desde otra plataforma: la organización de destino se elige en el formulario",
+	"migraciones":  "migraciones de la persona, por su identificador: la fila decide la organización y el contexto no puede saberla antes de leerla",
 }
 
 // rlsPinned son los primeros segmentos reservados cuya organización va más adentro de la dirección, no en el primer
@@ -73,7 +72,7 @@ var rlsMaint = map[string]string{
 var rlsPinned = map[string]string{
 	"sso":   "inicio de sesión único: /sso/{ref}/…; /sso/entrar busca la organización por dominio y es de mantenimiento",
 	"scim":  "aprovisionamiento SCIM: /scim/v2/{org}/…",
-	"hooks": "webhook del espejo: /hooks/espejo/{id}; la organización es la del espejo. El buzón de las tareas (/hooks/tareas/…) fija la suya en ejecuciones.go",
+	"hooks": "el buzón de las tareas (/hooks/tareas/…) fija su organización en ejecuciones.go",
 	// Se fija en orgOf, antes de llegar a pinnedInPath.
 	"registry": "registro de paquetes: /registry/{npm,generic}/…; la organización va en la dirección",
 }
@@ -85,7 +84,6 @@ var rlsNone = map[string]bool{
 	"mcp":       true,                               // solo autentica (tablas globales); cada llamada interna a la API lleva el contexto de su ruta
 	"ayuda":     true,                               // documentación: Markdown embebido y la persona (tabla global); nada de una organización
 	"insignias": true,                               // qué significa cada insignia: reglas fijas del código
-	"temas":     true,                               // seguir un tema: la persona y sus temas (topic_follows, sin organización)
 	"img":       true,                               // proxy de imágenes externas: solo una dirección firmada, sin datos de nadie
 	"avatar":    true,                               // foto de perfil por su huella: solo lee avatars y users (tablas globales)
 	"v1":        true,                               // jighub no sirve nada ahí: el proxy lo manda a jigd y lo que llegue es un 404
@@ -93,6 +91,8 @@ var rlsNone = map[string]bool{
 	"push":      true,                               // alta de un dispositivo: la persona, su sesión y sus dispositivos (tablas globales)
 	"pwa":       true,                               // iconos de la aplicación instalable: archivos embebidos
 	"sw.js":     true, "manifest.webmanifest": true, // igual
+	"jh": true, "descargas": true, // el instalador de jh y sus paquetes: archivos de la instalación (jh.go)
+	"importaciones": true, "traer": true, // nombres reservados sin pantalla: la importación en el servidor se quitó
 }
 
 // scope es la capa que fija el contexto de organización de cada petición. En el modo single no hace nada: no hay RLS.
@@ -151,15 +151,6 @@ func (s *Server) pinnedInPath(ctx context.Context, seg string, segs []string) co
 		case len(segs) >= 3 && segs[1] != "entrar":
 			if org, err := s.q.GetOrgBySSORef(ctx, segs[1]); err == nil {
 				return rls.WithOrgs(ctx, org.ID)
-			}
-		}
-	case "hooks":
-		if len(segs) == 3 && segs[1] == "espejo" {
-			if id, err := uuid.Parse(segs[2]); err == nil {
-				m, err := s.q.GetMirror(rls.Maintenance(ctx, "webhook del espejo: solo para saber de qué organización es"), id)
-				if err == nil {
-					return rls.WithOrg(ctx, m.OrgID)
-				}
 			}
 		}
 	case "scim":

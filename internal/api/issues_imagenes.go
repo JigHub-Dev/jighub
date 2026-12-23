@@ -1,14 +1,18 @@
 package api
 
-// Imágenes de los issues por la API (docs/diseno/IMAGENES-EN-ISSUES.md). Solo existen con JIGHUB_ISSUE_IMAGES: apagado, estas
-// rutas no se registran. Subir pide lo mismo que comentar; los topes, la recodificación y el espacio son los de la web.
+// Imágenes de los issues por la API (docs/diseno/IMAGENES-EN-ISSUES.md). Subir solo existe con JIGHUB_ISSUE_IMAGES: apagado,
+// esa ruta no se registra. Leer lo ya guardado (imágenes y adjuntos copiados) no depende del interruptor, como en la web
+// (issues.go). Subir pide lo mismo que comentar; los topes, la recodificación y el espacio son los de la web.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"mime"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,6 +22,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/gallery"
 	"jighub/internal/quota"
+	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
 )
@@ -29,12 +34,10 @@ type IssueImageTools struct {
 	Add func(ctx context.Context, actor conv.Actor, project uuid.UUID, uploader store.User, pic gallery.Picture) (uuid.UUID, error)
 }
 
-// SetIssueImages registra las rutas de las imágenes de issues. SetIssues tiene que haberse llamado antes.
+// SetIssueImages registra la subida de imágenes de issues. SetIssues tiene que haberse llamado antes.
 func (a *API) SetIssueImages(t IssueImageTools) {
 	a.images = t
-	b := "/api/v1/projects/{org}/{project}/issue-images"
-	a.handle("POST "+b, a.need(a.issueImageUpload))
-	a.handle("GET "+b+"/{id}", a.any(a.issueImageGet))
+	a.handle("POST /api/v1/projects/{org}/{project}/issue-images", a.need(a.issueImageUpload))
 }
 
 type issueImageIn struct {
@@ -86,8 +89,8 @@ func (a *API) issueImageUpload(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	id, err := a.images.Add(r.Context(), c.convActor(), p.ID, u, pic)
 	if errors.Is(err, conv.ErrImageRate) {
-		w.Header().Set("Retry-After", "600")
-		fail(w, http.StatusTooManyRequests, "rate_limited", "Ya subiste demasiadas imágenes en la última hora: espera un rato.")
+		failCap(w, http.StatusTooManyRequests, "rate_limited", "Ya subiste "+strconv.Itoa(conv.MaxImagesPerHour)+" imágenes en la última hora, que es el tope. Se repone según pasa la hora: prueba en unos 10 minutos.",
+			capDetails{Resource: "issue_images", Limit: conv.MaxImagesPerHour, Used: conv.MaxImagesPerHour, Window: waitSeconds(time.Hour), RetryAfter: 600})
 		return
 	}
 	if err != nil {
@@ -104,7 +107,7 @@ func (a *API) failIssueImage(w http.ResponseWriter, err error) {
 	switch {
 	case failLimit(w, err):
 	case errors.As(err, &full):
-		fail(w, http.StatusPaymentRequired, "quota_exceeded", full.Error())
+		failQuota(w, full, full.Error())
 	case errors.As(err, &ae):
 		a.failAccounts(w, err)
 	default:
@@ -113,7 +116,8 @@ func (a *API) failIssueImage(w http.ResponseWriter, err error) {
 	}
 }
 
-// issueImageGet devuelve los bytes a quien puede leer el texto que la publicó; sin publicar, solo a quien la subió.
+// issueImageGet devuelve los bytes de una imagen o de un adjunto copiado a quien puede leer el texto que lo publicó; sin
+// publicar, solo a quien lo subió. Un adjunto sale siempre como descarga, nunca para verlo.
 func (a *API) issueImageGet(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
 	if !good {
@@ -125,11 +129,21 @@ func (a *API) issueImageGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	// Como al leer comentarios por la API: sin los permisos de quien modera sobre lo oculto.
-	v := conv.Viewer{}
+	v := conv.Viewer{SinIssues: secciones.Off(p, secciones.Issues)}
 	if !c.actor.IsAnonymous() {
 		v.UserID = &c.actor.ID
 	}
-	mime, data, err := a.iss.Conv.IssueImage(r.Context(), p.ID, id, v)
+	kind, data, err := a.iss.Conv.IssueImage(r.Context(), p.ID, id, v)
+	disposition := "inline"
+	if errors.Is(err, conv.ErrNotFound) {
+		var name string
+		if name, data, err = a.iss.Conv.IssueFile(r.Context(), p.ID, id, v); err == nil {
+			kind, disposition = "application/octet-stream", mime.FormatMediaType("attachment", map[string]string{"filename": name})
+			if disposition == "" {
+				disposition = "attachment"
+			}
+		}
+	}
 	if errors.Is(err, conv.ErrNotFound) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa imagen.")
 		return
@@ -139,10 +153,10 @@ func (a *API) issueImageGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", mime)
+	h.Set("Content-Type", kind)
 	h.Set("Cache-Control", "private, no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("Content-Disposition", "inline")
+	h.Set("Content-Disposition", disposition)
 	_, _ = w.Write(data)
 }

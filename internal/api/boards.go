@@ -11,8 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/boards"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
@@ -39,39 +41,49 @@ func (a *API) SetBoards(t BoardTools) {
 	b := &boardAPI{API: a, BoardTools: t}
 	base := "/api/v1/orgs/{org}/boards"
 	a.handle("GET "+base, a.any(b.boardList))
-	a.handle("POST "+base, a.need(b.boardCreate))
+	a.handle("GET /api/v1/projects/{org}/{project}/issues/{number}/boards", a.any(b.issueBoards)) // boards_de_un_issue.go
+	a.handle("POST "+base, b.write(b.boardCreate))
 	a.handle("GET "+base+"/{number}", a.any(b.boardGet))
-	a.handle("PATCH "+base+"/{number}", a.need(b.boardPatch))
-	a.handle("POST "+base+"/{number}/copy", a.need(b.boardCopy))
-	a.handle("POST "+base+"/{number}/my-views", a.need(b.boardMyViewCreate)) // boards_mis_vistas.go
-	a.handle("PATCH "+base+"/{number}/my-views/{id}", a.need(b.boardMyViewPatch))
-	a.handle("DELETE "+base+"/{number}/my-views/{id}", a.need(b.boardMyViewDelete))
-	a.handle("PUT "+base+"/{number}/default-view", a.need(b.boardDefaultView))
+	a.handle("PATCH "+base+"/{number}", b.write(b.boardPatch))
+	a.handle("POST "+base+"/{number}/copy", b.write(b.boardCopy))
+	a.handle("POST "+base+"/{number}/my-views", b.write(b.boardMyViewCreate)) // boards_mis_vistas.go
+	a.handle("PATCH "+base+"/{number}/my-views/{id}", b.write(b.boardMyViewPatch))
+	a.handle("DELETE "+base+"/{number}/my-views/{id}", b.write(b.boardMyViewDelete))
+	a.handle("PUT "+base+"/{number}/default-view", b.write(b.boardDefaultView))
+	a.handle("GET "+base+"/{number}/status-updates", a.any(b.boardStatusList)) // boards_informes.go
+	a.handle("POST "+base+"/{number}/status-updates", b.write(b.boardStatusPost))
+	a.handle("DELETE "+base+"/{number}/status-updates/{id}", b.write(b.boardStatusDelete))
 	a.handle("GET "+base+"/{number}/fields", a.any(b.boardFields))
-	a.handle("POST "+base+"/{number}/fields", a.need(b.boardFieldCreate))
-	a.handle("DELETE "+base+"/{number}/fields/{field}", a.need(b.boardFieldDelete))
-	a.handle("PUT "+base+"/{number}/fields/{field}/limits", a.need(b.boardLimitsSet))
+	a.handle("POST "+base+"/{number}/fields", b.write(b.boardFieldCreate))
+	a.handle("DELETE "+base+"/{number}/fields/{field}", b.write(b.boardFieldDelete))
+	a.handle("PUT "+base+"/{number}/fields/{field}/limits", b.write(b.boardLimitsSet))
 	a.handle("GET "+base+"/{number}/items", a.any(b.boardItems))
 	a.handle("GET "+base+"/{number}/schedule", a.any(b.boardSchedule))
 	a.handle("GET "+base+"/{number}/charts", a.any(b.boardCharts))
-	a.handle("POST "+base+"/{number}/items", a.need(b.boardItemAdd))
-	a.handle("POST "+base+"/{number}/items/bulk", a.need(b.boardItemsBulk))
-	a.handle("DELETE "+base+"/{number}/items/{item}", a.need(b.boardItemRemove))
-	a.handle("PUT "+base+"/{number}/items/{item}/values/{field}", a.need(b.boardValueSet))
-	a.handle("PUT "+base+"/{number}/items/{item}/position", a.need(b.boardItemPosition))
+	a.handle("POST "+base+"/{number}/items", b.write(b.boardItemAdd))
+	a.handle("POST "+base+"/{number}/items/bulk", b.write(b.boardItemsBulk))
+	a.handle("POST "+base+"/{number}/items/matching", b.write(b.boardItemsMatching)) // boards_por_busqueda.go
+	a.handle("DELETE "+base+"/{number}/items/{item}", b.write(b.boardItemRemove))
+	a.handle("PUT "+base+"/{number}/items/{item}/values/{field}", b.write(b.boardValueSet))
+	a.handle("PUT "+base+"/{number}/items/{item}/position", b.write(b.boardItemPosition))
+	b.editRoutes(base) // boards_edicion.go
 }
 
 type boardJSON struct {
-	Number      int       `json:"number"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Visibility  string    `json:"visibility"`
-	Closed      bool      `json:"closed"`
-	Items       *int      `json:"items,omitempty"`
-	CreatedBy   string    `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	URL         string    `json:"url"`
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// TextVersion es la marca del título y la descripción, para editar sin pisar a otro (`text_version` en PATCH).
+	TextVersion string `json:"text_version"`
+	Visibility  string `json:"visibility"`
+	Closed      bool   `json:"closed"`
+	// ArchiveAfterDays: archiva solo lo cerrado hace más de estos días (0: no).
+	ArchiveAfterDays int       `json:"archive_after_days"`
+	Items            *int      `json:"items,omitempty"`
+	CreatedBy        string    `json:"created_by"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	URL              string    `json:"url"`
 }
 
 type progressJSON struct {
@@ -90,7 +102,8 @@ type fieldOptionJSON struct {
 	Name        string `json:"name"`
 	Color       string `json:"color"`
 	Description string `json:"description,omitempty"`
-	Limit       int    `json:"limit,omitempty"` // límite de la columna; sin él no sale
+	Limit       int    `json:"limit,omitempty"`        // límite de la columna; sin él no sale
+	ClosesIssue bool   `json:"closes_issue,omitempty"` // llegar a esta columna cierra el issue
 }
 
 type iterationJSON struct {
@@ -110,6 +123,8 @@ type boardFieldJSON struct {
 	Iterations []iterationJSON   `json:"iterations,omitempty"`
 	// Progress es el avance (cerrados sobre total) de cada opción o iteración, sobre los ítems que quien pide puede leer.
 	Progress []progressJSON `json:"progress,omitempty"`
+	// URL es la página donde se ve; va al crearlo.
+	URL string `json:"url,omitempty"`
 }
 
 type ruleJSON struct {
@@ -134,6 +149,8 @@ type viewJSON struct {
 	// Mine: la vista es propia de quien pide y nadie más la ve. Default: eligió abrir el tablero en ella.
 	Mine    bool `json:"mine,omitempty"`
 	Default bool `json:"default,omitempty"`
+	// URL es la página donde se ve; va al crearlo.
+	URL string `json:"url,omitempty"`
 }
 
 type boardDetailJSON struct {
@@ -148,17 +165,20 @@ type boardDetailJSON struct {
 }
 
 type boardIssueJSON struct {
-	Project     string         `json:"project"`
-	Number      int            `json:"number"`
-	State       string         `json:"state"`
-	StateReason string         `json:"state_reason,omitempty"`
-	Kind        string         `json:"kind"`
-	Type        string         `json:"type,omitempty"` // tipo de issue de la organización
-	Status      string         `json:"status,omitempty"`
-	Milestone   string         `json:"milestone,omitempty"`
-	Assignees   []assigneeJSON `json:"assignees"`
-	Labels      []labelJSON    `json:"labels"`
-	URL         string         `json:"url"`
+	Project     string `json:"project"`
+	Number      int    `json:"number"`
+	State       string `json:"state"`
+	StateReason string `json:"state_reason,omitempty"`
+	Kind        string `json:"kind"`
+	Type        string `json:"type,omitempty"` // tipo de issue de la organización
+	// La estimación del issue, como en `issues`.
+	Estimate       string         `json:"estimate,omitempty"`
+	EstimatePoints *int           `json:"estimate_points,omitempty"`
+	Status         string         `json:"status,omitempty"`
+	Milestone      string         `json:"milestone,omitempty"`
+	Assignees      []assigneeJSON `json:"assignees"`
+	Labels         []labelJSON    `json:"labels"`
+	URL            string         `json:"url"`
 }
 
 type valueJSON struct {
@@ -176,12 +196,19 @@ type boardItemJSON struct {
 	Values  map[string]valueJSON `json:"values"`
 	AddedBy string               `json:"added_by"`
 	AddedAt time.Time            `json:"added_at"`
+	// URL es la página donde se ve; va al crearlo.
+	URL string `json:"url,omitempty"`
 }
 
 func (a *boardAPI) boardBase() string { return strings.TrimRight(a.d.BaseURL, "/") }
 
+// boardPageURL es la página del tablero de la petición: a ella y a sus subpáginas lleva la url de lo que se crea dentro.
+func (a *boardAPI) boardPageURL(r *http.Request, b boards.Board) string {
+	return a.boardBase() + b.Path(r.PathValue("org"))
+}
+
 func (a *boardAPI) boardView(org store.Organization, b boards.Board) boardJSON {
-	j := boardJSON{Number: b.Number, Title: b.Title, Description: b.Description, Visibility: b.Visibility, Closed: b.Closed(), CreatedBy: b.CreatedByName,
+	j := boardJSON{Number: b.Number, Title: b.Title, Description: b.Description, TextVersion: textVersion(b.Title, b.Description), Visibility: b.Visibility, Closed: b.Closed(), ArchiveAfterDays: b.ArchiveAfterDays, CreatedBy: b.CreatedByName,
 		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt, URL: a.boardBase() + b.Path(org.Slug)}
 	return j
 }
@@ -191,12 +218,12 @@ func (a *boardAPI) failBoard(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, boards.ErrNotFound), errors.Is(err, boards.ErrItem), errors.Is(err, boards.ErrField), errors.Is(err, boards.ErrView):
+	case errors.Is(err, boards.ErrNotFound), errors.Is(err, boards.ErrItem), errors.Is(err, boards.ErrField), errors.Is(err, boards.ErrView), errors.Is(err, boards.ErrUpdate):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, boards.ErrClosed), errors.Is(err, boards.ErrAlready), errors.Is(err, boards.ErrFieldTaken), errors.Is(err, boards.ErrOptionTaken):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, boards.ErrClosed), errors.Is(err, boards.ErrAlready), errors.Is(err, boards.ErrFieldTaken), errors.Is(err, boards.ErrOptionTaken), errors.Is(err, boards.ErrDraftChanged):
+		failConflict(w, "conflict", err)
 	case isBoardInvalid(err):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failCapped(w, http.StatusUnprocessableEntity, "invalid", err)
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
 	}
@@ -204,11 +231,12 @@ func (a *boardAPI) failBoard(w http.ResponseWriter, err error) {
 
 func isBoardInvalid(err error) bool {
 	for _, e := range []error{
-		boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrIssue, boards.ErrDraftTitle, boards.ErrLimit, boards.ErrNotDraft, boards.ErrFieldName, boards.ErrFieldKind,
+		boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrAboveCap, boards.ErrIssue, boards.ErrDraftTitle, boards.ErrLimit, boards.ErrNotDraft, boards.ErrFieldName, boards.ErrFieldKind,
 		boards.ErrOption, boards.ErrOptionName, boards.ErrColor, boards.ErrIteration, boards.ErrIterDays, boards.ErrDate, boards.ErrNumber,
 		boards.ErrValue, boards.ErrLayout, boards.ErrRule, boards.ErrTrigger, boards.ErrAnchor, boards.ErrCopyTooBig, conv.ErrTooLong,
 		boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue, issues.ErrStatus,
-		boards.ErrViewName, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig,
+		boards.ErrViewName, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrNoNextIteration, boards.ErrSameIteration,
+		boards.ErrStatusValue, boards.ErrStatusBody, boards.ErrStatusDates, boards.ErrMatchSearch, issues.ErrFilterTerms, boards.ErrArchiveDays,
 	} {
 		if errors.Is(err, e) {
 			return true
@@ -291,14 +319,7 @@ func (a *boardAPI) orgUnseen(ctx context.Context, c caller, org store.Organizati
 }
 
 func (a *boardAPI) decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo no es un JSON válido para esta ruta.")
-		return false
-	}
-	return true
+	return readBody(w, r, v, bodyRules{max: 256 << 10, strict: true})
 }
 
 func (a *boardAPI) boardActor(c caller) conv.Actor { return c.convActor() }
@@ -325,13 +346,17 @@ func (a *boardAPI) boardCreate(w http.ResponseWriter, r *http.Request, c caller)
 	if !a.decodeBody(w, r, &in) {
 		return
 	}
-	if publishes(w, in.Visibility) {
+	if a.refusesPublish(w, r, c, org, in.Visibility) {
 		return
 	}
 	b, err := a.Boards.Create(r.Context(), org.ID, a.boardActor(c), boards.BoardInput{Title: in.Title, Description: in.Description, Visibility: in.Visibility})
 	if err != nil {
 		a.failBoard(w, err)
 		return
+	}
+	if b.Visibility == authz.VisPublic {
+		a.published(r, c, org, b)
+		a.Boards.VisibilityChanged(r.Context(), b, "", c.actor)
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(a.boardView(org, b))
@@ -348,7 +373,7 @@ func (a *boardAPI) boardGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	j := boardDetailJSON{boardJSON: a.boardView(org, b), Fields: a.fieldsJSON(d, d.Items), Views: []viewJSON{}, Rules: []ruleJSON{}, Hidden: d.Hidden,
-		Builtin: []string{"title", "state", "assignees", "labels", "milestone", "project", "kind", "column"}}
+		Builtin: boards.BuiltinNames()}
 	j.Total, j.ClosedN = boards.Totals(d.Items)
 	n := len(d.Items) + d.Hidden
 	j.Items = &n
@@ -367,14 +392,19 @@ func (a *boardAPI) boardGet(w http.ResponseWriter, r *http.Request, c caller) {
 	ok(w, j)
 }
 
-// publishes responde que no y devuelve true si se pide hacer público un tablero: la web exige además «confirma que eres tú», y un
-// token no puede confirmar nada. Se publica desde la web.
-func publishes(w http.ResponseWriter, visibility string) bool {
-	if strings.TrimSpace(visibility) != "public" {
+// refusesPublish responde que no y devuelve true si se pide hacer público un tablero y quien llama no puede: la regla de la
+// web (dueño de la organización) con el permiso de publicar en el token. Lo de un agente lo decide authz/marcados.go.
+func (a *boardAPI) refusesPublish(w http.ResponseWriter, r *http.Request, c caller, org store.Organization, visibility string) bool {
+	if strings.TrimSpace(visibility) != authz.VisPublic || a.d.Authz.Can(r.Context(), c.actor, authz.OrgBoardPublish, authz.OrgRes(org.ID)) {
 		return false
 	}
-	fail(w, http.StatusForbidden, "web_only", "Un tablero se hace público desde la web, donde se confirma la identidad.")
+	a.deny(w, r, c, authz.ProjectVisibility, "organization", org.ID.String())
 	return true
+}
+
+// published anota quién hizo público un tablero.
+func (a *boardAPI) published(r *http.Request, c caller, org store.Organization, b boards.Board) {
+	a.au.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &org.ID, Action: "board.published", ResourceKind: "board", ResourceID: b.ID.String(), IP: c.ip}.By(c.actor))
 }
 
 func (a *boardAPI) boardPatch(w http.ResponseWriter, r *http.Request, c caller) {
@@ -387,14 +417,29 @@ func (a *boardAPI) boardPatch(w http.ResponseWriter, r *http.Request, c caller) 
 		Description *string `json:"description"`
 		Visibility  *string `json:"visibility"`
 		Closed      *bool   `json:"closed"`
+		ArchiveDays *int    `json:"archive_after_days"`
+		TextVersion *string `json:"text_version"`
 	}
 	if !a.decodeBody(w, r, &in) {
 		return
 	}
-	if in.Visibility != nil && *in.Visibility != b.Visibility && publishes(w, *in.Visibility) { // antes de cambiar nada
+	publishing := in.Visibility != nil && *in.Visibility != b.Visibility && strings.TrimSpace(*in.Visibility) == authz.VisPublic
+	was := b.Visibility
+	if publishing && a.refusesPublish(w, r, c, org, *in.Visibility) { // antes de cambiar nada
+		return
+	}
+	if in.ArchiveDays != nil && !boards.ValidArchiveAfter(*in.ArchiveDays) { // antes de cambiar nada
+		a.failBoard(w, boards.ErrArchiveDays)
 		return
 	}
 	ctx := r.Context()
+	if in.TextVersion != nil && (in.Title != nil || in.Description != nil) { // antes de cambiar nada
+		if textVersion(b.Title, b.Description) != *in.TextVersion {
+			failTextChanged(w)
+			return
+		}
+		ctx = boards.WithSeen(ctx, b.Title, b.Description) // y otra vez al escribir
+	}
 	var err error
 	if in.Closed != nil && *in.Closed != b.Closed() {
 		if b, err = a.Boards.SetClosed(ctx, b, *in.Closed); err != nil {
@@ -413,11 +458,24 @@ func (a *boardAPI) boardPatch(w http.ResponseWriter, r *http.Request, c caller) 
 		if in.Visibility != nil {
 			bi.Visibility = *in.Visibility
 		}
-		if b, err = a.Boards.Update(ctx, b, bi); err != nil {
+		if b, err = a.Boards.Update(ctx, b, bi); errors.Is(err, conv.ErrStale) {
+			failTextChanged(w)
+			return
+		} else if err != nil {
 			a.failBoard(w, err)
 			return
 		}
 	}
+	if in.ArchiveDays != nil && *in.ArchiveDays != b.ArchiveAfterDays {
+		if b, err = a.Boards.SetArchiveAfter(ctx, b, *in.ArchiveDays); err != nil {
+			a.failBoard(w, err)
+			return
+		}
+	}
+	if publishing {
+		a.published(r, c, org, b)
+	}
+	a.Boards.VisibilityChanged(r.Context(), b, was, c.actor)
 	ok(w, a.boardView(org, b))
 }
 
@@ -450,7 +508,7 @@ func (a *boardAPI) fieldsJSON(d *boards.Data, items []boards.Item) []boardFieldJ
 	for _, f := range d.Fields {
 		j := boardFieldJSON{ID: f.ID.String(), Name: f.Name, Kind: f.Kind}
 		for _, o := range f.Options {
-			j.Options = append(j.Options, fieldOptionJSON{ID: o.ID.String(), Name: o.Name, Color: o.Color, Description: o.Description, Limit: o.Limit})
+			j.Options = append(j.Options, fieldOptionJSON{ID: o.ID.String(), Name: o.Name, Color: o.Color, Description: o.Description, Limit: o.Limit, ClosesIssue: o.ClosesIssue})
 		}
 		for _, it := range f.Iterations {
 			j.Iterations = append(j.Iterations, iterationJSON{ID: it.ID.String(), Title: it.Title, StartsOn: it.Start.Format("2006-01-02"), EndsOn: it.End().Format("2006-01-02"), Days: it.Days, Limit: it.Limit})
@@ -504,19 +562,24 @@ func (a *boardAPI) boardFieldCreate(w http.ResponseWriter, r *http.Request, c ca
 	if in.Start != "" {
 		t, err := boards.ParseDate(in.Start)
 		if err != nil {
-			a.failBoard(w, err)
+			a.failBoard(w, campoerr.Con(err, campoerr.Dato{Field: "starts_on", Expected: expectedDay}))
 			return
 		}
 		fi.IterStart = t
 	}
 	f, err := a.Boards.AddField(r.Context(), b, fi)
 	if err != nil {
+		if errors.Is(err, boards.ErrOptionName) { // al crear el campo los nombres van en options
+			err = campoerr.Con(err, campoerr.Dato{Field: "options", Expected: "nombres de opción", Min: 1, Max: 40})
+		}
 		a.failBoard(w, err)
 		return
 	}
 	d := &boards.Data{Fields: []boards.Field{f}}
+	out := a.fieldsJSON(d, nil)[0]
+	out.URL = a.boardPageURL(r, b) + "/ajustes"
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(a.fieldsJSON(d, nil)[0])
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // fieldFrom busca un campo por id o por nombre.
@@ -542,11 +605,7 @@ func (a *boardAPI) boardFieldDelete(w http.ResponseWriter, r *http.Request, c ca
 		a.failBoard(w, boards.ErrField)
 		return
 	}
-	if err := a.Boards.DeleteField(r.Context(), b, f.ID); err != nil {
-		a.failBoard(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	a.deletePart(w, r, c, b, boards.PartField, f.ID)
 }
 
 func (a *boardAPI) itemView(org store.Organization, d *boards.Data, it boards.Item) boardItemJSON {
@@ -555,6 +614,7 @@ func (a *boardAPI) itemView(org store.Organization, d *boards.Data, it boards.It
 		j.Type, j.Body = "draft", it.Body
 	} else {
 		ij := &boardIssueJSON{Project: it.ProjectSlug, Number: it.Number, State: it.State, StateReason: it.CloseReason, Kind: it.Kind, Type: it.Type, Milestone: it.Milestone,
+			Estimate: it.EstimateLabel, EstimatePoints: it.Estimate,
 			Assignees: []assigneeJSON{}, Labels: []labelJSON{}, URL: a.boardBase() + it.Path(org.Slug)}
 		if it.State == "open" {
 			ij.Status = it.Status
@@ -605,12 +665,17 @@ func (a *boardAPI) boardItems(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	items := d.Apply(a.Boards.CurrentNames(r.Context(), boards.ParseFilter(r.URL.Query().Get("q"), d.Fields)), a.Boards.Today())
+	order := r.URL.Query().Get("order")
+	if !knownChoice(w, http.StatusUnprocessableEntity, "invalid", "order", order, []string{"asc", "desc"}) {
+		return
+	}
 	if s := r.URL.Query().Get("sort"); s != "" {
-		key := s
-		if f, found := fieldFrom(d, s); found {
-			key = f.ID.String()
+		key, found := boards.SortKey(d.Fields, s)
+		if !found {
+			failChoice(w, http.StatusUnprocessableEntity, "invalid", "sort", boards.SortNames(d.Fields))
+			return
 		}
-		d.Sort(items, key, r.URL.Query().Get("order") == "desc")
+		d.Sort(items, key, order == "desc")
 	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(len(items)))
 	out := make([]boardItemJSON, 0, len(items))
@@ -633,8 +698,13 @@ func (a *boardAPI) boardItemAdd(w http.ResponseWriter, r *http.Request, c caller
 			Title string `json:"title"`
 			Body  string `json:"body"`
 		} `json:"draft"`
+		Values map[string]any `json:"values"` // campo (nombre o id) → valor (boards_valores.go)
 	}
 	if !a.decodeBody(w, r, &in) {
+		return
+	}
+	values, good := a.checkValues(w, r, b, in.Values)
+	if !good {
 		return
 	}
 	ctx := r.Context()
@@ -662,17 +732,24 @@ func (a *boardAPI) boardItemAdd(w http.ResponseWriter, r *http.Request, c caller
 			return
 		}
 		if len(ms) != 1 || !strings.Contains(in.Issue, "#") && !strings.Contains(in.Issue, "/issues/") {
-			fail(w, http.StatusUnprocessableEntity, "invalid", "Indica el issue como proyecto#12; "+boards.ErrIssue.Error()+" o no puedes leerlo.")
+			failField(w, http.StatusUnprocessableEntity, "invalid", "Indica el issue como proyecto#12; "+boards.ErrIssue.Error()+" o no puedes leerlo.", boards.ErrIssue)
 			return
 		}
 		id, err = a.Boards.AddIssue(ctx, b, ms[0].ProjectID, ms[0].Number, actor)
 	default:
-		fail(w, http.StatusUnprocessableEntity, "invalid", "Pasa «issue» (proyecto#12) o «draft» ({title, body}).")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Pasa «issue» (proyecto#12) o «draft» ({title, body}).",
+			campoerr.Dato{Field: "issue", Expected: "proyecto#12, o draft con {title, body}"})
 		return
 	}
 	if err != nil {
 		a.failBoard(w, err)
 		return
+	}
+	for _, v := range values {
+		if err := a.putValue(ctx, c, b, id, v.field, v.raw); err != nil {
+			a.failBoard(w, err)
+			return
+		}
 	}
 	d, err := a.Boards.Load(ctx, b, nil)
 	if err != nil {
@@ -682,19 +759,21 @@ func (a *boardAPI) boardItemAdd(w http.ResponseWriter, r *http.Request, c caller
 	for _, it := range d.Items {
 		if it.ID == id {
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(a.itemView(org, d, it))
+			j := a.itemView(org, d, it)
+			j.URL = a.boardPageURL(r, b)
+			_ = json.NewEncoder(w).Encode(j)
 			return
 		}
 	}
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]string{"id": id.String()})
+	_ = json.NewEncoder(w).Encode(map[string]string{"id": id.String(), "url": a.boardPageURL(r, b)})
 }
 
 // itemFor es el ítem de la ruta. El de un proyecto que quien llama no puede leer no existe para él, igual que en la lista.
 func (a *boardAPI) itemFor(w http.ResponseWriter, r *http.Request, c caller, b boards.Board) (uuid.UUID, bool) {
-	id, err := uuid.Parse(r.PathValue("item"))
+	id, err := a.itemByRef(r.Context(), c, b, r.PathValue("item"))
 	if err != nil {
-		a.failBoard(w, boards.ErrItem)
+		a.failBoard(w, err)
 		return uuid.Nil, false
 	}
 	it, err := a.Boards.ItemRow(r.Context(), b, id)
@@ -721,7 +800,7 @@ func (a *boardAPI) boardItemRemove(w http.ResponseWriter, r *http.Request, c cal
 	if !good {
 		return
 	}
-	if err := a.Boards.Remove(r.Context(), b, id); err != nil {
+	if err := a.Boards.Remove(r.Context(), b, c.actor, id); err != nil {
 		a.failBoard(w, err)
 		return
 	}
@@ -741,15 +820,9 @@ func (a *boardAPI) boardValueSet(w http.ResponseWriter, r *http.Request, c calle
 	if !a.decodeBody(w, r, &in) {
 		return
 	}
-	raw := ""
-	switch v := in.Value.(type) {
-	case nil:
-	case string:
-		raw = v
-	case float64:
-		raw = strconv.FormatFloat(v, 'f', -1, 64)
-	default:
-		fail(w, http.StatusUnprocessableEntity, "invalid", boards.ErrValue.Error())
+	raw, good := boardRaw(in.Value)
+	if !good {
+		failField(w, http.StatusUnprocessableEntity, "invalid", boards.ErrValue.Error(), boards.ErrValue)
 		return
 	}
 	item, good := a.itemFor(w, r, c, b)
@@ -763,10 +836,10 @@ func (a *boardAPI) boardValueSet(w http.ResponseWriter, r *http.Request, c calle
 	}
 	f, found := fieldFrom(d, r.PathValue("field"))
 	if !found {
-		a.failBoard(w, boards.ErrField)
+		a.failBoard(w, noField(d, r.PathValue("field")))
 		return
 	}
-	if err := a.Boards.SetValue(r.Context(), b, item, f.ID, raw, c.actor.Handle); err != nil {
+	if err := a.putValue(r.Context(), c, b, item, f, raw); err != nil {
 		a.failBoard(w, err)
 		return
 	}
@@ -795,19 +868,20 @@ func (a *boardAPI) boardItemPosition(w http.ResponseWriter, r *http.Request, c c
 	var before, after uuid.UUID
 	var err error
 	if in.Before != "" {
-		if before, err = uuid.Parse(in.Before); err != nil {
+		if before, err = a.itemByRef(r.Context(), c, b, in.Before); err != nil {
 			a.failBoard(w, boards.ErrAnchor)
 			return
 		}
 	}
 	if in.After != "" {
-		if after, err = uuid.Parse(in.After); err != nil {
+		if after, err = a.itemByRef(r.Context(), c, b, in.After); err != nil {
 			a.failBoard(w, boards.ErrAnchor)
 			return
 		}
 	}
 	if before == uuid.Nil && after == uuid.Nil {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "Indica «before» o «after» con el id de otro ítem del tablero.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Indica «before» o «after» con el id de otro ítem del tablero.",
+			campoerr.Dato{Field: "before", Expected: "el id de otro ítem, en before o en after"})
 		return
 	}
 	if err := a.Boards.Reorder(r.Context(), b, item, before, after); err != nil {

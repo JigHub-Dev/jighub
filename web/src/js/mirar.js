@@ -1,4 +1,5 @@
-// Atajos de «Para mirar»: j y k mueven por la lista; e marca como hecho, s abre «Posponer», g guarda, u marca como no leído.
+// Atajos de «Para mirar»: j y k mueven por la lista; e marca como hecho, s abre «Posponer», g guarda, u marca como no leído, m
+// silencia la conversación.
 // Cada botón con atajo lo declara en data-tecla. Solo actúan donde hay una bandeja ([data-bandeja]).
 const $ = (s) => document.querySelector(s)
 const abierto = () => $('[data-posponer][open]')

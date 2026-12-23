@@ -25,6 +25,9 @@ GROUP BY bi.board_id, bi.project_id;
 -- name: UpdateBoard :one
 UPDATE boards SET title = $2, description = $3, visibility = $4, updated_at = now() WHERE id = $1 RETURNING *;
 
+-- name: SetBoardArchiveAfter :exec
+UPDATE boards SET archive_after_days = $2 WHERE id = $1;
+
 -- name: SetBoardClosed :one
 UPDATE boards SET closed_at = CASE WHEN sqlc.arg(closed)::boolean THEN now() ELSE NULL END, updated_at = now() WHERE id = sqlc.arg(id) RETURNING *;
 
@@ -91,12 +94,15 @@ SELECT bi.id, bi.board_id, bi.project_id, bi.issue_number, bi.title AS draft_tit
        i.title AS issue_title, i.kind AS issue_kind, i.state AS issue_state, i.close_reason, i.status AS issue_status,
        i.author_name AS issue_author, i.author_kind AS issue_author_kind, i.created_at AS issue_created_at, i.updated_at AS issue_updated_at, i.closed_at AS issue_closed_at,
        m.title AS milestone_title, m.id AS milestone_id, m.due_on AS milestone_due, p.slug AS project_slug, p.name AS project_name, p.visibility AS project_visibility,
-       ty.name AS type_name, ty.color AS type_color
+       ty.name AS type_name, ty.color AS type_color,
+       i.estimate AS issue_estimate, pe.scale AS estimate_scale, i.due_on AS issue_due,
+       COALESCE(i.accepted, false)::boolean AS issue_accepted
 FROM board_items bi
 LEFT JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
 LEFT JOIN milestones m ON m.id = i.milestone_id AND m.project_id = i.project_id
 LEFT JOIN projects p ON p.id = bi.project_id
 LEFT JOIN issue_types ty ON ty.id = i.type_id AND ty.org_id = p.org_id
+LEFT JOIN project_estimates pe ON pe.project_id = bi.project_id
 WHERE bi.board_id = $1 AND bi.archived_at IS NULL
   AND (bi.issue_number IS NULL OR jighub_asunto_abierto(bi.project_id, 'issue')) -- issues apagados: la tarjeta vuelve al encenderlos
 ORDER BY bi.position, bi.added_at;
@@ -173,6 +179,9 @@ SELECT o.* FROM board_options o JOIN board_fields f ON f.id = o.field_id WHERE f
 
 -- name: UpdateBoardOption :one
 UPDATE board_options SET name = $2, color = $3, description = $4 WHERE id = $1 RETURNING *;
+
+-- name: SetBoardOptionCloses :exec
+UPDATE board_options SET closes_issue = $2 WHERE id = $1;
 
 -- name: DeleteBoardOption :exec
 DELETE FROM board_options WHERE id = $1;

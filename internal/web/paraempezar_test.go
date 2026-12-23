@@ -68,6 +68,13 @@ func TestParaEmpezarPorEtiquetaYLenguaje(t *testing.T) {
 	if strings.Contains(anon.get(t, "/para-empezar").Body.String(), "Documentar la bandera") {
 		t.Error("las issues de una cuenta bloqueada en el proyecto no salen")
 	}
+	// Un proyecto que deja de ser público deja de salir en la petición siguiente.
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility = 'private' WHERE slug = 'jig'`); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(anon.get(t, "/para-empezar").Body.String(), "Corregir una tilde") {
+		t.Error("lo de un proyecto que ya no es público no sale")
+	}
 }
 
 // Una página más allá de la última no dice que no hay issues: dice que no hay más y enlaza a la primera con los mismos filtros.

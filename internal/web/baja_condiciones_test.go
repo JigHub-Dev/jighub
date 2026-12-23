@@ -77,10 +77,10 @@ func TestBorrarLaCuentaNoDejaPuertas(t *testing.T) {
 		`SELECT count(*) FROM scim_bajas h JOIN organizations o ON o.id = h.org_id WHERE o.slug = 'antigua' AND h.lifted_at IS NULL`: 2,
 		`SELECT count(*) FROM scim_bajas h JOIN organizations o ON o.id = h.org_id WHERE o.slug = 'taller'`:                          0,
 		`SELECT count(*) FROM org_member_invites WHERE outcome IS NULL OR outcome = 'rejected'`:                                      0,
-		`SELECT count(*) FROM scim_team_pending`: 0,
-		`SELECT count(*) FROM project_imports WHERE slug = 'por-ssh' AND state = 'canceled' AND ssh_key_sealed IS NULL`: 1,
-		`SELECT count(*) FROM project_imports WHERE slug = 'por-https' AND state = 'failed'`:                            1,
-		`SELECT count(*) FROM mail_retries`: 0,
+		`SELECT count(*) FROM scim_team_pending`:                                                 0,
+		`SELECT count(*) FROM project_imports WHERE slug = 'por-ssh' AND ssh_key_sealed IS NULL`: 1,
+		`SELECT count(*) FROM project_imports WHERE slug = 'por-https' AND state = 'failed'`:     1,
+		`SELECT count(*) FROM mail_retries`:                                                      0,
 	} {
 		if n := e.cuenta(t, query); n != want {
 			t.Errorf("%s = %d, se esperaba %d", query, n, want)

@@ -52,7 +52,12 @@ func sectionNames(list []secciones.Section) string {
 }
 
 func (s *Server) copier() *copiarajustes.Service {
-	return &copiarajustes.Service{Q: s.q, Authz: s.authz, Accounts: s.accounts, Labels: s.labels}
+	svc := &copiarajustes.Service{Q: s.q, Authz: s.authz, Accounts: s.accounts, Labels: s.labels}
+	if s.com != nil {
+		svc.Community = s.com
+	}
+	svc.Issues, svc.Proposals, svc.Automation = s.issues, s.props, s.automations
+	return svc
 }
 
 func (s *Server) copySettingsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, req copiarajustes.Request) (CopySettingsVM, store.Organization, bool) {

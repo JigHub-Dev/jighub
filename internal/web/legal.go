@@ -23,6 +23,7 @@ const (
 	viaSignupEmail      = "correo"
 	viaSignupProvider   = "proveedor"
 	viaSignupInvitation = "invitacion"
+	viaOwnSpace         = "espacio" // al crear el espacio personal de una cuenta que no pasó por el alta
 )
 
 // LegalVM es una de las páginas legales.

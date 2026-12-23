@@ -47,7 +47,7 @@ Lleva a la nueva a quien puede ver el proyecto; a los demás les responde como s
 - Está archivado.
 - No es público y tiene derivados, o es una copia de un proyecto que no es público.
 - Tiene paquetes publicados.
-- Hay una importación, una migración, una tarea, una subida o una unión de propuesta sin terminar.
+- Hay una migración, una tarea, una subida o una unión de propuesta sin terminar.
 - La administración lo tiene cerrado, o a una de las dos organizaciones.
 - El destino ya usa ese nombre, o no le queda cupo.
 

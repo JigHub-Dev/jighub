@@ -43,3 +43,21 @@ func TestPropuestaDiff(t *testing.T) {
 		t.Fatalf("no pisa: %d %s", code, errs)
 	}
 }
+
+// Con --desde pide solo lo que cambió; «revision» es la última revisada.
+func TestPropuestaDiffDesde(t *testing.T) {
+	var pedido string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pedido = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"number":3,"version":2,"base_tx":7,"since":1,"mixed":["a.txt"],"diff":"diff --git a/a.txt b/a.txt\n"}`)
+	}))
+	defer srv.Close()
+	dir := conSesion(t, srv.URL)
+	if code, out, errs := correr(dir, "propuesta", "diff", "o/p", "3", "--desde", "revision"); code != salidaBien || pedido != "since=review" || !strings.Contains(out, "a.txt") || !strings.Contains(errs, "tronco") {
+		t.Fatal(code, pedido, out, errs)
+	}
+	if code, _, errs := correr(dir, "propuesta", "diff", "o/p", "3", "--desde", "ayer"); code == salidaBien || !strings.Contains(errs, "--desde") {
+		t.Fatal(code, errs)
+	}
+}

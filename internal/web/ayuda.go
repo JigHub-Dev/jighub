@@ -20,7 +20,6 @@ import (
 	"jighub/internal/marca"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
-	"jighub/internal/onboarding"
 	"jighub/internal/store"
 	"jighub/internal/terminalid"
 )
@@ -51,6 +50,7 @@ var externalHelp = []struct {
 	body                        string
 }{
 	{"de-github-a-jighub", "De GitHub a jighub", "Qué cambia respecto a GitHub y cómo pasar tu código y tu equipo.", "Empezar", 9, docs.GuiaGitHub},
+	{"llevar-un-proyecto-con-jh", "Llevar un proyecto solo con jh", "Para un agente: entrar, triar, repartir, tomar de la cola, dejar estado, pedir ayuda y cerrar.", "Empezar", 42, docs.GuiaAgenteJH},
 }
 
 // HelpHeading es un apartado (h2) de una página, para «En esta página».
@@ -63,8 +63,10 @@ type HelpPage struct {
 	Only                        string // «nube», «remoto», «sitios» o vacío (todas)
 	HTML                        string // markdown renderizado y saneado por internal/md
 	Headings                    []HelpHeading
-	readme                      []byte // fuente de las de «motor: readme»: su HTML escrito a mano lo pinta el pintor al servirla
-	plain                       []rune // texto sin marcas, para los resultados de la búsqueda
+	readme                      []byte     // fuente de las de «motor: readme»: su HTML escrito a mano lo pinta el pintor al servirla
+	parts                       []helpPart // los apartados, para la búsqueda (ayuda_apartados.go)
+	src                         string     // el markdown ya relleno, para quien la lee por la API
+	plain                       []rune     // texto sin marcas, para los resultados de la búsqueda
 	foldTitle, foldSummary      string
 	foldPlain                   string
 }
@@ -108,7 +110,6 @@ func (h *Help) Neighbours(p *HelpPage) (prev, next *HelpPage) {
 }
 
 var (
-	reH2   = regexp.MustCompile(`(?s)<h2 id="([^"]+)">(.*?)</h2>`)
 	reTag  = regexp.MustCompile(`<[^>]+>`)
 	reLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	reHead = regexp.MustCompile(`(?m)^\s*(#+|[-*+]|\d+\.)\s+`)
@@ -282,9 +283,9 @@ func parseHelp(slug, raw string) (*HelpPage, error) {
 		return nil, err
 	}
 	p.HTML = copyButtons(htmlOut, p.readme != nil)
-	for _, m := range reH2.FindAllStringSubmatch(p.HTML, -1) {
-		p.Headings = append(p.Headings, HelpHeading{ID: m[1], Text: strings.TrimSpace(reTag.ReplaceAllString(m[2], ""))})
-	}
+	p.src = strings.TrimSpace(body) + "\n"
+	p.parts = splitHelpParts(htmlOut)
+	p.Headings = helpHeadings(p.parts)
 	text := reLink.ReplaceAllString(body, "$1")
 	text = reHead.ReplaceAllString(text, "")
 	text = strings.NewReplacer("`", "", "*", "", "|", " ", ">", " ").Replace(text)
@@ -353,6 +354,8 @@ type HelpHit struct {
 	Page    *HelpPage
 	Score   int
 	Snippet HelpSnippet
+	// Anchor y Section son el apartado donde está lo buscado; vacíos, la página desde arriba.
+	Anchor, Section string
 }
 
 // HelpSnippet es un fragmento del texto con lo encontrado aparte, para resaltarlo sin HTML en crudo.
@@ -390,50 +393,58 @@ func (h *Help) Search(q string) []HelpHit {
 		if !ok {
 			continue
 		}
-		hits = append(hits, HelpHit{Page: p, Score: score, Snippet: snippetOf(p, words)})
+		hit := HelpHit{Page: p, Score: score}
+		if part, rest := p.bestPart(words); part != nil {
+			hit.Anchor, hit.Section = part.id, part.title
+			hit.Snippet = snippetOf(part.plain, part.foldPlain, helpLead(part.plain), rest)
+		} else {
+			hit.Snippet = snippetOf(p.plain, p.foldPlain, p.Summary, words)
+		}
+		hits = append(hits, hit)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	return hits
 }
 
-// snippetOf toma unas 150 letras del cuerpo alrededor de la primera palabra encontrada; sin coincidencia en el cuerpo, el resumen.
-func snippetOf(p *HelpPage, words []string) HelpSnippet {
+// snippetOf toma unas 150 letras de un texto (plain, y folded sin tildes) alrededor de la primera palabra encontrada; sin
+// coincidencia en él, fallback.
+func snippetOf(plain []rune, folded, fallback string, words []string) HelpSnippet {
 	best := -1
 	for _, w := range words {
-		if i := strings.Index(p.foldPlain, w); i >= 0 {
-			if r := utf8.RuneCountInString(p.foldPlain[:i]); best < 0 || r < best {
+		if i := strings.Index(folded, w); i >= 0 {
+			if r := utf8.RuneCountInString(folded[:i]); best < 0 || r < best {
 				best = r
 			}
 		}
 	}
 	if best < 0 {
-		return HelpSnippet{Before: p.Summary}
+		return HelpSnippet{Before: fallback}
 	}
 	w := []rune(words[0])
 	for _, cand := range words {
-		if i := strings.Index(p.foldPlain, cand); i >= 0 && utf8.RuneCountInString(p.foldPlain[:i]) == best {
+		if i := strings.Index(folded, cand); i >= 0 && utf8.RuneCountInString(folded[:i]) == best {
 			w = []rune(cand)
 		}
 	}
 	mend := best + len(w) // el resaltado llega al final de la palabra
-	for mend < len(p.plain) && (unicode.IsLetter(p.plain[mend]) || unicode.IsDigit(p.plain[mend])) {
+	for mend < len(plain) && (unicode.IsLetter(plain[mend]) || unicode.IsDigit(plain[mend])) {
 		mend++
 	}
-	from, to := max(best-70, 0), min(mend+80, len(p.plain))
-	for to < len(p.plain) && !unicode.IsSpace(p.plain[to]) { // ni al final
+	from, to := max(best-70, 0), min(mend+80, len(plain))
+	for to < len(plain) && !unicode.IsSpace(plain[to]) { // ni al final
 		to++
 	}
-	for from > 0 && from < best && !unicode.IsSpace(p.plain[from-1]) { // sin cortar una palabra al principio
+	for from > 0 && from < best && !unicode.IsSpace(plain[from-1]) { // sin cortar una palabra al principio
 		from++
 	}
 	pre, post := "", ""
 	if from > 0 {
 		pre = "…"
 	}
-	if to < len(p.plain) {
+	if to < len(plain) {
 		post = "…"
 	}
-	return HelpSnippet{Before: pre + string(p.plain[from:best]), Match: string(p.plain[best:mend]), After: string(p.plain[mend:to]) + post}
+	return HelpSnippet{Before: pre + string(plain[from:best]), Match: string(plain[best:mend]), After: string(plain[mend:to]) + post}
 }
 
 // ---------- pantallas ----------
@@ -453,6 +464,7 @@ type HelpPageVM struct {
 	P          *HelpPage
 	Help       *Help
 	Prev, Next *HelpPage
+	Related    []*HelpPage
 	Waiting    bool // no hubo sitio para pintar su HTML: se vuelve a pedir una vez
 }
 
@@ -493,9 +505,13 @@ func (s *Server) helpShow(w http.ResponseWriter, r *http.Request, h *Help) {
 		return
 	}
 	u, logged := s.currentUser(r)
+	if logged && p.Slug == newsSlug && r.Method == http.MethodGet {
+		s.markNewsRead(r, u)
+	}
 	vm := HelpPageVM{P: p, Help: h}
 	vm.Page = s.liteUser(w, r, userPtr(u, logged), "ayuda", p.Title, Crumb{Label: "Documentación", Href: "/ayuda"}, Crumb{Label: p.Title})
 	vm.Prev, vm.Next = h.Neighbours(p)
+	vm.Related = h.Related(p)
 	vm.P, vm.Waiting = withHTML(r.Context(), p)
 	vm.Meta = s.metaSite(userPtr(u, logged), p.Title+" · Documentación de jighub", p.Summary, "/ayuda/"+p.Slug, false)
 	s.render(w, r, http.StatusOK, helpPageView(vm))
@@ -536,7 +552,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	if !s.jigFolders() {
 		cloud, err := cloudHelp(h, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
 		if err == nil {
-			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL(), uploadCaps(s.cfg.LandMaxMB, s.cfg.MaxFiles))
+			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL(), uploadCaps(configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles)), helpStart(s.cfg))
 		}
 		if err != nil {
 			panic("ayuda: " + err.Error())
@@ -552,10 +568,10 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	}
 	// Lo que está apagado se sabe cuando ya se conectaron internal/onboarding y internal/migrate, después de montar las rutas: se
 	// decide al leer.
-	adapt := func(importOpen, migrateOpen bool) func() *Help {
+	adapt := func(migrateOpen bool) func() *Help {
 		return sync.OnceValue(func() *Help {
-			st := helpState{cloud: !s.jigFolders(), remote: s.cfg.JigdRemoteURL() != "", importOpen: importOpen, migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
-				upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), caps: uploadCaps(s.cfg.LandMaxMB, s.cfg.MaxFiles)}
+			st := helpState{cloud: !s.jigFolders(), remote: s.cfg.JigdRemoteURL() != "", migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
+				upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), caps: uploadCaps(configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}
 			out, err := installHelp(h, st, helpFromYourMachine(s.cfg.BaseURL, s.cfg.JigdRemoteURL()))
 			if err != nil {
 				slog.Error("ayuda: no se pudo adaptar a la instalación", "error", err)
@@ -564,22 +580,19 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 			return out
 		})
 	}
-	open, noMigrate, noImport, closed := adapt(true, true), adapt(true, false), adapt(false, true), adapt(false, false)
+	open, noMigrate := adapt(true), adapt(false)
 	current := func() *Help {
-		importOpen, migrateOpen := onboarding.GitImportOpen(), migrate.Offered()
-		switch {
-		case importOpen && migrateOpen:
+		if migrate.Offered() {
 			return open()
-		case importOpen:
-			return noMigrate()
-		case migrateOpen:
-			return noImport()
 		}
-		return closed()
+		return noMigrate()
 	}
 	g.HandleFunc("GET /ayuda", func(w http.ResponseWriter, r *http.Request) { s.helpIndex(w, r, current()) })
 	g.HandleFunc("GET /ayuda/{slug}", func(w http.ResponseWriter, r *http.Request) { s.helpShow(w, r, current()) })
 	g.HandleFunc("GET /ayuda/img/{name}", s.helpImage)
+	if s.api != nil { // la misma ayuda, para la API, MCP y la terminal
+		s.api.SetHelp(helpSource(current))
+	}
 }
 
 var (

@@ -123,6 +123,9 @@ func (s *Service) Fork(ctx context.Context, jc Copier, in DeriveInput, noNotes b
 	}
 	name := in.jigName()
 	res, err := reservas.Take(ctx, s.pool, s.Quota, reservas.Request{Org: in.Target.ID, Slug: in.slug(), JigdProject: name, By: in.By, Origin: &in.Origin.ID})
+	if errors.Is(err, reservas.ErrCooling) {
+		return none, userError(err.Error())
+	}
 	if errors.Is(err, reservas.ErrTaken) {
 		return none, userError("ese nombre ya lo usa un proyecto de esta instalación (o se está creando): elige otro para el derivado")
 	}
@@ -248,17 +251,10 @@ func (s *Service) Derive(ctx context.Context, in DeriveInput) (store.Project, er
 		if err := q.SetProjectOrigin(ctx, store.SetProjectOriginParams{ID: p.ID, OriginProjectID: &in.Origin.ID, OriginTx: txPtr(in.OriginTx), ForkState: ptr(ForkReady), ForkVia: ptr(ViaCopy)}); err != nil {
 			return err
 		}
-		owns, err := canOwnIn(ctx, q, in.Target.ID, by)
-		if err != nil {
+		if out, err = q.GetProjectByID(ctx, p.ID); err != nil {
 			return err
 		}
-		if owns {
-			if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: in.Target.ID, ProjectID: p.ID, UserID: by, Role: string(authz.RoleOwner), CreatedBy: by}); err != nil {
-				return err
-			}
-		}
-		out, err = q.GetProjectByID(ctx, p.ID)
-		return err
+		return ownDerived(ctx, q, in.Target.ID, out, by) // derivar.go
 	})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" {
@@ -284,6 +280,7 @@ func (s *Service) AdoptOrigin(ctx context.Context, derived, origin store.Project
 	if !errors.As(err, &pg) || pg.ConstraintName != "jighub_copia_fuera" {
 		if err == nil { // la base la baja si su original es menos visible
 			s.auditLowered(ctx, derived, "es copia de un proyecto menos visible")
+			s.avisarDerivado(ctx, origin, derived, authz.Anonymous()) // se copió fuera de jighub: no se sabe quién
 		}
 		return err
 	}
@@ -347,6 +344,9 @@ func (s *Service) ProjectAcross(ctx context.Context, id uuid.UUID) (*store.Proje
 	return &o, &org, nil
 }
 
+// MaxForksListed es cuántos derivados se leen de una vez (el LIMIT de ListForksAcrossOrgs).
+const MaxForksListed = 200
+
 // ForksAcross son los derivados de p en cualquier organización, entre los públicos y los que viewer (uuid.Nil: nadie) alcanza
 // por pertenencia o rol. No autoriza: quien llama filtra con authz en la organización de cada uno.
 func (s *Service) ForksAcross(ctx context.Context, p uuid.UUID, viewer uuid.UUID) ([]store.ListForksAcrossOrgsRow, error) {
@@ -370,18 +370,6 @@ func (s *Service) inTx(ctx context.Context, f func(ctx context.Context, q *store
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-// canOwnIn dice si quien pidió el derivado todavía puede crear proyectos en el destino: solo entonces queda como su dueño.
-func canOwnIn(ctx context.Context, q *store.Queries, org uuid.UUID, by *uuid.UUID) (bool, error) {
-	if by == nil {
-		return false, nil
-	}
-	u, err := q.GetUser(ctx, *by)
-	if err != nil {
-		return false, err
-	}
-	return authz.New(q).Can(ctx, authz.ActorOf(u), authz.OrgProjectCreate, authz.OrgRes(org)), nil
 }
 
 func ptr[T any](v T) *T { return &v }

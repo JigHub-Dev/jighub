@@ -15,6 +15,8 @@ func TestOpenAPIIsConsistent(t *testing.T) {
 	a.SetIssues(api.IssueTools{})
 	a.SetTools(api.Tools{})
 	a.SetProposals(api.ProposalTools{})
+	a.SetForks(api.ForkTools{})
+	a.SetProjectExports(api.ProjectExportTools{})
 	a.SetReleases(api.ReleaseTools{})
 	a.SetPackages(api.PackageTools{})
 	a.SetBoards(api.BoardTools{})
@@ -27,6 +29,7 @@ func TestOpenAPIIsConsistent(t *testing.T) {
 	a.SetSites(api.SiteTools{})
 	a.SetIssueFiles(api.IssueFileTools{})
 	a.SetIssueImages(api.IssueImageTools{})
+	a.SetDesign(nil)
 	f := struct{ a *api.API }{a}
 
 	req := httptest.NewRequest("GET", "/api/v1/openapi.json", nil)

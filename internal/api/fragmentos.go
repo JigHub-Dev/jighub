@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -21,11 +23,12 @@ import (
 // Fragmentos sueltos (docs/diseno/fragmentos.md). Quién ve y quién cambia cada uno lo decide internal/fragmentos. Lo que
 // escribe, y lo privado, piden `user.snippets`; sin ese permiso se mira como una visita: públicos y secretos con su dirección.
 //
-//	GET    /api/v1/fragments                        los tuyos
+//	GET    /api/v1/fragments                        los tuyos; con ?trashed=true, tu papelera
 //	POST   /api/v1/fragments                        crear
 //	GET    /api/v1/fragments/{key}                  leer, con el contenido
 //	PATCH  /api/v1/fragments/{key}                  cambiar
-//	DELETE /api/v1/fragments/{key}                  borrar
+//	DELETE /api/v1/fragments/{key}                  borrar; de un agente o con ?trash=true, a la papelera
+//	POST   /api/v1/fragments/{key}/restore          sacar de la papelera
 //	POST   /api/v1/fragments/{key}/copy             guardar como propio
 //	GET    /api/v1/fragments/{key}/versions         historia
 //	GET    /api/v1/fragments/{key}/versions/{rev}   una versión
@@ -49,6 +52,7 @@ func (a *API) registerFragments() {
 	a.handle("GET "+b+"/{key}", a.any(a.fragmentGet))
 	a.handle("PATCH "+b+"/{key}", a.need(a.fragmentPatch))
 	a.handle("DELETE "+b+"/{key}", a.need(a.fragmentDelete))
+	a.handle("POST "+b+"/{key}/restore", a.need(a.fragmentRestore))
 	a.handle("POST "+b+"/{key}/copy", a.need(a.fragmentCopy))
 	a.handle("GET "+b+"/{key}/versions", a.any(a.fragmentVersions))
 	a.handle("GET "+b+"/{key}/versions/{rev}", a.any(a.fragmentVersion))
@@ -111,6 +115,7 @@ type fragmentCommentJSON struct {
 	Body      string    `json:"body"`
 	Hidden    bool      `json:"hidden,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	URL       string    `json:"url,omitempty"` // al comentario en la web; va al crearlo
 }
 
 // view arma la forma pública. Sin content, las listas: solo nombres.
@@ -135,13 +140,13 @@ func failFragment(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, fragmentos.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, fragmentos.ErrForbidden), errors.Is(err, fragmentos.ErrNoAccount), errors.Is(err, fragmentos.ErrAgentPublic),
+	case errors.Is(err, fragmentos.ErrForbidden), errors.Is(err, fragmentos.ErrNoAccount), errors.Is(err, fragmentos.ErrAgentPublic), errors.Is(err, fragmentos.ErrAboveCap),
 		errors.Is(err, fragmentos.ErrAgentWiden), errors.Is(err, fragmentos.ErrBlocked):
 		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, fragmentos.ErrStale), errors.Is(err, fragmentos.ErrLastVersion):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case errors.As(err, &invalid):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	case errors.As(err, &limit) && limit.Wait > 0:
 		tope.SetRetryAfter(w.Header(), limit.Wait)
 		fail(w, http.StatusTooManyRequests, "rate_limited", err.Error())
@@ -185,14 +190,7 @@ func (a *API) auditFragment(r *http.Request, c caller, action string, id uuid.UU
 }
 
 func readFragment(w http.ResponseWriter, r *http.Request, v *fragmentIn) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, fragmentBody)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido, con `files`, `description` y `visibility`, y hasta 2 MiB de texto.")
-		return false
-	}
-	return true
+	return readBody(w, r, v, bodyRules{max: fragmentBody, strict: true})
 }
 
 func inputFiles(list []fragmentFileIn) []fragmentos.File {
@@ -203,13 +201,19 @@ func inputFiles(list []fragmentFileIn) []fragmentos.File {
 	return out
 }
 
-// fragmentListPage responde una página de una lista: la base trae solo esa página y sin el contenido.
+// fragmentListPage responde una página de una lista: la base trae solo esa página y sin el contenido. Con `q`, solo los que
+// llevan ese texto.
 func (a *API) fragmentListPage(w http.ResponseWriter, r *http.Request, read func(fragmentos.Page) ([]fragmentos.Fragment, error)) {
 	limit, cursor, good := params(w, r)
 	if !good {
 		return
 	}
-	list, err := read(fragmentos.Page{After: cursor, Limit: limit + 1})
+	text := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(text) > fragmentos.MaxSearch || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		fail(w, http.StatusUnprocessableEntity, "invalid", "`q` es texto de hasta "+strconv.Itoa(fragmentos.MaxSearch)+" bytes.")
+		return
+	}
+	list, err := read(fragmentos.Page{After: cursor, Limit: limit + 1, Text: text})
 	if errors.Is(err, fragmentos.ErrCursor) {
 		fail(w, http.StatusBadRequest, "invalid_cursor", "La lista cambió desde que empezaste a leerla: pídela desde el principio.")
 		return
@@ -236,7 +240,11 @@ func (a *API) fragmentList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	a.fragmentListPage(w, r, func(p fragmentos.Page) ([]fragmentos.Fragment, error) { return a.snippets.Mine(r.Context(), who, p) })
+	list := a.snippets.Mine
+	if r.URL.Query().Get("trashed") == "true" {
+		list = a.snippets.Trashed
+	}
+	a.fragmentListPage(w, r, func(p fragmentos.Page) ([]fragmentos.Fragment, error) { return list(r.Context(), who, p) })
 }
 
 func (a *API) fragmentsOfUser(w http.ResponseWriter, r *http.Request, c caller) {
@@ -244,7 +252,7 @@ func (a *API) fragmentsOfUser(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	u, err := a.d.Q.GetUserByHandle(r.Context(), r.PathValue("user"))
-	if err != nil || u.Kind == "agent" || u.DisabledAt.Valid || u.ProfileHidden && u.ID != c.actor.ID {
+	if err != nil || u.Kind == "agent" || u.DisabledAt.Valid || u.QuarantinedAt.Valid || u.ProfileHidden && u.ID != c.actor.ID {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa cuenta o su perfil no es público.")
 		return
 	}
@@ -334,13 +342,32 @@ func (a *API) fragmentDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	f, err := a.snippets.Delete(r.Context(), who, r.PathValue("key"))
+	// Un agente no elimina para siempre: lo suyo va a la papelera. Una persona puede pedir lo mismo.
+	remove, action := a.snippets.Delete, audit.SnippetDeleted
+	if who.Agent || r.URL.Query().Get("trash") == "true" {
+		remove, action = a.snippets.Trash, audit.SnippetTrashed
+	}
+	f, err := remove(r.Context(), who, r.PathValue("key"))
 	if err != nil {
 		failFragment(w, err)
 		return
 	}
-	a.auditFragment(r, c, audit.SnippetDeleted, f.ID, nil)
+	a.auditFragment(r, c, action, f.ID, nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) fragmentRestore(w http.ResponseWriter, r *http.Request, c caller) {
+	who, good := a.fragmentWriter(w, r, c)
+	if !good {
+		return
+	}
+	f, err := a.snippets.Restore(r.Context(), who, r.PathValue("key"))
+	if err != nil {
+		failFragment(w, err)
+		return
+	}
+	a.auditFragment(r, c, audit.SnippetRestored, f.ID, nil)
+	ok(w, a.fragmentView(f, true))
 }
 
 func (a *API) fragmentCopy(w http.ResponseWriter, r *http.Request, c caller) {
@@ -448,8 +475,10 @@ func (a *API) fragmentComment(w http.ResponseWriter, r *http.Request, c caller) 
 	if a.snippetCommented != nil {
 		a.snippetCommented(r.Context(), f, x)
 	}
+	out := commentView(x)
+	out.URL = a.d.BaseURL + "/fragmentos/" + f.Key + "#c-" + out.ID
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(commentView(x))
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (a *API) fragmentCommentDelete(w http.ResponseWriter, r *http.Request, c caller) {

@@ -33,11 +33,10 @@ func (s *Service) agentRoom(ctx context.Context, q *store.Queries, c Caller, per
 	if err := q.LockAgentsOfPerson(ctx, person); err != nil {
 		return err
 	}
-	grant, err := q.GetAgentGrant(ctx, person)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	limit, err := s.agentCap(ctx, q, person)
+	if err != nil {
 		return err
 	}
-	limit := max(s.AgentsPerPerson, int(grant))
 	n, err := q.CountActiveAgentsOfPerson(ctx, store.CountActiveAgentsOfPersonParams{UserID: person, OtherThan: except})
 	if err != nil {
 		return err
@@ -46,6 +45,15 @@ func (s *Service) agentRoom(ctx context.Context, q *store.Queries, c Caller, per
 		return conflict("Llegaste al máximo de %d agentes activos por persona. No es cuestión de esperar: desactiva uno que no uses, o pide a la administración de esta instalación que te suba el tope.", limit)
 	}
 	return nil
+}
+
+// agentCap es el tope de agentes activos de person: el de la instalación o el que le puso la administración por encima.
+func (s *Service) agentCap(ctx context.Context, q store.Querier, person uuid.UUID) (int, error) {
+	grant, err := q.GetAgentGrant(ctx, person)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
+	return max(s.AgentsPerPerson, int(grant)), nil
 }
 
 // agentDaily falla si quien actúa ya creó AgentsPerDay agentes en las últimas 24 horas. Deja el mismo cerrojo que agentRoom
@@ -73,7 +81,7 @@ func (s *Service) agentDaily(ctx context.Context, q *store.Queries, c Caller) er
 
 // AdminAgentLimit devuelve la persona, cuántos agentes activos tiene y el tope que se le puso (0: ninguno).
 func (s *Service) AdminAgentLimit(ctx context.Context, c Caller, handle string) (u store.User, active, grant int, err error) {
-	if err = s.mustAdmin(ctx, c, "cuentas"); err != nil {
+	if err = s.mustAdminWithToken(ctx, c, "cuentas"); err != nil {
 		return u, 0, 0, err
 	}
 	if u, err = s.userByHandle(ctx, handle); err != nil {

@@ -39,7 +39,7 @@ func (t Testers) LastSeen(ctx context.Context, project uuid.UUID) (time.Time, er
 	ctx = authz.WithoutSession(ctx)
 	want := scope.Project(p.JigdProject, scope.Run)
 	for _, r := range list {
-		scopes, err := tokenScopes(ctx, t.q, t.az, r)
+		scopes, err := tokenScopes(ctx, t.q, t.az, r, uuid.Nil)
 		if err != nil {
 			return time.Time{}, err
 		}

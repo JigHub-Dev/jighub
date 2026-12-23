@@ -12,6 +12,8 @@
 .dl-titulo b { color: var(--texto); font-weight: 600 }
 .dl-cerrar { display: none; margin-left: auto }
 .dl-rango { padding: 1px 6px; border-radius: 5px; background: var(--sup-hover); font: 500 12.5px/1.4 var(--f-codigo); color: var(--texto-2) }
+.dl-mios { display: flex; align-items: center; gap: var(--e2); min-height: 24px; font-size: var(--t-pequeno); color: var(--texto-2); cursor: pointer }
+.dl-mios input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accion) }
 .dl-filtro { position: relative; display: flex; align-items: center }
 .dl-filtro .i { position: absolute; left: 10px; color: var(--texto-3); pointer-events: none }
 .dl-filtro input { width: 100%; height: 32px; padding: 0 var(--e3) 0 32px; border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); font-size: var(--t-pequeno) }
@@ -25,6 +27,13 @@
   color: var(--texto-2); font-size: var(--t-pequeno); cursor: pointer; transition: background-color var(--dur-rapida) var(--ease);
 }
 .dl-item:hover { background: var(--sup-hover); color: var(--texto) }
+.dl-carpeta { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: var(--e2); height: 32px; padding: 0 var(--e2); border-radius: var(--r-fila); white-space: nowrap; color: var(--texto-2); font-size: var(--t-micro); font-weight: 600; cursor: pointer }
+.dl-carpeta:hover { background: var(--sup-hover); color: var(--texto) }
+.dl-carpeta span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.dl-carpeta .i { flex: none; width: 14px; height: 14px }
+.dl-lista:focus-visible .dl-carpeta[data-cursor] { box-shadow: inset 0 0 0 2px var(--foco) }
+/* Sangría del árbol: --n es el nivel de la fila. */
+.dl-item, .dl-carpeta { padding-left: calc(var(--e2) + var(--n, 0) * 12px) }
 .dl-item[aria-selected='true'] { background: var(--accion-suave); color: var(--texto) }
 .dl-lista:focus-visible .dl-item[aria-selected='true'] { box-shadow: inset 0 0 0 2px var(--foco) }
 .dl-item .i { width: 14px; height: 14px; color: var(--texto-3) }
@@ -75,8 +84,17 @@
 .f:hover { background-image: linear-gradient(var(--sup-hover), var(--sup-hover)) }
 .f-add { background-color: var(--diff-add-fondo) }
 .f-del { background-color: var(--diff-del-fondo) }
+.f-add .dp { background: var(--diff-add-gutter) } /* las palabras que cambiaron dentro de la línea */
+.f-del .dp { background: var(--diff-del-gutter) }
+@media (forced-colors: active) { .dp { text-decoration: underline } }
+.dv-res { flex: none; max-height: 30%; overflow: auto; padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2); font-size: var(--t-pequeno) }
+.dv-res :is(p, ul) { margin: 0 0 var(--e1); padding: 0 }
+.dv-res li { list-style: none; min-height: 24px }
+.dv-res button { padding: 0 var(--e1); min-height: 24px; border: 0; background: none; color: var(--accion-texto); font: inherit; cursor: pointer; text-decoration: underline }
 .f.cur { box-shadow: inset 0 0 0 2px var(--foco) }
 /* Rangos: la barra junto a los números marca lo comentado; al elegir, además, se tiñen los números. */
+.f.mv { background-color: var(--accion-suave) } /* solo cambió de sitio dentro del archivo: conserva su + o − */
+.f.mv .g { box-shadow: inset 3px 0 0 var(--texto-3) }
 .f.marca .g, .f.elegida .g { box-shadow: inset 3px 0 0 var(--accion) }
 .f.elegida .no, .f.elegida .sg { background: var(--accion-suave); color: var(--accion-texto) }
 @media (pointer: fine) { .dv-scroll[data-rango] .no:not(:empty) { cursor: pointer } }
@@ -176,7 +194,7 @@
   .pl { padding-left: 60px } .pl > span { left: 60px }
 }
 @media (max-width: 700px), (pointer: coarse) {
-  .dl-item { height: 44px }
+  .dl-item, .dl-carpeta { height: 44px }
   .dv-visto input, .dv-esp input { width: 22px; height: 22px }
   .dv-visto, .dv-esp { min-height: 44px }
   .dl-filtro input, .dv-busca input { height: 44px }
@@ -288,7 +306,8 @@
 }
 
 /* Hilos cuya línea ya no está en la versión actual: aparte, sobre el diff. */
-.dv-viejos { flex: none; max-height: 45%; overflow: auto; padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2); font-size: var(--t-pequeno) }
+.dv-viejos, .dv-archivo { flex: none; max-height: 45%; overflow: auto; padding: var(--e2) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
+.dv-viejos { font-size: var(--t-pequeno) }
 .dv-viejos > summary { cursor: pointer; min-height: 24px; align-content: center }
 .dv-viejo { display: grid; gap: var(--e1); margin-top: var(--e2); max-width: 90ch }
 .dv-viejo-codigo { margin: 0; padding: var(--e2); overflow-x: auto; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel); font-family: var(--f-codigo); line-height: 1.5 }
@@ -305,6 +324,7 @@
 .cel-tabla .cel-n { color: var(--texto-2); font-variant-numeric: tabular-nums; text-align: right }
 .cel-tabla tr[data-op='add'] > *, .cel-tabla [data-op='add'] { background: var(--diff-add-fondo) }
 .cel-tabla tr[data-op='del'] > *, .cel-tabla [data-op='del'] { background: var(--diff-del-fondo) }
+.cel-tabla tr[data-op='mov'] > *, .cel-tabla thead th[data-op='mov'] { background: var(--accion-suave) }
 .cel-tabla del, .cel-tabla ins { display: block; text-decoration-thickness: 1px }
 .cel-tabla del { background: var(--diff-del-fondo); color: var(--diff-del-texto) }
 .cel-tabla ins { background: var(--diff-add-fondo); color: var(--diff-add-texto); text-decoration: none }
@@ -312,6 +332,9 @@
 .cel-celdas { display: flex; flex-direction: column; gap: var(--e3); margin: 0; padding: 0; list-style: none }
 .cel-celda { display: flex; flex-direction: column; gap: var(--e2); padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-control) }
 .cel-celda h3 { margin: 0; font-size: var(--t-pequeno); font-weight: 600 }
+.cel-comentar { margin-inline-start: var(--e2); vertical-align: middle }
+.cel-hilos { display: flex; flex-direction: column; gap: var(--e2); min-width: 0 }
+.cel-tabla td.cel-hilos-fila { max-width: none; white-space: normal }
 .cel-codigo { margin: 0; overflow-x: auto; font-family: var(--f-codigo); font-size: var(--t-pequeno); white-space: pre-wrap; overflow-wrap: anywhere }
 .cel-codigo[data-clase='error'] { color: var(--peligro-texto) }
 .cel-linea { display: block }

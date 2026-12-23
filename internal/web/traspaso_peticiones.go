@@ -79,7 +79,7 @@ func (vm IncomingTransferVM) Losses() []string {
 	count(int(n.Runners), "La asignación de un runner.", "asignaciones de runners.")
 	count(int(n.CiPolicies), "Una política de identidad de CI.", "políticas de identidad de CI.")
 	count(int(n.Webhooks), "Un webhook del proyecto.", "webhooks del proyecto.")
-	count(int(n.Mirrors), "Un espejo y su credencial.", "espejos y sus credenciales.")
+	count(int(n.Mirrors), "Un envío a git y su credencial.", "envíos a git y sus credenciales.")
 	count(int(n.DeployKeys), "Una llave SSH del proyecto.", "llaves SSH del proyecto.")
 	count(int(n.Automations), "Una automatización.", "automatizaciones.")
 	count(int(n.Sites), "El sitio web publicado, que se apaga.", "sitios web publicados, que se apagan.")

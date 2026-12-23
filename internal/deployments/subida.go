@@ -46,6 +46,14 @@ func (sh Shipment) Empty() bool {
 
 // Before es el @N correcto que había en el entorno de d antes de él; 0 si fue el primero.
 func (s *Service) Before(ctx context.Context, p store.Project, d Deployment) (uint64, error) {
+	// Sin terminar no hay «antes»: lo que traería es desde lo que el entorno tiene ahora.
+	if d.FinishedAt.IsZero() {
+		current, err := s.current(ctx, p)
+		if err != nil {
+			return 0, err
+		}
+		return uint64(current[d.envID].Tx), nil
+	}
 	tx, err := s.q.DeploymentBefore(ctx, store.DeploymentBeforeParams{ProjectID: p.ID, EnvironmentID: d.envID, ID: d.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
@@ -99,6 +107,14 @@ func (s *Service) Shipment(ctx context.Context, p store.Project, sum releases.Su
 	}
 	sh.Summary.Tasks = tasks
 	sh.Summary.Total = max(sum.Total-len(dropped), 0)
+	// Lo deshecho dentro del rango ya viene aparte y sin contar: se nombra con lo que no sale.
+	for _, it := range sum.Undone {
+		dropped[it.Tx] = true
+		if len(sh.Dropped) < maxShipList {
+			sh.Dropped = append(sh.Dropped, Change{Tx: it.Tx, Motive: it.Motive, Agent: it.Agent, RevertedBy: it.UndoneBy})
+		}
+	}
+	sh.Summary.Undone = nil
 	sh.Summary.Reverted = 0
 	sh.Summary.Labels = nil
 	for _, l := range sum.Labels {

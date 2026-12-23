@@ -137,6 +137,22 @@ func contents(ctx context.Context, db DB, project uuid.UUID, hashes []string) (m
 	return out, rows.Err()
 }
 
+// noneCanMatch dice, preguntando solo al índice, que en el proyecto no puede haber coincidencias: ningún contenido guardado
+// cumple la condición de la búsqueda y el índice tiene todo el texto de la punta. Lo segundo solo se sabe lejos del tope: un
+// archivo queda fuera cuando no cabe, y ninguno pasa de MaxIndexBytes. En la duda (sin condición, cerca del tope, sin texto) es
+// falso y se busca como siempre.
+func noneCanMatch(ctx context.Context, db DB, project uuid.UUID, need *Need) (bool, error) {
+	cond, args := need.SQL(3)
+	if cond == "" {
+		return false, nil
+	}
+	var none bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM code_index_state WHERE project_id = $1 AND text_bytes > 0 AND text_bytes < $2)
+		AND NOT EXISTS (SELECT 1 FROM code_file WHERE project_id = $1 AND content IS NOT NULL AND `+cond+`)`,
+		append([]any{project, MaxProjectBytes() - MaxIndexBytes}, args...)...).Scan(&none)
+	return none, err
+}
+
 // State es hasta dónde dejó indexado el trabajo del tronco.
 type State struct {
 	Tx      uint64

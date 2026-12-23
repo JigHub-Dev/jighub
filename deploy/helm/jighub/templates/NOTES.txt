@@ -13,6 +13,8 @@ jighub {{ .Release.Name }} instalado en el espacio de nombres {{ .Release.Namesp
 
 3. Comprueba la instalación: helm -n {{ .Release.Namespace }} test {{ .Release.Name }}
    (un pod con la imagen de jighub corre `jighub healthcheck` contra el servicio; mira «Probar» en deploy/helm/jighub/README.md).
+   Lo que falta por configurar (correo, jig desde otras máquinas):
+     kubectl -n {{ .Release.Namespace }} exec {{ .Release.Name }}-0 -c jighub -- jighub admin comprobar
 {{- if not .Values.ingress.enabled }}
 
 El ingress está apagado (ingress.enabled=false): expón el servicio {{ .Release.Name }} (puertos 80 y 7080) con tu propio ingress o Gateway.
@@ -21,8 +23,9 @@ El ingress está apagado (ingress.enabled=false): expón el servicio {{ .Release
 
 Respaldos: CronJob «{{ .Release.Name }}-backup», «{{ .Values.backup.schedule }}» ({{ .Values.backup.timeZone | default "zona del clúster" }}); se conservan {{ .Values.backup.keep }}.
   Lanzar uno ahora: kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ .Release.Name }}-backup {{ .Release.Name }}-backup-ahora
-  Restaurar: para jighub (kubectl scale statefulset/{{ .Release.Name }} --replicas=0), monta el PVC «{{ .Release.Name }}-backups» en un pod con la imagen
-  {{ .Values.image.backup }}:{{ .Values.image.tag }} y los PVC de jigd y jighub en escritura, y corre «restore.sh /backups/jighub-<UTC>» (nombra el respaldo) desde una terminal (kubectl exec -it): dice qué se pierde y desde qué hora, y pide escribir «perder desde AAAA-MM-DD HH:MM». Detalle en docs/DESPLIEGUE.md, sección 4.
+  Restaurar: helm upgrade con --set restore.enabled=true (para jighub y jigd y pone el pod «{{ .Release.Name }}-restaurar»),
+  kubectl -n {{ .Release.Namespace }} exec -it {{ .Release.Name }}-restaurar -- restore.sh /backups/jighub-<UTC>, y después restore.enabled=false.
+  Detalle en docs/DESPLIEGUE.md, sección 4.
 {{- else }}
 
 Los respaldos programados están apagados (backup.enabled=false). Sin ellos no hay copia de la base ni del almacén de jigd: actívalos con

@@ -17,21 +17,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/authz"
 	"jighub/internal/dbtest"
 	"jighub/internal/jigd"
 	"jighub/internal/jigdauth"
 	"jighub/internal/jigdtest"
-	"jighub/internal/onboarding"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 )
@@ -91,11 +87,6 @@ func e2e(t *testing.T, jwksMode string) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	public := fmt.Sprintf("https://127.0.0.1:%d", port)
-	// Donde jighub clona lo que importa; resuelta, porque jigd compara rutas reales.
-	intake, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	conf := fmt.Sprintf(`[net]
 listen = "127.0.0.1:%d"
 tls_cert = %q
@@ -111,10 +102,7 @@ dpop = "required"
 typ = ["at+jwt"]
 max_lifetime_s = 300
 require_client_id = true
-
-[intake]
-import_roots = [%q]
-`, port, certFile, keyFile, public, public, jwksLine, intake)
+`, port, certFile, keyFile, public, public, jwksLine)
 	jd := jigdtest.Start(t, jigdtest.Config(conf))
 	// El socket ya contesta; la escucha TLS puede tardar un instante más.
 	deadline := time.Now().Add(30 * time.Second)
@@ -156,7 +144,7 @@ import_roots = [%q]
 		return jigd.WithIdentity(authz.WithActor(ctx, func() authz.Actor { return who }), jigd.Identity{Handle: ana.Handle})
 	}
 
-	issuer := &jigdauth.Issuer{Iss: "https://jighub.e2e.test", Aud: public, Accounts: q, Authz: authz.New(q), ImportDir: intake}
+	issuer := &jigdauth.Issuer{Iss: "https://jighub.e2e.test", Aud: public, Accounts: q, Authz: authz.New(q)}
 	issuer.SetKeys(keys)
 	c, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: certFile, Auth: issuer})
 	if err != nil {
@@ -218,9 +206,6 @@ import_roots = [%q]
 	if err != nil || made.Tx != 1 || made.Files != 1 {
 		t.Fatalf("project_create por red: %+v %v", made, err)
 	}
-	if st, err := c.ImportStatus(ctx, "inventado"); err != nil || st.State == "" {
-		t.Fatalf("import_status por red: %+v %v", st, err)
-	}
 	asAna := signed(ctx)
 	if _, err := c.ProjectDelete(asAna, "inventado", "otro", "ana"); !asErr(err, &je) || je.Code != "InvalidArgument" {
 		t.Fatalf("project_delete sin confirmar bien: %v", err)
@@ -231,102 +216,6 @@ import_roots = [%q]
 	}
 	if names, err := c.Projects(ctx); err != nil || len(names) != 1 {
 		t.Fatalf("tras borrar: %v %v", names, err)
-	}
-
-	// Importar, con jigd solo alojando (`host_only`, lo pone jigdtest): jighub firma `all:admin` para la importación que ana pidió y
-	// puede pedir, y jigd lee su clon porque está en `[intake] import_roots`.
-	if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: ana.ID, Role: "maintainer"}); err != nil {
-		t.Fatal(err)
-	}
-	imp := uuid.New()
-	if _, err := q.CreateImport(ctx, store.CreateImportParams{ID: imp, OrgID: org.ID, RequestedBy: &ana.ID, SourceUrl: "https://git.example/x.git",
-		Slug: "traido", Name: "traido", Visibility: "private", JigdProject: "traido"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := q.SetImportState(ctx, store.SetImportStateParams{ID: imp, State: onboarding.StImporting}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := q.NoteImportWrite(ctx, store.NoteImportWriteParams{ImportID: imp, OrgID: org.ID, JigdProject: "traido"}); err != nil {
-		t.Fatal(err)
-	}
-	importing := jigd.WithImport(asAna, imp)
-	// Sin decir de qué importación es, el emisor no firma nada y a jigd no llega.
-	clone := gitRepo(t, jigd.ImportRepoDir(intake, imp))
-	if _, err := c.GitImport(asAna, "traido", clone, "main", false); !errors.As(err, &je) || !strings.Contains(string(je.Details), jigd.ReasonNoRole) {
-		t.Fatalf("git_import sin importación: %v", err)
-	}
-	// Aunque jighub firmara para otra carpeta (un emisor mal configurado), jigd solo lee la de sus raíces.
-	elsewhere := t.TempDir()
-	wrong := &jigdauth.Issuer{Iss: "https://jighub.e2e.test", Aud: public, Accounts: q, Authz: authz.New(q), ImportDir: elsewhere}
-	wrong.SetKeys(keys)
-	cw, err := jigd.NewNet(jigd.NetConfig{URL: public, CAFile: certFile, Auth: wrong})
-	if err != nil {
-		t.Fatal(err)
-	}
-	outside := gitRepo(t, jigd.ImportRepoDir(elsewhere, imp))
-	if _, err := cw.GitImport(importing, "traido", outside, "main", false); !asErr(err, &je) || je.Code != "Forbidden" ||
-		!strings.Contains(string(je.Details), "import_root") {
-		t.Fatalf("git_import de fuera de las raíces declaradas: %v", err)
-	}
-	made1, err := c.GitImport(jigd.WithRequestID(importing, "e2e-importar"), "traido", clone, "main", false)
-	if err != nil {
-		t.Fatalf("git_import por red con host_only (pide jig v300): %v", err)
-	}
-	// Repetido con el mismo id, jig contesta lo mismo: así se demuestra qué escribió una importación.
-	if again, err := c.GitImport(jigd.WithRequestID(importing, "e2e-importar"), "traido", clone, "main", false); err != nil || again.Tx != made1.Tx {
-		t.Fatalf("git_import repetido: %+v %v", again, err)
-	}
-
-	// El espejo, igual: jigd lee el clon que jighub tiene en sus raíces, con un token para ese espejo activo y en una corrida.
-	traido, err := q.CreateProject(ctx, store.CreateProjectParams{OrgID: org.ID, Slug: "traido", Name: "traido", JigdProject: "traido", Visibility: "private"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: traido.ID, UserID: &ana.ID, Role: "maintainer"}); err != nil {
-		t.Fatal(err)
-	}
-	mirror := uuid.New()
-	if _, err := q.CreateMirror(ctx, store.CreateMirrorParams{ID: mirror, OrgID: org.ID, ProjectID: traido.ID, Url: "https://git.example/x.git",
-		Branch: "main", IntervalSecs: 900, CreatedBy: &ana.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := q.ClaimMirror(ctx, mirror); err != nil {
-		t.Fatal(err)
-	}
-	var theirs jigd.GitMirrorInfo
-	if err := json.Unmarshal(jd.Call("git_mirror", map[string]any{"project": "traido", "sync": true}), &theirs); err != nil ||
-		theirs.Path == nil || theirs.HeadCommit == nil {
-		t.Fatalf("git_mirror: %+v %v", theirs, err)
-	}
-	work, pushed := filepath.Join(t.TempDir(), "w"), jigd.MirrorRepoDir(intake, mirror)
-	if err := os.MkdirAll(pushed, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	gitIn := func(dir string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	gitIn(intake, "clone", "-q", *theirs.Path, work)
-	if err := os.WriteFile(filepath.Join(work, "b.txt"), []byte("b\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitIn(work, "add", ".")
-	gitIn(work, "-c", "user.name=a", "-c", "user.email=a@e", "commit", "-qm", "dos")
-	gitIn(pushed, "init", "-q", "--bare") // como lo crea el espejo, con las plantillas de git
-	gitIn(pushed, "fetch", "-q", work, "HEAD:refs/heads/main")
-	head := gitIn(work, "rev-parse", "HEAD")
-	if _, err := c.GitPush(asAna, "traido", pushed, head, *theirs.HeadCommit); !errors.As(err, &je) || !strings.Contains(string(je.Details), jigd.ReasonNoRole) {
-		t.Fatalf("git_push sin espejo: %v", err)
-	}
-	in, err := c.GitPush(jigd.WithMirror(asAna, mirror), "traido", pushed, head, *theirs.HeadCommit)
-	if err != nil || in.Commits != 1 {
-		t.Fatalf("git_push por red con host_only (pide jig v300@10): %+v %v", in, err)
 	}
 
 	// SSE: un solo flujo para todos los proyectos. Se corta, pasan cosas, y al volver con el cursor no falta nada de ninguno.
@@ -444,23 +333,4 @@ func selfSigned(t *testing.T, dir string) (certFile, keyFile string) {
 	_ = os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
 	_ = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}), 0o600)
 	return
-}
-
-// gitRepo deja en dir un repositorio con una confirmación en `main`.
-func gitRepo(t *testing.T, dir string) string {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=a", "-c", "user.email=a@e", "commit", "-qm", "uno"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	return dir
 }

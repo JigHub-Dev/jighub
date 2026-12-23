@@ -46,8 +46,8 @@ func TestNiListasCortadasNiCambiosDeOtroProyectoSinDecirlo(t *testing.T) {
 		args  map[string]any
 		wants []string
 	}{
-		{"get_review", map[string]any{"project": "a/b", "change": 3}, []string{"reparo resuelto", "(hay más en la web)"}},
-		{"get_issue", map[string]any{"project": "a/b", "number": 1}, []string{"Se transfirió a a/c#7", "a/otro@12 (fixes, closed)", "\n@4 (refs, pending)"}},
+		{"get_review", map[string]any{"project": "a/b", "change": 3}, []string{"reparo resuelto", `(hay más: repite con reviews_cursor="x")`}},
+		{"get_issue", map[string]any{"project": "a/b", "number": 1}, []string{"Se transfirió a a/c#7", "a/otro@12 (fixes, cerrado)", "\n@4 (refs, pendiente)"}},
 	} {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: c.tool, Arguments: c.args})
 		if err != nil {

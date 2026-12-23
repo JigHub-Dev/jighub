@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,11 +42,6 @@ func init() {
 		p, err := issueimport.ParseGitLab(server, repo)
 		if err != nil {
 			return "", err
-		}
-		// El repositorio se guarda como dirección completa y se reabre sacando de ella solo el servidor: una instalación bajo una subruta
-		// («https://empresa.com/gitlab») perdería esa subruta.
-		if u, err := url.Parse(p.Server); err != nil || u.Path != "" {
-			return "", errors.New("la dirección del servidor no lleva ruta: una instalación de GitLab bajo una subruta todavía no se admite")
 		}
 		return (&GitLab{gl: issueimport.NewGitLab("", p)}).RepoRef(), nil
 	})
@@ -101,7 +97,7 @@ func (g *GitLab) RepoRef() string {
 	if p.Server == issueimport.DefaultGitLabServer {
 		return p.Path
 	}
-	return p.Server + "/" + p.Path
+	return p.Ref()
 }
 
 // ServerURL es la dirección del servidor si no es gitlab.com.
@@ -119,6 +115,11 @@ type glInfo struct {
 	Visibility    string `json:"visibility"`
 	IssuesEnabled *bool  `json:"issues_enabled"`
 	MREnabled     *bool  `json:"merge_requests_enabled"`
+	WikiEnabled   *bool  `json:"wiki_enabled"`
+	WikiAccess    string `json:"wiki_access_level"` // disabled | private | enabled
+
+	Description string   `json:"description"`
+	Topics      []string `json:"topics"`
 }
 
 // projectInfo lee el proyecto una sola vez por migración.
@@ -207,7 +208,7 @@ func (g *GitLab) Milestones(ctx context.Context, fn func(Milestone) error) error
 		DueDate     *string `json:"due_date"`
 	}
 	return glEach(ctx, g, "/milestones", url.Values{}, func(x m) error {
-		out := Milestone{Title: x.Title, Description: x.Description, Closed: x.State == "closed"}
+		out := Milestone{Title: x.Title, Description: g.gl.Project().Links(x.Description), Closed: x.State == "closed"}
 		if x.DueDate != nil {
 			if d, err := time.Parse("2006-01-02", *x.DueDate); err == nil {
 				out.Due = &d
@@ -265,7 +266,7 @@ func (g *GitLab) Releases(ctx context.Context, fn func(Release) error) error {
 			return err
 		}
 		// GitLab no tiene borradores: la «próxima versión» (fecha de publicación futura) es lo más parecido, y no se migra como publicada.
-		return list.add(Release{Tag: x.TagName, Title: x.Name, Body: body, Author: glLogin(x.Author), URL: link, CommitSHA: x.Commit.ID,
+		return list.add(Release{Tag: x.TagName, Title: x.Name, Body: g.gl.Project().Links(body), Author: glLogin(x.Author), URL: link, CommitSHA: x.Commit.ID,
 			Draft: x.Upcoming, CreatedAt: x.CreatedAt, PublishedAt: x.ReleasedAt, Files: files, FilesOver: over})
 	})
 	over := err
@@ -399,7 +400,7 @@ func (g *GitLab) PullRequests(ctx context.Context, fn func(PullRequest) error) e
 		if x.State != "merged" && x.State != "closed" { // los abiertos (y los que se están uniendo) no son historia todavía
 			return nil
 		}
-		p := PullRequest{Number: x.IID, Ref: "!" + strconv.Itoa(x.IID), Title: x.Title, Body: x.Description, Author: glLogin(x.Author), URL: x.WebURL,
+		p := PullRequest{Number: x.IID, Ref: "!" + strconv.Itoa(x.IID), Title: x.Title, Body: g.gl.Project().Links(x.Description), Author: glLogin(x.Author), URL: x.WebURL,
 			HeadRef: x.Source, BaseRef: x.Target, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.State == "merged"}
 		if p.URL == "" {
 			p.URL = g.mrURL(x.IID)
@@ -456,10 +457,22 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 	t := conversation{max: g.gl.Limits()}
 	q := url.Values{"order_by": {"created_at"}, "sort": {"asc"}}
 	err := glEach(ctx, g, "/merge_requests/"+strconv.Itoa(number)+"/notes", q, func(x note) error {
+		if x.System && !x.Internal {
+			// Las aprobaciones solo quedan en estas notas del sistema, con texto fijo en inglés. La que se retiró no se guarda.
+			switch x.Body {
+			case "approved this merge request":
+				return t.add(Comment{Kind: CommentReview, ID: x.ID, Author: glLogin(x.Author), Verdict: "approved", Body: noReviewText,
+					URL: base + "#note_" + strconv.FormatInt(x.ID, 10), CreatedAt: x.CreatedAt})
+			case "unapproved this merge request":
+				t.all = slices.DeleteFunc(t.all, func(c Comment) bool {
+					return c.Kind == CommentReview && c.Author == issueimport.Clip(glLogin(x.Author), 100)
+				})
+			}
+		}
 		if x.System || x.Internal || strings.TrimSpace(x.Body) == "" {
 			return nil
 		}
-		c := Comment{Kind: CommentIssue, ID: x.ID, Author: glLogin(x.Author), Body: x.Body, URL: base + "#note_" + strconv.FormatInt(x.ID, 10), CreatedAt: x.CreatedAt}
+		c := Comment{Kind: CommentIssue, ID: x.ID, Author: glLogin(x.Author), Body: g.gl.Project().Links(x.Body), URL: base + "#note_" + strconv.FormatInt(x.ID, 10), CreatedAt: x.CreatedAt}
 		if x.Type == "DiffNote" && x.Position != nil {
 			c.Kind = CommentLine
 			c.Path = x.Position.NewPath
@@ -501,13 +514,13 @@ func (g *GitLab) ImportIssues(ctx context.Context, env IssueEnv, progress func(I
 		return IssueProgress{}, nil
 	}
 	neutral := func(x issueimport.Run) IssueProgress {
-		out := IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Errors: x.Errors, Omitted: x.Omitted}
+		out := IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Relations: x.Relations, Pictures: x.Pictures, Files: x.Files, Left: x.Left, Errors: x.Errors, Omitted: x.Omitted}
 		if x.Skipped > 0 {
 			out.SkippedNote = strconv.Itoa(x.Skipped) + " issues confidenciales no se traen"
 		}
 		return out
 	}
-	run, err := env.Manager.ImportIssues(ctx, g.gl, env.Project, env.IncludeClosed, env.By, env.Check, func(x issueimport.Run) {
+	run, err := env.Manager.ImportIssues(ctx, g.gl, env.Project, env.IncludeClosed, env.By, env.ByID, env.Check, func(x issueimport.Run) {
 		if progress != nil {
 			progress(neutral(x))
 		}

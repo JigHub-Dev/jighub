@@ -15,7 +15,7 @@ func textVersion(title, body string) string {
 	return hex.EncodeToString(h[:8])
 }
 
-const textChangedMessage = "El título o el texto cambió desde que lo leíste. Vuelve a leerlo y repite el cambio."
+const textChangedMessage = "El título o el texto cambió desde que lo leíste. Vuelve a leerlo y repite el cambio sobre lo de ahora, con el `text_version` que traiga."
 
 // failTextChanged contesta a un PATCH escrito sobre un título o un texto que ya no son esos.
 func failTextChanged(w http.ResponseWriter) {

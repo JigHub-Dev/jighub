@@ -2,6 +2,7 @@ package conv
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -128,6 +129,57 @@ func Relocate(diff string, a *CommentAnchor) (int, bool) {
 		}
 	}
 	return found, hits == 1
+}
+
+// commentableRuns son los tramos que se nombran como mucho al decir dónde se puede comentar.
+const commentableRuns = 12
+
+// Commentable dice qué líneas de un lado salen en el diff, y por tanto se pueden comentar, en tramos: «3-9, 20, 31-40».
+// Vacío si de ese lado no hay ninguna.
+func Commentable(diff, side string) string {
+	var runs []string
+	first, last := 0, 0
+	end := func() {
+		switch {
+		case first == 0:
+		case first == last:
+			runs = append(runs, strconv.Itoa(first))
+		default:
+			runs = append(runs, strconv.Itoa(first)+"-"+strconv.Itoa(last))
+		}
+	}
+	for _, r := range diffRows(diff) {
+		n, ok := onSide(r, side)
+		if !ok {
+			continue
+		}
+		if first == 0 || n != last+1 {
+			end()
+			first = n
+		}
+		last = n
+	}
+	end()
+	if len(runs) > commentableRuns {
+		return strings.Join(runs[:commentableRuns], ", ") + " y " + strconv.Itoa(len(runs)-commentableRuns) + " tramos más"
+	}
+	return strings.Join(runs, ", ")
+}
+
+// AnchorHint es lo que se añade a un «esa línea no está en el diff» para acertar a la siguiente: diff es el del archivo (vacío
+// si el cambio no lo toca o no tiene diff de texto).
+func AnchorHint(diff, path, side string) string {
+	switch {
+	case diff == "":
+		return ". «" + path + "» no está entre los archivos que cambian, o no tiene diff de texto"
+	case side != "new" && side != "old":
+		return ". side es «new» o «old»"
+	}
+	runs := Commentable(diff, side)
+	if runs == "" {
+		return ". Del lado «" + side + "» el diff de " + path + " no tiene líneas: prueba con el otro"
+	}
+	return ". Del lado «" + side + "» de " + path + " se pueden comentar las líneas " + runs
 }
 
 // onSide es el número de la fila en ese lado, si está en él.

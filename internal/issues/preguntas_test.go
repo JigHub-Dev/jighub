@@ -9,7 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/tope"
 )
 
 func (e env) ask(t *testing.T, name string, in issues.AskInput) issues.Question {
@@ -133,5 +135,73 @@ func TestQuestionKeepsTheQueuedIssue(t *testing.T) {
 	now = now.Add(issues.QueueLease + time.Minute)
 	if e.take(t, "dos") == nil {
 		t.Fatal("respondida, el plazo tenía que volver al de siempre")
+	}
+}
+
+func TestElTopeDePreguntasDelDiaDiceCuandoVuelve(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	for range issues.QuestionsPerDayOwner {
+		x := e.ask(t, "uno", issues.AskInput{Text: "¿otra?"})
+		if err := e.svc.WithdrawQuestion(ctx, e.cp, x.ID, e.ana.ID, "uno"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := e.svc.Ask(ctx, e.cp, e.taker(t, "uno"), issues.AskInput{Text: "¿y otra?"})
+	if d := tope.RetryIn(err); !errors.Is(err, issues.ErrQuestionLimit) || d <= 0 || d > 24*time.Hour {
+		t.Fatalf("tope del día: %v (espera %v)", err, d)
+	}
+}
+
+// El agente que preguntó se entera de la respuesta en sus avisos, sin quedarse esperando.
+func TestLaRespuestaLlegaAlAgenteQuePregunto(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	tk, err := e.svc.QueueTaker(ctx, conv.Actor{Kind: "agent", UserID: &e.bot.ID, Name: "robot"}, e.ana.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := e.svc.Ask(ctx, e.cp, tk, issues.AskInput{Text: "¿Postgres?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.AnswerQuestion(ctx, e.cp, x.ID, issues.Answerer{User: e.ana.ID, Human: true}, 0, "sí"); err != nil {
+		t.Fatal(err)
+	}
+	var title string
+	if err := e.pool.QueryRow(ctx, "SELECT title FROM notifications WHERE kind = 'pregunta' AND user_id = $1 AND state <> 'hecha'", e.bot.ID).Scan(&title); err != nil || title != "Te respondieron: sí" {
+		t.Fatalf("aviso al agente: %q %v", title, err)
+	}
+}
+
+// Soltado con una pregunta «bloqueado» sin contestar, la cola no lo da a otro; contestada, sí, y con la respuesta.
+func TestQueueWaitsForTheAnswer(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.queued(t, 1)
+	if e.take(t, "uno") == nil {
+		t.Fatal("no tomó")
+	}
+	x := e.ask(t, "uno", issues.AskInput{Text: "¿Sigo?", Issue: 1, Blocked: true})
+	by := issues.Releaser{User: e.ana.ID, Agent: "uno", Tried: "mirarlo"}
+	if err := e.svc.Release(ctx, e.cp, 1, conv.User(e.ana.ID, "ana"), by, "espero respuesta"); err != nil {
+		t.Fatal(err)
+	}
+	if e.take(t, "dos") != nil {
+		t.Fatal("otro se llevó un issue que espera respuesta")
+	}
+	items, err := e.svc.Queue(ctx, e.cp)
+	if err != nil || len(items) != 1 || !items[0].Asking || items[0].Waiting() == "" {
+		t.Fatalf("la cola dice por qué: %+v %v", items, err)
+	}
+	if err := e.svc.AnswerQuestion(ctx, e.cp, x.ID, issues.Answerer{User: e.ana.ID, Human: true}, 0, "sí"); err != nil {
+		t.Fatal(err)
+	}
+	if e.take(t, "dos") == nil {
+		t.Fatal("contestada, ya se reparte")
+	}
+	list, err := e.svc.AnswersOn(ctx, e.cp, 1)
+	if err != nil || len(list) != 1 || list[0].Answer != "sí" || !strings.Contains(issues.AnswersText(list), "¿Sigo?") {
+		t.Fatalf("lo contestado: %+v %v", list, err)
 	}
 }

@@ -24,12 +24,14 @@ export function recuerdaMotivos(pide) {
   const sabidos = new Map()
   const sinViejo = new Set()
   return async (c, signal) => {
+    if (sabidos.has(c.url)) return sabidos.get(c.url)
     if (sabidos.has(c.clave)) return sabidos.get(c.clave)
     if (c.viejo && sinViejo.has(c.viejo)) return null
     try {
       const d = await pide(c.url, signal)
       if (!d || typeof (d.propuesta ?? d.tx) !== 'number') return null
-      sabidos.set(c.clave, d)
+      // Con `cada`, la respuesta es solo de la línea preguntada (un cambio de solo formato).
+      sabidos.set(d.cada ? c.url : c.clave, d)
       return d
     } catch (e) {
       if (e && e.name === 'AbortError') throw e
@@ -47,5 +49,6 @@ export const sello = (d) => (d.propuesta ? `Propuesta #${d.propuesta}` : `@${d.t
 // Lo que oye quien usa lector de pantalla. n es el número que se ve en la fila.
 export const dice = (d, tipo, n) => {
   const de = d.propuesta ? `de la propuesta #${d.propuesta}, abierta por` : `escrita en @${d.tx} por`
-  return `Línea ${n}, ${QUE[tipo]}: ${de} ${d.agent || 'un agente'}${d.motive ? `: ${d.motive}` : ''}`
+  const salta = d.saltado ? `, saltando @${d.saltado}, de solo formato` : ''
+  return `Línea ${n}, ${QUE[tipo]}: ${de} ${d.agent || 'un agente'}${d.motive ? `: ${d.motive}` : ''}${salta}`
 }

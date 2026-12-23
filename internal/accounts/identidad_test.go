@@ -526,31 +526,3 @@ func TestLaHuellaDeJigNoCambia(t *testing.T) {
 		t.Fatalf("la huella cambió: %+v %v", p, err)
 	}
 }
-
-// Quedar en duda y desligar pausan el espejo; volver a enlazar no lo reanuda.
-func TestSinEnlaceElEspejoQuedaPausado(t *testing.T) {
-	e, sink, p := recreated(t)
-	ctx := context.Background()
-	m, err := e.q.CreateMirror(ctx, store.CreateMirrorParams{ID: uuid.New(), OrgID: p.OrgID, ProjectID: p.ID, Url: "https://git.example/a.git", Branch: "main", IntervalSecs: 900})
-	if err != nil {
-		t.Fatal(err)
-	}
-	paused := func(when string) {
-		t.Helper()
-		got, err := e.q.GetMirror(ctx, m.ID)
-		if err != nil || got.Status != "pausado" || got.PauseReason != "enlace" {
-			t.Fatalf("%s: %s %q %v", when, got.Status, got.PauseReason, err)
-		}
-	}
-	// El espejo se creó ya en duda: se pausa al desligar.
-	if err := e.svc.UnlinkJigProject(ctx, e.caller(e.maint), p, sink.created); err != nil {
-		t.Fatal(err)
-	}
-	paused("desligado")
-	p, _ = e.q.GetProjectByID(ctx, p.ID)
-	sink.created = *p.JigdCreatedMs
-	if err := e.svc.RelinkJigProject(ctx, e.caller(e.admin), p, sink.created); err != nil {
-		t.Fatal(err)
-	}
-	paused("enlazado otra vez")
-}

@@ -1,0 +1,65 @@
+package web
+
+import (
+	"fmt"
+
+	"jighub/internal/web/ui"
+)
+
+templ wikiImportView(vm wikiImportVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Importar a la wiki</h1>
+					<p>Un zip con páginas en Markdown: la carpeta de una wiki de GitHub clonada, o la que se baja de aquí.</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la wiki", Href: vm.Base, Icon: "arrow-left"})
+				</div>
+			</header>
+			if vm.Problem != "" {
+				@ui.Flash("peligro", vm.Problem)
+			}
+			if vm.Result != nil {
+				@ui.Flash("ok", fmt.Sprintf("Páginas nuevas: %d. Ya estaban (no se tocaron): %d. Imágenes nuevas: %d.", vm.Result.Created, vm.Result.Existing, vm.Result.Images))
+				if len(vm.Result.Skipped) > 0 {
+					<section class="caja">
+						<header class="caja-cab"><h2>Páginas que no entraron</h2></header>
+						<div class="caja-cuerpo">
+							<ul>
+								for _, x := range vm.Result.Skipped {
+									<li>{ x.Title }: { x.Why }</li>
+								}
+							</ul>
+						</div>
+					</section>
+				}
+				if len(vm.Result.Left) > 0 {
+					<section class="caja">
+						<header class="caja-cab"><h2>Otros archivos que no entraron</h2></header>
+						<div class="caja-cuerpo">
+							<ul>
+								for _, x := range vm.Result.Left {
+									<li>{ x }</li>
+								}
+							</ul>
+							if vm.Result.More > 0 {
+								<p class="mut">{ fmt.Sprintf("Y %d más.", vm.Result.More) }</p>
+							}
+						</div>
+					</section>
+				}
+			}
+			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/importar") } enctype="multipart/form-data" hx-boost="false">
+				@ui.Field(ui.FieldProps{ID: "zip", Label: "Archivo zip (hasta 16 MiB)"}) {
+					<input class="entrada" type="file" id="zip" name="zip" accept=".zip,application/zip" required/>
+				}
+				<p class="mut">Solo entran las páginas .md y las imágenes PNG, JPEG, WebP o GIF que alguna enseña. Las subcarpetas quedan en el título. Una página que ya existe no se toca.</p>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Importar", Type: "submit", Icon: "upload"})
+				</div>
+			</form>
+		</div>
+	}
+}

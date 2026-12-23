@@ -20,17 +20,30 @@ type AvisosKind struct {
 
 // mailKindLabels dice cada tipo con la frase de los ajustes, en el orden de notify.MailKinds.
 var mailKindLabels = map[notify.Kind]string{
+	notify.KindQuestion:     "Preguntas de tus agentes",
+	notify.KindRecurringOff: "Issues que se repiten y se apagan solos",
+	notify.KindRuleOff:      "Automatizaciones que se apagan solas",
+
 	notify.KindApproval:   "Aprobaciones pendientes",
 	notify.KindIncident:   "Incidentes sin dueño",
 	notify.KindRevert:     "Reversiones de lo tuyo",
 	notify.KindRepair:     "Reparaciones pendientes",
 	notify.KindStalled:    "Agentes parados",
 	notify.KindStuck:      "Cola de land atascada",
+	notify.KindStall:      "El enjambre se atasca (alertas del proyecto)",
 	notify.KindProposal:   "Propuestas",
 	notify.KindDeployment: "Despliegues",
+	notify.KindTaskHold:   "Tareas que esperan aprobación",
+	notify.KindTaskFailed: "Tareas que fallan",
+	notify.KindQueue:      "Issues que agotan sus intentos en la cola de agentes",
+	notify.KindAgentLimit: "Agentes parados por un tope",
+	notify.KindAgentStuck: "Un agente tuyo dice que está atascado",
+	notify.KindBudget:     "Presupuesto de tokens cerca del tope o agotado",
 	notify.KindHistory:    "Historia de git subida",
 
 	notify.KindAppRequest: "Solicitudes de aplicaciones (dueños)",
+	notify.KindVisibility: "Cambia quién puede ver algo que administras",
+	notify.KindHeld:       "Textos de primera contribución que esperan tu aprobación",
 }
 
 // personalLabels dice cada categoría de lo dirigido a la persona, en el orden de notify.PersonalCategories.
@@ -65,14 +78,17 @@ type AvisosVM struct {
 	Pending       string       // dirección pedida y sin confirmar
 	InstanceAdmin bool         // puede cambiar direcciones desde Administración, haya o no correo saliente
 	Rejected      []string     // direcciones suyas que el servidor de correo rechaza: solo reciben los códigos de acceso
+	QueueNew      bool         // avisar de trabajo nuevo en la cola de agentes
+	Affected      bool         // avisar de propuestas que afectan a lo que mantiene
 }
 
 func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := AvisosVM{Page: s.pageFor(w, r, u, "Avisos", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Avisos"}), Digest: "nunca"} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
+	vm := AvisosVM{Page: s.pageFor(w, r, u, "Avisos", "ajustes", Crumb{Label: "Ajustes"}, Crumb{Label: "Avisos"}), Digest: "nunca", Affected: true} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
 	var off []string
 	if pr, err := s.q.GetPrefs(ctx, u.ID); err == nil {
-		vm.Email, vm.Immediate, vm.Digest, off = pr.Email, pr.EmailImmediate, pr.Digest, pr.EmailOffKinds
+		vm.Email, vm.Immediate, vm.Digest, off, vm.QueueNew = pr.Email, pr.EmailImmediate, pr.Digest, pr.EmailOffKinds, pr.QueueNew
+		vm.Affected = pr.AffectsOutside
 	}
 	for _, k := range notify.MailKinds {
 		vm.MailKinds = append(vm.MailKinds, AvisosKind{Kind: string(k), Label: mailKindLabels[k], On: !slices.Contains(off, string(k))})
@@ -162,6 +178,14 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	if err := s.q.UpsertPrefs(ctx, store.UpsertPrefsParams{UserID: u.ID, Email: current, EmailImmediate: r.PostForm.Get("inmediato") == "on", Digest: digest, EmailOffKinds: off}); err != nil {
+		s.finish(w, r, "/ajustes/avisos", err, "")
+		return
+	}
+	if err := s.q.SetQueueNewNotice(ctx, store.SetQueueNewNoticeParams{UserID: u.ID, Enabled: r.PostForm.Get("cola_nueva") == "on"}); err != nil {
+		s.finish(w, r, "/ajustes/avisos", err, "")
+		return
+	}
+	if err := s.q.SetAffectedNotice(ctx, store.SetAffectedNoticeParams{UserID: u.ID, Enabled: r.PostForm.Get("afectados") == "on"}); err != nil {
 		s.finish(w, r, "/ajustes/avisos", err, "")
 		return
 	}

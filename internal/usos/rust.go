@@ -115,27 +115,62 @@ func rustOrigin(o *Origin, crates []cargo, defSrc string, read func(string) stri
 	if o.Kind == symbols.KindMacro {
 		o.Exact = appendNew(o.Exact, o.Package)
 	}
-	// Reexportado en la raíz: `pub use modulo::nombre;` en lib.rs.
+	// Reexportado por un módulo de encima, hasta la raíz: `pub use modulo::nombre;`. De abajo arriba, así vale en cadena.
 	if len(mod) > 0 && !o.Member {
-		for _, u := range rustUseTrees(symbols.Mask(symbols.Rust, lib)) {
-			if !u.pub {
-				continue
+		published := map[string]bool{strings.Join(mod, "::"): true}
+		for i := len(mod) - 1; i >= 0 && i >= len(mod)-maxReexportHops; i-- {
+			src := lib
+			if i > 0 {
+				at := "src/" + strings.Join(mod[:i], "/")
+				if src = read(join(at + "/mod.rs")); src == "" {
+					src = read(join(at + ".rs"))
+				}
 			}
-			segs := u.segs
-			if len(segs) > 0 && (segs[0] == "crate" || segs[0] == "self") {
-				segs = segs[1:]
-			}
-			if len(segs) == 0 {
-				continue
-			}
-			last, parent := segs[len(segs)-1], strings.Join(segs[:len(segs)-1], "::")
-			if parent == strings.Join(mod, "::") && (last == "*" || (last == o.Name && u.alias == "")) {
-				o.Exact = appendNew(o.Exact, o.Package)
-			}
+			// La raíz se mira siempre, aunque el módulo esté muy hondo.
+			rustReexport(o, mod[:i], src, published)
+		}
+		if len(mod) > maxReexportHops {
+			rustReexport(o, nil, lib, published)
 		}
 	}
 	return ""
 }
+
+// rustReexport añade here a published si su archivo (src) saca con `pub use` el nombre de un módulo que ya lo publica.
+func rustReexport(o *Origin, here []string, src string, published map[string]bool) {
+	for _, u := range rustUseTrees(symbols.Mask(symbols.Rust, src)) {
+		if !u.pub || len(u.segs) == 0 {
+			continue
+		}
+		last := u.segs[len(u.segs)-1]
+		if last != "*" && (last != o.Name || u.alias != "") {
+			continue
+		}
+		segs := u.segs[:len(u.segs)-1]
+		from := slices.Clone(here)
+		switch {
+		case len(segs) > 0 && segs[0] == "crate":
+			from, segs = nil, segs[1:]
+		case len(segs) > 0 && segs[0] == "self":
+			segs = segs[1:]
+		}
+		for len(segs) > 0 && segs[0] == "super" && len(from) > 0 {
+			from, segs = from[:len(from)-1], segs[1:]
+		}
+		if !published[strings.Join(append(from, segs...), "::")] {
+			continue
+		}
+		published[strings.Join(here, "::")] = true
+		o.Exact = appendNew(o.Exact, strings.Join(append([]string{o.Package}, here...), "::"))
+	}
+}
+
+// Topes al desplegar los `use`: sentencias resultantes, tramos de un camino y alias con que un Cargo.toml llama a un crate.
+const (
+	maxRustUses    = 2000
+	maxRustSegs    = 32
+	maxRustAliases = 16
+)
 
 var rustUseRE = regexp.MustCompile(`(?m)^[ \t]*(pub(?:[ \t]*\([^)]*\))?[ \t]+)?use[ \t\n]+([^;]+);`)
 
@@ -155,20 +190,24 @@ func rustUseTrees(masked string) []rustUse {
 		var walk func(prefix []string, tree string, depth int)
 		walk = func(prefix []string, tree string, depth int) {
 			tree = strings.TrimSpace(tree)
-			if tree == "" || depth > 8 || len(out) >= 2000 {
+			if tree == "" || depth > 8 || len(out) >= maxRustUses {
 				return
 			}
 			if i := strings.Index(tree, "{"); i >= 0 {
-				head := rustSegs(tree[:i])
+				// El camino común se arma una vez: hacerlo por cada elemento de las llaves eran tramos × elementos.
+				base := append(slices.Clone(prefix), rustSegs(tree[:i])...)
+				if len(base) > maxRustSegs {
+					return
+				}
 				body := tree[i+1:]
 				if j := strings.LastIndex(body, "}"); j >= 0 {
 					body = body[:j]
 				}
 				level, start := 0, 0
-				for k := 0; k <= len(body); k++ {
+				for k := 0; k <= len(body) && len(out) < maxRustUses; k++ {
 					switch {
 					case k == len(body) || (body[k] == ',' && level == 0):
-						walk(append(slices.Clone(prefix), head...), body[start:k], depth+1)
+						walk(base, body[start:k], depth+1)
 						start = k + 1
 					case body[k] == '{':
 						level++
@@ -187,7 +226,7 @@ func rustUseTrees(masked string) []rustUse {
 			if len(segs) > 1 && segs[len(segs)-1] == "self" {
 				segs = segs[:len(segs)-1]
 			}
-			if len(segs) > 0 {
+			if len(segs) > 0 && len(segs) <= maxRustSegs {
 				out = append(out, rustUse{segs: segs, alias: alias, pub: pub, at: m[0]})
 			}
 		}
@@ -221,7 +260,7 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 		for alias, pkg := range c.Deps {
 			if pkg == o.Dist {
 				declared = c.Path
-				if alias != crateIdent(o.Dist) {
+				if alias != crateIdent(o.Dist) && len(aliases) < maxRustAliases {
 					aliases = appendNew(aliases, alias)
 				}
 			}
@@ -251,12 +290,19 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 		res.maybe = append(res.maybe, lines...)
 	}
 	imported := false
+	at := lineCounter(src)
+	alone := func(name string) []int {
+		return res.search("bare "+name, func() []int { return bare(masked, name, spans) })
+	}
+	through := func(prefix string) []int {
+		return res.search("path "+prefix, func() []int { return pathUses(masked, prefix, o.Name, spans) })
+	}
 	for _, u := range rustUseTrees(masked) {
 		if !slices.Contains(aliases, u.segs[0]) {
 			continue
 		}
 		imported = true
-		res.imported(lineAt(src, u.at))
+		res.imported(at(u.at))
 		last, parent := u.segs[len(u.segs)-1], u.segs[:len(u.segs)-1]
 		local := u.alias
 		if local == "" {
@@ -266,13 +312,13 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 		case last == "*":
 			if len(parent) > 0 && o.exact(spec(parent)) && !o.Member {
 				res.doubt("lo importa con *: el nombre suelto puede ser de otra cosa")
-				res.maybe = append(res.maybe, bare(masked, o.Name, spans)...)
+				res.maybe = append(res.maybe, alone(o.Name)...)
 			}
 		case last == o.Name && len(parent) > 0:
 			if u.pub {
-				add([]int{lineAt(src, u.at)}, spec(parent))
+				add([]int{at(u.at)}, spec(parent))
 			}
-			add(bare(masked, local, spans), spec(parent))
+			add(alone(local), spec(parent))
 		default: // un módulo: después se escribe modulo::nombre
 			whole := spec(u.segs)
 			for _, e := range o.Exact {
@@ -284,7 +330,7 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 					}
 					tail = "::" + t
 				}
-				add(pathUses(masked, local+tail, o.Name, spans), e)
+				add(through(local+tail), e)
 			}
 		}
 	}
@@ -292,7 +338,7 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 	for _, a := range aliases {
 		for _, e := range o.Exact {
 			full := a + strings.TrimPrefix(e, o.Package)
-			if lines := pathUses(masked, full, o.Name, spans); len(lines) > 0 {
+			if lines := through(full); len(lines) > 0 {
 				imported = true
 				res.imported(lines[0])
 				add(lines, e)
@@ -304,9 +350,10 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 	}
 	if o.Member {
 		res.maybe = append(res.maybe, members(masked, o.Name, spans)...)
-		eachWord(masked, o.Name, func(at int) {
-			if !inSpans(spans, at) && before(masked, at) == ':' {
-				res.maybe = append(res.maybe, lineAt(masked, at))
+		line := lineCounter(masked)
+		eachWord(masked, o.Name, func(off int) {
+			if !inSpans(spans, off) && before(masked, off) == ':' {
+				res.maybe = append(res.maybe, line(off))
 			}
 		})
 		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
@@ -316,10 +363,11 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 
 // pathUses son las líneas donde aparece `prefix::name`, fuera de skip.
 func pathUses(masked, prefix, name string, skip [][2]int) []int {
+	line := lineCounter(masked)
 	var out []int
 	eachWord(masked, prefix+"::"+name, func(at int) {
 		if !inSpans(skip, at) && before(masked, at) != ':' {
-			out = append(out, lineAt(masked, at))
+			out = append(out, line(at))
 		}
 	})
 	return out

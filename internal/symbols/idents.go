@@ -1,9 +1,12 @@
 package symbols
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"unicode"
+
+	"jighub/internal/ajeno"
 )
 
 func maskOf(lang string) (maskCfg, bool) {
@@ -14,6 +17,8 @@ func maskOf(lang string) (maskCfg, bool) {
 		return maskC, true
 	case Java:
 		return maskJava, true
+	case CSharp:
+		return maskCSharp, true
 	case Kotlin:
 		return maskKotlin, true
 	case Swift:
@@ -81,6 +86,11 @@ func eachIdent(lang, text string, yield func(name string, line, col int)) {
 
 // WordsIn son las palabras distintas de un archivo: lo mismo que Words(Idents(…)) sin la lista intermedia.
 func WordsIn(lang string, src []byte) []string {
+	out, _ := ajeno.Analizar(context.Background(), "symbols.words", len(src), ajeno.Tope, ajeno.Plazo, func() ([]string, error) { return wordsInHere(lang, src), nil })
+	return out
+}
+
+func wordsInHere(lang string, src []byte) []string {
 	seen := map[string]struct{}{}
 	eachIdent(lang, normalize(src), func(name string, _, _ int) { seen[name] = struct{}{} })
 	return sortedKeys(seen)

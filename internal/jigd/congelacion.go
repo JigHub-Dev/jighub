@@ -48,7 +48,7 @@ func changesTrunk(op string, args map[string]any) bool {
 		if files, ok := args["files"].([]any); ok && len(files) == 0 { // la sonda de actas.go
 			return false
 		}
-	case "graft", "revert", "git_push", "approve":
+	case "graft", "revert", "approve":
 	default:
 		return false
 	}

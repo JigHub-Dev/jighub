@@ -19,15 +19,23 @@ Los avisos (notificaciones push) vienen apagados de fábrica. Quien instala jigh
 
 Se elige por dispositivo:
 
-- **Algo se rompió**: incidentes, reversiones, reparaciones pendientes y agentes atascados.
+- **Algo se rompió**: incidentes, reversiones, reparaciones pendientes, la cola de land atascada y resultados de seguridad graves nuevos de un análisis (solo si puedes entrar cambios en ese proyecto).
 - **Te piden revisión o aprobación**: aprobaciones de zonas, propuestas que esperan tu respuesta y pedidos de revisión. Con este mismo interruptor llegan las novedades de las propuestas que sigues.
 - **Te mencionan**.
+- **Un agente te pregunta**: el aviso dice cuándo vence la pregunta y si tiene respuesta por defecto. Lo que escribió el agente se lee en la página, no en el aviso. Solo llega mientras espera respuesta.
+- **Un agente tuyo dice que está atascado**.
+- **Un agente tuyo lleva más de 2 horas sin actividad** en una carpeta que sigue ocupada: el [aviso de agente parado](/ayuda/para-mirar), sin la tarea. Si no se sabe quién responde por él, lo recibe quien administra.
+- **El enjambre de un proyecto se atasca**: las [alertas de atasco](/ayuda/enjambre).
+- **Un tope o un presupuesto**: un agente parado o en pausa, y un presupuesto de tokens cerca del tope o agotado.
+- **La cola de agentes de un proyecto se queda sin tareas**: [cuántas terminaron y cuántas quedaron agotadas](/ayuda/cola-de-agentes). Es el único que viene apagado.
+
+Al tocar el aviso se abre la página donde se resuelve.
 
 Los resúmenes de lo que hacen los agentes no van al teléfono. Los bloqueos, el silencio de un proyecto y los agentes que silenciaste valen igual que en [Para mirar](/ayuda/para-mirar), y antes de enviar se comprueba otra vez que puedes leer aquello. Las menciones que no salen por correo porque quien escribe pasó su cupo tampoco van al teléfono.
 
 ## Cuándo llega
 
-A cada dispositivo sale como mucho un aviso por minuto: si hay varios pendientes, van juntos. En las horas de silencio, que van en la zona horaria del dispositivo, no sale nada, y al terminar llega un resumen.
+A cada dispositivo sale como mucho un aviso por minuto y 8 por hora: si hay varios pendientes, van juntos, y lo que no cabe en la hora sale en la siguiente. Algo roto sale sin esperar a la hora. En las horas de silencio, que van en la zona horaria del dispositivo, no sale nada, y al terminar llega un resumen.
 
 ## Qué se ve en la pantalla
 

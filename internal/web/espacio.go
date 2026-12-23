@@ -160,6 +160,17 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		c.Filas = append(c.Filas, EspacioFila{Name: "@" + slugs[p.OrgID] + "/" + k.Name, Href: href,
 			Detail: plural(k.Versions, "versión de paquete", "versiones de paquete"), Bytes: k.Bytes, Action: "Ver paquete", ActionHref: href})
 	}
+	for _, run := range ov.Runs {
+		p, ok := projects[run.ProjectID]
+		if !ok || run.Bytes == 0 {
+			continue
+		}
+		href := "/" + slugs[p.OrgID] + "/" + p.Slug + "/tareas/ejecuciones"
+		shown += run.Bytes
+		c.Filas = append(c.Filas, EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug, Href: href,
+			Detail: plural(run.Runs, "ejecución de tareas", "ejecuciones de tareas") + ": archivos, registros y salidas",
+			Bytes:  run.Bytes, Action: "Ver ejecuciones", ActionHref: href})
+	}
 	if only == nil || !o.Person { // en el espacio de quien creó una organización ajena, lo suyo va en «El resto»
 		var person *uuid.UUID
 		if o.Person {
@@ -180,13 +191,11 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		for _, f := range []EspacioFila{
 			{Name: "Conversación y notas", Detail: "Comentarios, issues, notas de incidente y de versión", Bytes: ov.Other.Texts},
 			{Name: "Fragmentos", Detail: "Tus fragmentos sueltos, sus versiones y sus comentarios", Bytes: ov.Other.Snippets},
-			{Name: "Imágenes en issues", Detail: "Las que tú o tus agentes pegasteis, en cualquier proyecto; se van al eliminar para siempre el texto", Bytes: ov.Other.Images},
+			{Name: "Imágenes y archivos en issues", Detail: "Los que tú o tus agentes pegasteis o importasteis, en cualquier proyecto; se van al eliminar para siempre el texto", Bytes: ov.Other.Images},
 			{Name: "Portadas y wiki", Detail: "Las imágenes de portada de los proyectos y las de sus wikis", Bytes: ov.Other.Covers},
 			{Name: "Imágenes de aplicaciones", Detail: "Logos y capturas de las aplicaciones registradas", Bytes: ov.Other.Logos},
-			{Name: "Espejos", Detail: "La copia git de los proyectos que se espejan", Bytes: ov.Other.Mirrors},
 			{Name: "Fotos de perfil", Detail: "La tuya, las de tus agentes y las imágenes de tu diseño", Bytes: ov.Other.Photos},
-			{Name: "Comprobaciones de CI", Detail: "Los estados reportados y su historial; se liberan al borrar el proyecto", Bytes: ov.Other.Checks},
-			{Name: "Tareas en runners", Detail: "Archivos (se borran a los 14 días) y registros (a los 90) de las ejecuciones", Bytes: ov.Other.TaskFiles},
+			{Name: "Comprobaciones de CI y análisis", Detail: "Los estados reportados y su historial se liberan al borrar el proyecto; un informe de análisis, también al borrarlo", Bytes: ov.Other.Checks},
 			{Name: "Copias de proyectos borrados", Detail: "Cuentan hasta que caducan; todavía no se pueden vaciar antes", Bytes: ov.Backups},
 		} {
 			if f.Bytes > 0 {

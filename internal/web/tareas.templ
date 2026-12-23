@@ -33,6 +33,10 @@ templ tareasPagina(vm TareasVM) {
 				<p class="mut">
 					{ "Como están en la punta del tronco, @" + strconv.FormatUint(vm.Tx, 10) + ". " }
 					<a href="/ayuda/tareas">Cómo se declaran</a>
+					if vm.Member {
+						{ " · " }
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones") }>Todas las ejecuciones</a>
+					}
 				</p>
 				for _, row := range vm.Rows {
 					@tareaFicha(vm, row)
@@ -48,6 +52,9 @@ templ tareaFicha(vm TareasVM, row TareaRow) {
 		if row.Def.Problem != "" {
 			@ui.Flash("aviso", "No se puede ejecutar: "+row.Def.Problem+".")
 		}
+		if row.Def.DeployWarning() != "" {
+			@ui.Flash("aviso", row.Def.DeployWarning())
+		}
 		if row.Def.Run != "" {
 			<pre tabindex="0" role="region" aria-label={ "Orden de " + row.Def.Name }><code>{ row.Def.Run }</code></pre>
 		}
@@ -59,6 +66,15 @@ templ tareaFicha(vm TareasVM, row TareaRow) {
 			<div><dt>Tiempo máximo</dt><dd>{ strconv.Itoa(row.Def.TimeoutS) + " s" }</dd></div>
 			if len(row.Def.Files) > 0 {
 				<div><dt>Archivos que guarda</dt><dd class="mono">{ strings.Join(row.Def.Files, ", ") }</dd></div>
+			}
+			if row.Def.Environment != "" {
+				<div><dt>Despliega en</dt><dd class="mono">{ row.Def.Environment }</dd></div>
+			}
+			if len(row.Def.Needs) > 0 {
+				<div><dt>Antes tiene que salir bien</dt><dd class="mono">{ strings.Join(row.Def.Needs, ", ") }</dd></div>
+			}
+			if row.Def.Group() != "" {
+				<div><dt>Una a la vez</dt><dd>{ groupText(row.Def) }</dd></div>
 			}
 			if row.Def.HasSecrets() {
 				<div><dt>Secretos</dt><dd class="mono">{ strings.Join(row.Def.Secrets, ", ") }</dd></div>
@@ -74,6 +90,17 @@ templ tareaFicha(vm TareasVM, row TareaRow) {
 				</div>
 			}
 		</dl>
+		if vm.Member {
+			<p><a href={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones?tarea=" + row.Def.Name) }>{ "Ejecuciones de " + row.Def.Name }</a></p>
+		}
+		if row.Badge != "" {
+			<div class="insignia-md">
+				<p class="insignia-vista">
+					<img src={ vm.Ref.Base() + "/insignia/tarea/" + row.Def.Name + ".svg" } alt={ "Insignia de " + row.Def.Name } height="20"/>
+				</p>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar el Markdown de la insignia", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": row.Badge, "data-copiado": "Markdown copiado"}})
+			</div>
+		}
 		@tareaAceptacion(vm, row)
 		if row.CanRun {
 			@tareaEjecutar(vm, row)
@@ -93,15 +120,32 @@ templ tareaAceptacion(vm TareasVM, row TareaRow) {
 				@ui.TimeEl(row.Accepted.At)
 				{ ". Si cambia la orden, los secretos, cuándo corre, las máquinas o los parámetros, se vuelve a pedir." }
 			</p>
-			<p class="mut">{ acceptScripts }</p>
+			if gatedTask(row) {
+				<p class="mut">{ watchText(row.Def) }</p>
+			} else {
+				<p class="mut">{ acceptScripts }</p>
+			}
 			if vm.CanAdmin {
 				<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/retirar") }>
 					<input type="hidden" name="tarea" value={ row.Def.Name }/>
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar la aceptación", Type: "submit"})
 				</form>
 			}
-		case acceptNone, acceptChanged:
-			if row.Accept == acceptChanged {
+		case acceptNone, acceptChanged, acceptStale:
+			if row.Hold.Waiting() {
+				@ui.Flash("aviso", "Espera aprobación. "+row.Hold.Why)
+				if len(row.Hold.Changed) > 0 {
+					<p class="mut">
+						{ "Cambió desde lo aprobado: " }
+						<span class="mono">{ strings.Join(row.Hold.Changed, ", ") }</span>
+						{ ". " }
+						<a href={ templ.SafeURL(holdDiff(vm, row)) }>Ver los cambios</a>
+					</p>
+				}
+			}
+			if row.Accept == acceptStale {
+				<p class="mut">No corre hasta que una persona que administra apruebe el código de ahora.</p>
+			} else if row.Accept == acceptChanged {
 				@ui.Flash("aviso", "La tarea cambió desde que se aceptó. "+acceptMissing(row.Def))
 			} else {
 				<p class="mut">{ acceptMissing(row.Def) }</p>
@@ -110,9 +154,14 @@ templ tareaAceptacion(vm TareasVM, row TareaRow) {
 				<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/aceptar") }>
 					<input type="hidden" name="tarea" value={ row.Def.Name }/>
 					<input type="hidden" name="huella" value={ row.Fingerprint }/>
+					<input type="hidden" name="tx" value={ strconv.FormatUint(vm.Tx, 10) }/>
 					<p class="mut">{ acceptGrants(row.Def) }</p>
-					<p class="mut">{ acceptScripts }</p>
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar esta definición", Icon: "shield-check", Type: "submit"})
+					if gatedTask(row) {
+						<p class="mut">{ "Apruebas el código de @" + strconv.FormatUint(vm.Tx, 10) + ". " + watchText(row.Def) }</p>
+					} else {
+						<p class="mut">{ acceptScripts }</p>
+					}
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar esta definición", Icon: "shield-check", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Las tareas de esta definición podrán ejecutarse en tus máquinas. ¿Aceptarla?"}})
 				</form>
 			}
 	}

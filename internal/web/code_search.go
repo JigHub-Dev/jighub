@@ -544,6 +544,14 @@ type SearchVM struct {
 }
 
 func (s *Server) searchPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if to := symbolFilterHref(ref.Base(), r.URL.Query()); to != "" {
+		if r.Header.Get("HX-Request") == "true" {
+			w.Header().Set("HX-Redirect", to)
+			return
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
 	if textMode(r) { // texto exacto y expresiones regulares (code_busqueda.go)
 		s.searchTextPage(w, r, ref, u)
 		return
@@ -559,6 +567,7 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request, ref ProjectR
 	if raw != "" {
 		_ = s.refreshInline(ctx, ref.Project, pg.Status.Tip)
 		vm.Res = s.search(ctx, ref, *pg.Status, parseQuery(raw), 30, 40, 30)
+		vm.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
 		vm.Title = raw + " · Buscar · " + ref.Project.Name
 	}
 	tope.Heavy.Yield(ctx, searchPageMemory) // ya buscó: quien lea despacio la página no retiene lo de una búsqueda

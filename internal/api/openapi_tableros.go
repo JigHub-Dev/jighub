@@ -10,7 +10,7 @@ const tBoards = "Tableros"
 type boardCreateIn struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	Visibility  string `json:"visibility,omitempty"` // private | internal (por defecto); public solo desde la web (403 web_only)
+	Visibility  string `json:"visibility,omitempty"` // private | internal (por defecto) | public (pide ser dueño y project.visibility)
 }
 
 type boardCopyIn struct {
@@ -24,6 +24,10 @@ type boardPatchIn struct {
 	Description *string `json:"description,omitempty"`
 	Visibility  *string `json:"visibility,omitempty"`
 	Closed      *bool   `json:"closed,omitempty"`
+	// ArchiveAfterDays: archiva solo lo cerrado hace más de estos días; 0 lo apaga.
+	ArchiveAfterDays *int `json:"archive_after_days,omitempty"`
+	// TextVersion, opcional: con ella, title y description solo se escriben si siguen siendo los leídos.
+	TextVersion *string `json:"text_version,omitempty"`
 }
 
 type boardFieldIn struct {
@@ -43,6 +47,8 @@ type boardDraftIn struct {
 type boardItemIn struct {
 	Issue string        `json:"issue,omitempty"` // proyecto#12
 	Draft *boardDraftIn `json:"draft,omitempty"`
+	// Values pone campos al añadir: nombre o id del campo y su valor.
+	Values map[string]any `json:"values,omitempty"`
 }
 
 type boardValueIn struct {
@@ -101,9 +107,9 @@ func init() {
 		"POST " + g + "/{number}/copy": {Tag: tBoards, Summary: "Copiar un tablero", Perm: authz.OrgProjectCreate, Body: boardCopyIn{}, Resp: boardJSON{}, Status: 201,
 			Desc: "Copia privada en la misma organización: campos, opciones, iteraciones, límites de columna, vistas y reglas; con `drafts`, los borradores; con `issues`, los issues de proyectos que puedes leer. Hasta 500 tarjetas (422 si hay más). `items` dice cuántas lleva."},
 		"GET " + g + "/{number}":   {Tag: tBoards, Summary: "Un tablero", Public: true, Perm: authz.OrgRead, Resp: boardDetailJSON{}, Desc: "Con sus campos, vistas, reglas y el avance de cada opción o iteración."},
-		"PATCH " + g + "/{number}": {Tag: tBoards, Summary: "Cambiar un tablero", Perm: authz.OrgProjectCreate, Body: boardPatchIn{}, Resp: boardJSON{}, Desc: "Título, descripción, visibilidad, o cerrarlo y reabrirlo con `closed`. Hacerlo público responde 403 `web_only`: se hace en la web, con la identidad confirmada."},
+		"PATCH " + g + "/{number}": {Tag: tBoards, Summary: "Cambiar un tablero", Perm: authz.OrgProjectCreate, Body: boardPatchIn{}, Resp: boardJSON{}, Desc: "Título, descripción, visibilidad, cerrarlo y reabrirlo con `closed`, o `archive_after_days` (1 a 365; 0 no archiva solo). Hacerlo público responde 403 `web_only`: se hace en la web, con la identidad confirmada. Con `text_version` (la del tablero), si el título o la descripción ya son otros contesta 409 `text_changed` y no cambia nada."},
 		"POST " + g + "/{number}/my-views": {Tag: tBoards, Summary: "Guardar una vista propia", Perm: authz.OrgRead, Body: boardMyViewIn{}, Resp: viewJSON{}, Status: 201,
-			Desc: "Solo la ve quien la guarda; no cambia las del tablero. Para una persona que puede leer el tablero (un agente recibe 403). `name` de 1 a 40; hasta 20 por tablero y 200 por organización, y 4 KiB de configuración (422)."},
+			Desc: "Solo la ve quien la guarda; no cambia las del tablero. Para quien puede leer el tablero, persona o agente (cada cuenta las suyas). `name` de 1 a 40; hasta 20 por tablero y 200 por organización, y 4 KiB de configuración (422)."},
 		"PATCH " + g + "/{number}/my-views/{id}": {Tag: tBoards, Summary: "Cambiar una vista propia", Perm: authz.OrgRead, Body: boardMyViewPatch{}, Resp: viewJSON{},
 			Desc: "Lo que no va se queda; el tipo no cambia. La de otra persona o una del tablero responde 404."},
 		"DELETE " + g + "/{number}/my-views/{id}": {Tag: tBoards, Summary: "Borrar una vista propia", Perm: authz.OrgRead, NoContent: true,
@@ -113,7 +119,7 @@ func init() {
 		"GET " + g + "/{number}/fields": {Tag: tBoards, Summary: "Campos de un tablero", Public: true, Perm: authz.OrgRead, Resp: boardFieldsOut{}},
 		"POST " + g + "/{number}/fields": {Tag: tBoards, Summary: "Crear un campo", Perm: authz.OrgProjectCreate, Body: boardFieldIn{}, Resp: boardFieldJSON{}, Status: 201,
 			Desc: "Un campo `iteration` genera `count` iteraciones consecutivas de `days` días desde `starts_on`."},
-		"DELETE " + g + "/{number}/fields/{field}": {Tag: tBoards, Summary: "Borrar un campo", Perm: authz.OrgProjectCreate, NoContent: true, Desc: "Borra también sus valores. `field` es el id o el nombre."},
+		"DELETE " + g + "/{number}/fields/{field}": {Tag: tBoards, Summary: "Borrar un campo", Perm: authz.OrgProjectCreate, NoContent: true, Query: confirmValues, Desc: "Borra también sus valores, para siempre: con algún valor puesto, sin `confirm_values` no borra (422 con el recuento en `error.details`) y si ya es otro responde 409. `field` es el id o el nombre."},
 		"GET " + g + "/{number}/items": {Tag: tBoards, Summary: "Ítems de un tablero", Public: true, Perm: authz.OrgRead, List: true, Resp: boardItemJSON{},
 			Query: paged(
 				Param{Name: "q", In: "query", Type: "string", Desc: "Filtro: la búsqueda de issues más `campo:valor`, `no:campo`, `proyecto:` e `is:borrador`."},
@@ -138,8 +144,8 @@ func init() {
 			},
 			Desc: "Reparto de ítems, hechos frente a total por iteración y el día a día de una. Solo lo que puedes leer. Las personas van por nombre, no por cantidad."},
 		"POST " + g + "/{number}/items": {Tag: tBoards, Summary: "Añadir un ítem", Perm: authz.OrgProjectCreate, Body: boardItemIn{}, Resp: boardItemJSON{}, Status: 201,
-			Desc: "Un issue por su referencia `proyecto#12`, o un borrador con título. Aplica la regla «al añadir»."},
-		"DELETE " + g + "/{number}/items/{item}": {Tag: tBoards, Summary: "Quitar un ítem", Perm: authz.OrgProjectCreate, NoContent: true, Desc: "El issue no se toca; un borrador se pierde."},
+			Desc: "Un issue por su referencia `proyecto#12`, o un borrador con título. Aplica la regla «al añadir»; después, `values` pone la columna y los campos en la misma petición (`{\"Estado\":\"En curso\"}`), con las reglas de poner un valor. Si un campo o un valor no vale, no se añade nada."},
+		"DELETE " + g + "/{number}/items/{item}": {Tag: tBoards, Summary: "Quitar un ítem", Perm: authz.OrgProjectCreate, NoContent: true, Desc: "El issue no se toca. Un borrador se pierde para siempre."},
 		"PUT " + g + "/{number}/items/{item}/values/{field}": {Tag: tBoards, Summary: "Poner el valor de un campo", Perm: authz.OrgProjectCreate, Body: boardValueIn{}, NoContent: true,
 			Desc: "Texto, número, fecha `AAAA-MM-DD`, nombre de la opción o de la iteración. `null` o vacío lo quita."},
 		"PUT " + g + "/{number}/items/{item}/position": {Tag: tBoards, Summary: "Colocar un ítem en el orden manual", Perm: authz.OrgProjectCreate, Body: boardPositionIn{}, NoContent: true,

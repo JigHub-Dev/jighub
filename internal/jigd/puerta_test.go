@@ -44,7 +44,7 @@ func TestLaPuertaDelClienteNaceCerrada(t *testing.T) {
 		err := c.Call(ctx, op, args, nil) // sin jigd detrás, lo que pasa la puerta falla al conectar
 		return errors.As(err, &je) && je.Code == "Forbidden"
 	}
-	writes := []string{"project_create", "git_import", "project_delete", "project_copy", "git_push", "approve", "reject",
+	writes := []string{"project_create", "project_delete", "project_copy", "approve", "reject",
 		"verify_cancel", "cuts_resolve", "graft", "land", "note", "mark_create", "mark_move", "mark_delete", "trunk_create", "trunk_close",
 		"una_operacion_que_todavia_no_existe"}
 	for _, op := range writes {

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
@@ -132,14 +133,22 @@ func (c *Closer) Check(ctx context.Context, f store.LeakedSecret) error {
 // wrote dice si el hallazgo es de by: lo escribió o responde por el agente que lo escribió. No pasa por Dir.Responsible, que
 // ante un agente sin responsable devuelve a quienes aprueban.
 func (s *Service) wrote(ctx context.Context, p store.Project, f store.LeakedSecret, by uuid.UUID) (bool, error) {
-	u, err := s.Q.GetUser(ctx, by)
-	if err != nil {
-		return false, err
-	}
-	if u.Handle == f.Human || u.Handle == f.Agent {
-		return true, nil
-	}
 	var ids []uuid.UUID
+	// El hallazgo guarda los nombres de jig de entonces: se pasan a su cuenta, también por un nombre de antes (queda reservado),
+	// o bastaría cambiar de nombre para cerrar lo propio.
+	for _, name := range []string{f.Agent, f.Human} {
+		name, _, _ = strings.Cut(name, "/")
+		if name == "" {
+			continue
+		}
+		w, err := antes.User(ctx, s.Q, name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return false, err
+		}
+		ids = append(ids, w.ID)
+	}
 	if f.Tx > 0 {
 		c, err := autoria.DeCambio(ctx, s.Q, p.ID, uint64(f.Tx))
 		if err != nil {

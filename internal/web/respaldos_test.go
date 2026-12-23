@@ -65,6 +65,12 @@ func TestRespaldosEnLaAdministracion(t *testing.T) {
 		t.Errorf("auditoría del pedido: %d %v", n, err)
 	}
 
+	// La última verificación se dice con su motivo, sin el nombre del archivo que falta.
+	anota("verificacion", "1766000400 NO jighub-x: faltan archivos (el primero, acme/secreto.pdf)")
+	if b := expect(t, e.get(t, "/admin/respaldos"), 200, "Última verificación", "no salió bien (jighub-x: faltan archivos)"); strings.Contains(b, "secreto.pdf") {
+		t.Error("enseña el nombre de un archivo")
+	}
+
 	// Donde nadie recoge pedidos (Helm) no hay botón ni se escribe nada.
 	t.Setenv("JIGHUB_BACKUP_REQUEST_FILE", "")
 	b = expect(t, e.get(t, "/admin/respaldos"), 200, "no se puede pedir un respaldo desde la web")

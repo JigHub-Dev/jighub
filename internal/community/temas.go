@@ -62,7 +62,7 @@ type TopicProject struct {
 func (s *Service) NewInTopic(ctx context.Context, topic string, limit int) ([]TopicProject, error) {
 	rows, err := s.pool.Query(rls.Maintenance(ctx, "feed de un tema: solo públicos y listados"), `
 		SELECT o.slug, p.slug, p.description, p.created_at FROM projects p JOIN organizations o ON o.id = p.org_id
-		WHERE $1 = ANY(p.topics) AND p.visibility = 'public' AND p.listed AND p.archived_at IS NULL
+		WHERE $1 = ANY(p.topics) AND `+listedProject+` AND p.archived_at IS NULL
 		ORDER BY p.created_at DESC, p.id LIMIT $2`, topic, limit)
 	if err != nil {
 		return nil, err

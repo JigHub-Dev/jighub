@@ -140,5 +140,17 @@ test('los iconos del manifiesto existen y la app no sale de su origen', () => {
   assert.equal(m.display, 'standalone')
   assert.equal(m.start_url, '/')
   assert.equal(m.scope, '/')
-  for (const i of m.icons) assert.ok(fs.existsSync(new URL(i.src.replace('/pwa/', ''), pwa)), i.src)
+  // Los iconos no son archivos del árbol: los dibuja internal/marca y telefono.go registra la ruta de cada uno.
+  const lee = (p) => fs.readFileSync(new URL('../../internal/' + p, import.meta.url), 'utf8')
+  const rutas = lee('web/telefono.go').match(/range \[\]string\{([^}]*\.png[^}]*)\}\s*\{\s*g\.HandleFunc\("GET \/pwa\/"\+name/)
+  assert.ok(rutas, 'telefono.go no registra las rutas /pwa/<icono>')
+  const dibujos = lee('marca/marca.go')
+  assert.ok(m.icons.length > 0)
+  for (const i of m.icons) {
+    assert.ok(i.src.startsWith('/pwa/'), i.src)
+    const nombre = i.src.slice('/pwa/'.length)
+    assert.ok(rutas[1].includes(`"${nombre}"`), `sin ruta: ${i.src}`)
+    const [lado] = i.sizes.split('x')
+    assert.ok(dibujos.includes(`"${nombre}": tile(Simbolo, ${lado},`), `sin dibujo de ${i.sizes}: ${i.src}`)
+  }
 })

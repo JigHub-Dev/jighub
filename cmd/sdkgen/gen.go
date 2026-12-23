@@ -183,19 +183,23 @@ type method struct {
 	page     *api.Schema // esquema del elemento si es una lista
 }
 
-func (g *generator) genServices() {
-	type svcOut struct {
-		def     serviceDef
-		desc    string
-		methods []*method
-	}
-	var svcs []*svcOut
+// service es un servicio del SDK con sus métodos, ya nombrados: la parte común a todos los lenguajes.
+type service struct {
+	def     serviceDef
+	desc    string
+	methods []*method
+}
+
+// collect agrupa las operaciones de la especificación en servicios y métodos. Los nombres (de Go) salen de aquí para todos los
+// lenguajes; cada uno solo cambia las mayúsculas.
+func (g *generator) collect() []*service {
+	var svcs []*service
 	taken := map[string]string{}
 	for _, grp := range g.sp.Groups {
 		if len(grp.Ops) == 0 {
 			continue
 		}
-		so := &svcOut{def: serviceFor(grp.Tag), desc: grp.Desc}
+		so := &service{def: serviceFor(grp.Tag), desc: grp.Desc}
 		if reserved[so.def.Name] || taken[so.def.Name] != "" {
 			g.failf("la etiqueta %q da el servicio %q, que ya existe (etiqueta %q) o choca con el SDK: añádela a `services` en names.go", grp.Tag, so.def.Name, taken[so.def.Name])
 		}
@@ -239,7 +243,11 @@ func (g *generator) genServices() {
 		sort.SliceStable(so.methods, func(i, j int) bool { return so.methods[i].name < so.methods[j].name })
 		svcs = append(svcs, so)
 	}
+	return svcs
+}
 
+func (g *generator) genServices() {
+	svcs := g.collect()
 	var body bytes.Buffer
 	body.WriteString("// apiServices son los servicios del cliente: uno por etiqueta de la especificación.\ntype apiServices struct {\n")
 	for _, s := range svcs {

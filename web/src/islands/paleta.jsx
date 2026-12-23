@@ -4,6 +4,7 @@
 // shell.js la descarga en un rato libre tras cargar la página, para que ⌘K no espere, y la monta al pedirla.
 import { render } from 'preact'
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'preact/hooks'
+import { troncoDe } from '../js/tronco-de.js'
 
 const ESPERA = 80 // ms entre la última tecla y la petición
 const SUBE_RECIENTE = 15 // puntos que gana lo visitado hace poco: pasa a un prefijo por delante, no a una coincidencia exacta
@@ -163,7 +164,7 @@ function Paleta({ el }) {
     const t = setTimeout(async () => {
       try {
         const rec = [...new Set(leeRecientes(usuario).map((r) => r.b).filter(Boolean))].slice(0, 12)
-        const url = `/paleta?${new URLSearchParams({ q: clave, en: (proyecto || '').slice(1), rec: rec.join(','), ...(solo && { solo }) })}`
+        const url = `/paleta?${new URLSearchParams({ q: clave, en: (proyecto || '').slice(1), rec: rec.join(','), ...(solo && { solo }), ...(solo && { tronco: troncoDe(location.pathname, location.search, proyecto) }) })}`
         const r = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ac.signal })
         if (!r.ok) throw new Error(String(r.status))
         const j = { ...(await r.json()), q: clave }

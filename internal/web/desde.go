@@ -96,6 +96,10 @@ func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref Pro
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Esa versión no es anterior a la actual."})
 		return
 	}
+	if r.URL.Query().Get("celdas") != "" { // por celdas (comparar_celdas.go)
+		s.propCompareCellsJSON(w, r, ref, pr, from)
+		return
+	}
 	ctx, release, err := s.props.ReserveCompare(r.Context(), pr, from)
 	if err != nil {
 		s.jigdFail(w, r, err)
@@ -138,6 +142,9 @@ func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref Pro
 	}{Files: []islandFile{}, Version: pr.Rev, Label: label{Kind: "proposal", Motive: pr.Title, Rango: "propuesta #" + strconv.Itoa(pr.Number) + " · versión " + strconv.Itoa(from) + " a " + strconv.Itoa(pr.Rev)}}
 	for _, c := range cmp.Files {
 		f := propIslandFile(c.Change)
+		if c.Missing == "" {
+			f.Cells = cellsKind(c.Path) // se pide con ?desde= y celdas=1
+		}
 		if c.Note == proposals.NotComparedNote {
 			f.Truncated, f.Note = true, c.Note
 		} else {

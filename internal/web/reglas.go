@@ -17,16 +17,18 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/reglas", s.acct(s.orgRules))
-		g.HandleFunc("POST /orgs/{org}/reglas", s.acct(s.fresh(s.orgRulesSave)))
+		g.HandleFunc("POST /orgs/{org}/reglas", s.acct(s.orgRulesSave))
+		g.HandleFunc("POST /orgs/{org}/reglas/miembros", s.acct(s.memberPrivilegesSave))
 		p.HandleFunc("GET /{org}/{proj}/ajustes/reglas", s.project(s.projRules))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/reglas", s.project(s.projRulesSave))
-		g.HandleFunc("POST /orgs/{org}/reglas/revocar", s.acct(s.fresh(s.orgRulesRevoke)))
+		g.HandleFunc("POST /orgs/{org}/reglas/revocar", s.acct(s.orgRulesRevoke))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/reglas/revocar", s.project(s.projRulesRevoke))
 	})
 	auditLabels[audit.OrgRulesChanged] = "Cambió las reglas de la organización"
@@ -41,6 +43,8 @@ type OrgRulesVM struct {
 	Rules      store.OrgRule
 	Report     accounts.RuleReport
 	StrongAuth bool
+	Privileges store.OrgMemberPrivilege
+	Floor      accounts.ReviewFloor // vistos buenos que pide la organización
 }
 
 // ProjectRulesVM es la pestaña Reglas de los ajustes de un proyecto.
@@ -48,8 +52,8 @@ type ProjectRulesVM struct {
 	ProjectSettingsVM
 	OrgRules store.OrgRule
 	Own      store.ProjectRule
-	// Mirror y Derived: lo que de este proyecto detiene la revisión exigida.
-	Mirror, Derived bool
+	// Derived: es un derivado, y la revisión exigida detiene su «traer del original».
+	Derived bool
 	// Pending son las credenciales anteriores al tope del proyecto que siguen sirviendo en él.
 	Pending int
 }
@@ -112,6 +116,10 @@ func (s *Server) orgRules(w http.ResponseWriter, r *http.Request, u store.User, 
 	if err == nil {
 		rep, err = s.accounts.OrgRuleReport(ctx, c, org)
 	}
+	var priv store.OrgMemberPrivilege
+	if err == nil {
+		priv, err = authz.PrivilegesOf(rls.WithOrg(ctx, org.ID), s.q, org.ID)
+	}
 	if err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
@@ -119,7 +127,13 @@ func (s *Server) orgRules(w http.ResponseWriter, r *http.Request, u store.User, 
 	}
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "reglas", "Reglas")
-	s.render(w, r, http.StatusOK, orgRulesPage(OrgRulesVM{OrgVM: base, Rules: rules, Report: rep, StrongAuth: org.RequireStrongAuth}))
+	floor, err := s.accounts.ReviewFloor(ctx, org.ID)
+	if err != nil {
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
+		return
+	}
+	s.render(w, r, http.StatusOK, orgRulesPage(OrgRulesVM{OrgVM: base, Rules: rules, Report: rep, StrongAuth: org.RequireStrongAuth, Privileges: priv, Floor: floor}))
 }
 
 func (s *Server) orgRulesSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -128,9 +142,13 @@ func (s *Server) orgRulesSave(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	days, err := formDays(r)
+	var floor *accounts.ReviewFloor // sin el campo en el formulario, se queda como está
+	if n, aerr := strconv.Atoi(formVal(r, "vistos_org")); aerr == nil {
+		floor = &accounts.ReviewFloor{MinApprovals: n, DismissOnPush: formVal(r, "caducar_org") == "si", RequireResolved: formVal(r, "resueltas_org") == "si"}
+	}
 	if err == nil {
 		err = s.accounts.SetOrgRules(r.Context(), c, org, accounts.OrgRulesInput{MaxVisibility: formVal(r, "visibilidad_maxima"), RequireReview: formVal(r, "revision") == "si", MaxTokenDays: days,
-			ForbidPushMirror: formVal(r, "sin_envio") == "si"})
+			ForbidPushMirror: formVal(r, "sin_envio") == "si", Review: floor})
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, "Reglas guardadas. Nada de lo que ya existía cambió: mira abajo lo que no cumple.")
 }
@@ -165,15 +183,13 @@ func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
 		return
 	}
-	for _, p := range stopped {
-		vm.Mirror, vm.Derived = p.Mirror, p.Derived
-	}
+	vm.Derived = len(stopped) > 0
 	s.render(w, r, http.StatusOK, projRulesPage(vm))
 }
 
 func (s *Server) projRulesSave(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
-	if !ok || !s.formOrFail(w, r) || !s.requireConfirmed(w, r, *u) {
+	if !ok || !s.formOrFail(w, r) {
 		return
 	}
 	days, err := formDays(r)
@@ -195,7 +211,7 @@ func (s *Server) orgRulesRevoke(w http.ResponseWriter, r *http.Request, u store.
 
 func (s *Server) projRulesRevoke(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	c, ok := s.projectCaller(w, r, u)
-	if !ok || !s.formOrFail(w, r) || !s.requireConfirmed(w, r, *u) {
+	if !ok || !s.formOrFail(w, r) {
 		return
 	}
 	err := s.accounts.CutProjectTokens(r.Context(), c, ref.Project)

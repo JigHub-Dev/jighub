@@ -102,9 +102,6 @@ func (s *Server) orgVisibilityPost(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	private := orgPrivateChoice(r)
-	if !private && t.home.Private && !s.requireConfirmed(w, r, u) {
-		return
-	}
 	left, err := s.accounts.SetOrgPrivate(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}, *t.home, private)
 	if err == nil && !left.Empty() {
 		t.blocked = left

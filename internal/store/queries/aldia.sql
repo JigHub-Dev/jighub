@@ -1,12 +1,15 @@
 -- name: UpstreamSyncedTo :one
 -- Hasta qué @N del original estaba al día el derivado en su @upto: lo traído directo y las propuestas desde el original que se
--- unieron (0: nada).
+-- unieron (0: nada). De una repartida, solo si en @upto ya habían entrado todas sus partes: con una sola no está traído el rango.
 SELECT GREATEST(
     (SELECT COALESCE(max(u.to_tx), 0) FROM upstream_pulls u
      WHERE u.project_id = sqlc.arg(project_id) AND u.origin_project_id = sqlc.arg(origin_id)::uuid AND u.tx <= sqlc.arg(upto)::bigint),
     (SELECT COALESCE(max(p.source_to_tx), 0) FROM proposals p
      WHERE p.project_id = sqlc.arg(project_id) AND p.source_project_id = sqlc.arg(origin_id)::uuid AND p.state = 'merged'
-       AND p.merged_tx <= sqlc.arg(upto)::bigint)
+       AND p.merged_tx <= sqlc.arg(upto)::bigint
+       AND (p.split_group IS NULL OR NOT EXISTS (SELECT 1 FROM proposals o
+            WHERE o.project_id = p.project_id AND o.split_group = p.split_group
+              AND (o.state <> 'merged' OR o.merged_tx IS NULL OR o.merged_tx > sqlc.arg(upto)::bigint))))
 )::bigint;
 
 -- name: ListHeldUpstreamPulls :many

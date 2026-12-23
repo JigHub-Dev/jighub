@@ -42,6 +42,7 @@ type projectPropertiesIn struct {
 }
 
 func (a *API) registerProperties() {
+	a.registerPropertyDefinitions()
 	a.handle("GET /api/v1/orgs/{org}/properties", a.need(a.orgPropertyList))
 	a.handle("GET /api/v1/projects/{org}/{project}/properties", a.need(a.projectPropertiesGet))
 	a.handle("PATCH /api/v1/projects/{org}/{project}/properties", a.need(a.projectPropertiesSet))

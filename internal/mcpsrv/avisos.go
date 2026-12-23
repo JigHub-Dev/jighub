@@ -11,13 +11,13 @@ import (
 )
 
 type watchRef struct {
-	Project string `json:"project" jsonschema:"organización/proyecto"`
+	Project string `json:"project" jsonschema:"org/proyecto"`
 }
 
 type watchSetInput struct {
-	Project  string   `json:"project" jsonschema:"organización/proyecto"`
+	Project  string   `json:"project" jsonschema:"org/proyecto"`
 	Releases bool     `json:"releases" jsonschema:"avisar de las versiones nuevas"`
-	Markers  []string `json:"markers,omitempty" jsonschema:"marcadores móviles que avisan al moverse; deja exactamente estos"`
+	Markers  []string `json:"markers,omitempty" jsonschema:"marcadores móviles que avisan al moverse o borrarse, o patrones como entorno-* (también al crearse uno que encaje); deja exactamente estos"`
 }
 
 type watchState struct {
@@ -30,8 +30,11 @@ type watchState struct {
 }
 
 func registerReleaseWatch(srv *mcp.Server, s *session) {
+	registerReleaseWatchList(srv, s)   // vigilancias.go
+	registerMyCodeWatches(srv, s)      // avisos_codigo_mios.go
+	registerFirstContributions(srv, s) // primeras.go
 	add(srv, "release_watch", "Ver mis avisos de versiones", "Si te avisan de las versiones nuevas de un proyecto, qué marcadores móviles hay y cuáles vigilas.", true, s.releaseWatch)
-	add(srv, "set_release_watch", "Cambiar mis avisos de versiones", "Deja exactamente lo que mandes: versiones nuevas sí o no, y los marcadores móviles que avisan. El token necesita project.comment.", false, s.setReleaseWatch)
+	add(srv, "set_release_watch", "Cambiar mis avisos de versiones", "Deja exactamente lo que mandes: versiones nuevas sí o no, y los marcadores móviles o patrones (entorno-*) que avisan. Para seguir uno más, manda también los que ya vigilas. Pide project.comment.", false, s.setReleaseWatch)
 }
 
 func watchText(project string, st watchState) string {
@@ -48,6 +51,10 @@ func watchText(project string, st watchState) string {
 		on := ""
 		if m.Watching {
 			on = " (vigilado)"
+		}
+		if m.Tx == 0 { // un patrón, o uno que ya no está
+			t.line("- %s%s", t.inline(m.Name, 120), on)
+			continue
 		}
 		t.line("- %s en @%d%s", t.inline(m.Name, 120), m.Tx, on)
 	}

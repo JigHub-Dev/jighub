@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/analysis"
 	"jighub/internal/store"
+	"jighub/internal/web"
 )
 
 // Ni en un proyecto público ve los resultados quien no puede entrar cambios; el texto del informe se pinta como texto.
@@ -81,5 +83,34 @@ func TestAjustesDeAnalisis(t *testing.T) {
 	}
 	if out := body(e.get(t, page)); !strings.Contains(out, `value="70"`) || !strings.Contains(out, `value="high" selected`) {
 		t.Errorf("no enseña lo guardado:\n%s", out)
+	}
+}
+
+// El filtro de la dirección solo acota con valores conocidos.
+func TestFiltroDeAnalisis(t *testing.T) {
+	got := web.AnalysisPickFor(url.Values{"herramienta": {"vet"}, "gravedad": {"high"}, "nivel": {"inventado"}, "seguridad": {"1"}})
+	if (got != web.AnalysisPick{Tool: "vet", Severity: "high", Security: true}) || !got.Any() {
+		t.Errorf("filtro: %+v", got)
+	}
+	if web.AnalysisPickFor(url.Values{"gravedad": {"todo"}}).Any() {
+		t.Error("lo desconocido no acota")
+	}
+}
+
+// «Abrir un issue» no se ofrece con lo de seguridad, y el mensaje del informe va entre vallas que no puede cerrar.
+func TestIssueDesdeUnResultado(t *testing.T) {
+	f := analysis.Finding{Tool: "vet", RuleID: "R1", Path: "a.go", Line: 3, Tx: 2, Message: "mira ``` @ana #1"}
+	got := web.AnalysisIssueHref("https://hub.example.com", "/a/b", f)
+	u, err := url.Parse(got)
+	if err != nil || u.Path != "/a/b/issues/nuevo" {
+		t.Fatalf("dirección: %q %v", got, err)
+	}
+	body := u.Query().Get("cuerpo")
+	if !strings.Contains(body, "````text\nmira ``` @ana #1\n````") || !strings.Contains(u.Query().Get("titulo"), "R1 en a.go") {
+		t.Errorf("cuerpo: %q", body)
+	}
+	f.Security = true
+	if web.AnalysisIssueHref("https://hub.example.com", "/a/b", f) != "" {
+		t.Error("lo de seguridad no se copia a un issue")
 	}
 }

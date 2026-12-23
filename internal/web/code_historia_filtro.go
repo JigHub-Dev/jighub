@@ -24,7 +24,7 @@ const (
 )
 
 type histFilter struct {
-	Agente, Persona string // exactos, como en jig
+	Agente, Persona string // enteros; en principal da igual la mayúscula, en otro tronco jig los quiere tal cual
 	Desde, HastaDia string // AAAA-MM-DD, en UTC; los dos días entran
 	since, until    time.Time
 }

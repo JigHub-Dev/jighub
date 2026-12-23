@@ -21,8 +21,8 @@ import (
 const repairRetry = 10 * time.Minute
 
 // repairEvents lleva los avisos de reparación de jig a «Para mirar»: uno por aviso, que se avisa al nacer y otra vez al escalar;
-// quién lo tiene y sus plazos se reescriben en el mismo aviso, sin volver a molestar. Deja en st.covered las reversiones del
-// principal que ya tienen aviso de reparación.
+// quién lo tiene y sus plazos se reescriben en el mismo aviso, sin volver a molestar. Deja en st.covered las reversiones que ya
+// tienen aviso de reparación.
 func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projState) error {
 	if time.Now().Before(st.noRepairsUntil) {
 		return nil
@@ -39,17 +39,18 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
-	open, covered := map[string]bool{}, map[uint64]bool{}
+	open, covered := map[string]bool{}, map[trunkTx]bool{}
 	for _, n := range list {
 		open[n.ID] = true
 		title, body := repairText(n, w.fullName(p), nowMs)
-		// El @N del aviso (events.tx, «Para mirar») y las reversiones que se avisan son del principal: el mismo número en otro
-		// tronco es otro cambio, que ni se enseña como ese ni cubre o cierra su reversión.
-		tx := n.Tx
-		if noticeTrunk(n.ID) != "" {
+		// El @N del aviso (events.tx, «Para mirar») es del principal: el mismo número en otro tronco es otro cambio, que ni se
+		// enseña como ese ni cubre o cierra su reversión, solo las de su tronco.
+		trunk, tx := noticeTrunk(n.ID), n.Tx
+		if trunk != "" {
 			tx = 0
-		} else if n.RevertTx != nil {
-			covered[*n.RevertTx] = true
+		}
+		if n.RevertTx != nil {
+			covered[trunkTx{trunk, *n.RevertTx}] = true
 		}
 		data := map[string]any{"responsible": n.Author.Responsible.VerifiedID()}
 		ev := notify.Event{
@@ -66,8 +67,8 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 		}
 		if fresh {
 			// Sustituye al aviso de reversión que pudiera haber del mismo cambio.
-			if tx > 0 {
-				w.Hub.Resolve(ctx, p, notify.KindRevert, "@"+strconv.FormatUint(tx, 10))
+			if n.Tx > 0 {
+				w.Hub.Resolve(ctx, p, notify.KindRevert, trunkTx{trunk, n.Tx}.String())
 			}
 			continue
 		}

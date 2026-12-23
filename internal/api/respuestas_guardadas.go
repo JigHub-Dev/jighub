@@ -33,6 +33,7 @@ type savedReplyJSON struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	URL       string    `json:"url,omitempty"` // la página web; va al guardarla
 }
 
 type savedReplyIn struct {
@@ -58,9 +59,9 @@ func failReply(w http.ResponseWriter, err error) {
 	case errors.Is(err, replies.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, replies.ErrTaken), errors.Is(err, replies.ErrLimit):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case errors.Is(err, replies.ErrTitle), errors.Is(err, replies.ErrBody):
-		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
 	}
@@ -97,8 +98,10 @@ func (a *API) savedReplyCreate(w http.ResponseWriter, r *http.Request, c caller)
 		failReply(w, err)
 		return
 	}
+	view := savedReplyView(x)
+	view.URL = a.webURL("/ajustes/respuestas")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(savedReplyView(x))
+	_ = json.NewEncoder(w).Encode(view)
 }
 
 func (a *API) savedReplyPatch(w http.ResponseWriter, r *http.Request, c caller) {

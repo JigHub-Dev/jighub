@@ -26,7 +26,7 @@ func init() {
 		g.Handle("/scim/v2/", scim.New(s.accounts, s.cfg.BaseURL))
 		g.HandleFunc("GET /orgs/{org}/seguridad/scim", s.acct(s.orgScim))
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/tokens", s.acct(s.fresh(s.orgScimTokenCreate)))
-		g.HandleFunc("POST /orgs/{org}/seguridad/scim/tokens/{id}/revocar", s.acct(s.fresh(s.orgScimTokenRevoke)))
+		g.HandleFunc("POST /orgs/{org}/seguridad/scim/tokens/{id}/revocar", s.acct(s.orgScimTokenRevoke))
 	})
 	for k, v := range map[string]string{
 		audit.ScimTokenCreated:   "Creó un token SCIM",
@@ -55,6 +55,7 @@ type ScimVM struct {
 	SecretName string
 	Roles      []authz.Role
 	TTLDays    []int
+	Sync       accounts.IdentitySCIM
 }
 
 // ScimTokenRow es un token SCIM de la lista.
@@ -96,6 +97,9 @@ func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c 
 			row.LastUsed = t.LastUsedAt.Time
 		}
 		vm.Tokens = append(vm.Tokens, row)
+	}
+	if vm.Sync, err = s.accounts.ScimStatus(ctx, c, org); err != nil {
+		return vm, err
 	}
 	evs, err := s.accounts.ScimEvents(ctx, c, org)
 	if err != nil {

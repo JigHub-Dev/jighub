@@ -22,9 +22,10 @@ type Item struct {
 	By, ByKind  string
 	ByID        *uuid.UUID
 	Hidden      bool
+	Pinned      bool // fijada al principio del índice
 }
 
-// List son las páginas de la wiki por título (como mucho MaxPages); las ocultas, solo para quien modera.
+// List son las páginas de la wiki, las fijadas primero y las demás por título (como mucho MaxPages); las ocultas, solo para quien modera.
 func (s *Service) List(ctx context.Context, p store.Project, who Who) ([]Item, error) {
 	if err := s.canRead(ctx, p, who); err != nil {
 		return nil, err
@@ -40,7 +41,7 @@ func (s *Service) List(ctx context.Context, p store.Project, who Who) ([]Item, e
 			continue
 		}
 		out = append(out, Item{Number: r.Number, Slug: r.Slug, Title: r.Title, UpdatedAt: r.UpdatedAt.Time, By: r.AuthorName,
-			ByKind: r.AuthorKind, ByID: r.AuthorID, Hidden: r.Hidden})
+			ByKind: r.AuthorKind, ByID: r.AuthorID, Hidden: r.Hidden, Pinned: r.PinnedAt.Valid})
 	}
 	return out, nil
 }
@@ -149,6 +150,8 @@ type Version struct {
 	At            time.Time
 	Current, Kept bool
 	Body          string
+	// Prev es la versión anterior, si conserva su texto; 0 si no la hay o ya no se conserva. Solo lo llena History.
+	Prev int32
 }
 
 // History son las versiones de la página, de la más nueva a la más vieja, anteriores a before (0: desde la vigente). next es
@@ -175,14 +178,18 @@ func (s *Service) History(ctx context.Context, p store.Project, who Who, slug st
 	if err != nil {
 		return page, nil, 0, err
 	}
-	if len(rows) > PageSize {
-		rows = rows[:PageSize]
-		next = rows[len(rows)-1].Rev
-	}
-	for _, r := range rows {
+	// Se pidió una de más: es la anterior de la última que se enseña.
+	for i, r := range rows[:min(len(rows), PageSize)] {
 		current := r.Rev == row.Rev
-		out = append(out, Version{Rev: r.Rev, Title: r.Title, Note: r.Note, By: r.AuthorName, ByKind: r.AuthorKind, ByID: r.AuthorID,
-			At: r.CreatedAt.Time, Current: current, Kept: current || r.Kept})
+		v := Version{Rev: r.Rev, Title: r.Title, Note: r.Note, By: r.AuthorName, ByKind: r.AuthorKind, ByID: r.AuthorID,
+			At: r.CreatedAt.Time, Current: current, Kept: current || r.Kept}
+		if i+1 < len(rows) && rows[i+1].Kept {
+			v.Prev = rows[i+1].Rev
+		}
+		out = append(out, v)
+	}
+	if len(rows) > PageSize {
+		next = out[len(out)-1].Rev
 	}
 	return page, out, next, nil
 }
@@ -228,7 +235,7 @@ type Hit struct {
 	InTitle              bool
 }
 
-// Search busca en títulos y textos, sin distinguir mayúsculas (como mucho 50). Con menos de dos caracteres no busca.
+// Search busca en títulos y textos como dice Terms (como mucho 50). Con menos de dos caracteres no busca.
 func (s *Service) Search(ctx context.Context, p store.Project, who Who, query string) ([]Hit, error) {
 	if err := s.canRead(ctx, p, who); err != nil {
 		return nil, err
@@ -237,7 +244,11 @@ func (s *Service) Search(ctx context.Context, p store.Project, who Who, query st
 	if n := utf8.RuneCountInString(query); !utf8.ValidString(query) || strings.ContainsRune(query, 0) || n < minSearch || n > maxSearch {
 		return nil, nil
 	}
-	rows, err := s.q.SearchWikiPages(ctx, store.SearchWikiPagesParams{ProjectID: p.ID, Needle: query, WithHidden: s.moderator(ctx, p, who)})
+	patterns, first := Terms(query)
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q.SearchWikiPages(ctx, store.SearchWikiPagesParams{ProjectID: p.ID, Patterns: patterns, First: first, WithHidden: s.moderator(ctx, p, who)})
 	if err != nil {
 		return nil, err
 	}

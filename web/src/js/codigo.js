@@ -4,6 +4,9 @@
 // Todo se engancha al documento (delegación), así sobrevive a los intercambios de htmx.
 import { abreHoja, cierraHoja } from './hoja-autoria.js'
 import { alterna, pliegaTodo, prepara, recuerda, revela } from './plegado.js'
+import './cabecera-fija.js'
+import { montaEditorconfig } from '../islands/editorconfig.js'
+import { destinoCodigo } from './a-codigo.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
@@ -21,9 +24,25 @@ const lee = (hash) => {
   const b = m[2] ? +m[2] : a
   return a <= b ? [a, b] : [b, a]
 }
-// «Copiar líneas», «Historia de las líneas» y «Abrir issue» salen solo con líneas elegidas. El issue lleva el enlace
-// permanente, no el código.
+export const conLinea = (href, rango) => href.split('#')[0] + (rango ? `#L${rango[0]}` : '')
+// «Copiar líneas», «Historia de las líneas», «Abrir issue» y «Abrir discusión» salen solo con líneas elegidas. El issue y la
+// discusión llevan el enlace permanente, no el código.
+// Las conversaciones que enlazan este archivo (llegan aparte): se marcan las que tocan lo elegido.
+const marcaHabla = (rango) => {
+  let toca = 0
+  for (const li of $$('[data-habla]')) {
+    const [a, b] = li.dataset.habla.split('-').map(Number)
+    const si = !!rango && a <= rango[1] && b >= rango[0]
+    li.classList.toggle('toca', si)
+    if (si) toca++
+  }
+  const aviso = $('.habla-sel')
+  if (!aviso) return
+  aviso.hidden = !toca
+  aviso.textContent = toca ? `${toca} sobre las líneas elegidas` : ''
+}
 const acciones = (rango) => {
+  marcaHabla(rango)
   const hay = !!(rango && document.getElementById('L' + rango[0]))
   const copia = $('[data-copiar-lineas]')
   if (copia) copia.hidden = !hay
@@ -32,15 +51,19 @@ const acciones = (rango) => {
     historia.hidden = !hay
     if (hay) historia.setAttribute('href', `${historia.dataset.historiaLineas}?l=${rango[0]}-${rango[1]}`)
   }
-  const issue = $('[data-issue-lineas]')
-  if (!issue) return
-  issue.hidden = !hay
-  if (!hay) return
-  const [a, b] = rango
-  const url = location.origin + issue.dataset.issueLineas + (a === b ? `#L${a}` : `#L${a}-L${b}`)
-  // Sin un dominio con punto (localhost, una IP) el enlace suelto no se enlaza solo: va entre ángulos.
-  const texto = /\.[a-z]+(:\d+)?$/i.test(location.host) ? url : `<${url}>`
-  issue.setAttribute('href', issue.getAttribute('href').split('?')[0] + '?cuerpo=' + encodeURIComponent(texto + '\n'))
+  // «Editar» abre en la primera línea elegida (islands/edicion.js).
+  const editar = $('a[data-atajo="e"]')
+  if (editar) editar.setAttribute('href', conLinea(editar.getAttribute('href'), rango))
+  // «Abrir issue» y «Abrir discusión» llegan al formulario con el enlace escrito.
+  for (const boton of $$('[data-issue-lineas]')) {
+    boton.hidden = !hay
+    if (!hay) continue
+    const [a, b] = rango
+    const url = location.origin + boton.dataset.issueLineas + (a === b ? `#L${a}` : `#L${a}-L${b}`)
+    // Sin un dominio con punto (localhost, una IP) el enlace suelto no se enlaza solo: va entre ángulos.
+    const texto = /\.[a-z]+(:\d+)?$/i.test(location.host) ? url : `<${url}>`
+    boton.setAttribute('href', boton.getAttribute('href').split('?')[0] + '?cuerpo=' + encodeURIComponent(texto + '\n'))
+  }
 }
 const marca = (rango, desplaza) => {
   for (const f of $$('.f.sel')) f.classList.remove('sel')
@@ -221,6 +244,14 @@ document.addEventListener('keydown', (e) => {
   if ((e.key !== 'l' && e.key !== 'b') || (window.jighub?.atajos && !window.jighub.atajos())) return
   if (e.key === 'l') {
     if (abreIrLinea()) e.preventDefault()
+    else if (!$('.codigo .f > .n')) {
+      // Un documento (Markdown) no tiene líneas: se abre como código y allí se pregunta.
+      const codigo = $('.conmutador a[href$="?fuente=1"]')
+      if (codigo) {
+        e.preventDefault()
+        location.assign(codigo.getAttribute('href') + '#ir-linea')
+      }
+    }
     return
   }
   const autoria = $('[data-autoria-conmutar]')
@@ -263,6 +294,8 @@ document.addEventListener('htmx:afterSettle', () => {
 window.addEventListener('hashchange', () => aplica(true))
 document.addEventListener('htmx:afterSettle', (e) => {
   txResaltado = ''
+  aCodigo()
+  tabuladores()
   pintaAutoria()
   // Salta a la línea de la dirección solo si lo cambiado trae el código: abrir una carpeta del árbol no mueve la lectura.
   const trae = !!(e.target.closest?.('#vista-codigo') || e.target.querySelector?.('.codigo'))
@@ -270,11 +303,31 @@ document.addEventListener('htmx:afterSettle', (e) => {
   aplica(trae)
   if (trae) enfocaLinea()
 })
+// El ancho del tabulador, como en GitHub: ?ts=1…8 en la dirección y, si no, el `.editorconfig` del proyecto (editorconfig.js).
+const tabuladores = () => {
+  const c = $('.codigo[data-ruta]')
+  if (!c || c.dataset.ec !== undefined) return
+  c.dataset.ec = ''
+  const ts = new URLSearchParams(location.search).get('ts')
+  if (/^[1-8]$/.test(ts || '')) c.style.tabSize = ts
+  else if (c.textContent.includes('\t')) montaEditorconfig(c, { value: c.dataset.ruta, addEventListener() {} }, c.dataset.base, () => {}, new AbortController().signal)
+}
+// aCodigo lleva a la vista de código cuando la dirección pide una línea que la vista de ahora no tiene (a-codigo.js).
+const aCodigo = () => {
+  const to = destinoCodigo(location.hash, !!$('.codigo .f > .n'), $('.conmutador a[href$="?fuente=1"]')?.getAttribute('href'))
+  if (to) location.replace(to)
+}
 const arranque = () => {
+  aCodigo()
+  tabuladores()
   pintaAutoria()
   prepara()
   aplica(true)
   enfocaLinea()
+  if (location.hash === '#ir-linea') {
+    history.replaceState(history.state, '', location.pathname + location.search)
+    abreIrLinea()
+  }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arranque)
 else arranque()

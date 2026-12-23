@@ -7,3 +7,8 @@ import _ "embed"
 //
 //go:embed GUIA-DE-GITHUB-A-JIGHUB.md
 var GuiaGitHub string
+
+// GuiaAgenteJH es docs/GUIA-AGENTE-JH.md; la ayuda la sirve en /ayuda/llevar-un-proyecto-con-jh.
+//
+//go:embed GUIA-AGENTE-JH.md
+var GuiaAgenteJH string

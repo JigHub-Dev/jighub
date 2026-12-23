@@ -116,7 +116,7 @@ func (s *Service) ParseAuthRequest(ctx context.Context, req AuthRequest) (*Autho
 func (s *Service) checkResource(rs []string) (string, *Error) {
 	resource := ""
 	for _, r := range rs {
-		r = strings.TrimRight(r, "/")
+		r = s.sameResource(strings.TrimRight(r, "/"))
 		if r == "" {
 			continue
 		}
@@ -126,6 +126,25 @@ func (s *Service) checkResource(rs []string) (string, *Error) {
 		resource = r
 	}
 	return resource, nil
+}
+
+// sameResource deja /mcp?toolsets=…&readonly=1 en /mcp: es el mismo recurso, y lo de la consulta solo elige qué herramientas
+// se anuncian (internal/mcpsrv). Con cualquier otro parámetro queda como llegó y se rechaza.
+func (s *Service) sameResource(r string) string {
+	base, query, found := strings.Cut(r, "?")
+	if !found || strings.TrimRight(base, "/") != s.MCPResource() {
+		return r
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		return r
+	}
+	for k := range q {
+		if k != "toolsets" && k != "readonly" {
+			return r
+		}
+	}
+	return s.MCPResource()
 }
 
 // FailureURL es la dirección a la que se devuelve a la persona con el error, para que la aplicación lo lea. Lleva iss (RFC 9207).
@@ -153,6 +172,7 @@ type Selection struct {
 	All        bool // todo a lo que ya tiene acceso
 	OrgIDs     []uuid.UUID
 	ProjectIDs []uuid.UUID
+	Extra      []string // permisos que marcó además de los pedidos (mcp_opcionales.go)
 }
 
 // OrgChoice es una organización que la persona puede elegir en la pantalla de consentimiento.
@@ -223,8 +243,12 @@ func (s *Service) Approve(ctx context.Context, c accounts.Caller, a Authorizatio
 	if err != nil {
 		return "", err
 	}
+	scopes, ok := s.withExtras(a, sel.Extra)
+	if !ok {
+		return "", bad("Marcaste un permiso que a esta aplicación no se le puede dar.")
+	}
 	raw := secret.New(PrefixCode, secretLen)
-	code := store.CreateOAuthCodeParams{CodeHash: secret.Hash(raw), AppID: a.App.ID, UserID: c.Actor.ID, Scopes: a.Scopes,
+	code := store.CreateOAuthCodeParams{CodeHash: secret.Hash(raw), AppID: a.App.ID, UserID: c.Actor.ID, Scopes: scopes,
 		OrgIds: uuidsOrNil(orgs), ProjectIds: uuidsOrNil(projects), Resource: a.Resource, RedirectUri: a.RedirectURI, CodeChallenge: a.Challenge,
 		ExpiresAt: s.ts(CodeTTL)}
 	// El cerrojo de acceso de lo elegido y, con él, otra vez: el código no puede nombrar algo de donde están sacando a la persona.

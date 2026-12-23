@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strconv"
+
 	"jighub/internal/conv"
 	"jighub/internal/web/ui"
 )
@@ -12,6 +14,11 @@ templ discussionSubscriptionPanel(vm DiscussionVM) {
 		<section class="caja" id="avisos">
 			<header class="caja-cab"><h2>Avisos</h2></header>
 			<div class="caja-cuerpo">
+				if vm.Sub != conv.SubMuted {
+					for _, why := range vm.SubWhy {
+						<p class="mut">{ why }</p>
+					}
+				}
 				<form method="post" action={ templ.SafeURL(vm.Base + "/suscripcion") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
 					if vm.Sub == conv.SubSubscribed {
@@ -28,6 +35,26 @@ templ discussionSubscriptionPanel(vm DiscussionVM) {
 						</div>
 					}
 				</form>
+				<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones-seguir") }>
+					<input type="hidden" name="categoria" value={ vm.Cat.Slug }/>
+					<input type="hidden" name="discusion" value={ strconv.Itoa(int(vm.D.Number)) }/>
+					if vm.FollowsCat {
+						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>Dejar la categoría { vm.Cat.Name }</span></button>
+					} else {
+						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>Seguir las nuevas de { vm.Cat.Name }</span></button>
+					}
+				</form>
+				for _, label := range vm.Labels {
+					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/discusiones-seguir") }>
+						<input type="hidden" name="etiqueta" value={ label.Name }/>
+						<input type="hidden" name="discusion" value={ strconv.Itoa(int(vm.D.Number)) }/>
+						if vm.FollowsLabels[label.ID] {
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>Dejar la etiqueta { label.Name }</span></button>
+						} else {
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>Seguir la etiqueta { label.Name }</span></button>
+						}
+					</form>
+				}
 			</div>
 		</section>
 	}

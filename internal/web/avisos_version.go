@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"jighub/internal/releases"
 	"jighub/internal/relwatch"
@@ -19,6 +21,7 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("GET /{org}/{proj}/avisos-de-version", s.project(s.relWatchPage))
 		p.HandleFunc("POST /{org}/{proj}/avisos-de-version", s.project(s.relWatchSave))
+		p.HandleFunc("POST /{org}/{proj}/avisos-de-version/marcador", s.project(s.relWatchOne))
 	})
 }
 
@@ -33,8 +36,8 @@ func (s *Server) releasePublished(ctx context.Context, p store.Project, rel rele
 }
 
 type relWatchMarker struct {
-	Name, Tx string
-	On       bool
+	Name, Tx    string
+	On, Pattern bool
 }
 
 type relWatchVM struct {
@@ -69,7 +72,7 @@ func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref Projec
 		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus avisos", "Vuelve a cargar en unos segundos.")
 		return
 	}
-	now, err := svc.Movable(ctx, ref.Project)
+	_, now, err := svc.Current(ctx, ref.Project)
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -80,9 +83,15 @@ func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref Projec
 	for name := range now {
 		names = append(names, name)
 	}
+	for name := range watched {
+		if _, listed := now[name]; !listed {
+			names = append(names, name)
+		}
+	}
 	slices.Sort(names)
 	for _, name := range names {
-		vm.Markers = append(vm.Markers, relWatchMarker{Name: name, Tx: "@" + strconv.FormatUint(now[name], 10), On: watched[name]})
+		vm.Markers = append(vm.Markers, relWatchMarker{Name: name, Tx: "@" + strconv.FormatUint(now[name], 10), On: watched[name],
+			Pattern: relwatch.IsPattern(name)})
 	}
 	s.render(w, r, http.StatusOK, relWatchView(vm))
 }
@@ -96,31 +105,87 @@ func (s *Server) relWatchSave(w http.ResponseWriter, r *http.Request, ref Projec
 		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
 		return
 	}
-	ctx := r.Context()
-	svc := s.relWatches()
-	want := map[string]uint64{}
-	if picked := r.PostForm["marcador"]; len(picked) > 0 {
-		now, err := svc.Movable(ctx, ref.Project)
-		if err != nil {
-			s.jigdFail(w, r, err)
+	picked := r.PostForm["marcador"]
+	if pattern := strings.TrimPrefix(strings.TrimSpace(r.PostForm.Get("patron")), "@"); pattern != "" {
+		if !relwatch.ValidPattern(pattern) {
+			s.fail(w, r, http.StatusUnprocessableEntity, "Ese patrón no vale",
+				"Lleva un «*» y los mismos signos que un nombre de marcador: entorno-* o *-prod. Los nombres no llevan «/».")
 			return
 		}
-		for _, name := range picked {
-			if tx, ok := now[name]; ok { // solo marcadores que existen y se mueven
-				want[name] = tx
-			}
+		picked = append(picked, pattern)
+	}
+	if s.relWatchStore(w, r, ref, u, r.PostForm.Get("versiones") != "", picked) {
+		s.avisoSet(w, "ok", "Guardado.")
+		http.Redirect(w, r, ref.Base()+"/avisos-de-version", http.StatusSeeOther)
+	}
+}
+
+// relWatchStore deja vigilado lo pedido; los nombres que no son un marcador móvil ni un patrón se ignoran. false: ya respondió.
+func (s *Server) relWatchStore(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, versions bool, names []string) bool {
+	ctx := r.Context()
+	svc := s.relWatches()
+	var all, movable map[string]uint64
+	var watched map[string]bool
+	if len(names) > 0 {
+		var err error
+		if _, watched, err = svc.Get(ctx, ref.Project.ID, u.ID); err != nil {
+			s.logErr(r, err)
+			s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+			return false
+		}
+		if all, movable, err = svc.Current(ctx, ref.Project); err != nil {
+			s.jigdFail(w, r, err)
+			return false
 		}
 	}
-	err := svc.Set(ctx, ref.Project.ID, u.ID, r.PostForm.Get("versiones") != "", want)
+	want, _ := relwatch.Want(names, movable, watched)
+	err := svc.Set(ctx, ref.Project.ID, u.ID, versions, want)
 	switch {
 	case errors.Is(err, relwatch.ErrLimit):
 		s.fail(w, r, http.StatusTooManyRequests, "No se puede", err.Error())
-		return
+		return false
 	case err != nil:
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+		return false
+	}
+	if len(names) > 0 {
+		if err := svc.Prime(ctx, ref.Project.ID, u.ID, all); err != nil { // lo hará la siguiente pasada
+			s.logErr(r, err)
+		}
+	}
+	return true
+}
+
+// relWatchOne sigue o deja de seguir un marcador desde la lista de marcadores, sin tocar lo demás que se vigila.
+func (s *Server) relWatchOne(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if !s.relWatchGate(w, r, u) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		return
+	}
+	versions, watched, err := s.relWatches().Get(r.Context(), ref.Project.ID, u.ID)
+	if err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
 		return
 	}
-	s.avisoSet(w, "ok", "Guardado.")
-	http.Redirect(w, r, ref.Base()+"/avisos-de-version", http.StatusSeeOther)
+	name, follow := r.PostForm.Get("nombre"), r.PostForm.Get("seguir") == "1"
+	if follow {
+		watched[name] = true
+	} else {
+		delete(watched, name)
+	}
+	if !s.relWatchStore(w, r, ref, u, versions, slices.Sorted(maps.Keys(watched))) {
+		return
+	}
+	said := "Sigues @" + name + ": te avisaremos cuando se mueva o se borre."
+	if !follow {
+		said = "Dejaste de seguir @" + name + "."
+	}
+	s.avisoSet(w, "ok", said)
+	http.Redirect(w, r, ref.Base()+"/troncos", http.StatusSeeOther)
 }

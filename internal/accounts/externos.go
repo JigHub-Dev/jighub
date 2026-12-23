@@ -164,12 +164,17 @@ func (s *Service) RemoveOutsideRole(ctx context.Context, c Caller, org store.Org
 // RemoveOutside quita a una cuenta externa todo lo que tiene en la organización: los accesos suyos y de sus agentes, lo de
 // ella en el alcance de tokens y autorizaciones, sus runners y las invitaciones pendientes. Es el corte de RemoveMember.
 func (s *Service) RemoveOutside(ctx context.Context, c Caller, org store.Organization, uid uuid.UUID) error {
-	if err := s.mustOwnOrg(ctx, c, org); err != nil {
+	return s.removeOutside(ctx, c, org, uid, authz.OrgMembersManage)
+}
+
+// removeOutside es RemoveOutside pidiendo act (revision_accesos.go).
+func (s *Service) removeOutside(ctx context.Context, c Caller, org store.Organization, uid uuid.UUID, act authz.Action) error {
+	if err := s.must(ctx, c, act, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return err
 	}
 	const reason = "se le quitó el acceso como colaborador externo"
 	var cut CutDone
-	can := s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
+	can := s.allowed(c, act, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		u, err := outsideAccount(ctx, q, org.ID, uid)
 		if err != nil {

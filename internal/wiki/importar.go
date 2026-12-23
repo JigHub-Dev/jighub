@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -12,6 +15,7 @@ import (
 	"jighub/internal/gallery"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // ImportResult es lo que pasó al traer páginas de otro sistema.
@@ -25,6 +29,29 @@ type ImportSkipped struct{ Title, Why string }
 
 var errHave = errors.New("la página ya existe")
 
+// ErrImportBusy es pedir traer un archivo cuando ya hay otros entrando.
+var ErrImportBusy = &Error{http.StatusServiceUnavailable, "Hay otras importaciones en marcha. Vuelve a intentarlo en unos segundos."}
+
+// zipImports acota los archivos que se traen a la vez: cada uno se tiene entero en memoria.
+var zipImports = tope.New(2, 1, 2*time.Second)
+
+// StartImport comprueba que who puede editar, cuenta una escritura y toma hueco para traer un archivo. Llama a release al
+// terminar.
+func (s *Service) StartImport(ctx context.Context, p store.Project, who Who) (release func(), err error) {
+	if err := s.canEdit(ctx, p, who); err != nil {
+		return nil, err
+	}
+	release, ok := zipImports.Acquire(ctx)
+	if !ok {
+		return nil, ErrImportBusy
+	}
+	if err := s.conv.Charge(ctx, who.conv(), p.ID, 0); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
 // Import guarda a nombre de who las páginas de la wiki de un repositorio migrado. Una dirección que ya existe no se toca: en
 // jighub alguien pudo editarla. Las referencias del texto (`#12`, `@ana`) son del origen y se neutralizan. No cuenta contra
 // el ritmo de escritura de la persona: es texto importado, como el de los issues. Devuelve lo hecho también cuando falla.
@@ -35,6 +62,19 @@ func (s *Service) Import(ctx context.Context, p store.Project, who Who, pages []
 	for i, in := range pages {
 		if err := s.canEdit(ctx, p, who); err != nil {
 			return res, err
+		}
+		if in.Source != "" {
+			// Traída antes y renombrada aquí: su dirección vieja redirige y no se trae otra vez.
+			if _, slug, bad := clean(ctx, in); bad == nil {
+				renamed, err := s.q.WikiImportRenamed(ctx, store.WikiImportRenamedParams{Source: in.Source, ProjectID: p.ID, Slug: slug})
+				if err != nil {
+					return res, err
+				}
+				if renamed {
+					res.Existing++
+					continue
+				}
+			}
 		}
 		if adapt != nil {
 			// Solo la página que va a entrar trae sus imágenes: la que ya está, o no se admite, no deja nada guardado.
@@ -111,8 +151,14 @@ func (s *Service) Import(ctx context.Context, p store.Project, who Who, pages []
 			if err != nil {
 				return err
 			}
-			return q.InsertWikiRevision(ctx, store.InsertWikiRevisionParams{PageID: page.ID, ProjectID: p.ID, Rev: saved.Rev, Title: d.Title,
-				Slug: slug, Note: d.Note, AuthorID: by, AuthorKind: actor.Kind, AuthorName: actor.Name})
+			if err := q.InsertWikiRevision(ctx, store.InsertWikiRevisionParams{PageID: page.ID, ProjectID: p.ID, Rev: saved.Rev, Title: d.Title,
+				Slug: slug, Note: d.Note, AuthorID: by, AuthorKind: actor.Kind, AuthorName: actor.Name}); err != nil {
+				return err
+			}
+			if in.Source == "" {
+				return nil
+			}
+			return q.MarkWikiRevisionImported(ctx, store.MarkWikiRevisionImportedParams{Source: in.Source, PageID: page.ID, Rev: saved.Rev})
 		})
 		switch {
 		case errors.Is(err, errHave), unique(err):
@@ -124,6 +170,42 @@ func (s *Service) Import(ctx context.Context, p store.Project, who Who, pages []
 		}
 	}
 	return res, nil
+}
+
+// Complete pasa por fix el texto de las páginas que siguen tal como se trajeron de source y guarda, sin versión nueva, lo
+// que cambie: lo que un corte o una espera del origen dejó sin poner. Una página que alguien editó o renombró aquí no se
+// toca. Devuelve cuántas cambiaron.
+func (s *Service) Complete(ctx context.Context, p store.Project, who Who, source string, fix func(ctx context.Context, title, body string) (string, error)) (int, error) {
+	if source == "" {
+		return 0, nil
+	}
+	rows, err := s.q.ListImportedWikiPages(ctx, store.ListImportedWikiPagesParams{ProjectID: p.ID, Source: source})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range rows {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		if err := s.canEdit(ctx, p, who); err != nil {
+			return n, err
+		}
+		body, err := fix(ctx, r.Title, r.Body)
+		if err != nil {
+			return n, err
+		}
+		if body == r.Body || len(body) > MaxBody || strings.TrimSpace(body) == "" {
+			continue
+		}
+		// Lo ya copiado se enlaza aunque se haya cancelado.
+		changed, err := s.q.SetImportedWikiText(context.WithoutCancel(ctx), store.SetImportedWikiTextParams{Body: body, ID: r.CommentID, OldBody: r.Body})
+		if err != nil {
+			return n, err
+		}
+		n += int(changed)
+	}
+	return n, nil
 }
 
 // Adapt cambia el texto de la página i antes de guardarla: quien importa pone ahí sus imágenes y sus enlaces. Se llama solo

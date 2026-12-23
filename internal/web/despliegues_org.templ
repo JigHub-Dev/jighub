@@ -1,0 +1,47 @@
+package web
+
+import "jighub/internal/web/ui"
+
+templ orgEnvsView(vm OrgEnvsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Entornos", "Qué @N hay puesto en cada sitio, en los proyectos que puedes ver.")
+			if len(vm.List) == 0 {
+				@ui.EmptyState("Todavía no hay entornos", "Se crean en los ajustes de cada proyecto.", nil)
+			} else {
+				<ul class="filas">
+					for _, e := range vm.List {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<b><a href={ templ.SafeURL("/" + vm.Org.Slug + "/" + e.Project.Slug + "/entornos/" + e.Name) }>{ e.Project.Slug } · { e.Name }</a></b>
+									<small>
+										if e.Tx > 0 {
+											<span class="mono">{ txs(e.Tx) }</span> puesto por { e.By }
+											{ " " }
+											@ui.TimeEl(e.At)
+										} else {
+											Todavía sin ningún despliegue correcto.
+										}
+									</small>
+									if e.Running > 0 {
+										<small>En curso: <span class="mono">{ txs(e.Running) }</span>.</small>
+									}
+									if e.Waiting > 0 {
+										<small>{ envCount(int64(e.Waiting), "1 pedido espera visto bueno.", "%d pedidos esperan visto bueno.") }</small>
+									}
+									if e.Locked {
+										<small class="entorno-espera">Bloqueado: { e.LockReason }</small>
+									}
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+				if vm.Truncated {
+					<p class="mut">Hay más de los que caben aquí.</p>
+				}
+			}
+		</div>
+	}
+}

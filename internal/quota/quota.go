@@ -36,10 +36,11 @@ const (
 	TokensPerUser Resource = "tokens_per_user" // tokens vigentes de una misma cuenta
 	StorageMB     Resource = "storage_mb"      // MB de código, historial y adjuntos de versiones, sumados por dueño (internal/espacio)
 	AuditDays     Resource = "audit_days"      // días de auditoría que la organización puede consultar (nada se borra)
+	RunsPerMonth  Resource = "runs_month"      // ejecuciones de tareas creadas en el mes natural (UTC); ver runs.go
 )
 
 // All lista los recursos en el orden en que se muestran.
-var All = []Resource{Members, Projects, Agents, TokensPerUser, StorageMB, AuditDays}
+var All = []Resource{Members, Projects, Agents, TokensPerUser, StorageMB, AuditDays, RunsPerMonth}
 
 // Valid dice si es un recurso que existe.
 func (r Resource) Valid() bool {
@@ -66,6 +67,8 @@ func (r Resource) Label() string {
 		return "almacenamiento"
 	case AuditDays:
 		return "retención de la auditoría"
+	case RunsPerMonth:
+		return "ejecuciones al mes"
 	}
 	return string(r)
 }
@@ -82,7 +85,7 @@ func (r Resource) Unit() string {
 }
 
 // Counted dice si es un recurso que se cuenta por unidades en cada alta (Check). El almacenamiento va por bytes
-// (ReserveStorage) y la auditoría es un tope de consulta (AuditSince).
+// (ReserveStorage), la auditoría es un tope de consulta (AuditSince) y las ejecuciones se cuentan por mes (CountRun).
 func (r Resource) Counted() bool {
 	return r == Members || r == Projects || r == Agents || r == TokensPerUser
 }
@@ -153,6 +156,10 @@ func (e *Exceeded) Error() string {
 		}
 		return fmt.Sprintf("No queda espacio: el dueño de este proyecto ya ocupa %s de %s entre código, historial, adjuntos y paquetes%s. Para hacer sitio borra adjuntos, retira versiones de paquetes o borra la copia de tus propuestas cerradas o unidas (Ajustes → Espacio). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca; quitar archivos del código no libera, y nada se borra solo.",
 			Size(int64(e.Used)<<20), Size(int64(e.Limit)<<20), need)
+	case e.Resource == RunsPerMonth && e.Manual:
+		return fmt.Sprintf("El administrador de la instalación fijó el límite de esta organización en %s y este mes ya van %d. El cupo vuelve el día 1 (UTC); pídele que lo suba si no puede esperar.", limit, e.Used)
+	case e.Resource == RunsPerMonth:
+		return fmt.Sprintf("El plan %s permite %s y este mes ya van %d. El cupo vuelve el día 1 (UTC); pide un plan mayor si no puede esperar (mira «Plan y facturación»).", e.PlanName, limit, e.Used)
 	case e.Resource == TokensPerUser && e.Manual:
 		return fmt.Sprintf("El administrador de la instalación fijó el límite de esta organización en %s y %s ya tiene %d. Revoca alguno o pídele que lo suba.", limit, e.Subject, e.Used)
 	case e.Resource == TokensPerUser:
@@ -183,6 +190,8 @@ func (e *Exceeded) noun(n int) string {
 		return fmt.Sprintf("%d MB de espacio", n)
 	case AuditDays:
 		return fmt.Sprintf("%d días de auditoría", n)
+	case RunsPerMonth:
+		return fmt.Sprintf("%d ejecuciones de tareas al mes", n)
 	}
 	return fmt.Sprintf("%d %s", n, e.Resource.Label())
 }
@@ -281,6 +290,8 @@ func PlanLimit(p store.Plan, r Resource) *int {
 		v = p.LimitStorageMb
 	case AuditDays:
 		v = p.LimitAuditDays
+	case RunsPerMonth:
+		v = p.LimitRunsMonth
 	}
 	if v == nil {
 		return nil
@@ -599,6 +610,12 @@ func (s *Service) SummarizeWith(ctx context.Context, q store.Querier, org uuid.U
 			if err == nil {
 				ln.Used = int(time.Since(at.Time)/(24*time.Hour)) + 1
 			}
+		case RunsPerMonth:
+			n, err := q.GetOrgMonthRuns(ctx, store.GetOrgMonthRunsParams{OrgID: org, Month: Month(time.Now())})
+			if err != nil {
+				return Summary{}, err
+			}
+			ln.Used = int(n)
 		case TokensPerUser:
 			n, err := q.MaxActiveTokensInOrg(ctx, org)
 			if err != nil {
@@ -620,5 +637,5 @@ func (s *Service) storageUsed(ctx context.Context, q store.Querier, org uuid.UUI
 		return s.StorageUsed(ctx, org)
 	}
 	f, err := q.SumStoredFileBytes(ctx, store.SumStoredFileBytesParams{OrgIds: []uuid.UUID{org}})
-	return f.Releases + f.Proposals + f.Covers + f.Logos + f.Mirrors + f.Photos + f.Checks + f.Texts + f.TaskFiles + f.IssueImages, err
+	return f.Releases + f.Proposals + f.Covers + f.Logos + f.Photos + f.Checks + f.Texts + f.TaskFiles + f.IssueImages, err
 }

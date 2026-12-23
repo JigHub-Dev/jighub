@@ -1,7 +1,7 @@
 package api
 
-// Ajustes de una organización para sus proyectos nuevos, solo lectura (docs/diseno/ajustes-de-proyectos-nuevos.md). Cambiarlos
-// pide org.settings, que ningún token puede llevar, y confirmar la identidad en la web: no existe en la API.
+// Ajustes de una organización para sus proyectos nuevos (docs/diseno/ajustes-de-proyectos-nuevos.md). Cambiarlos está en
+// ajustes_org_escribir.go.
 
 import (
 	"net/http"
@@ -22,11 +22,17 @@ type newProjectSettingsJSON struct {
 
 func (a *API) registerNewProjects() {
 	a.handle("GET /api/v1/orgs/{org}/new-projects", a.need(a.newProjectSettings))
+	a.registerOrgDefaults() // ajustes_org_escribir.go
+	a.registerOrgPageEdit() // org_pagina_editar.go
+	a.registerOrgLeave()    // org_salir.go
+	a.registerOrgCreate()   // org_crear.go
+	a.registerOrgImage()    // org_imagen.go
+	a.registerOrgDuties()   // org_cargos.go
 }
 
 func init() {
 	docs["GET /api/v1/orgs/{org}/new-projects"] = opDoc{Tag: tOrgs, Summary: "Con qué nacen los proyectos nuevos", Perm: authz.OrgRead, Resp: newProjectSettingsJSON{},
-		Desc: "Solo para dueños. La visibilidad que se propone, las etiquetas y las secciones que nacen apagadas. Solo lectura: se cambian en la web, porque ningún token puede llevar el permiso de ajustes de la organización."}
+		Desc: "Para dueños, o un token con `org.defaults`. La visibilidad que se propone, las etiquetas y las secciones que nacen apagadas."}
 }
 
 func (a *API) newProjectSettings(w http.ResponseWriter, r *http.Request, c caller) {
@@ -34,7 +40,7 @@ func (a *API) newProjectSettings(w http.ResponseWriter, r *http.Request, c calle
 	if !good || !a.accountsReady(w) {
 		return
 	}
-	if !a.d.Accounts.OwnsOrg(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, org) {
+	if !a.d.Accounts.OwnsOrg(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, org) && !a.mayOrgDefaults(r, c, org) {
 		a.deny(w, r, c, authz.OrgSettings, "org", org.Slug)
 		return
 	}

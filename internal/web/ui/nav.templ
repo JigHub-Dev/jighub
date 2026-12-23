@@ -217,6 +217,8 @@ templ accountMenu(p ShellProps) {
 				@Avatar(p.User.Handle)
 				if p.ModBadge > 0 {
 					<span class="cifra cab-cuenta-cifra">{ Tally(p.ModBadge) }</span>
+				} else if p.News {
+					<span class="cab-cuenta-punto" aria-hidden="true"></span>
 				}
 			} else {
 				@Icon("ellipsis")

@@ -44,6 +44,13 @@ func WithSession(ctx context.Context, tokenHash []byte) context.Context {
 	return context.WithValue(ctx, sessionKey{}, tokenHash)
 }
 
+// SessionHashFrom es el hash de la sesión web de la petición; nil si no la hay. Sirve para anotar con qué sesión se pidió algo que
+// se cumplirá después.
+func SessionHashFrom(ctx context.Context) []byte {
+	h, _ := sessionHash(ctx)
+	return h
+}
+
 // WithoutSession quita la sesión del contexto: para preguntar por otra persona sin que se mire con la sesión de quien pregunta.
 func WithoutSession(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sessionKey{}, []byte(nil))

@@ -43,3 +43,16 @@ func TestCloneTarget(t *testing.T) {
 		}
 	}
 }
+
+// Quien llega invitado no tiene por qué saber qué hacer en Windows, sin rol, ni cómo se toma una tarea.
+func TestRemoteStepsSeExplicanSolos(t *testing.T) {
+	var notes strings.Builder
+	for _, st := range RemoteSteps("https://jighub.dev", "https://jigd.ejemplo.com", "/luz/web", "luz.web") {
+		notes.WriteString(st.Note + "\n")
+	}
+	for _, want := range []string{"WSL2", "Entrar cambios al tronco", "pulsa Aceptar", "Me encargo", "cierra #12", "Para mirar", "Contribuidor"} {
+		if !strings.Contains(notes.String(), want) {
+			t.Errorf("las notas no dicen %q", want)
+		}
+	}
+}

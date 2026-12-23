@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -82,12 +83,13 @@ func (s *Service) AskReview(ctx context.Context, p store.Project, pr Proposal, a
 		}
 	}
 	if !known && len(have) >= MaxReviewRequests {
-		return false, fail("Una propuesta admite pedir revisión a %d personas como mucho.", MaxReviewRequests)
+		return false, badField(campoerr.Dato{Field: "user", Expected: "personas a las que pedir", Max: MaxReviewRequests}, "Una propuesta admite pedir revisión a %d personas como mucho.", MaxReviewRequests)
 	}
 	if err := s.q.UpsertProposalReviewRequest(ctx, store.UpsertProposalReviewRequestParams{ProjectID: p.ID, Number: int32(pr.Number), UserID: target.ID, RequestedBy: by}); err != nil {
 		return false, err
 	}
 	s.follow(ctx, p, pr.Number, target.ID, conv.ReasonAssigned)
+	s.conv.Tell(ctx, Subject(s.cp(ctx, p), pr.Number), convActor(asker), "proposal_review_requested", map[string]any{"who": target.Handle, "kind": target.Kind})
 	return true, s.conv.NotifyProposalReviewRequest(ctx, Subject(s.cp(ctx, p), pr.Number), target.ID, convActor(asker), pr.Title)
 }
 
@@ -106,7 +108,18 @@ func (s *Service) DropReview(ctx context.Context, p store.Project, number int, u
 		}
 	}
 	n, err := s.q.DeleteProposalReviewRequest(ctx, store.DeleteProposalReviewRequestParams{ProjectID: p.ID, Number: int32(number), UserID: userID})
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	// A quién se le deja de pedir, para webhooks y eventos. Ya está quitada: si la cuenta no se puede leer, solo falta el aviso.
+	if u, err := s.q.GetUser(ctx, userID); err == nil {
+		who := conv.User(by.ID, by.Handle)
+		if by.Kind == "agent" {
+			who.Kind = "agent"
+		}
+		s.conv.Tell(ctx, Subject(s.cp(ctx, p), number), who, "proposal_review_request_removed", map[string]any{"who": u.Handle, "kind": u.Kind})
+	}
+	return true, nil
 }
 
 // AskedOf son las propuestas abiertas de esos proyectos que esperan la revisión de esa persona.

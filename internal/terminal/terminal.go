@@ -1,9 +1,10 @@
 // Package terminal es el programa de terminal de jighub: issues, propuestas, revisión, avisos y versiones sobre /api/v1.
-// Solo usa la biblioteca estándar. Diseño: docs/diseno/TERMINAL.md.
+// Solo usa la biblioteca estándar, salvo «mcp», que usa el SDK de MCP. Diseño: docs/diseno/TERMINAL.md.
 package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,12 +30,26 @@ const (
 	salidaChoque   = 6
 	salidaRechazo  = 7
 	salidaServidor = 8
+	salidaPlazo    = 9 // «esperar»: pasó --max
 )
+
+// codigoDeSalida es el «code» que lleva con --json un fallo que no viene del servidor.
+var codigoDeSalida = map[int]string{salidaOtro: "error", salidaUso: "usage", salidaSesion: "no_session", salidaPermiso: "forbidden",
+	salidaNoExiste: "not_found", salidaChoque: "conflict", salidaRechazo: "rejected", salidaServidor: "unavailable", salidaPlazo: "timeout"}
+
+// pidioJSON mira los argumentos tal como llegaron: una orden mal escrita falla antes de leer --json.
+func pidioJSON(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--json" || a == "--campos" || strings.HasPrefix(a, "--campos=")
+	})
+}
 
 type falla struct {
 	salida int
 	msg    string
 	json   []byte // la respuesta de error del servidor, para --json
+	estado int    // el estado HTTP de esa respuesta; 0: no la hubo
+	espera int    // los segundos de su Retry-After; 0: no vino
 }
 
 func (f *falla) Error() string { return f.msg }
@@ -55,6 +70,10 @@ type Entorno struct {
 	Ahora             func() time.Time
 	// Jig corre `jig` en una carpeta y devuelve lo que escribe (nil: el de la máquina).
 	Jig func(ctx context.Context, dir string, args ...string) ([]byte, error)
+	// Programa es el archivo que «actualizar» reemplaza («»: el que está corriendo).
+	Programa string
+	// Dir es la carpeta en la que se está («»: la del proceso).
+	Dir string
 }
 
 // orden es una orden del programa: de ella salen el reparto, la comprobación de los argumentos y la ayuda.
@@ -63,11 +82,14 @@ type orden struct {
 	args    string // los posicionales, como se enseñan: «<org/proyecto> <número>»
 	opts    string // las opciones con valor y las marcas, como se enseñan
 	n       int    // cuántos posicionales
+	mas     int    // cuántos posicionales más pueden venir
 	valores []string
-	marcas  []string
-	ayuda   string
-	sinJSON bool
-	hacer   func(*peticion) error
+	// repetibles son las de `valores` que se pueden escribir varias veces: llegan juntas en peticion.repetidas.
+	repetibles []string
+	marcas     []string
+	ayuda      string
+	sinJSON    bool
+	hacer      func(*peticion) error
 }
 
 // peticion es una orden ya leída.
@@ -78,8 +100,23 @@ type peticion struct {
 	ocultos  *secretos
 	args     []string
 	valores  map[string]string
-	marcas   map[string]bool
-	alm      almacen
+	// repetidas guarda, por opción, cada valor de las repetibles, en el orden en que se escribieron.
+	repetidas map[string][]string
+	marcas    map[string]bool
+	alm       almacen
+	orden     string   // la que corre, ya con sus argumentos bien
+	elegida   *almacen // la carpeta del servidor de esta orden, cuando ya se eligió
+	destino   string   // el servidor pedido, si algo lo nombró
+	// porVencer recoge lo que el servidor diga del vencimiento del token (vence.go).
+	porVencer *vencimientoOido
+	// soloRevisar: «jh subir» hace sus comprobaciones y se para antes de crear o subir (subir_varios.go).
+	soloRevisar bool
+	// fija es una sesión que no está guardada en ningún sitio y manda sobre las guardadas (subir_ci.go).
+	fija *sesion
+	// sinCrear: nadie está delante, así que «jh subir» no crea un proyecto que falte.
+	sinCrear bool
+	// proyectoPuesto es el proyecto que la orden usó sin que se escribiera, y de dónde salió.
+	proyectoPuesto string
 }
 
 func (p *peticion) json() bool { return p.marcas["json"] }
@@ -100,7 +137,27 @@ func Ejecutar(ctx context.Context, e Entorno) int {
 	ocultos := &secretos{}
 	p := &peticion{ctx: ctx, e: &e, ocultos: ocultos, out: filtro{w: e.Salida, ocultos: ocultos}, err: filtro{w: e.Errores, ocultos: ocultos, errores: true},
 		valores: map[string]string{}, marcas: map[string]bool{}}
+	p.porVencer = &vencimientoOido{}
+	if como := e.Var(variableAgente); reNombreDeAgente.MatchString(como) {
+		p.porVencer.como = como
+	}
+	p.ctx = context.WithValue(ctx, claveVencimiento{}, p.porVencer)
+	p.ctx = conReintentos(p.ctx, reintentos{dormir: e.Dormir, aviso: p.err})
 	err := p.correr(e.Args)
+	enJSON := p.json() || pidioJSON(e.Args)
+	// Al final, para no retrasar lo pedido. Con --json y un fallo, los errores son un JSON y nada más.
+	// «doctor» ya mira la versión de jh y no escribe nada en esta máquina.
+	if p.orden != "" && p.orden != "actualizar" && p.orden != "doctor" {
+		defer func() {
+			if err == nil || !enJSON {
+				if p.orden != "mcp" { // el puente se los pasa a la herramienta (internal/mcpsrv)
+					p.recadosNuevos()
+				}
+				p.avisarPorVencer()
+				p.avisarVersion()
+			}
+		}()
+	}
 	if err == nil {
 		return salidaBien
 	}
@@ -108,8 +165,14 @@ func Ejecutar(ctx context.Context, e Entorno) int {
 	if !errors.As(err, &f) {
 		f = fallo(salidaOtro, err.Error())
 	}
-	if p.json() && f.json != nil && escribeJSON(e.Errores, ocultos, f.json) == nil {
-		return f.salida
+	if enJSON {
+		if f.json != nil && escribeJSON(e.Errores, ocultos, f.json) == nil {
+			return f.salida
+		}
+		propio, mal := json.Marshal(map[string]any{"error": map[string]any{"code": codigoDeSalida[f.salida], "message": f.msg}})
+		if mal == nil && escribeJSON(e.Errores, ocultos, propio) == nil {
+			return f.salida
+		}
 	}
 	fmt.Fprintf(p.err, "%s: %s\n", terminalid.Nombre, f.msg)
 	return f.salida
@@ -121,18 +184,49 @@ func (p *peticion) correr(args []string) error {
 	o, resto := (*orden)(nil), args
 	for _, x := range ordenes() {
 		partes := strings.Fields(x.ruta)
-		if len(args) >= len(partes) && slices.Equal(args[:len(partes)], partes) {
+		// Gana la ruta más larga que encaja, esté donde esté en la tabla.
+		if len(partes) > len(args)-len(resto) && len(args) >= len(partes) && slices.Equal(args[:len(partes)], partes) {
 			o, resto = &x, args[len(partes):]
-			break
 		}
 	}
 	pide := slices.ContainsFunc(args, func(a string) bool { return a == "--ayuda" || a == "--help" || a == "-h" })
 	if o == nil {
-		if len(args) == 0 || pide || args[0] == "ayuda" {
+		// Solo aquí: una orden gana siempre a un alias.
+		if puesto, err := p.expandirAlias(args); err != nil {
+			return err
+		} else if puesto != nil {
+			return p.correr(puesto)
+		}
+		if len(args) > 0 && args[0] == "ayuda" {
+			resto, campos, conCampos := sacarCampos(args[1:])
+			if conCampos || slices.Contains(resto, "--json") {
+				// Como datos salen siempre todas (o las del grupo pedido): --todo sobra.
+				resto = slices.DeleteFunc(resto, func(a string) bool { return a == "--json" || a == "--todo" })
+				if conCampos {
+					return p.conCampos(campos, func() error { return p.ayudaJSON(resto) })
+				}
+				return p.ayudaJSON(resto)
+			}
+		}
+		if len(args) == 0 || args[0] == "ayuda" {
+			if len(args) == 2 {
+				if puesto, err := p.expandirAlias(args[1:]); err != nil {
+					return err
+				} else if puesto != nil {
+					suya, _ := ordenDe(puesto)
+					p.di("«%s» es tu alias de: %s %s\n", linea(args[1]), terminalid.Nombre, linea(strings.Join(puesto, " ")))
+					p.ayudaDe(suya)
+					return nil
+				}
+			}
+			// «ayuda de-algo-que-no-hay» no vuelca las cientos de órdenes: contesta como a una orden que no existe.
+			if len(args) > 1 && !strings.HasPrefix(args[1], "-") && !hayOrdenes(strings.Join(args[1:], " ")) {
+				return p.noEsOrden(args[1:], false)
+			}
 			p.ayudaGeneral(args)
 			return nil
 		}
-		return uso("No conozco esa orden. Mira: " + terminalid.Nombre + " ayuda")
+		return p.noEsOrden(args, pide)
 	}
 	if pide {
 		p.ayudaDe(*o)
@@ -145,6 +239,9 @@ func (p *peticion) correr(args []string) error {
 			break
 		}
 		nombre, esOpcion := strings.CutPrefix(a, "--")
+		if a == "-o" && slices.Contains(o.valores, "o") { // la única opción de una letra
+			nombre, esOpcion = "o", true
+		}
 		if !esOpcion {
 			sueltos = append(sueltos, a)
 			continue
@@ -154,27 +251,44 @@ func (p *peticion) correr(args []string) error {
 		switch {
 		case slices.Contains(o.marcas, nombre) || (nombre == "json" && !o.sinJSON):
 			if pegado {
-				return uso("--" + nombre + " no lleva valor.")
+				return malLlamada(*o, "--"+nombre+" no lleva valor.")
 			}
 			p.marcas[nombre] = true
-		case slices.Contains(o.valores, nombre):
-			if _, ya := p.valores[nombre]; ya {
-				return uso("--" + nombre + " va una sola vez.")
+		case nombre == "servidor" || (nombre == "campos" && !o.sinJSON) || slices.Contains(o.valores, nombre): // --servidor vale en todas
+			repetible := slices.Contains(o.repetibles, nombre)
+			if _, ya := p.valores[nombre]; ya && !repetible {
+				return malLlamada(*o, "--"+nombre+" va una sola vez.")
 			}
 			if !pegado {
 				if i+1 >= len(resto) {
-					return uso("Falta el valor de --" + nombre + ".")
+					return malLlamada(*o, "Falta el valor de --"+nombre+".")
 				}
 				i++
 				valor = resto[i]
 			}
 			p.valores[nombre] = valor
+			if repetible {
+				if p.repetidas == nil {
+					p.repetidas = map[string][]string{}
+				}
+				p.repetidas[nombre] = append(p.repetidas[nombre], valor)
+			}
 		default:
-			return uso("Hay una opción que «" + o.ruta + "» no tiene. Uso: " + usoDe(*o))
+			return opcionDesconocida(*o, nombre)
 		}
 	}
-	if len(sueltos) != o.n {
-		return uso("Sobran o faltan argumentos. Uso: " + usoDe(*o))
+	// --csv y --md ya dicen el formato: con --json saldría texto donde se espera JSON.
+	if _, campos := p.valores["campos"]; (campos || p.marcas["json"]) && (p.marcas["csv"] || p.marcas["md"] || p.valores["csv"] != "") {
+		return malLlamada(*o, "--json y --campos no van con --csv ni con --md.")
+	}
+	sueltos, err := p.conProyecto(*o, sueltos)
+	if err != nil {
+		return err
+	}
+	// El de la carpeta de jig se busca más abajo, con el servidor ya elegido.
+	carpeta := p.carpetaSinProyecto(*o, sueltos)
+	if carpeta == "" && (len(sueltos) < o.n || len(sueltos) > o.n+o.mas) {
+		return argumentosMal(*o, resto, len(sueltos) < o.n)
 	}
 	p.args = sueltos
 	alm, err := nuevoAlmacen(p.e.Var)
@@ -182,7 +296,24 @@ func (p *peticion) correr(args []string) error {
 		return err
 	}
 	p.alm = alm
-	return o.hacer(p)
+	p.orden = o.ruta
+	if !p.marcas["ci"] && !slices.Contains(ordenesDeLoGuardado, o.ruta) {
+		if err := p.sesionDelEntorno(); err != nil {
+			return err
+		}
+	}
+	if carpeta != "" {
+		if p.args, err = p.conProyectoDeCarpeta(*o, carpeta, sueltos); err != nil {
+			return err
+		}
+	}
+	if pedido, hay := p.valores["campos"]; hay {
+		err = p.conCampos(pedido, func() error { return o.hacer(p) })
+	} else {
+		err = o.hacer(p)
+	}
+	p.decirProyecto(err)
+	return err
 }
 
 func usoDe(o orden) string {
@@ -193,9 +324,25 @@ func usoDe(o orden) string {
 	return s
 }
 
-func (p *peticion) ayudaDe(o orden) { p.di("%s\n\n%s", usoDe(o), o.ayuda) }
+func (p *peticion) ayudaDe(o orden) {
+	p.di("%s\n\n%s", usoDe(o), o.ayuda)
+	if strings.Contains(o.ayuda, "hacer triaje") || strings.Contains(o.ayuda, "haces triaje") {
+		p.di("«Hacer triaje» es tener el permiso project.land («Entrar cambios al tronco» en «que-puedo»).")
+	}
+	if deduceDeCarpeta(o) {
+		if o.mas > 0 {
+			p.di("En una carpeta de jig se puede no escribir el proyecto si tampoco pones argumentos opcionales.")
+		} else {
+			p.di("En una carpeta de jig se puede no escribir el proyecto.")
+		}
+	}
+}
 
+// ayudaGeneral es la ayuda corta (un grupo por línea); con --todo, cada orden con sus opciones; con un grupo o una
+// palabra, lo suyo.
 func (p *peticion) ayudaGeneral(args []string) {
+	todo := slices.Contains(args, "--todo")
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--todo" })
 	if len(args) > 1 && args[0] == "ayuda" {
 		pedido := strings.Join(args[1:], " ")
 		hay := false
@@ -209,14 +356,47 @@ func (p *peticion) ayudaGeneral(args []string) {
 		if hay {
 			return
 		}
+		// Sin una orden que se llame así, las que la mencionan: la lista entera son cientos de líneas.
+		palabra := strings.ToLower(pedido)
+		for _, o := range ordenes() {
+			if !strings.Contains(strings.ToLower(o.ruta+" "+o.ayuda), palabra) {
+				continue
+			}
+			if !hay {
+				p.di("No hay una orden «%s». Las que la mencionan:\n", linea(pedido))
+				hay = true
+			}
+			p.di("  %s", usoDe(o))
+		}
+		if hay {
+			p.di("\nDetalle de una: %s ayuda <orden>.", terminalid.Nombre)
+			return
+		}
 	}
 	p.di("%s: jighub desde la terminal (issues, propuestas, revisión, avisos y versiones).\n", terminalid.Nombre)
-	for _, o := range ordenes() {
-		p.di("  %s", usoDe(o))
+	p.di("Si eres un agente, empieza por: %s guia. La lista como datos: %s ayuda --json.", terminalid.Nombre, terminalid.Nombre)
+	p.di("Para llevar un proyecto entero solo con %s: %s documentacion ver llevar-un-proyecto-con-jh.", terminalid.Nombre, terminalid.Nombre)
+	p.di("Para leer código, proponer, reemplazar y ver pruebas y dependencias: %s documentacion ver codigo-para-agentes.", terminalid.Nombre)
+	p.di("Cómo se hace algo en jighub: %s documentacion buscar <texto>.", terminalid.Nombre)
+	p.di("¿No te funciona? %s doctor [org/proyecto | carpeta] dice qué falla y con qué orden se arregla.", terminalid.Nombre)
+	p.di("Donde hay --json, --campos a,b,c.d (lo implica) deja solo esos campos, de cada elemento si es una lista.\n")
+	if todo {
+		for _, o := range ordenes() {
+			p.di("  %s", usoDe(o))
+		}
+		p.di("\nDetalle de una orden: %s ayuda <orden>.", terminalid.Nombre)
+	} else {
+		p.di("%s", resumenDeGrupos(ordenes()))
+		p.di("\nDetalle de un grupo o de una orden: %s ayuda <grupo u orden>. Las que mencionan algo: %s ayuda <palabra>.", terminalid.Nombre, terminalid.Nombre)
+		p.di("Todas, cada una con sus opciones (son cientos de líneas): %s ayuda --todo.", terminalid.Nombre)
 	}
-	p.di("\nDetalle de una orden: %s ayuda <orden>.", terminalid.Nombre)
-	p.di("La sesión se guarda en tu carpeta de configuración; %s cambia la carpeta.", variableConfig)
-	p.di("Salida: 0 bien, 2 orden mal escrita, 3 sin sesión, 4 sin permiso, 5 no existe, 6 choca con lo que hay,\n7 rechazado, 8 servidor o red, 1 otro fallo.")
+	p.di("Con %s=organización/proyecto se puede no escribir el proyecto en las órdenes que empiezan por él.", variableProyecto)
+	p.di("En una carpeta de jig, las que leen, abren, comentan, editan o etiquetan lo sacan de ella (su ayuda lo dice).")
+	p.di("Hay una sesión por servidor. Todas las órdenes admiten --servidor <dirección> para elegir cuál.")
+	p.di("Las sesiones se guardan en tu carpeta de configuración; %s cambia la carpeta.", variableConfig)
+	p.di("Sin nadie delante (CI, despliegue): con %s (o %s) y %s no hace falta «entrar» ni se escribe nada.", variableToken, variableTokenArchivo, variableServidor)
+	p.di("Salida: 0 bien, 2 orden mal escrita, 3 sin sesión, 4 sin permiso, 5 no existe, 6 choca con lo que hay,\n7 rechazado, 8 servidor o red, 9 se acabó el tiempo de «esperar», 1 otro fallo.")
+	p.di("Con --json, al fallar sale por los errores {\"error\":{\"code\",\"message\"}}; si algo de varios no salió, se sale con 1.")
 }
 
 // ---- argumentos ----
@@ -229,7 +409,7 @@ var (
 // proyecto es la ruta de la API del proyecto que nombra el argumento i.
 func (p *peticion) proyecto(i int) (string, error) {
 	if !reProyecto.MatchString(p.args[i]) {
-		return "", uso("El proyecto se escribe organización/proyecto.")
+		return "", uso("El proyecto se escribe organización/proyecto (" + terminalid.Nombre + " proyectos los enseña).")
 	}
 	org, nombre, _ := strings.Cut(p.args[i], "/")
 	return "/api/v1/projects/" + url.PathEscape(org) + "/" + url.PathEscape(nombre), nil

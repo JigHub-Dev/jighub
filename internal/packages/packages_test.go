@@ -160,8 +160,28 @@ func TestExcessNoTocaLasEtiquetadas(t *testing.T) {
 	if got := Excess(vs, 1); !slices.Equal(got, []string{"1", "0"}) {
 		t.Fatalf("%v", got)
 	}
+	vs[3].Trashed = time.Now()
+	if got := Excess(vs, 1); !slices.Equal(got, []string{"0"}) {
+		t.Fatalf("lo de la papelera no cuenta ni se borra: %v", got)
+	}
 	if got := Excess(vs, 0); got != nil {
 		t.Fatalf("0 las conserva todas: %v", got)
+	}
+}
+
+func TestDoomedAlQuitarUnaEtiqueta(t *testing.T) {
+	vs := []Version{{Version: "3", Tags: []string{"latest"}}, {Version: "2"}, {Version: "1", Tags: []string{"estable"}}}
+	if got := doomed(vs, retag(vs, "", "estable"), 1); !slices.Equal(got, []string{"1"}) {
+		t.Fatalf("quitar: %v", got)
+	}
+	if got := doomed(vs, retag(vs, "2", "latest"), 1); got != nil {
+		t.Fatalf("latest atrás con sitio: %v", got)
+	}
+	if got := doomed(vs, retag(vs, "", "estable"), 0); got != nil {
+		t.Fatalf("sin regla: %v", got)
+	}
+	if !slices.Equal(vs[2].Tags, []string{"estable"}) {
+		t.Fatalf("retag tocó el original: %v", vs)
 	}
 }
 
@@ -189,5 +209,16 @@ func TestKeptVersions(t *testing.T) {
 		if _, err := KeptVersions(strings.NewReader(bad), known); err == nil {
 			t.Errorf("aceptó %.40q", bad)
 		}
+	}
+}
+
+func TestElErrorSinCodigoTomaElDeSuEstado(t *testing.T) {
+	for estado, quiere := range map[int]string{401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict", 422: "invalid_request", 429: "rate_limited", 502: "upstream"} {
+		if _, code, _ := Classify(&Error{Status: estado, Msg: "No."}); code != quiere {
+			t.Errorf("%d: %q", estado, code)
+		}
+	}
+	if _, code, _ := Classify(&Error{Status: 403, Code: "suspended", Msg: "No."}); code != "suspended" {
+		t.Errorf("el propio manda: %q", code)
 	}
 }

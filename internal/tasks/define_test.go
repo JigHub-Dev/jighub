@@ -106,6 +106,53 @@ func TestDefinicionQueNoVale(t *testing.T) {
 	}
 }
 
+func TestGrupoDeConcurrencia(t *testing.T) {
+	base := leer(t, "t", map[string]any{"run": "x"})
+	if base.Group() != "" {
+		t.Fatalf("sin entorno ni grupo: %q", base.Group())
+	}
+	env := leer(t, "t", map[string]any{"run": "x", "environment": "produccion"})
+	if env.Group() != "produccion" {
+		t.Fatalf("grupo del entorno: %q", env.Group())
+	}
+	own := leer(t, "t", map[string]any{"run": "x", "environment": "produccion", "concurrency": "otro", "replace_waiting": true})
+	if own.Problem != "" || own.Group() != "otro" || !own.ReplaceWaiting || own.Fingerprint() == env.Fingerprint() {
+		t.Fatalf("grupo declarado: %+v", own)
+	}
+	for name, table := range map[string]map[string]any{
+		"grupo que no es texto":     {"run": "x", "concurrency": true},
+		"nombre de grupo":           {"run": "x", "concurrency": "a b"},
+		"replace_waiting sin grupo": {"run": "x", "replace_waiting": true},
+		"replace_waiting de texto":  {"run": "x", "concurrency": "g", "replace_waiting": "si"},
+	} {
+		if d := leer(t, "t", table); d.Problem == "" {
+			t.Errorf("%s: se dio por buena %+v", name, d)
+		}
+	}
+}
+
+func TestOrdenEntreTareas(t *testing.T) {
+	tabla := func(needs ...any) map[string]any { return map[string]any{"run": "x", "needs": needs} }
+	d, err := tasks.Load(context.Background(), defsFalsas{list: jigd.TaskList{Tx: 7, Tasks: []jigd.TaskTable{
+		{Name: "a", Table: tabla()}, {Name: "b", Table: tabla("a")},
+		{Name: "c", Table: tabla("d")}, {Name: "d", Table: tabla("c")},
+		{Name: "solo", Table: tabla("solo")}, {Name: "falta", Table: tabla("nadie")}, {Name: "doble", Table: tabla("a", "a")},
+		{Name: "tras-el-ciclo", Table: tabla("c")},
+	}}}, "web", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ok := range map[string]bool{"a": true, "b": true, "c": false, "d": false, "solo": false, "falta": false, "doble": false, "tras-el-ciclo": true} {
+		got, _ := d.Find(name)
+		if (got.Problem == "") != ok {
+			t.Errorf("%s: %q", name, got.Problem)
+		}
+	}
+	if leer(t, "t", tabla()).Fingerprint() != leer(t, "t", map[string]any{"run": "x"}).Fingerprint() {
+		t.Error("una lista vacía no cambia lo aceptado")
+	}
+}
+
 func TestJigQueNoSabeDeTareas(t *testing.T) {
 	_, err := tasks.Load(context.Background(), defsFalsas{err: &jigd.Error{Code: jigd.CodeOutdated, Message: "viejo"}}, "web", 0)
 	if !errors.Is(err, tasks.ErrNoSupport) {

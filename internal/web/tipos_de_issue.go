@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
@@ -53,6 +54,10 @@ func (s *Server) orgTypes(w http.ResponseWriter, r *http.Request, u store.User, 
 	s.render(w, r, http.StatusOK, orgTypesPage(OrgTypesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "tipos", "Tipos de issue"), IssueTypes: list}))
 }
 
+func (s *Server) typeAudit(r *http.Request, c accounts.Caller, org store.Organization, action, id string) {
+	s.audit.Log(r.Context(), audit.Event{OrgID: &org.ID, Action: action, ResourceKind: "issue_type", ResourceID: id, IP: c.IP}.By(c.Actor))
+}
+
 // typeDone vuelve a la página con el aviso que toque.
 func (s *Server) typeDone(w http.ResponseWriter, r *http.Request, org store.Organization, err error, ok string) {
 	to := "/orgs/" + org.Slug + "/tipos-de-issue"
@@ -71,7 +76,10 @@ func (s *Server) orgTypeCreate(w http.ResponseWriter, r *http.Request, _ store.U
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	_, err := s.issues.CreateType(r.Context(), org.ID, formVal(r, "nombre"), formVal(r, "color"))
+	t, err := s.issues.CreateType(r.Context(), org.ID, formVal(r, "nombre"), formVal(r, "color"))
+	if err == nil {
+		s.typeAudit(r, c, org, audit.IssueTypeCreated, t.ID.String())
+	}
 	s.typeDone(w, r, org, err, "Tipo creado.")
 }
 
@@ -85,7 +93,11 @@ func (s *Server) orgTypeEdit(w http.ResponseWriter, r *http.Request, _ store.Use
 		s.notFound(w, r)
 		return
 	}
-	s.typeDone(w, r, org, s.issues.UpdateType(r.Context(), org.ID, id, formVal(r, "nombre"), formVal(r, "color")), "Tipo guardado.")
+	err = s.issues.UpdateType(r.Context(), org.ID, id, formVal(r, "nombre"), formVal(r, "color"))
+	if err == nil {
+		s.typeAudit(r, c, org, audit.IssueTypeUpdated, id.String())
+	}
+	s.typeDone(w, r, org, err, "Tipo guardado.")
 }
 
 func (s *Server) orgTypeDelete(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -98,5 +110,9 @@ func (s *Server) orgTypeDelete(w http.ResponseWriter, r *http.Request, _ store.U
 		s.notFound(w, r)
 		return
 	}
-	s.typeDone(w, r, org, s.issues.DeleteType(r.Context(), org.ID, id), "Tipo borrado. Sus issues quedaron sin tipo.")
+	err = s.issues.DeleteType(r.Context(), org.ID, c.Actor, id)
+	if err == nil {
+		s.typeAudit(r, c, org, audit.IssueTypeDeleted, id.String())
+	}
+	s.typeDone(w, r, org, err, "Tipo borrado. Sus issues quedaron sin tipo.")
 }

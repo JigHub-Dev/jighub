@@ -32,6 +32,8 @@ type Cifras struct {
 	PorDia      []DiaFila
 	HayCorridas bool // hay corridas en verde anotadas: sin ellas no se sabe qué quedó en verde
 	Miembro     bool // con personas y choques
+	// Tronco es el nombre de otro tronco; vacío es principal. De otro tronco no hay carpetas, verde ni choques.
+	Tronco string
 
 	Recortado      bool // había más de TopeCambios cambios en el rango
 	RutasCortas    bool // las carpetas tocaban más de TopeRutas archivos
@@ -46,36 +48,16 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 	if err != nil {
 		return c, fmt.Errorf("estadísticas: tronco: %w", err)
 	}
-	revertidos := map[int64]bool{}
-	for _, f := range filas {
-		if f.Kind == "revert" && f.OfTx != nil {
-			revertidos[*f.OfTx] = true
-		}
-	}
-	var cambios []Cambio
-	var txs []int64
-	porDia := map[time.Time]int{}
+	entradas := make([]entrada, len(filas))
 	recientes := 0
-	for _, f := range filas {
-		if f.LandedAt.Time.Before(desde) {
-			continue
+	for i, f := range filas {
+		entradas[i] = entrada{Tx: f.Tx, Kind: f.Kind, OfTx: f.OfTx, Agent: f.Agent, Human: f.Human, At: f.LandedAt.Time}
+		if !f.LandedAt.Time.Before(desde) {
+			recientes++
 		}
-		recientes++
-		if f.Kind != "land" {
-			continue
-		}
-		x := Cambio{Tx: f.Tx, Agente: f.Agent, En: f.LandedAt.Time, Revertido: revertidos[f.Tx]}
-		if miembro && f.Human != nil {
-			x.Persona = *f.Human
-		}
-		cambios = append(cambios, x)
-		txs = append(txs, f.Tx)
-		porDia[Dia00(x.En)]++
 	}
+	cambios, txs := c.reunir(entradas)
 	c.Recortado = len(filas) == TopeCambios && recientes == len(filas)
-	for d, n := range porDia {
-		c.PorDia = append(c.PorDia, DiaFila{Dia: d, Lands: n})
-	}
 
 	if len(txs) > 0 {
 		if miembro {
@@ -83,16 +65,8 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 			if err != nil {
 				return c, fmt.Errorf("estadísticas: autores: %w", err)
 			}
-			de := map[int64]string{}
 			for _, a := range cuentas {
-				if a.Cuenta != "" {
-					de[a.Tx] = "@" + a.Cuenta
-				}
-			}
-			for i := range cambios {
-				if h := de[cambios[i].Tx]; h != "" {
-					cambios[i].Persona = h
-				}
+				firmar(cambios, a.Tx, a.Cuenta)
 			}
 		}
 		rutas, err := q.StatsRutas(ctx, store.StatsRutasParams{ProjectID: project, DesdeTx: slices.Min(txs), Tope: TopeRutas})
@@ -154,6 +128,59 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 	return c, nil
 }
 
+// entrada es una línea del tronco, venga del índice de jighub o de jig.
+type entrada struct {
+	Tx    int64
+	Kind  string
+	OfTx  *int64
+	Agent string
+	Human *string
+	At    time.Time
+}
+
+// reunir saca de las entradas los lands desde c.Desde, con los lands por día. La persona declarada solo se lee para miembros.
+func (c *Cifras) reunir(entradas []entrada) (cambios []Cambio, txs []int64) {
+	revertidos := map[int64]bool{}
+	for _, f := range entradas {
+		if f.Kind == "revert" && f.OfTx != nil {
+			revertidos[*f.OfTx] = true
+		}
+	}
+	porDia := map[time.Time]int{}
+	for _, f := range entradas {
+		if f.At.Before(c.Desde) || f.Kind != "land" {
+			continue
+		}
+		x := Cambio{Tx: f.Tx, Agente: f.Agent, En: f.At, Revertido: revertidos[f.Tx]}
+		if c.Miembro && f.Human != nil {
+			x.Persona = *f.Human
+		}
+		cambios = append(cambios, x)
+		txs = append(txs, f.Tx)
+		porDia[Dia00(x.En)]++
+	}
+	for d, n := range porDia {
+		c.PorDia = append(c.PorDia, DiaFila{Dia: d, Lands: n})
+	}
+	return cambios, txs
+}
+
+// firmar pone la cuenta vinculada al @N, que manda sobre la persona declarada.
+func firmar(cambios []Cambio, tx int64, cuenta string) {
+	if cuenta == "" {
+		return
+	}
+	for i := range cambios {
+		if cambios[i].Tx == tx {
+			cambios[i].Persona = "@" + cuenta
+			return
+		}
+	}
+}
+
+// ConChoques dice si hay choques que enseñar: son de los miembros y jighub solo anota los de principal.
+func (c Cifras) ConChoques() bool { return c.Miembro && c.Tronco == "" }
+
 // Guardadas recuerda un rato las cifras ya calculadas y junta las peticiones iguales que llegan a la vez. El valor cero sirve.
 type Guardadas struct {
 	mu sync.Mutex
@@ -169,9 +196,12 @@ type guardada struct {
 
 const topeGuardadas = 200
 
-// Cargar es Cargar con memoria. La clave separa a miembros de quien no lo es.
-func (g *Guardadas) Cargar(ctx context.Context, q store.Querier, project uuid.UUID, dias int, miembro bool, now time.Time) (Cifras, error) {
+// Cargar es Cargar (o CargarTronco, si otro no es nil) con memoria. La clave separa a miembros de quien no lo es.
+func (g *Guardadas) Cargar(ctx context.Context, q store.Querier, project uuid.UUID, dias int, miembro bool, now time.Time, otro *Tronco) (Cifras, error) {
 	key := fmt.Sprintf("%s:%d:%t", project, dias, miembro)
+	if otro != nil {
+		key += ":" + otro.Nombre
+	}
 	g.mu.Lock()
 	if e := g.m[key]; e != nil && (e.hasta.IsZero() || now.Before(e.hasta)) {
 		g.mu.Unlock()
@@ -192,7 +222,11 @@ func (g *Guardadas) Cargar(ctx context.Context, q store.Querier, project uuid.UU
 	// Otros esperan este cálculo: que quien lo empezó se vaya no se lo estropea.
 	load, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	e.c, e.err = Cargar(load, q, project, Desde(now, dias), miembro)
+	if otro != nil {
+		e.c, e.err = CargarTronco(load, q, project, *otro, Desde(now, dias), miembro)
+	} else {
+		e.c, e.err = Cargar(load, q, project, Desde(now, dias), miembro)
+	}
 	g.mu.Lock()
 	e.hasta = now.Add(Vigencia)
 	if e.err != nil && g.m[key] == e {

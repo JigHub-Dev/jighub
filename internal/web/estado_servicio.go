@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/config"
 	"jighub/internal/estado"
@@ -36,11 +37,14 @@ func init() {
 				return s.queueUp(), true
 			},
 		}, s.cfg.Mode == config.ModeCloud)}
+		s.api.SetServiceStatus(api.ServiceStatusTools{Board: h.board, Followers: func(ctx context.Context) (int, error) {
+			return estado.Followers(ctx, s.pool)
+		}}) // /api/v1/instance/status-page
 		g.HandleFunc("GET "+statusPath, h.public)
 		g.HandleFunc("GET "+statusAdminPath, s.adminOnly(h.admin))
-		g.HandleFunc("POST "+statusAdminPath+"/visibilidad", s.adminOnly(s.fresh(h.publish)))
-		g.HandleFunc("POST "+statusAdminPath+"/incidentes", s.adminOnly(s.fresh(h.open)))
-		g.HandleFunc("POST "+statusAdminPath+"/incidentes/{id}", s.adminOnly(s.fresh(h.note)))
+		g.HandleFunc("POST "+statusAdminPath+"/visibilidad", s.adminOnly(h.publish))
+		g.HandleFunc("POST "+statusAdminPath+"/incidentes", s.adminOnly(h.open))
+		g.HandleFunc("POST "+statusAdminPath+"/incidentes/{id}", s.adminOnly(h.note))
 	})
 	for k, v := range map[string]string{
 		audit.StatusPageChanged:     "Publicó o retiró la página de estado del servicio",

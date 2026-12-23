@@ -3,7 +3,6 @@ package web
 // Seguir un tema desde el inicio filtrado por él (docs/diseno/SEGUIR-UN-TEMA.md).
 
 import (
-	"encoding/xml"
 	"errors"
 	"net/http"
 	"net/url"
@@ -19,6 +18,9 @@ func (s *Server) topicAtom(w http.ResponseWriter, r *http.Request) {
 	topic := community.CleanFilter(r.URL.Query().Get("tema"))
 	if topic == "" || !community.ValidTopic(topic) {
 		s.notFound(w, r)
+		return
+	}
+	if !s.anonFeeds(w, r) {
 		return
 	}
 	found, err := s.com.NewInTopic(r.Context(), topic, atomEntries)
@@ -44,15 +46,7 @@ func (s *Server) topicAtom(w http.ResponseWriter, r *http.Request) {
 			Author: atomName{Name: p.OrgSlug}, Link: atomLink{Rel: "alternate", Type: "text/html", Href: href},
 			Summary: p.Description, Content: atomText{Type: "text", Body: p.Description}})
 	}
-	feed.Updated = atomTime(newest)
-	h := w.Header()
-	h.Set("Content-Type", "application/atom+xml; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "public, max-age=300")
-	_, _ = w.Write([]byte(xml.Header))
-	enc := xml.NewEncoder(w)
-	enc.Indent("", "  ")
-	_ = enc.Encode(feed)
+	writeAtom(w, r, feed, newest, false)
 }
 
 func (s *Server) followTopicPost(w http.ResponseWriter, r *http.Request, u store.User) {

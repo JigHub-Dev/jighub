@@ -139,6 +139,9 @@ templ importProgress(vm IssueImportRunVM) {
 			<div><dt>Puestos al día</dt><dd>{ nstr(vm.Run.Updated) }</dd></div>
 			<div><dt>Sin cambios</dt><dd>{ nstr(vm.Run.Unchanged) }</dd></div>
 			<div><dt>Comentarios</dt><dd>{ nstr(vm.Run.Comments) }</dd></div>
+			if vm.Run.Relations > 0 {
+				<div><dt>Relaciones</dt><dd>{ nstr(vm.Run.Relations) }</dd></div>
+			}
 			<div><dt>{ importSkippedLabel(vm.Run) }</dt><dd>{ nstr(vm.Run.Skipped) }</dd></div>
 			<div><dt>Con error</dt><dd>{ nstr(vm.Run.Failed) }</dd></div>
 		</dl>

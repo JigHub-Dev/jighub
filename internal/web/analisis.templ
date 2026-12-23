@@ -17,21 +17,41 @@ templ analysisPageView(vm AnalysisVM) {
 					<h1>Análisis</h1>
 					<p>Lo que dicen los informes SARIF y de cobertura enviados por la API. jighub no ejecuta analizadores. <a href="/ayuda/analisis">Cómo enviarlos</a></p>
 				</div>
+				<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/avisos") } hx-boost="false">
+					if vm.Following {
+						<input type="hidden" name="avisar" value="0"/>
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Dejar de avisarme", Type: "submit", Small: true})
+					} else {
+						<input type="hidden" name="avisar" value="1"/>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si empeora", Type: "submit", Small: true})
+					}
+				</form>
 			</header>
 			if vm.File != "" {
 				<p class="mut">Solo <span class="mono">{ vm.File }</span>. <a href={ templ.SafeURL(vm.Proj.Base() + "/analisis") }>Ver todo</a></p>
 			}
-			if len(vm.Reports) == 0 {
+			if len(vm.Reports) == 0 && vm.Tests == nil {
 				@ui.EmptyState("Todavía no hay informes", "Cuando un runner o un agente envíe uno sobre un cambio del tronco, aparecerá aquí.", nil)
-			} else {
+			} else if len(vm.Reports) > 0 {
 				@analysisReportsTable(vm, vm.Proj.Base(), vm.Reports)
+				if len(vm.Trends) > 0 {
+					@analysisTrends(vm.Proj.Base(), vm.Trends)
+				}
 				<section aria-labelledby="an-abiertos">
 					<h2 id="an-abiertos">Resultados abiertos <span class="mut num">{ strconv.Itoa(vm.NOpen) }</span></h2>
+					if len(vm.Tools) > 0 {
+						@analysisPickForm(vm)
+					}
 					if len(vm.Open) == 0 {
-						<p>No hay resultados abiertos en los informes vigentes.</p>
+						if vm.Pick.Any() {
+							<p>Ningún resultado abierto pasa el filtro.</p>
+						} else {
+							<p>No hay resultados abiertos en los informes vigentes.</p>
+						}
 					} else {
 						@analysisFindingsTable(vm, vm.Open)
-						if vm.NOpen > len(vm.Open) {
+						@analysisBatchForm(vm)
+						if vm.NOpen > len(vm.Open) || vm.Pick.Any() && len(vm.Open) == analysisShown {
 							<p class="mut">Se muestran los { strconv.Itoa(len(vm.Open)) } más graves. El resto sale por la API.</p>
 						}
 					}
@@ -71,8 +91,98 @@ templ analysisPageView(vm AnalysisVM) {
 					</section>
 				}
 			}
+			@projectTestsSection(vm.Proj.Base(), vm.Tests)
 		</div>
 	}
+}
+
+// analysisPickForm acota las listas de resultados; es un GET, así que la dirección se puede guardar y compartir.
+templ analysisPickForm(vm AnalysisVM) {
+	<form class="form-acciones" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/analisis") } aria-label="Filtrar resultados">
+		if vm.File != "" {
+			<input type="hidden" name="archivo" value={ vm.File }/>
+		}
+		<label for="an-herramienta">Herramienta</label>
+		<select class="entrada" id="an-herramienta" name="herramienta">
+			<option value="">Todas</option>
+			for _, t := range vm.Tools {
+				<option value={ t } selected?={ vm.Pick.Tool == t }>{ t }</option>
+			}
+		</select>
+		<label for="an-gravedad">Gravedad</label>
+		<select class="entrada" id="an-gravedad" name="gravedad">
+			<option value="">Cualquiera</option>
+			<option value="critical" selected?={ vm.Pick.Severity == "critical" }>Crítica</option>
+			<option value="high" selected?={ vm.Pick.Severity == "high" }>Alta</option>
+			<option value="medium" selected?={ vm.Pick.Severity == "medium" }>Media</option>
+			<option value="low" selected?={ vm.Pick.Severity == "low" }>Baja</option>
+		</select>
+		<label for="an-nivel">Nivel</label>
+		<select class="entrada" id="an-nivel" name="nivel">
+			<option value="">Cualquiera</option>
+			<option value="error" selected?={ vm.Pick.Level == "error" }>error</option>
+			<option value="warning" selected?={ vm.Pick.Level == "warning" }>warning</option>
+			<option value="note" selected?={ vm.Pick.Level == "note" }>note</option>
+			<option value="none" selected?={ vm.Pick.Level == "none" }>none</option>
+		</select>
+		<label class="marca-fila"><input type="checkbox" name="seguridad" value="1" checked?={ vm.Pick.Security }/> Solo de seguridad</label>
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit", Small: true})
+		if vm.Pick.Any() {
+			<a href={ templ.SafeURL(vm.Proj.Base() + "/analisis") }>Quitar el filtro</a>
+		}
+	</form>
+}
+
+// analysisTrends es la evolución de cada herramienta, plegada: interesa al preguntarse desde cuándo.
+templ analysisTrends(base string, list []analysis.Trend) {
+	<section aria-labelledby="an-evolucion">
+		<h2 id="an-evolucion">Evolución</h2>
+		for _, t := range list {
+			<details>
+				<summary>
+					{ t.Tool }
+					if t.Category != "" {
+						<span class="mut">({ t.Category })</span>
+					}
+					if t.Kind == analysis.KindCoverage {
+						<span class="mut">: cobertura, { t.Points[0].Value }</span>
+					} else {
+						<span class="mut">: resultados, { t.Points[0].Value }</span>
+					}
+				</summary>
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ "Evolución de " + t.Tool }>
+					<table class="tabla">
+						<thead>
+							<tr>
+								<th scope="col">Cambio</th>
+								if t.Kind == analysis.KindCoverage {
+									<th scope="col">Cubierto</th>
+								} else {
+									<th scope="col">Resultados</th>
+								}
+								<th scope="col">Desde el anterior</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, p := range t.Points {
+								<tr>
+									<th scope="row"><a class="mono" href={ templ.SafeURL(analysisTx(base, p.Tx)) }>{ txRef(p.Tx) }</a></th>
+									<td class="num">{ p.Value }</td>
+									<td>
+										if p.Better < 0 {
+											@ui.Pill("aviso", p.Change)
+										} else {
+											{ p.Change }
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</details>
+		}
+	</section>
 }
 
 templ analysisReportsTable(vm AnalysisVM, base string, list []analysis.Report) {
@@ -179,6 +289,9 @@ templ analysisFindingsTable(vm AnalysisVM, list []analysis.Finding) {
 						<td>
 							{{ kind, label := analysisBadge(f) }}
 							@ui.Pill(kind, label)
+							if vm.New[f.ID] {
+								@ui.Pill("info", "Nuevo")
+							}
 						</td>
 						<th scope="row">
 							if f.Path != "" {
@@ -190,13 +303,16 @@ templ analysisFindingsTable(vm AnalysisVM, list []analysis.Finding) {
 						</th>
 						<td data-label="Qué dice">
 							@analysisText(f)
+							if href := analysisIssueHref(vm.PublicURL, vm.Proj.Base(), f); href != "" {
+								<a href={ templ.SafeURL(href) } hx-boost="false">Abrir un issue</a>
+							}
 							if f.DismissedAt != nil {
 								<div class="mut">
 									Descartado
 									if f.DismissedBy != "" {
 										{ " " }por { f.DismissedBy }
 									}
-									: { f.Reason }
+									{ " " }({ analysis.CauseName(f.Cause) }): { f.Reason }
 								</div>
 							}
 						</td>
@@ -208,9 +324,11 @@ templ analysisFindingsTable(vm AnalysisVM, list []analysis.Finding) {
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reabrir", Type: "submit", Small: true})
 									</form>
 								} else {
+									<label class="opcion"><input type="checkbox" form="analisis-lote" name="id" value={ f.ID.String() } aria-label={ "Marcar el resultado en " + analysisWhere(f) }/> Marcar</label>
 									<details class="editor">
 										<summary class="btn btn-fantasma btn-pequeno" aria-label={ "Descartar el resultado en " + analysisWhere(f) }><span>Descartar</span></summary>
 										<form class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/" + f.ID.String() + "/descartar") }>
+											@analysisCauseSelect("categoria-" + f.ID.String())
 											@ui.TextInput(ui.FieldProps{ID: "motivo-" + f.ID.String(), Name: "motivo", Label: "Motivo", Required: true})
 											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Descartar resultado", Type: "submit", Small: true})
 										</form>
@@ -223,6 +341,31 @@ templ analysisFindingsTable(vm AnalysisVM, list []analysis.Finding) {
 			</tbody>
 		</table>
 	</div>
+}
+
+templ analysisCauseSelect(id string) {
+	<div class="campo">
+		<label for={ id }>Categoría</label>
+		<select class="entrada" id={ id } name="categoria">
+			for _, c := range analysis.Causes {
+				<option value={ c } selected?={ c == analysis.CauseOther }>{ analysis.CauseName(c) }</option>
+			}
+		</select>
+	</div>
+}
+
+// analysisBatchForm descarta de una vez lo marcado en la lista de abiertos.
+templ analysisBatchForm(vm AnalysisVM) {
+	if vm.CanTriage {
+		<details class="editor">
+			<summary class="btn btn-fantasma btn-pequeno"><span>Descartar los marcados</span></summary>
+			<form id="analisis-lote" class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/descartar") } hx-boost="false">
+				@analysisCauseSelect("categoria-lote")
+				@ui.TextInput(ui.FieldProps{ID: "motivo-lote", Name: "motivo", Label: "Motivo para todos", Required: true})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Descartar marcados", Type: "submit", Small: true})
+			</form>
+		</details>
+	}
 }
 
 // fileAnalysisNote va encima del código: qué hay marcado y la lista de resultados.

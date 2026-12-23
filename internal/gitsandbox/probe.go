@@ -87,7 +87,6 @@ func (s *Server) probe(out io.Writer) result {
 	line(os.WriteFile(filepath.Join(mine, "propio"), []byte("x"), 0o664) == nil, "git escribe en la carpeta de su trabajo")
 	line(unreadable(secret), "git no lee la carpeta de otro proyecto")
 	line(os.WriteFile(secret, []byte("y"), 0o664) != nil, "git no escribe en la carpeta de otro proyecto")
-	line(unreadable(filepath.Join(s.Root, "espejos")), "git no lista los espejos")
 	if failed > 0 {
 		return result{Code: 1, Error: fmt.Sprintf("git aislado: %d comprobaciones fallaron", failed)}
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
@@ -33,6 +34,7 @@ type PropGlobalVM struct {
 	Asked    map[proposals.ProposalRef]bool   // las que te pidieron revisar y no has comentado
 	Auto     map[uuid.UUID]bool               // las que esperan para unirse solas («Unir cuando pase»)
 	Marks    map[uuid.UUID]proposals.ListMark // cómo van las comprobaciones de las abiertas
+	Refs     map[uuid.UUID]templ.Component    // referencias automáticas de cada título
 }
 
 func propGlobalHref(tab, state string, page int) string {
@@ -104,6 +106,11 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	if vm.Marks, err = s.props.ListMarksAcross(ctx, vm.Items); err != nil {
 		s.logErr(r, err) // igual
+	}
+	lists := s.listRefs(ctx)
+	vm.Refs = map[uuid.UUID]templ.Component{}
+	for _, it := range vm.Items {
+		vm.Refs[it.Proposal.ID] = lists.beside(refs[it.Project].Project, it.Proposal.Title)
 	}
 	vm.Pages = (vm.Total + proposals.PerPage - 1) / proposals.PerPage
 	vm.Page = s.liteUser(w, r, &u, "mis-propuestas", "Propuestas", Crumb{Label: "Propuestas"})

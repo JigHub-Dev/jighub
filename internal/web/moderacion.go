@@ -32,6 +32,12 @@ func init() {
 	auditLabels["moderation.discussion.show"] = "Restauró una discusión"
 	auditLabels["moderation.thread.lock"] = "Bloqueó una conversación"
 	auditLabels["moderation.thread.unlock"] = "Desbloqueó una conversación"
+	auditLabels["moderation.takedown.appeal"] = "Apeló algo oculto o retirado"
+	auditLabels["moderation.takedown.keep"] = "Mantuvo algo oculto o retirado tras una apelación"
+	auditLabels["moderation.takedown.restore"] = "Restauró algo oculto o retirado tras una apelación"
+	auditLabels["discussion.answer"] = "Marcó o quitó la respuesta de una discusión"
+	auditLabels["discussion.pin"] = "Fijó una discusión"
+	auditLabels["discussion.unpin"] = "Desfijó una discusión"
 	auditLabels["moderation.thread.close"] = "Cerró una discusión de otra persona"
 	auditLabels["moderation.thread.reopen"] = "Reabrió una discusión de otra persona"
 	auditLabels["moderation.unblock"] = "Desbloqueó una cuenta"
@@ -51,6 +57,7 @@ func (s *Server) registerModeracion(g, p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/moderacion/bloqueos", s.project(s.projectBlockPost))
 	p.HandleFunc("POST /{org}/{proj}/moderacion/bloqueos/{uid}/quitar", s.project(s.projectUnblockPost))
 	s.registerModeracionAvanzada(p)
+	s.registerRetiradas(g)
 }
 
 // ---------- reportar ----------
@@ -73,7 +80,7 @@ func (s *Server) reportForm(w http.ResponseWriter, r *http.Request, pg Page, wha
 }
 
 func (s *Server) reportDone(w http.ResponseWriter, r *http.Request, back string, err error) {
-	s.finish(w, r, back, comErr(err), "Gracias: lo recibe "+"quien modera. No sabrá quién lo reportó, salvo que haga falta para atenderlo.")
+	s.finish(w, r, back, comErr(err), "Gracias: lo recibe "+"quien modera. No sabrá quién lo reportó, salvo que haga falta para atenderlo. Cuando se revise te avisamos en jighub.")
 }
 
 func (s *Server) readReport(w http.ResponseWriter, r *http.Request) (reason, detail string, ok bool) {
@@ -265,20 +272,24 @@ type ModerationVM struct {
 	CanBlock    bool
 	Adv         *AdvVM          // moderación avanzada del proyecto (moderacion_avanzada.go)
 	OpenAppeals int             // en la cola de la instalación: apelaciones abiertas de todos los proyectos (moderacion_instalacion.go)
+	Appeals     []TakedownRow   // apelaciones de lo oculto que quien mira puede decidir (retiradas.go)
 	Suspensions []SuspensionRow // cuentas suspendidas (suspensiones.go); Suspend es la que se viene a suspender
 	Suspend     string
 	// Acciones son los proyectos ocultos, perfiles vaciados y diseños retirados vigentes; OcultarProyecto, VaciarPerfil y
-	// VaciarDisenoOrg, lo que se viene a hacer (moderacion_acciones.go).
+	// VaciarDisenoOrg, VaciarPaginaOrg, RetirarTextos y RetirarLista, lo que se viene a hacer (moderacion_acciones.go).
 	Acciones        []accounts.ModerationAction
 	OcultarProyecto string
 	VaciarPerfil    string
 	VaciarDisenoOrg string
+	VaciarPaginaOrg string
+	RetirarTextos   string
+	RetirarLista    string
 	Recent          bool // solo los reportes de las últimas 24 h
 }
 
 func resolveOptions(kind string, instance bool) []ResolveOpt {
 	var o []ResolveOpt
-	if kind == "discussion" || kind == "comment" || kind == "snippet" || kind == "snippet-comment" {
+	if kind == "discussion" || kind == "comment" || kind == "snippet" || kind == "snippet-comment" || kind == "wiki-image" || kind == "help-offer" {
 		o = append(o, ResolveOpt{community.ResHidden, "Ocultar el contenido"})
 	}
 	if instance {
@@ -335,6 +346,7 @@ func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref P
 			Reporter: x.ReporterHandle, Target: x.TargetHandle, State: x.State, Resolution: x.Resolution, Note: x.ResolutionNote, At: x.CreatedAt.Time})
 	}
 	vm.Open, vm.Closed = s.reportRows(mrows, false)
+	vm.Appeals = s.appealRows(ctx, *u, &ref.Project.ID)
 	if vm.Adv, err = s.loadAdv(ctx, ref, u); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la moderación del proyecto", err.Error())
 		return
@@ -385,9 +397,13 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 		}
 	}
 	vm.Open, vm.Closed = s.reportRows(mrows, true)
+	vm.Appeals = s.appealRows(ctx, u, nil)
 	vm.Suspend = r.URL.Query().Get("suspender")
 	vm.OcultarProyecto, vm.VaciarPerfil = r.URL.Query().Get("ocultar"), r.URL.Query().Get("vaciar")
 	vm.VaciarDisenoOrg = r.URL.Query().Get("vaciarorg")
+	vm.VaciarPaginaOrg = r.URL.Query().Get("vaciarpagina")
+	vm.RetirarTextos = r.URL.Query().Get("textos")
+	vm.RetirarLista = r.URL.Query().Get("lista")
 	if vm.Acciones, err = s.accounts.ModerationActions(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las acciones de moderación", err.Error())
 		return
@@ -486,6 +502,10 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 		reason = rep.Reason
 	}
 	switch rep.TargetKind {
+	case "wiki-image":
+		return s.hideReportedImage(ctx, rep, by, record)
+	case "help-offer":
+		return s.hideReportedHelpOffer(ctx, rep, by, record)
 	case "snippet", "snippet-comment":
 		return "", s.hideFragment(ctx, rep.TargetKind, rep.TargetID, by.ID, reason, record)
 	case "discussion":
@@ -564,7 +584,7 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 		}
 		return " La descripción quedó oculta; el título sigue a la vista." + sentStays, nil
 	}
-	return "", errString("Solo se puede ocultar una discusión, un comentario o una descripción.")
+	return "", errString("Solo se puede ocultar una discusión, un comentario, una descripción o una imagen de la wiki.")
 }
 
 // hideDiscussion oculta una discusión y la copia de su texto, la descripción del issue en que se convirtió. Es el único

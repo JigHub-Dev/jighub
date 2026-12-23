@@ -7,8 +7,12 @@ SELECT * FROM projects WHERE id = $1 FOR NO KEY UPDATE;
 -- fila que manda en él. No cuenta la que la sincronización con jigd duplicó en la organización principal cuando el proyecto ya
 -- estaba registrado en otra: privada, sin autor y sin que nadie le haya puesto nunca la visibilidad. Se queda como está; solo
 -- deja de mandar en jig.
+-- En modo privado (internal/politica) jig no tiene nada público: todas cuentan como privadas.
+-- Lo que jighub tiene cerrado a todos (authz.Resource.Closed: en cuarentena o borrado que un respaldo trajo de vuelta) es privado
+-- en jig. Lo que retiran la moderación y las suspensiones ya se guarda como privado.
 -- name: ListJigdProjectVisibility :many
-SELECT p.visibility FROM projects p
+SELECT (CASE WHEN p.quarantined_at IS NOT NULL OR p.restore_closed_at IS NOT NULL
+    OR EXISTS (SELECT 1 FROM instance_settings WHERE key = 'modo_privado' AND value = 'true') THEN 'private' ELSE p.visibility END)::text AS visibility FROM projects p
 WHERE p.jigd_project = $1
   AND NOT p.jigd_doubt_taken -- en duda y el nombre ya es de otra fila: no cuenta
   AND NOT (p.visibility = 'private' AND p.created_by IS NULL

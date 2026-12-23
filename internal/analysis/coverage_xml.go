@@ -8,9 +8,11 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"jighub/internal/ajeno"
 )
 
-// Cobertura XML (coverage.py, coverlet, gcovr…) y JaCoCo XML (Java, Kotlin).
+// Cobertura XML (coverage.py, coverlet, gcovr…), JaCoCo XML (Java, Kotlin) y Clover XML (PHPUnit, Istanbul).
 //
 // El XML es entrada hostil. encoding/xml no lee ninguna DTD ni sale a la red, y en modo estricto rechaza toda entidad que no sea
 // una de las cinco de XML: un DOCTYPE que solo nombra su DTD (lo escriben las dos herramientas) se pasa por alto, y uno con
@@ -21,6 +23,7 @@ import (
 const (
 	FormatCobertura = "cobertura"
 	FormatJaCoCo    = "jacoco"
+	FormatClover    = "clover"
 )
 
 const (
@@ -28,7 +31,11 @@ const (
 	maxXMLToken = 64 << 10  // bytes de una etiqueta (con sus atributos), un texto o un comentario
 	maxLineTags = 1_000_000 // elementos <line> por informe
 	maxSources  = 10        // elementos <source> distintos que se miran
+	maxGroup    = 200       // bytes de un <group> de JaCoCo que se usa para distinguir módulos
 )
+
+// groupSep separa el módulo (<group>) del nombre en un informe JaCoCo agregado. El XML no admite ese carácter.
+const groupSep = "\x00"
 
 var errDTD = "el XML no puede traer definiciones propias (DTD o entidades)"
 
@@ -40,7 +47,9 @@ type XMLReport struct {
 }
 
 // XMLFormat dice si ese formato es de los que hay que casar con el árbol.
-func XMLFormat(format string) bool { return format == FormatCobertura || format == FormatJaCoCo }
+func XMLFormat(format string) bool {
+	return format == FormatCobertura || format == FormatJaCoCo || format == FormatClover
+}
 
 // tokenReader corta una pieza de XML demasiado larga antes de que el decodificador la junte. Es un io.ByteReader para que el
 // decodificador no lea por delante y la cuenta valga.
@@ -97,12 +106,18 @@ func (p *coverParser) raw(name string) *acc {
 	return a
 }
 
-// ParseXML lee un informe Cobertura o JaCoCo.
-func ParseXML(r io.Reader, format string) (*XMLReport, error) {
+// ParseXML lee un informe Cobertura, JaCoCo o Clover.
+func ParseXML(r io.Reader, format string) (out *XMLReport, err error) {
+	defer ajeno.Red("cobertura", func(error) { out, err = nil, badReport("no se pudo analizar el informe") })
+	return parseXMLHere(r, format)
+}
+
+func parseXMLHere(r io.Reader, format string) (*XMLReport, error) {
 	if !XMLFormat(format) {
-		return nil, badReport("formato de cobertura desconocido: usa go, lcov, cobertura o jacoco")
+		return nil, badReport("formato de cobertura desconocido: usa go, lcov, cobertura, jacoco o clover")
 	}
 	jacoco := format == FormatJaCoCo
+	clover := format == FormatClover // raíz <coverage>, como Cobertura, pero con <file> y <line num>
 	root := "coverage"
 	if jacoco {
 		root = "report"
@@ -121,6 +136,7 @@ func ParseXML(r io.Reader, format string) (*XMLReport, error) {
 		stack   []string
 		current *acc
 		pkg     string
+		groups  []string // los <group> de JaCoCo abiertos, de fuera a dentro
 		source  strings.Builder
 		seen    = map[string]bool{}
 		rooted  bool
@@ -159,21 +175,48 @@ func ParseXML(r io.Reader, format string) (*XMLReport, error) {
 				return nil, ErrTooBig
 			}
 			switch {
-			case !jacoco && name == "source" && up(1) == "sources":
+			// En Clover, <testproject> (los archivos de pruebas) no se lee.
+			case clover && name == "file" && (up(1) == "project" || up(1) == "package" && up(2) == "project"):
+				file := attr(t, "path")
+				if file == "" {
+					file = attr(t, "name")
+				}
+				current = x.p.raw(file)
+			case clover && name == "line":
+				if lines++; lines > maxLineTags {
+					return nil, ErrTooBig
+				}
+				kind := attr(t, "type") // las de «method» son la declaración: no cuentan como línea
+				if n, err := strconv.Atoi(attr(t, "num")); err == nil && up(1) == "file" && (kind == "stmt" || kind == "cond") {
+					hit := positive(attr(t, "count")) || positive(attr(t, "truecount")) || positive(attr(t, "falsecount"))
+					if err := x.p.mark(current, n, n, hit); err != nil {
+						return nil, err
+					}
+				}
+			case !jacoco && !clover && name == "source" && up(1) == "sources":
 				source.Reset()
-			case !jacoco && name == "class":
+			case !jacoco && !clover && name == "class":
 				current = x.p.raw(attr(t, "filename"))
+			case jacoco && name == "group":
+				groups = append(groups, attr(t, "name"))
 			case jacoco && name == "package":
 				pkg = attr(t, "name")
 			case jacoco && name == "sourcefile" && up(1) == "package":
 				file := attr(t, "name")
 				if file == "" || strings.ContainsAny(file, "/\\") {
 					current = x.p.raw("")
-				} else if pkg == "" {
-					current = x.p.raw(file)
-				} else {
-					current = x.p.raw(pkg + "/" + file)
+					break
 				}
+				if pkg != "" {
+					file = pkg + "/" + file
+				}
+				// Dos módulos pueden traer el mismo paquete y archivo: no se juntan antes de casar.
+				if n := len(groups); n > 0 {
+					if g := groups[n-1]; g != "" && g != "." && g != ".." && len(g) <= maxGroup && len(g)+len(file) < MaxPath && !strings.ContainsAny(g, "/\\") {
+						file = g + groupSep + file
+					}
+				}
+				current = x.p.raw(file)
 			case name == "line":
 				if lines++; lines > maxLineTags {
 					return nil, ErrTooBig
@@ -209,10 +252,12 @@ func ParseXML(r io.Reader, format string) (*XMLReport, error) {
 					seen[s] = true
 					x.sources = append(x.sources, s)
 				}
-			case !jacoco && name == "class", jacoco && name == "sourcefile":
+			case !jacoco && !clover && name == "class", jacoco && name == "sourcefile", clover && name == "file":
 				current = nil
 			case jacoco && name == "package":
 				pkg = ""
+			case jacoco && name == "group" && len(groups) > 0:
+				groups = groups[:len(groups)-1]
 			}
 		}
 	}

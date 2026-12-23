@@ -49,7 +49,7 @@ func TestReasonNeverShowsTheTechnicalDetail(t *testing.T) {
 	if got := Reason(db); strings.Contains(got, "SQLSTATE") || !strings.Contains(got, "registro") {
 		t.Errorf("un fallo interno se enseña tal cual: %q", got)
 	}
-	for _, err := range []error{errGitHubNotFound, errGitHubAuth, limitf("solo se trajeron los primeros %d comentarios", 3), &budgetError{"lo descargado de GitHub pasa de 1 MiB"}} {
+	for _, err := range []error{errGitHubNotFound, errGitHubAuth, errGitHubScope, limitf("solo se trajeron los primeros %d comentarios", 3), &budgetError{"lo descargado de GitHub pasa de 1 MiB"}} {
 		if Reason(err) != err.Error() {
 			t.Errorf("un mensaje para la persona se perdió: %q -> %q", err, Reason(err))
 		}

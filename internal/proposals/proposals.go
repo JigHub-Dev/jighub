@@ -9,6 +9,7 @@ package proposals
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/db"
@@ -37,7 +39,8 @@ import (
 	"jighub/internal/udiff"
 )
 
-// Límites de una propuesta (P3 §5: cuotas contra el abuso del almacén).
+// Límites de una propuesta (P3 §5: cuotas contra el abuso del almacén). Los de archivos y tamaño son los de fábrica: los que
+// rigen son CurrentLimits (limites.go).
 const (
 	MaxFiles     = 200
 	MaxFileBytes = 1 << 20
@@ -93,12 +96,25 @@ type Service struct {
 	access    Access             // permisos, para reabrir (reabrir.go)
 	hub       *notify.Hub        // opcional: avisos
 	now       func() time.Time
-	short     shortState // troncos cortos de las propuestas (troncos.go)
-	auto      autoWiring // «Unir cuando pase» (automerge.go)
+	short     shortState   // troncos cortos de las propuestas (troncos.go)
+	auto      autoWiring   // «Unir cuando pase» (automerge.go)
+	restacks  RestackQueue // poner al día las cadenas (puesta_al_dia.go)
+	backports LaterQueue   // llevar al unirse (luego.go)
+	// OnOpened, si está, avisa de que la propuesta quedó abierta y lista (al abrirla, marcarla lista o reabrirla).
+	OnOpened func(ctx context.Context, p store.Project, number int)
 	// Explain, si está, dice a quien lo intenta por qué no queda sitio: cuánto ocupa el dueño y qué pesa (espacio.Explain).
 	Explain func(ctx context.Context, org, viewer uuid.UUID) string
 	// Space, si está, es el tope de espacio: el contenido de cada versión cuenta en el de quien la sube (espacio.go).
 	Space Space
+	// Brake, si está, frena a un agente que llegó a su presupuesto de tokens: ni propone ni sube versiones ni reabre.
+	Brake func(ctx context.Context, project uuid.UUID, agent *uuid.UUID) error
+}
+
+func (s *Service) braked(ctx context.Context, p store.Project, account uuid.UUID, kind string) error {
+	if s.Brake == nil || kind != "agent" {
+		return nil
+	}
+	return s.Brake(ctx, p.ID, &account)
 }
 
 // noRoom es el rechazo completo cuando jig no deja entrar porque no cabe. nil: el error es de otra cosa o no hay más que decir.
@@ -190,10 +206,18 @@ type Proposal struct {
 	BaseTx uint64
 	Author Person
 	Source *Source
+	// Below es la propuesta del mismo proyecto sobre la que está hecha (0: sobre el tronco) y BelowRev la versión de aquella
+	// contra la que se calculó la actual (cadena.go).
+	Below, BelowRev int
+	project         uuid.UUID
+	// MilestoneID es su hito (uuid.Nil: ninguno); lo pone internal/issues/hito_propuesta.go.
+	MilestoneID uuid.UUID
 	// SourceGone: traía un cambio de otro proyecto que ya se borró (entonces Source es nil).
 	SourceGone bool
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// SplitPart: es una parte de una repartida y Source es el rango entero, no solo lo suyo (repartir.go).
+	SplitPart bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 
 	Files, Added, Removed int
 
@@ -214,6 +238,12 @@ type Proposal struct {
 	PendingBy       string
 	PendingAt       time.Time
 
+	// Puesta al día de la cadena que no se pudo hacer: para qué versión de la de abajo y por qué (puesta_al_dia.go); cuántas
+	// veces se intentó así y cuándo toca volver a probar (cero: ya no).
+	restackFor, restackWhy string
+	restackTries           int
+	restackAgain           time.Time
+
 	Comments   int       // comentarios (solo en las listas)
 	ActivityAt time.Time // última actividad: el último comentario o cambio (solo en las listas)
 }
@@ -226,9 +256,10 @@ func (p Proposal) Visible() string {
 	return p.State
 }
 
-// Source es el origen de una propuesta entre proyectos: un rango de @N de otro proyecto (por ejemplo, un derivado).
+// Source es el origen de una propuesta entre proyectos: un rango de @N de un tronco de otro proyecto (por ejemplo, un derivado).
 type Source struct {
 	ProjectID uuid.UUID
+	Trunk     string // "" es `principal`
 	From, To  uint64
 }
 
@@ -265,6 +296,23 @@ type FileInput struct {
 	Content    []byte
 	Delete     bool
 	Executable bool
+	// SetMode: si el contenido es el que ya había, Executable es exactamente el permiso que se quiere, también para quitarlo
+	// (Change.ModeOnly). Sin ella, el que ya es ejecutable lo sigue siendo.
+	SetMode bool
+}
+
+// ModeOnly dice que el cambio guardado es solo del permiso de ejecución, y Executable el que se quiere. Ningún otro «modify» se
+// guarda con el mismo contenido que su base, así que no hace falta apuntarlo aparte.
+func (c Change) ModeOnly() bool {
+	return c.Op == "modify" && c.NewHash != "" && c.NewHash == c.BaseHash
+}
+
+// ModeNote es lo que se enseña de un cambio así.
+func ModeNote(executable bool) string {
+	if executable {
+		return "Solo cambia el permiso de ejecución: pasa a ser ejecutable."
+	}
+	return "Solo cambia el permiso de ejecución: deja de ser ejecutable."
 }
 
 // Input es lo que sube quien propone: archivos enteros o un parche (uno solo de los dos), contra un @N (0 = la punta).
@@ -276,6 +324,7 @@ type Input struct {
 	Patch  string
 	Source *SourceInput
 	Note   string // para las revisiones: qué cambió
+	On     int    // solo al crear: abrirla sobre esa propuesta del mismo proyecto, que aún no entró (cadena.go)
 	Draft  bool   // solo al crear: subirla como borrador
 	// KeepsBody: en una versión nueva, quien llama guarda además Body como descripción.
 	KeepsBody bool
@@ -284,21 +333,29 @@ type Input struct {
 	RequireBase bool
 	// FromEditor: en una versión nueva, Files sale del formulario que solo enseña parte de la anterior; el resto se conserva.
 	FromEditor bool
+	// AllowSecrets son las rutas de Patch que quien sube confirmó sin claves (freno de claves, sugerencia_claves.go).
+	AllowSecrets []string
 
-	contributors []string  // quienes pusieron algo sin firmar la versión (contribuyentes.go)
-	expectRev    int       // en una revisión calculada sobre otra: falla si la propuesta ya no está en esa versión
-	who          *uploader // quien la calculó ya contó la petición antes de leer (countRevision)
-	keepPayer    bool      // vuelve a guardar la versión anterior: paga payerOfResave y lo idéntico no se cobra otra vez
-	uncut        bool      // en una revisión: desde que se guarda, ya no la corta la petición (jigd.Uncut)
+	under        []Proposal // las de debajo sin entrar, sobre las que se calcula
+	onLatest     bool       // en una revisión: sobre la versión actual de la de abajo, no sobre la de antes
+	unstack      bool       // en una revisión: deja de ir encima de otra
+	contributors []string   // quienes pusieron algo sin firmar la versión (contribuyentes.go)
+	expectRev    int        // en una revisión calculada sobre otra: falla si la propuesta ya no está en esa versión
+	who          *uploader  // quien la calculó ya contó la petición antes de leer (countRevision)
+	keepPayer    bool       // vuelve a guardar la versión anterior: paga payerOfResave y lo idéntico no se cobra otra vez
+	uncut        bool       // en una revisión: desde que se guarda, ya no la corta la petición (jigd.Uncut)
 }
 
 // Expect hace que la versión solo entre si la propuesta sigue en rev, la que tenía delante quien la sube (0: cualquiera).
 func (in *Input) Expect(rev int) { in.expectRev = rev }
 
-// SourceInput es el origen de una propuesta entre proyectos: el cambio es el rango From..To del proyecto Project.
+// SourceInput es el origen de una propuesta entre proyectos: el cambio es el rango From..To del tronco Trunk del proyecto Project.
+// Cada tronco numera sus cambios aparte y su @1 es su nacimiento.
 type SourceInput struct {
 	Project  store.Project
+	Trunk    string // "" es `principal`
 	From, To uint64
+	Consent  bool // quien propone sabe que se enseña lo de un derivado que no es público (origen.go)
 }
 
 // ---------- errores que se muestran tal cual ----------
@@ -307,6 +364,8 @@ type SourceInput struct {
 type Error struct {
 	Msg   string
 	Retry time.Duration // es un tope por tiempo: cuánto falta para que vuelva a caber (429 con Retry-After)
+	// Forbidden: quien lo pide no puede, aunque lo pedido valga (403 en la API).
+	Forbidden bool
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -315,6 +374,11 @@ func (e *Error) Error() string { return e.Msg }
 func (e *Error) RetryIn() time.Duration { return e.Retry }
 
 func fail(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format, a...)} }
+
+// badField es fail de un dato que no vale: d dice cuál y qué se admite (`error.details` en la API).
+func badField(d campoerr.Dato, format string, a ...any) error {
+	return campoerr.Con(fail(format, a...), d)
+}
 
 // IsUserError dice si el fallo es del tipo que se muestra tal cual (y no un error interno).
 func IsUserError(err error) bool {
@@ -361,21 +425,31 @@ type target struct {
 	base          []byte // nil si no existe en la base
 	baseExists    bool
 	next          []byte // nil si se borra
+	modeSet       bool   // lo único que cambia es el permiso de ejecución (FileInput.SetMode)
 }
 
 // needsBase rechaza los archivos enteros que pisarían algo del tronco sin decir de qué @N parten.
 func needsBase(ts []target) error {
 	for _, t := range ts {
 		if t.baseExists {
-			return fail("Falta el @N del que partiste (`base_tx`): %s ya existe en el tronco y lo pisarías sin haberlo visto.", t.path)
+			return badField(campoerr.Dato{Field: "base_tx", Expected: "el @N del que partiste"}, "Falta el @N del que partiste (`base_tx`): %s ya existe en el tronco y lo pisarías sin haberlo visto.", t.path)
 		}
 	}
 	return nil
 }
 
-// readBase lee un archivo de la base; exists=false si no está en ese @N.
+// readBase lee un archivo de la base; exists=false si no está en ese @N. Con una capa puesta (cadena.go), lo de las propuestas de
+// debajo manda sobre el tronco.
 func (s *Service) readBase(ctx context.Context, project string, tx uint64, path string) ([]byte, bool, bool, error) {
-	b, info, err := s.jig.ReadFile(ctx, project, tx, path, MaxFileBytes)
+	if l := underlayOf(ctx, project, tx); l != nil {
+		if f, ok := l.files[path]; ok {
+			if f == nil {
+				return nil, false, false, nil
+			}
+			return f.content, f.exec, true, nil
+		}
+	}
+	b, info, err := s.jig.ReadFile(ctx, project, tx, path, int64(CurrentLimits().FileBytes))
 	switch {
 	case err == nil:
 		return b, info.Executable, true, nil
@@ -405,25 +479,29 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 		}
 		base = lr.Tip
 	}
+	if ctx, err = s.overlay(ctx, p, in.under, base); err != nil {
+		return nil, 0, err
+	}
 	var ts []target
 	switch {
 	case in.Source != nil:
 		ts, err = s.fromSource(ctx, p, base, *in.Source)
 	case strings.TrimSpace(in.Patch) != "":
-		ts, err = s.fromPatch(ctx, p, base, in.Patch)
+		ts, err = s.fromPatch(WithSecretsAllowed(ctx, in.AllowSecrets), p, base, in.Patch)
 	case len(in.Files) > 0:
 		ts, err = s.fromFiles(ctx, p, base, in.Files)
 		if err == nil && in.RequireBase && in.BaseTx == 0 {
 			err = needsBase(ts)
 		}
 	default:
-		return nil, 0, fail("No hay nada que proponer: sube archivos o un parche.")
+		return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "files o patch"}, "No hay nada que proponer: sube archivos o un parche.")
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	if len(ts) > 2*MaxFiles { // un renombre son dos
-		return nil, 0, fail("Una propuesta admite hasta %d archivos.", MaxFiles)
+	lim := CurrentLimits()
+	if len(ts) > 2*lim.Files { // un renombre son dos
+		return nil, 0, tooManyFiles(len(ts))
 	}
 	var changes []Change
 	total, stored := 0, int64(0)
@@ -433,7 +511,7 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 	defer cancel()
 	for _, t := range ts {
 		if seen[t.path] {
-			return nil, 0, fail("La ruta %s aparece dos veces en la propuesta.", t.path)
+			return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "cada ruta una vez"}, "La ruta %s aparece dos veces en la propuesta.", t.path)
 		}
 		seen[t.path] = true
 		c := Change{Path: t.path, OldPath: t.oldPath, Op: t.op, Executable: t.exec}
@@ -446,11 +524,11 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 		if t.baseExists {
 			c.BaseHash = hashOf(t.base)
 		}
-		if c.NewHash == c.BaseHash && t.op == "modify" {
+		if c.NewHash == c.BaseHash && t.op == "modify" && !t.modeSet {
 			continue // no cambia nada
 		}
-		if t.next != nil && len(t.next) > MaxFileBytes {
-			return nil, 0, fail("%s pesa más de %d KiB: una propuesta no puede llevar archivos tan grandes.", t.path, MaxFileBytes>>10)
+		if t.next != nil && len(t.next) > lim.FileBytes {
+			return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "bytes por archivo", Max: lim.FileBytes}, "%s", fileTooBig(t.path, int64(len(t.next))))
 		}
 		bin := (t.next != nil && isBinary(t.next)) || (t.baseExists && isBinary(t.base))
 		c.Binary = bin
@@ -461,19 +539,19 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 			}
 			c.Diff, c.Added, c.Removed = d.Text, d.Added, d.Removed
 		}
-		if stored += storedBytes([]Change{c}); stored > MaxStored {
-			return nil, 0, fail("Esta versión guardaría más de %d MiB entre archivos y diffs: hazla por partes.", MaxStored>>20)
+		if stored += storedBytes([]Change{c}); stored > maxStored() {
+			return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "bytes entre archivos y diffs", Max: int(maxStored())}, "Una versión guarda hasta %s entre archivos y diffs y esta ya pasa por %s: hazla por partes.", size(maxStored()), size(stored-maxStored()))
 		}
 		changes = append(changes, c)
 	}
 	if len(changes) == 0 {
 		return nil, 0, fail("La propuesta no cambia nada respecto a @%d.", base)
 	}
-	if len(changes) > MaxFiles {
-		return nil, 0, fail("Una propuesta admite hasta %d archivos (esta lleva %d).", MaxFiles, len(changes))
+	if len(changes) > lim.Files {
+		return nil, 0, tooManyFiles(len(changes))
 	}
-	if total > MaxTotal {
-		return nil, 0, fail("Una propuesta admite hasta %d MiB en total.", MaxTotal>>20)
+	if total > lim.Total {
+		return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "bytes en total", Max: lim.Total}, "Una propuesta admite hasta %s en total y esta lleva %s (sobran %s): hazla por partes.", size(int64(lim.Total)), size(int64(total)), size(int64(total-lim.Total)))
 	}
 	loaded := inputSize(in) + changesLoaded(changes)
 	for _, t := range ts {
@@ -487,8 +565,8 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 
 func (s *Service) fromFiles(ctx context.Context, p store.Project, base uint64, files []FileInput) ([]target, error) {
 	// Antes de leer nada de jigd: cada archivo es una lectura.
-	if len(files) > 2*MaxFiles {
-		return nil, fail("Una propuesta admite hasta %d archivos.", MaxFiles)
+	if len(files) > 2*CurrentLimits().Files {
+		return nil, tooManyFiles(len(files))
 	}
 	var out []target
 	var read budget
@@ -506,6 +584,9 @@ func (s *Service) fromFiles(ctx context.Context, p store.Project, base uint64, f
 			return nil, err
 		}
 		t := target{path: f.Path, base: cur, baseExists: exists, exec: f.Executable || exec}
+		if f.SetMode && exists && !f.Delete && bytes.Equal(cur, f.Content) {
+			t.exec, t.modeSet = f.Executable, f.Executable != exec
+		}
 		switch {
 		case f.Delete && !exists:
 			continue
@@ -527,17 +608,18 @@ func (s *Service) fromFiles(ctx context.Context, p store.Project, base uint64, f
 func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, patch string) ([]target, error) {
 	fps, err := udiff.ParsePatch(patch)
 	if err != nil {
-		return nil, fail("No pude leer el parche: %v", err)
+		return nil, badField(campoerr.Dato{Field: "patch", Expected: "un diff unificado"}, "No pude leer el parche: %v", err)
 	}
-	if len(fps) > MaxFiles {
-		return nil, fail("Una propuesta admite hasta %d archivos (este parche toca %d).", MaxFiles, len(fps))
+	if len(fps) > CurrentLimits().Files {
+		return nil, tooManyFiles(len(fps))
 	}
 	var out []target
+	var edits []SecretEdit
 	var read budget
 	for _, fp := range fps {
 		fp.Path, fp.OldPath = norm.NFC.String(fp.Path), norm.NFC.String(fp.OldPath)
 		if fp.Binary {
-			return nil, fail("%s es binario: un parche no lo lleva, sube el archivo.", fp.Path)
+			return nil, badField(campoerr.Dato{Field: "patch", Expected: "solo archivos de texto; los binarios van en files"}, "%s es binario: un parche no lo lleva, sube el archivo.", fp.Path)
 		}
 		src := fp.Path
 		if fp.Op == "rename" {
@@ -551,29 +633,33 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 		switch fp.Op {
 		case "add":
 			if exists {
-				return nil, fail("El parche crea %s, pero ya existe en @%d.", fp.Path, base)
+				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra base_tx"}, "El parche crea %s, pero ya existe en @%d. Rehaz el parche contra ese @N.", fp.Path, base)
 			}
 			next, err := udiff.Apply("", fp.Hunks)
 			if err != nil {
-				return nil, fail("%s: %v", fp.Path, err)
+				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra base_tx"}, "%s: %v", fp.Path, err)
 			}
 			t.op, t.next = "add", []byte(next)
 		case "delete":
 			if !exists {
-				return nil, fail("El parche borra %s, que no existe en @%d.", fp.Path, base)
+				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche borra %s, que no existe en @%d. Haz el parche contra el tronco actual.", fp.Path, base)
 			}
 			t.op = "delete"
 		default:
 			if !exists {
-				return nil, fail("El parche toca %s, que no existe en @%d. Haz el parche contra el tronco actual.", src, base)
+				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche toca %s, que no existe en @%d. Haz el parche contra el tronco actual.", src, base)
 			}
 			next := string(cur)
 			if fp.Hunks != "" {
 				if next, err = udiff.Apply(string(cur), fp.Hunks); err != nil {
-					return nil, fail("%s no encaja con @%d: %v. Rehaz el parche contra el tronco actual.", fp.Path, base, err)
+					return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "%s no encaja con @%d: %v. Rehaz el parche contra el tronco actual.", fp.Path, base, err)
 				}
 			}
 			t.op, t.next = "modify", []byte(next)
+			// El freno sobre las líneas del parche no ve que cambia el cuerpo de una clave: hace falta el archivo de antes.
+			if !udiff.BlockedName(fp.Path) { // a esos los rechaza checkPaths, con su porqué
+				edits = append(edits, SecretEdit{fp.Path, cur, t.next})
+			}
 			if fp.Op == "rename" {
 				t.op, t.oldPath = "rename", fp.OldPath
 			}
@@ -585,6 +671,9 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 		if fp.Op == "rename" { // el origen del renombre se borra
 			out = append(out, target{path: fp.OldPath, op: "delete", base: cur, baseExists: exists})
 		}
+	}
+	if err := brakeSecrets(ctx, edits); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -614,6 +703,14 @@ func convActor(u store.User) conv.Actor {
 
 // checkPolicy aplica la política de entrada (COMUNIDAD §4 y §6): bloqueos, agente con responsable y cupos por responsable.
 func (s *Service) checkPolicy(ctx context.Context, p store.Project, u store.User) error {
+	if err := s.mayStillPropose(ctx, p, u); err != nil {
+		return err
+	}
+	return s.openFits(ctx, s.q, p, u, s.openCap(ctx, p, u))
+}
+
+// mayStillPropose es checkPolicy sin el cupo de abiertas: para lo que no abre nada nuevo.
+func (s *Service) mayStillPropose(ctx context.Context, p store.Project, u store.User) error {
 	if u.Kind == "agent" && u.ResponsibleUserID == nil && u.ResponsibleOrgID == nil && (s.community == nil || !s.community.AgentsWithoutResponsibleOK(ctx, p.ID)) {
 		return fail("Un agente propone a nombre de su responsable: esta cuenta no tiene uno.")
 	}
@@ -629,38 +726,104 @@ func (s *Service) checkPolicy(ctx context.Context, p store.Project, u store.User
 			return err
 		}
 	}
-	return s.openFits(ctx, s.q, p, u, s.openCap(ctx, u))
+	return nil
 }
 
-// openCap es cuántas propuestas abiertas admite la cuenta en un proyecto.
-func (s *Service) openCap(ctx context.Context, u store.User) int {
+// openLimit es cuántas propuestas abiertas admite la cuenta en un proyecto; byProject: lo puso quien lo mantiene, no la
+// reputación. orgMost es el tope de todos los proyectos de la organización juntos (0: ninguno), que se suma al anterior.
+type openLimit struct {
+	most      int
+	byProject bool
+	orgMost   int
+}
+
+func (s *Service) openCap(ctx context.Context, p store.Project, u store.User) openLimit {
+	out := openLimit{most: MaxOpenFallback}
 	if s.community != nil {
 		if q, _, err := s.community.QuotasOf(ctx, u); err == nil && q.OpenProposals > 0 {
-			return q.OpenProposals
+			out.most = q.OpenProposals
 		}
+		if n := s.community.OutsiderProposalCap(ctx, p, u); n > 0 && n <= out.most {
+			out = openLimit{most: n, byProject: true}
+		}
+		out.orgMost = s.community.OutsiderOrgProposalCap(ctx, p, u)
 	}
-	return MaxOpenFallback
+	return out
 }
 
 // openFits se mira antes de leer nada y otra vez en la transacción que guarda, con el candado de la cuenta: peticiones a la vez
 // no se cuelan por encima del cupo.
-func (s *Service) openFits(ctx context.Context, q store.Querier, p store.Project, u store.User, most int) error {
-	root := u.ID
-	if u.Kind == "agent" && u.ResponsibleUserID != nil {
-		root = *u.ResponsibleUserID
-	}
-	n, err := q.CountOpenProposalsBy(ctx, store.CountOpenProposalsByParams{ProjectID: p.ID, AuthorID: &u.ID, ResponsibleID: &root})
+func (s *Service) openFits(ctx context.Context, q store.Querier, p store.Project, u store.User, limit openLimit) error {
+	n, err := openCount(ctx, q, p, u)
 	if err != nil {
 		return err
 	}
-	if int(n) >= most {
-		return fail("Ya tienes %d propuestas abiertas en este proyecto (el cupo es %d). Espera a que se resuelvan o cierra alguna.", n, most)
+	if int(n) >= limit.most {
+		if limit.byProject {
+			return fail("Quien mantiene este proyecto deja tener abiertas a la vez hasta %d propuestas a quien no es del proyecto, contando las de tus agentes, y ya tienes %d. Cierra alguna o espera a que se resuelvan.", limit.most, n)
+		}
+		return fail("Ya tienes %d propuestas abiertas en este proyecto (el cupo es %d). Espera a que se resuelvan o cierra alguna.", n, limit.most)
+	}
+	if limit.orgMost <= 0 {
+		return nil
+	}
+	n, err = orgOpenCount(ctx, q, p, u)
+	if err != nil {
+		return err
+	}
+	if int(n) >= limit.orgMost {
+		return fail("La organización de este proyecto deja tener abiertas a la vez, entre todos sus proyectos, hasta %d propuestas a quien no es del proyecto, contando las de tus agentes, y ya tienes %d. Cierra alguna o espera a que se resuelvan.", limit.orgMost, n)
 	}
 	return nil
 }
 
+// orgOpenCount es cuántas propuestas abiertas cuentan contra quien responde por u en los proyectos de la organización de p.
+func orgOpenCount(ctx context.Context, q store.Querier, p store.Project, u store.User) (int64, error) {
+	account := u.ID
+	if u.Kind == "agent" && u.ResponsibleUserID != nil {
+		account = *u.ResponsibleUserID
+	} else if u.Kind == "agent" && u.ResponsibleOrgID != nil {
+		account = *u.ResponsibleOrgID
+	}
+	return q.CountOrgOpenProposalsOfResponsible(ctx, store.CountOrgOpenProposalsOfResponsibleParams{OrgID: p.OrgID, Account: account})
+}
+
+// openCount es cuántas propuestas abiertas cuentan contra quien responde por u en el proyecto.
+func openCount(ctx context.Context, q store.Querier, p store.Project, u store.User) (int64, error) {
+	// Los agentes de una organización de fuera comparten el cupo: crear más agentes no da más (COMUNIDAD §1).
+	if u.Kind == "agent" && u.ResponsibleUserID == nil && u.ResponsibleOrgID != nil && *u.ResponsibleOrgID != p.OrgID {
+		return openCountOfOrgAgents(ctx, q, p, *u.ResponsibleOrgID)
+	}
+	root := u.ID
+	if u.Kind == "agent" && u.ResponsibleUserID != nil {
+		root = *u.ResponsibleUserID
+	}
+	return q.CountOpenProposalsBy(ctx, store.CountOpenProposalsByParams{ProjectID: p.ID, AuthorID: &u.ID, ResponsibleID: &root})
+}
+
+// openCountOfOrgAgents suma lo que tienen abierto en el proyecto todos los agentes de una organización.
+func openCountOfOrgAgents(ctx context.Context, q store.Querier, p store.Project, org uuid.UUID) (int64, error) {
+	agents, err := q.ListAgentsOfOrg(ctx, &org)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, a := range agents {
+		id := a.ID
+		n, err := q.CountOpenProposalsBy(ctx, store.CountOpenProposalsByParams{ProjectID: p.ID, AuthorID: &id, ResponsibleID: &id})
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
 // Create guarda una propuesta nueva con su primera versión.
 func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in Input) (Proposal, error) {
+	if err := s.braked(ctx, p, u.ID, u.Kind); err != nil {
+		return Proposal{}, err
+	}
 	ctx, release, err := reserve(ctx, inputSize(in))
 	if err != nil {
 		return Proposal{}, err
@@ -678,11 +841,11 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 	who := *in.who
 	title := cleanTitle(in.Title)
 	if title == "" || len([]rune(title)) > MaxTitle {
-		return Proposal{}, fail("El título es obligatorio y admite hasta %d caracteres.", MaxTitle)
+		return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título es obligatorio y admite hasta %d caracteres.", MaxTitle)
 	}
 	// Antes de guardar nada: la descripción se escribe después de crear la propuesta.
 	if len(in.Body) > conv.MaxBody {
-		return Proposal{}, fail("La descripción admite hasta %d KiB.", conv.MaxBody>>10)
+		return Proposal{}, badField(campoerr.Dato{Field: "body", Expected: "bytes", Max: conv.MaxBody}, "La descripción admite hasta %d KiB.", conv.MaxBody>>10)
 	}
 	if err := s.checkPolicy(ctx, p, u); err != nil {
 		return Proposal{}, err
@@ -694,6 +857,19 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 			}
 			return Proposal{}, err
 		}
+	}
+	if in.Source != nil {
+		if err := s.admitSource(ctx, p, u, *in.Source); err != nil {
+			return Proposal{}, err
+		}
+	}
+	var below, belowRev *int32
+	if in.On != 0 {
+		if in.under, err = s.onto(ctx, p, u, in); err != nil {
+			return Proposal{}, err
+		}
+		n, r := int32(in.On), int32(in.under[len(in.under)-1].Rev)
+		below, belowRev = &n, &r
 	}
 	changes, base, err := s.Prepare(ctx, p, in)
 	if err != nil {
@@ -710,7 +886,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		}
 		in.contributors = append(in.contributors, authors...)
 	}
-	open := s.openCap(ctx, u)
+	open := s.openCap(ctx, p, u)
 	pay := payerOf(p, u)
 	limited, err := s.limitedRun(ctx, p)
 	if err != nil {
@@ -738,7 +914,9 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		}
 		var srcID *uuid.UUID
 		var sf, st *int64
+		strunk := ""
 		if in.Source != nil {
+			strunk = in.Source.Trunk
 			id := in.Source.Project.ID
 			srcID = &id
 			f, t := int64(in.Source.From), int64(in.Source.To)
@@ -747,8 +925,8 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		pp := personOf(u)
 		row, err = q.InsertProposal(ctx, store.InsertProposalParams{
 			ProjectID: p.ID, Number: int32(n), Title: title, Trunk: trunks.Principal, BaseTx: int64(base), AuthorKind: pp.Kind, AuthorID: &u.ID,
-			AuthorName: u.Handle, AuthorDisplay: u.DisplayName, ResponsibleID: resp, SourceProjectID: srcID, SourceFromTx: sf, SourceToTx: st,
-			Draft: in.Draft,
+			AuthorName: u.Handle, AuthorDisplay: u.DisplayName, ResponsibleID: resp, SourceProjectID: srcID, SourceFromTx: sf, SourceToTx: st, SourceTrunk: strunk,
+			Draft: in.Draft, BelowNumber: below, BelowRev: belowRev,
 		})
 		if err != nil {
 			return err
@@ -776,8 +954,10 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 	} else {
 		_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_opened", map[string]any{"base_tx": base, "files": len(changes)})
 		s.notifyOpened(ctx, p, row, changes)
+		s.askOwners(ctx, p, u, int(row.Number), nil) // pedir_duenos.go
 		s.kickTrunk(ctx, p, u, int(row.Number), true)
 	}
+	s.applyPathLabels(ctx, p, int(row.Number)) // etiquetas_ruta.go
 	return s.Get(ctx, p, int(row.Number))
 }
 
@@ -868,6 +1048,9 @@ func (s *Service) insertRevision(ctx context.Context, q store.Querier, row store
 
 // AddRevision sube una versión nueva de una propuesta abierta (por ejemplo rehecha contra la punta). La conversación se conserva.
 func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User, number int, in Input) (Proposal, error) {
+	if err := s.braked(ctx, p, u.ID, u.Kind); err != nil {
+		return Proposal{}, err
+	}
 	ctx, release, err := reserve(ctx, inputSize(in))
 	if err != nil {
 		return Proposal{}, err
@@ -901,14 +1084,43 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		}
 	}
 	if len(in.Note) > MaxNote {
-		return Proposal{}, fail("La nota de una versión admite hasta %d KiB.", MaxNote>>10)
+		return Proposal{}, badField(campoerr.Dato{Field: "note", Expected: "bytes", Max: MaxNote}, "La nota de una versión admite hasta %d KiB.", MaxNote>>10)
 	}
 	if len([]rune(strings.TrimSpace(in.Title))) > MaxTitle {
-		return Proposal{}, fail("El título admite hasta %d caracteres.", MaxTitle)
+		return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
 	}
 	if in.FromEditor {
 		if in.Files, err = s.keepUnshown(ctx, p, cur, in.BaseTx, in.Files); err != nil {
 			return Proposal{}, err
+		}
+	}
+	if in.Source != nil {
+		if err := s.admitSource(ctx, p, u, *in.Source); err != nil {
+			return Proposal{}, err
+		}
+	}
+	belowRev := cur.BelowRev
+	if cur.Below != 0 && !in.unstack {
+		if in.Source != nil {
+			return Proposal{}, fail("#%d va encima de otra: no se actualiza desde otro proyecto.", number)
+		}
+		low, err := s.Get(ctx, p, cur.Below)
+		if err != nil {
+			return Proposal{}, err
+		}
+		switch {
+		case low.State != StateMerged:
+			on := cur
+			if in.onLatest {
+				on.BelowRev = low.Rev
+			}
+			if in.under, err = s.under(ctx, p, on); err != nil {
+				return Proposal{}, err
+			}
+			belowRev = on.BelowRev
+		case in.BaseTx != 0 && in.BaseTx < low.MergedTx:
+			// Calculada desde antes de que entrara la de abajo, contaría como suyo lo de aquella.
+			return Proposal{}, fail("#%d ya entró como @%d: pon al día #%d (o súbela desde @%d o posterior).", low.Number, low.MergedTx, number, low.MergedTx)
 		}
 	}
 	changes, base, err := s.Prepare(ctx, p, in)
@@ -926,6 +1138,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		}
 		in.contributors = append(in.contributors, authors...)
 	}
+	same := s.sameResult(ctx, cur, cur.Rev, changes) // para las de encima (cadena.go)
 	// Cada versión la paga quien la crea; volver a guardar la de la propuesta, quien dice payerOfResave.
 	pay := payerOf(p, u)
 	if in.keepPayer {
@@ -940,7 +1153,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 	// Ni entra una versión a medio unir ni se une una que acaba de cambiar.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) { // tiene memoria apartada: no se queda esperando una unión larga
-		return Proposal{}, fail("La propuesta se está uniendo ahora mismo. Espera unos segundos y prueba otra vez.")
+		return Proposal{}, pasajero{fail("La propuesta se está uniendo ahora mismo. Espera unos segundos y prueba otra vez.")}
 	}
 	if in.keepPayer {
 		if err := s.markReused(ctx, cur.ID, pay, changes); err != nil {
@@ -965,7 +1178,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 			return fail("La propuesta cambió de estado mientras la actualizabas.")
 		}
 		if row.PendingApproval != nil {
-			return fail("La propuesta #%d espera la aprobación de una zona protegida: no admite versiones nuevas hasta que jig la decida.", number)
+			return fail("La propuesta #%d espera la aprobación de una zona protegida: no admite versiones nuevas hasta que se decida. Para cambiarla antes, retira esa aprobación (en Aprobaciones) y vuelve a subirla.", number)
 		}
 		if int(row.Rev) >= MaxRevisions {
 			return tooManyRevisions(number)
@@ -975,7 +1188,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		}
 		if t := strings.TrimSpace(in.Title); t != "" && t != row.Title {
 			if len([]rune(t)) > MaxTitle {
-				return fail("El título admite hasta %d caracteres.", MaxTitle)
+				return badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
 			}
 			if err := q.SetProposalTitle(ctx, store.SetProposalTitleParams{ProjectID: p.ID, Number: int32(number), Title: t}); err != nil {
 				return err
@@ -993,12 +1206,35 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		}
 		if in.Source != nil { // el origen que se muestra es el de la última versión que lo trajo de otro proyecto
 			from, to := int64(in.Source.From), int64(in.Source.To)
-			if err := q.SetProposalSource(ctx, store.SetProposalSourceParams{ID: row.ID, SourceProjectID: &in.Source.Project.ID, SourceFromTx: &from, SourceToTx: &to}); err != nil {
+			if err := q.SetProposalSource(ctx, store.SetProposalSourceParams{ID: row.ID, SourceProjectID: &in.Source.Project.ID, SourceFromTx: &from, SourceToTx: &to, SourceTrunk: in.Source.Trunk}); err != nil {
+				return err
+			}
+		}
+		if in.unstack {
+			if err := q.SetProposalBelow(ctx, store.SetProposalBelowParams{ID: row.ID}); err != nil {
+				return err
+			}
+		} else if belowRev != cur.BelowRev {
+			n, r := int32(cur.Below), int32(belowRev)
+			if err := q.SetProposalBelow(ctx, store.SetProposalBelowParams{ID: row.ID, BelowNumber: &n, BelowRev: &r}); err != nil {
+				return err
+			}
+		}
+		if same {
+			if err := q.FollowProposalBelow(ctx, store.FollowProposalBelowParams{ProjectID: p.ID, BelowNumber: int32(number), OldRev: row.Rev - 1, NewRev: row.Rev}); err != nil {
+				return err
+			}
+		}
+		if !same { // lo de encima se pone al día solo (puesta_al_dia.go)
+			if err := s.queueRestack(ctx, q, p, number); err != nil {
 				return err
 			}
 		}
 		return s.insertRevision(ctx, q, row, int(row.Rev), base, u.Handle, in.Note, changes, pay, !who.member, limited, revSource(p, in.Source))
 	}))
+	if err == nil { // quien había dado el visto bueno puede haber puesto algo en esta versión (veredictos.go)
+		s.markRelatedVerdicts(ctx, p, number)
+	}
 	ver.Unlock()
 	var stale *ErrVersionChanged
 	if errors.As(err, &stale) { // las rutas se leen fuera de la transacción, ya sin la fila bloqueada
@@ -1012,9 +1248,15 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		retitled(ctx)
 	}
 	_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_updated", map[string]any{"base_tx": base, "files": len(changes), "note": in.Note})
-	s.tellFollowers(ctx, p, number, convActor(u), FollowVersion)
+	told := s.askRunAgain(ctx, p, u, cur) // avisos_falla.go
+	s.tellFollowers(ctx, p, number, convActor(u), FollowVersion, told...)
+	if !same {
+		s.tellAbove(ctx, p, number, &u.ID, "@"+u.Handle, "cambió la propuesta que está debajo de la tuya")
+	}
 	s.autoOff(ctx, p, cur.ID, "hay una versión nueva", &u.ID)
 	s.kickTrunk(ctx, p, u, number, true)
+	s.askVersionOwners(ctx, p, u, cur) // pedir_duenos.go
+	s.applyPathLabels(ctx, p, number)  // etiquetas_ruta.go
 	return s.Get(ctx, p, number)
 }
 
@@ -1040,6 +1282,16 @@ func StateWord(st string) string { return stateWord(st) }
 // Rebase sube una versión nueva con el mismo contenido de la propuesta ya puesto al día sobre la punta, si entra limpio. Si no,
 // devuelve ErrNeedsUpdate con las rutas que chocan: quien propone las rehace a mano. version es la que se miraba.
 func (s *Service) Rebase(ctx context.Context, p store.Project, u store.User, number, version int) (Proposal, error) {
+	return s.rebase(ctx, p, u, number, version, rebaseOpts{})
+}
+
+// rebaseOpts: note es la nota de la versión (si no, la de siempre); unstack la saca de la cadena (cadena.go).
+type rebaseOpts struct {
+	note    string
+	unstack bool
+}
+
+func (s *Service) rebase(ctx context.Context, p store.Project, u store.User, number, version int, opts rebaseOpts) (Proposal, error) {
 	ctx, release, err := s.reserveChangeOf(ctx, p, number)
 	if err != nil {
 		return Proposal{}, err
@@ -1056,7 +1308,36 @@ func (s *Service) Rebase(ctx context.Context, p store.Project, u store.User, num
 	if err != nil {
 		return Proposal{}, err
 	}
-	plan, tip, err := s.plan(ctx, p, cur)
+	on, moved := cur, false // encadenada: se rehace sobre lo último de la de abajo (cadena.go)
+	switch {
+	case opts.unstack:
+		if cur.Below == 0 {
+			return Proposal{}, fail("#%d no va encima de ninguna.", number)
+		}
+		low, err := s.Get(ctx, p, cur.Below)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Proposal{}, err
+		}
+		if err == nil && low.State != StateClosed {
+			reverted, err := s.revertedBelow(ctx, cur, s.jigReverts())
+			if err != nil {
+				return Proposal{}, err
+			}
+			if reverted == 0 {
+				return Proposal{}, fail("#%d solo se quita de la cadena si la de abajo se cerró sin entrar o se revirtió: #%d no está cerrada ni revertida.", number, cur.Below)
+			}
+		}
+		on.Below, on.BelowRev, moved = 0, 0, true
+	case cur.Below != 0:
+		low, err := s.Get(ctx, p, cur.Below)
+		if err != nil {
+			return Proposal{}, err
+		}
+		if low.State != StateMerged {
+			on.BelowRev, moved = low.Rev, low.Rev != cur.BelowRev
+		}
+	}
+	plan, tip, err := s.plan(ctx, p, on)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -1067,7 +1348,7 @@ func (s *Service) Rebase(ctx context.Context, p store.Project, u store.User, num
 	for _, a := range plan.items {
 		switch a.action {
 		case actWrite:
-			files = append(files, FileInput{Path: a.change.Path, Content: a.content, Executable: a.change.Executable})
+			files = append(files, FileInput{Path: a.change.Path, Content: a.content, Executable: a.change.Executable, SetMode: a.change.ModeOnly()})
 		case actDelete:
 			files = append(files, FileInput{Path: a.change.Path, Delete: true})
 		}
@@ -1078,10 +1359,11 @@ func (s *Service) Rebase(ctx context.Context, p store.Project, u store.User, num
 	if len(files) == 0 {
 		return Proposal{}, fail("Todo lo de la propuesta ya está en @%d: no queda nada que actualizar.", tip)
 	}
-	if tip == cur.BaseTx {
+	if tip == cur.BaseTx && !moved {
 		return Proposal{}, fail("La propuesta ya está al día con @%d.", tip)
 	}
-	return s.AddRevision(ctx, p, u, number, Input{BaseTx: tip, Files: files, expectRev: version, who: who, keepPayer: true, Note: fmt.Sprintf("Puesta al día sobre @%d", tip)})
+	return s.AddRevision(ctx, p, u, number, Input{BaseTx: tip, Files: files, expectRev: version, who: who, keepPayer: true, onLatest: true, unstack: opts.unstack,
+		Note: cmp.Or(opts.note, fmt.Sprintf("Puesta al día sobre @%d", tip))})
 }
 
 // ---------- leer ----------
@@ -1096,9 +1378,10 @@ func fromRow(r store.Proposal) Proposal {
 		pr.Author.ID = *r.AuthorID
 	}
 	if r.SourceProjectID != nil && r.SourceFromTx != nil && r.SourceToTx != nil {
-		pr.Source = &Source{ProjectID: *r.SourceProjectID, From: uint64(*r.SourceFromTx), To: uint64(*r.SourceToTx)}
+		pr.Source = &Source{ProjectID: *r.SourceProjectID, Trunk: r.SourceTrunk, From: uint64(*r.SourceFromTx), To: uint64(*r.SourceToTx)}
 	}
 	pr.SourceGone = r.SourceProjectID == nil && r.SourceFromTx != nil // la base pone a nulo el origen al borrarse (ON DELETE SET NULL)
+	pr.SplitPart = r.SplitGroup != nil
 	if r.MergedTx != nil {
 		pr.MergedTx = uint64(*r.MergedTx)
 	}
@@ -1120,6 +1403,15 @@ func fromRow(r store.Proposal) Proposal {
 		pr.ChecksOK = *r.ChecksApprovedBy
 	}
 	pr.Draft = r.Draft
+	pr.project = r.ProjectID
+	if r.MilestoneID != nil {
+		pr.MilestoneID = *r.MilestoneID
+	}
+	pr.restackFor, pr.restackWhy = derefStr(r.RestackFor), derefStr(r.RestackWhy)
+	pr.restackTries, pr.restackAgain = int(r.RestackTries), r.RestackAgainAt.Time
+	if r.BelowNumber != nil && r.BelowRev != nil {
+		pr.Below, pr.BelowRev = int(*r.BelowNumber), int(*r.BelowRev)
+	}
 	if r.PendingApproval != nil {
 		pr.PendingApproval = *r.PendingApproval
 	}
@@ -1338,6 +1630,7 @@ type ListFilter struct {
 	Limit  int
 	Page   int    // de Limit en Limit, desde 1; 0 = la primera
 	Q      string // además, una búsqueda con la sintaxis de ParseQuery
+	Me     string // quién es «yo» en Q
 }
 
 // List devuelve una página de las propuestas de un proyecto, las más nuevas primero (Limit, hasta 100).
@@ -1353,7 +1646,7 @@ func (s *Service) List(ctx context.Context, p store.Project, f ListFilter) ([]Pr
 	if f.Author != "" {
 		q.Author = f.Author
 	}
-	q.Limit, q.Page = f.Limit, f.Page
+	q.Limit, q.Page, q.Me = f.Limit, f.Page, f.Me
 	res, err := s.Search(ctx, p, q)
 	return res.Items, err
 }
@@ -1399,10 +1692,11 @@ func (s *Service) MergedAt(ctx context.Context, p store.Project, txs []uint64) (
 
 // ---------- cerrar (reabrir: reabrir.go) ----------
 
-// Close cierra una propuesta abierta. reason: manual (quien puede unir) o author (quien la propuso): CloseReasonFor.
+// Close cierra una propuesta abierta. reason: manual (quien puede unir) o author (quien la propuso): CloseReasonFor; spam
+// entra por CloseAsSpam.
 func (s *Service) Close(ctx context.Context, p store.Project, u store.User, number int, reason, note string) error {
 	if len(note) > MaxNote {
-		return fail("La nota al cerrar admite hasta %d KiB.", MaxNote>>10)
+		return badField(campoerr.Dato{Field: "note", Expected: "bytes", Max: MaxNote}, "La nota al cerrar admite hasta %d KiB.", MaxNote>>10)
 	}
 	r, err := s.closeRow(ctx, p, number, u, reason)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1416,10 +1710,16 @@ func (s *Service) Close(ctx context.Context, p store.Project, u store.User, numb
 	s.autoOff(ctx, p, r.ID, "se cerró", &u.ID)
 	s.closeTrunkOf(ctx, p, r.ID, "", "propuesta cerrada: "+reason)
 	var told []uuid.UUID
-	if to, ok := recipientOf(r); ok && reason == ReasonManual && to != u.ID {
-		told = s.notifyAuthor(ctx, p, r, &u.ID, "@"+u.Handle, "cerró tu propuesta", "closed")
+	if to, ok := recipientOf(r); ok && (reason == ReasonManual || reason == ReasonSpam) && to != u.ID {
+		what := "cerró tu propuesta"
+		if reason == ReasonSpam {
+			what = "cerró como spam tu propuesta"
+		}
+		told = s.notifyAuthor(ctx, p, r, &u.ID, "@"+u.Handle, what, "closed")
 	}
 	s.tellFollowers(ctx, p, number, convActor(u), FollowClosed, told...)
+	s.tellAbove(ctx, p, number, &u.ID, "@"+u.Handle, "cerró la propuesta que está debajo de la tuya")
+	s.tellDependents(ctx, p, number, &u.ID, "@"+u.Handle, "cerró sin unir una propuesta de la que depende la tuya")
 	return nil
 }
 
@@ -1514,6 +1814,7 @@ func (s *Service) MarkReady(ctx context.Context, p store.Project, u store.User, 
 		changes, _ := s.Files(ctx, pr, 0)
 		s.notifyOpened(ctx, p, row, changes)
 	}
+	s.askOwners(ctx, p, u, number, nil) // pedir_duenos.go
 	s.kickTrunk(ctx, p, u, number, true)
 	return nil
 }

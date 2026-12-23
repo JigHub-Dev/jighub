@@ -35,7 +35,7 @@ func (a *API) pathWatchFail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, pathwatch.ErrPath):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	case errors.Is(err, pathwatch.ErrLimit):
-		fail(w, http.StatusTooManyRequests, "rate_limited", err.Error())
+		failCapped(w, http.StatusTooManyRequests, "rate_limited", err)
 	default:
 		slog.ErrorContext(r.Context(), "api: avisos de ruta", "error", err)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")

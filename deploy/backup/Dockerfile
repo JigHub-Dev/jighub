@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /backups
 COPY --from=jig /usr/local/bin/jig /usr/local/bin/jig
-COPY --chmod=0755 backup.sh restore.sh /usr/local/bin/
+COPY --chmod=0755 backup.sh restore.sh verificar.sh /usr/local/bin/
 VOLUME ["/backups"]
 ENTRYPOINT ["tini", "--", "/usr/local/bin/backup.sh"]
 CMD ["loop"]

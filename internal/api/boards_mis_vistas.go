@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -11,14 +12,56 @@ import (
 	"jighub/internal/boards"
 )
 
-// Las vistas propias de cada persona (docs/diseno/VISTAS-DE-TABLERO-POR-PERSONA.md). Piden lo que la web: leer el tablero
+// Las vistas propias de cada cuenta, persona o agente (docs/diseno/VISTAS-DE-TABLERO-POR-PERSONA.md). Piden lo que la web: leer el tablero
 // siendo quien se es (boards.Access.CanKeepViews), no poder cambiarlo ni que esté abierto. Además, el token lleva `org.read`.
-// internal/boards filtra cada consulta por su dueña: la de otra persona no existe.
+// internal/boards filtra cada consulta por su dueña: la de otra cuenta no existe.
 
 func viewView(v boards.View, def uuid.UUID) viewJSON {
 	c := v.Config
-	return viewJSON{ID: v.ID.String(), Name: v.Name, Layout: v.Layout, Filter: c.Filter, Sort: c.Sort, Desc: c.Desc, Group: c.Group,
-		Columns: c.Columns, Field: c.Field, Dates: c.Dates, Start: c.Start, Scale: c.Scale, Mine: v.Personal, Default: v.ID == def}
+	var columns []string
+	for _, k := range c.Columns {
+		columns = append(columns, boards.ColumnName(k))
+	}
+	return viewJSON{ID: v.ID.String(), Name: v.Name, Layout: v.Layout, Filter: c.Filter, Sort: boards.ColumnName(c.Sort), Desc: c.Desc, Group: boards.ColumnName(c.Group),
+		Columns: columns, Field: c.Field, Dates: c.Dates, Start: c.Start, Scale: c.Scale, Mine: v.Personal, Default: v.ID == def}
+}
+
+// viewKeys pasa a lo que se guarda el `sort`, `group` y `columns` que traiga una vista (lo que va en nil no se toca); con
+// falso ya contestó. prev es lo que la vista ya tenía: devolverlo tal cual vale aunque hoy no se reconozca (un campo borrado).
+func (a *boardAPI) viewKeys(w http.ResponseWriter, r *http.Request, b boards.Board, prev boards.ViewConfig, sort, group *string, columns *[]string) bool {
+	fields, err := a.Boards.Fields(r.Context(), b)
+	if err != nil {
+		a.failBoard(w, err)
+		return false
+	}
+	for _, x := range []struct {
+		field string
+		value *string
+		prev  string
+		key   func([]boards.Field, string) (string, bool)
+		names func([]boards.Field) []string
+	}{{"sort", sort, prev.Sort, boards.SortKey, boards.SortNames}, {"group", group, prev.Group, boards.GroupKey, boards.GroupNames}} {
+		if x.value == nil || *x.value == "" {
+			continue
+		}
+		if key, found := x.key(fields, *x.value); found {
+			*x.value = key
+		} else if *x.value == boards.ColumnName(x.prev) {
+			*x.value = x.prev
+		} else {
+			failChoice(w, http.StatusUnprocessableEntity, "invalid", x.field, x.names(fields))
+			return false
+		}
+	}
+	if columns != nil {
+		// Las columnas que no se reconocen se guardan como van: la tabla no las enseña.
+		for i, c := range *columns {
+			if key, found := boards.SortKey(fields, c); found {
+				(*columns)[i] = key
+			}
+		}
+	}
+	return true
 }
 
 // boardKeeper resuelve el tablero de la ruta para escribir algo propio.
@@ -51,7 +94,7 @@ func (a *boardAPI) boardMyViewCreate(w http.ResponseWriter, r *http.Request, c c
 		return
 	}
 	var in boardMyViewIn
-	if !a.decodeBody(w, r, &in) {
+	if !a.decodeBody(w, r, &in) || !a.viewKeys(w, r, b, boards.ViewConfig{}, &in.Sort, &in.Group, &in.Columns) {
 		return
 	}
 	v, err := a.Boards.AddMyView(r.Context(), b, c.actor.ID, in.Name, in.Layout, boards.ViewConfig{
@@ -62,8 +105,10 @@ func (a *boardAPI) boardMyViewCreate(w http.ResponseWriter, r *http.Request, c c
 		a.failBoard(w, err)
 		return
 	}
+	out := viewView(v, uuid.Nil)
+	out.URL = a.boardPageURL(r, b) + "?v=" + out.ID
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(viewView(v, uuid.Nil))
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (a *boardAPI) boardMyViewPatch(w http.ResponseWriter, r *http.Request, c caller) {
@@ -77,6 +122,19 @@ func (a *boardAPI) boardMyViewPatch(w http.ResponseWriter, r *http.Request, c ca
 	}
 	var in boardMyViewPatch
 	if !a.decodeBody(w, r, &in) {
+		return
+	}
+	mine, err := a.Boards.MyViews(r.Context(), b, c.actor.ID)
+	if err != nil {
+		a.failBoard(w, err)
+		return
+	}
+	i := slices.IndexFunc(mine, func(v boards.View) bool { return v.ID == id })
+	if i < 0 {
+		a.failBoard(w, boards.ErrView)
+		return
+	}
+	if !a.viewKeys(w, r, b, mine[i].Config, in.Sort, in.Group, in.Columns) {
 		return
 	}
 	v, err := a.Boards.ChangeMyView(r.Context(), b, c.actor.ID, id, boards.MyViewChange{

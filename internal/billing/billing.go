@@ -138,7 +138,7 @@ func (s *Service) must(ctx context.Context, c accounts.Caller, act authz.Action,
 	}
 	s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
 		Detail: map[string]any{"acción": string(act)}}.By(c.Actor))
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: "No tienes permiso para hacer esto."}
+	return &accounts.Error{Kind: accounts.KindForbidden, Msg: authz.DeniedText(act, c.Actor.Kind == "agent")}
 }
 
 func invalid(format string, a ...any) error {
@@ -339,29 +339,10 @@ func (s *Service) SetOverride(ctx context.Context, c accounts.Caller, org store.
 	if !s.az.Can(ctx, c.Actor, authz.InstanceRead, authz.Resource{}) {
 		return s.mustAdmin(ctx, c, org)
 	}
-	if !r.Valid() {
-		return invalid("Ese recurso no existe.")
-	}
-	if value != nil && *value < 0 {
-		return invalid("El límite no puede ser negativo.")
-	}
-	var v *int32
-	if value != nil {
-		n := int32(*value)
-		v = &n
-	}
 	by := c.Actor.ID
-	return s.tx(ctx, org.ID, func(q *store.Queries) error {
-		if err := q.UpsertQuotaOverride(ctx, store.UpsertQuotaOverrideParams{OrgID: org.ID, Resource: string(r), LimitValue: v, Note: note, SetBy: &by}); err != nil {
-			return err
-		}
-		shown := "ilimitado"
-		if value != nil {
-			shown = fmt.Sprint(*value)
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.QuotaOverrideSet, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"recurso": string(r), "límite": shown, "nota": note}}.By(c.Actor))
-	})
+	return operatorError(s.tx(ctx, org.ID, func(q *store.Queries) error {
+		return quota.SetLimit(ctx, q, org, r, value, note, &by, audit.Event{IP: c.IP}.By(c.Actor))
+	}))
 }
 
 // ClearOverride quita el límite fijado a mano: vuelve a valer el del plan.
@@ -369,17 +350,21 @@ func (s *Service) ClearOverride(ctx context.Context, c accounts.Caller, org stor
 	if !s.az.Can(ctx, c.Actor, authz.InstanceRead, authz.Resource{}) {
 		return s.mustAdmin(ctx, c, org)
 	}
-	return s.tx(ctx, org.ID, func(q *store.Queries) error {
-		n, err := q.DeleteQuotaOverride(ctx, store.DeleteQuotaOverrideParams{OrgID: org.ID, Resource: string(r)})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese límite no estaba fijado a mano."}
-		}
-		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.QuotaOverrideCleared, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"recurso": string(r)}}.By(c.Actor))
-	})
+	return operatorError(s.tx(ctx, org.ID, func(q *store.Queries) error {
+		return quota.ClearLimit(ctx, q, org, r, audit.Event{IP: c.IP}.By(c.Actor))
+	}))
+}
+
+// operatorError traduce los errores de quota a los de la web.
+func operatorError(err error) error {
+	var bad quota.BadValue
+	switch {
+	case errors.As(err, &bad):
+		return invalid("%s", bad.Msg)
+	case errors.Is(err, quota.ErrNotSet):
+		return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese límite no estaba fijado a mano."}
+	}
+	return err
 }
 
 // RenewDue cierra los periodos vencidos: cancela lo que se canceló y factura lo que se renueva. Lo llama el mantenimiento cada hora.

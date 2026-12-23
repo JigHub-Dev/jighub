@@ -75,11 +75,13 @@ templ collectionPageView(vm CollectionPageVM) {
 						}
 					</p>
 				</div>
-				if vm.CanEdit {
-					<div class="pagina-acciones">
+				<div class="pagina-acciones">
+					if vm.CanEdit {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar colección", Href: vm.EditHref, Icon: "pencil"})
-					</div>
-				}
+					} else {
+						@reportLink(vm.C.Href)
+					}
+				</div>
 			</header>
 			if vm.CanEdit && vm.Hidden > 0 {
 				@ui.Flash("aviso", countLabel(vm.Hidden, "proyecto de la lista no se muestra porque ya no es público o no aparece en el inicio.", "proyectos de la lista no se muestran porque ya no son públicos o no aparecen en el inicio."))

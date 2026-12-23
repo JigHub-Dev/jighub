@@ -15,6 +15,7 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/web/ui"
 )
 
 // providerLinks son los botones de entrada social; invitation, si hay, es el secreto del enlace abierto y viaja en la ruta, con
@@ -41,9 +42,24 @@ func secretPage(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// inviteGone es lo mismo para todo enlace que no vale, exista o no.
+// inviteGone es lo mismo para todo enlace que no vale, exista o no: solo cambia con o sin sesión, para decir por dónde se sale.
 func (s *Server) inviteGone(w http.ResponseWriter, r *http.Request) {
-	s.fail(w, r, http.StatusNotFound, "Esa invitación ya no sirve", "Las invitaciones valen una vez y vencen a los 7 días. Pide otra a quien te la mandó. Si ya creaste tu cuenta con este enlace, entra y vuelve a abrirlo.")
+	out := "Si ya la aceptaste, no te falta nada: entra con tu cuenta y la verás en Proyectos. "
+	if _, logged := s.currentUser(r); logged {
+		out = "Si ya la aceptaste, no te falta nada: está en Proyectos (/proyectos). "
+	}
+	s.fail(w, r, http.StatusNotFound, "Esa invitación ya no sirve", "Un enlace deja de servir cuando se gastan sus usos, cuando vence (a los 7 días si quien lo creó no dijo otra cosa) o cuando lo anulan. "+
+		out+"Si no, pide otro enlace a quien te lo mandó.")
+}
+
+// accessMsg es el aviso de quien acaba de recibir acceso a un proyecto: con un rol que entra cambios, cierra con dónde se
+// aprende a traerlo y trabajar en él.
+func accessMsg(what, base string, role authz.Role) string {
+	msg := "Ya tienes acceso " + what + "."
+	if role.AtLeast(authz.RoleContributor) {
+		msg += ui.FlashLinkSep + base + "/primeros-pasos"
+	}
+	return msg
 }
 
 func (s *Server) inviteView(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +288,8 @@ func (s *Server) inviteAccept(w http.ResponseWriter, r *http.Request, u store.Us
 	case err != nil:
 		s.finish(w, r, "/invitacion/"+escape(token), err, "")
 	case link.Project != nil:
-		s.finish(w, r, ProjectRef{Org: link.Org, Project: *link.Project}.Base()+"/", nil, "Ya tienes acceso a "+link.Project.Name+".")
+		base := ProjectRef{Org: link.Org, Project: *link.Project}.Base()
+		s.finish(w, r, base+"/", nil, accessMsg("a "+link.Project.Name, base, authz.Role(link.Inv.Role)))
 	default:
 		s.finish(w, r, "/proyectos", nil, "Ahora eres parte de "+strings.TrimSpace(link.Org.Name)+".")
 	}

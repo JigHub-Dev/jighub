@@ -197,7 +197,7 @@ func (s *Server) propImageJSON(w http.ResponseWriter, r *http.Request, ref Proje
 		return
 	}
 	defer release()
-	sides, found, err := s.props.FileSides(ctx, ref.Project, pr, file, proposals.MaxFileBytes)
+	sides, found, err := s.props.FileSides(ctx, ref.Project, pr, file, proposals.CurrentLimits().FileBytes)
 	switch {
 	case err != nil:
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer el archivo de la propuesta.", err)})

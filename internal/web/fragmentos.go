@@ -19,9 +19,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/fragmentos"
 	"jighub/internal/geojson"
+	"jighub/internal/marcado"
 	"jighub/internal/md"
 	"jighub/internal/notebook"
 	"jighub/internal/notify"
+	"jighub/internal/ocultos"
+	"jighub/internal/openapi"
+	"jighub/internal/stl"
 	"jighub/internal/store"
 	"jighub/internal/tabular"
 	"jighub/internal/web/ui"
@@ -41,6 +45,8 @@ func init() {
 	auditLabels[audit.SnippetCreated] = "Creó un fragmento"
 	auditLabels[audit.SnippetUpdated] = "Cambió un fragmento"
 	auditLabels[audit.SnippetDeleted] = "Borró un fragmento"
+	auditLabels[audit.SnippetTrashed] = "Mandó un fragmento a la papelera"
+	auditLabels[audit.SnippetRestored] = "Sacó un fragmento de la papelera"
 	auditLabels[audit.SnippetVersionDeleted] = "Eliminó una versión de un fragmento"
 	auditLabels[audit.SnippetCommentDeleted] = "Borró un comentario de un fragmento"
 	auditLabels[audit.SnippetHidden] = "Ocultó un fragmento o un comentario suyo"
@@ -119,7 +125,7 @@ func fragmentErr(err error) error {
 		return err
 	case errors.As(err, &invalid), limit != nil, errors.Is(err, fragmentos.ErrNotFound), errors.Is(err, fragmentos.ErrForbidden),
 		errors.Is(err, fragmentos.ErrStale), errors.Is(err, fragmentos.ErrBlocked), errors.Is(err, fragmentos.ErrLastVersion),
-		errors.Is(err, fragmentos.ErrAgentPublic), errors.Is(err, fragmentos.ErrAgentWiden), errors.Is(err, fragmentos.ErrNoAccount):
+		errors.Is(err, fragmentos.ErrAgentPublic), errors.Is(err, fragmentos.ErrAboveCap), errors.Is(err, fragmentos.ErrAgentWiden), errors.Is(err, fragmentos.ErrNoAccount):
 		return errString(capitalize(err.Error()))
 	}
 	return err
@@ -233,7 +239,7 @@ func (s *Server) fragmentProfile(w http.ResponseWriter, r *http.Request) {
 	base := "/u/" + who.Handle + "/fragmentos"
 	paginateFragments(&vm, base, page, list)
 	vm.Page = s.liteUser(w, r, up, "fragmentos", "Fragmentos de "+who.Handle, Crumb{Label: who.Handle, Href: "/u/" + who.Handle}, Crumb{Label: "Fragmentos"})
-	vm.Meta = s.metaSite(up, "Fragmentos de "+who.Handle, "Los fragmentos públicos de @"+who.Handle+".", base, len(vm.Rows) == 0)
+	vm.Meta = s.metaSite(up, "Fragmentos de "+who.Handle, "Los fragmentos públicos de @"+who.Handle+".", listCanonical(base, r.URL.Query()), len(vm.Rows) == 0)
 	s.render(w, r, http.StatusOK, fragmentListPage(vm))
 }
 
@@ -446,7 +452,7 @@ type FragmentFileVM struct {
 }
 
 // fragmentFileVM pinta un archivo. Con source va como código aunque tenga vista.
-func (s *Server) fragmentFileVM(ctx context.Context, f fragmentos.Fragment, i int, source bool, page int) FragmentFileVM {
+func (s *Server) fragmentFileVM(ctx context.Context, f fragmentos.Fragment, i int, source bool, page int, angle string, query tableQuery) FragmentFileVM {
 	x := f.Files[i]
 	base := fragmentHref(f.Key)
 	// Los visores arman sus enlaces con codeLinks. El crudo lleva un «@1» fijo que la ruta no mira.
@@ -458,8 +464,58 @@ func (s *Server) fragmentFileVM(ctx context.Context, f fragmentos.Fragment, i in
 	if i > 0 { // cada visor de la página necesita su id
 		visor.V.ID = "vista-codigo-" + strconv.Itoa(i)
 	}
-	switch ext := strings.ToLower(path.Ext(x.Name)); ext {
-	case ".md", ".markdown":
+	ext := strings.ToLower(path.Ext(x.Name))
+	if md.IsFile(x.Name) {
+		ext = ".md"
+	}
+	switch {
+	case openapi.Name(x.Name):
+		if doc, err := openapi.Parse(data); err == nil {
+			ext = "" // ya decidido
+			vm.Switch = true
+			if !source {
+				visor.Kind = KindAPI
+				visor.V.API = doc
+				visor.Ocultos = ocultos.Find(data)
+				vm.Visor = visor
+				return vm
+			}
+		}
+	case marcado.Converter(x.Name) != nil:
+		vm.Switch = true
+		if !source {
+			if html, err := md.RenderReadme(marcado.Converter(x.Name)(data), md.HTMLOptions{Ctx: ctx}); err == nil {
+				vm.Rendered = html
+				return vm
+			}
+		}
+	}
+	switch ext {
+	case ".mmd", ".mermaid":
+		if len(data) <= maxDiagramBytes {
+			vm.Switch = true
+			if !source {
+				if html, err := md.RenderReadme(diagramMarkdown(data), md.HTMLOptions{Ctx: ctx}); err == nil {
+					vm.Rendered = html
+					return vm
+				}
+			}
+		}
+	case ".stl":
+		if m, err := stl.Parse(data); err == nil {
+			vm.Switch = true
+			if !source {
+				view := angle
+				if !slices.Contains(stl.Views, view) {
+					view = stl.Views[0]
+				}
+				visor.Kind = KindSTL
+				visor.V.STL = &STLVM{View: view, Views: stl.Views, Drawing: m.Draw(view), Size: stlSize(m.Size), Discarded: m.Discarded}
+				vm.Visor = visor
+				return vm
+			}
+		}
+	case ".md":
 		vm.Switch = true
 		if !source {
 			if html, err := md.Render(ctx, data); err == nil {
@@ -476,6 +532,7 @@ func (s *Server) fragmentFileVM(ctx context.Context, f fragmentos.Fragment, i in
 			vm.Switch = true
 			if !source {
 				visor.Kind = KindTable
+				visor.V.Sortable, visor.V.Query = true, query
 				visor.V.Table = tablePage(visor, &tableData{T: t}, page)
 				vm.Visor = visor
 				return vm
@@ -501,7 +558,7 @@ func (s *Server) fragmentFileVM(ctx context.Context, f fragmentos.Fragment, i in
 				return vm
 			}
 		}
-	case ".geojson":
+	case ".geojson", ".topojson":
 		if m, err := geojson.Parse(data); err == nil {
 			vm.Switch = true
 			if !source {
@@ -513,7 +570,7 @@ func (s *Server) fragmentFileVM(ctx context.Context, f fragmentos.Fragment, i in
 		}
 	}
 	hl := s.highlighted(ctx, contentHash(data), x.Name, data)
-	vm.Lines, vm.Lang, vm.Cols = hl.Lines, hl.Lang, maxCols(data)
+	vm.Lines, vm.Lang, vm.Cols = ocultos.MarkLines(hl.Lines), hl.Lang, maxCols(data)
 	return vm
 }
 
@@ -556,7 +613,7 @@ func (s *Server) fragmentShow(w http.ResponseWriter, r *http.Request) {
 		vm.OriginHref = fragmentHref(from.Key)
 	}
 	for i := range f.Files {
-		vm.Files = append(vm.Files, s.fragmentFileVM(ctx, f, i, false, 1))
+		vm.Files = append(vm.Files, s.fragmentFileVM(ctx, f, i, false, 1, "", tableQuery{}))
 	}
 	vm.CommentPage, _ = strconv.Atoi(r.URL.Query().Get("pc"))
 	vm.CommentPage = min(max(vm.CommentPage, 1), fragmentos.MaxComments)
@@ -599,7 +656,7 @@ func (s *Server) fragmentFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	vm := FragmentVM{F: f, Single: true, Files: []FragmentFileVM{s.fragmentFileVM(r.Context(), f, i, r.URL.Query().Get("fuente") == "1", pageOf(r))}}
+	vm := FragmentVM{F: f, Single: true, Files: []FragmentFileVM{s.fragmentFileVM(r.Context(), f, i, r.URL.Query().Get("fuente") == "1", pageOf(r), r.URL.Query().Get("angulo"), tableQueryOf(r.URL.Query()))}}
 	vm.Page = s.fragmentPage(w, r, up, f, f.Files[i].Name)
 	s.render(w, r, http.StatusOK, fragmentViewPage(vm))
 }

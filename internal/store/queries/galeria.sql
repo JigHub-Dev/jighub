@@ -37,7 +37,7 @@ SELECT p.id,
        (SELECT count(*) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land' AND t.landed_at > now() - interval '14 days'
             AND EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = t.project_id AND r.kind = 'revert' AND r.of_tx = t.tx)),
        (SELECT count(*) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land' AND t.landed_at > now() - interval '14 days'
-            AND EXISTS (SELECT 1 FROM land_reviews lr WHERE lr.project_id = t.project_id AND lr.tx = t.tx AND lr.state = 'ok')),
+            AND EXISTS (SELECT 1 FROM land_reviews lr WHERE lr.project_id = t.project_id AND lr.tx = t.tx AND lr.state = 'ok' AND lr.reviewer_kind <> 'agent' AND lr.withdrawn_at IS NULL)),
        (SELECT count(*) FROM verify_runs v WHERE v.project_id = p.id AND v.run_ms > (extract(epoch FROM now() - interval '14 days') * 1000)::bigint),
        (SELECT count(*) FROM verify_runs v WHERE v.project_id = p.id AND v.run_ms > (extract(epoch FROM now() - interval '14 days') * 1000)::bigint AND v.ok),
        (SELECT max(v.run_ms + v.duration_ms) FROM verify_runs v WHERE v.project_id = p.id AND v.ok),

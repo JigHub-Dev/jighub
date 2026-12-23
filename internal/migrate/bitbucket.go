@@ -73,9 +73,6 @@ func (b *Bitbucket) ImportIssues(context.Context, IssueEnv, func(IssueProgress))
 	return IssueProgress{}, nil
 }
 
-// HasWiki evita clonar una wiki que ya no existe.
-func (b *Bitbucket) HasWiki(context.Context) (bool, error) { return false, nil }
-
 type bbUser struct {
 	Nickname    string `json:"nickname"`
 	DisplayName string `json:"display_name"`

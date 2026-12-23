@@ -232,4 +232,13 @@ func (m *dbMetrics) writeBackup(w io.Writer) {
 	}
 	obs.GaugeSet{Name: "jighub_backup_last_success_timestamp_seconds", Help: "Momento (epoch) en que terminó bien el último respaldo; 0 si no hay constancia.", Samples: []obs.Sample{{Value: read("last_success")}}}.WriteMetrics(w)
 	obs.GaugeSet{Name: "jighub_backup_last_attempt_timestamp_seconds", Help: "Momento (epoch) en que empezó el último intento de respaldo; 0 si no hay constancia.", Samples: []obs.Sample{{Value: read("last_attempt")}}}.WriteMetrics(w)
+	// Sin archivo de verificación (está apagada por omisión) no salen: un 0 haría saltar alertas donde nadie la pidió.
+	if at, good, _ := lastVerification(m.backupDir); !at.IsZero() {
+		var result float64
+		if good {
+			result = 1
+		}
+		obs.GaugeSet{Name: "jighub_backup_last_verification_timestamp_seconds", Help: "Momento (epoch) de la última verificación del respaldo.", Samples: []obs.Sample{{Value: float64(at.Unix())}}}.WriteMetrics(w)
+		obs.GaugeSet{Name: "jighub_backup_last_verification_success", Help: "1 si la última verificación del respaldo salió bien; 0 si no o si no se pudo verificar.", Samples: []obs.Sample{{Value: result}}}.WriteMetrics(w)
+	}
 }

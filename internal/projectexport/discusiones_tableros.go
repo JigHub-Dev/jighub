@@ -27,23 +27,26 @@ type pollDoc struct {
 }
 
 type discussionDoc struct {
-	Number      int32     `json:"numero"`
-	Title       string    `json:"titulo"`
-	Category    string    `json:"categoria"`
-	State       string    `json:"estado"`
-	Reason      string    `json:"motivo_de_cierre,omitempty"`
-	DuplicateOf *int32    `json:"duplicada_de,omitempty"`
-	Author      string    `json:"autor"`
-	Locked      bool      `json:"bloqueada,omitempty"`
-	Pinned      bool      `json:"fijada,omitempty"`
-	Answer      string    `json:"respuesta,omitempty"` // el id de ese comentario en comentarios.jsonl
-	Votes       int32     `json:"votos,omitempty"`
-	Labels      []string  `json:"etiquetas,omitempty"`
-	Issue       *int32    `json:"convertida_en_issue,omitempty"`
-	CreatedAt   time.Time `json:"creada"`
-	ActiveAt    time.Time `json:"ultima_actividad"`
-	Poll        []pollDoc `json:"encuesta,omitempty"`
-	PollClosed  bool      `json:"encuesta_cerrada,omitempty"`
+	Number       int32     `json:"numero"`
+	Title        string    `json:"titulo"`
+	Category     string    `json:"categoria"`
+	State        string    `json:"estado"`
+	Reason       string    `json:"motivo_de_cierre,omitempty"`
+	DuplicateOf  *int32    `json:"duplicada_de,omitempty"`
+	Author       string    `json:"autor"`
+	Locked       bool      `json:"bloqueada,omitempty"`
+	Pinned       bool      `json:"fijada,omitempty"`
+	Answer       string    `json:"respuesta,omitempty"` // el id de ese comentario en comentarios.jsonl
+	Votes        int32     `json:"votos,omitempty"`
+	Labels       []string  `json:"etiquetas,omitempty"`
+	Issue        *int32    `json:"convertida_en_issue,omitempty"`
+	CreatedAt    time.Time `json:"creada"`
+	ActiveAt     time.Time `json:"ultima_actividad"`
+	Poll         []pollDoc `json:"encuesta,omitempty"`
+	PollClosed   bool      `json:"encuesta_cerrada,omitempty"`
+	PollCloses   time.Time `json:"encuesta_cierra,omitzero"`
+	PollMultiple bool      `json:"encuesta_varias_respuestas,omitempty"`
+	PollVoters   int32     `json:"encuesta_votantes,omitempty"` // personas, en una de varias respuestas
 }
 
 type categoryDoc struct {
@@ -96,7 +99,10 @@ func (w *writing) discussions(ctx context.Context) error {
 			dir := "discusiones/" + key
 			doc := discussionDoc{Number: r.Number, Title: r.Title, Category: r.CategorySlug, State: r.State, Reason: val(r.CloseReason),
 				DuplicateOf: r.DuplicateOf, Author: r.AuthorName, Locked: r.Locked, Pinned: r.Pinned, Votes: r.Votes,
-				Issue: r.ConvertedIssue, CreatedAt: r.CreatedAt.Time.UTC(), ActiveAt: r.LastActivityAt.Time.UTC(), PollClosed: r.PollClosed}
+				Issue: r.ConvertedIssue, CreatedAt: r.CreatedAt.Time.UTC(), ActiveAt: r.LastActivityAt.Time.UTC(), PollClosed: r.PollClosed || r.PollClosesAt.Valid && !time.Now().Before(r.PollClosesAt.Time)}
+			if r.PollClosesAt.Valid {
+				doc.PollCloses = r.PollClosesAt.Time.UTC()
+			}
 			if r.AnswerCommentID != nil {
 				doc.Answer = r.AnswerCommentID.String()
 			}
@@ -114,6 +120,12 @@ func (w *writing) discussions(ctx context.Context) error {
 				}
 				for _, o := range options {
 					doc.Poll = append(doc.Poll, pollDoc{Option: o.Label, Votes: o.Votes})
+				}
+				if r.PollMultiple {
+					doc.PollMultiple = true
+					if doc.PollVoters, err = q.CountPollVoters(ctx, r.ID); err != nil {
+						return err
+					}
 				}
 			}
 			if err := w.b.json(dir+"/discusion.json", doc); err != nil {

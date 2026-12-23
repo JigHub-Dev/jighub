@@ -45,9 +45,9 @@ type Service struct {
 	Margin time.Duration
 }
 
-// New arma el servicio con la clave de la instalación. baseURL es quién envía, para los servicios de avisos.
-func New(pool *pgxpool.Pool, q store.Querier, master []byte, baseURL string) (*Service, error) {
-	key, err := NewKey(master)
+// New arma el servicio con la parte privada de la clave VAPID (Derive). baseURL es quién envía, para los servicios de avisos.
+func New(pool *pgxpool.Pool, q store.Querier, vapid []byte, baseURL string) (*Service, error) {
+	key, err := parseKey(vapid)
 	if err != nil {
 		return nil, err
 	}
@@ -153,14 +153,19 @@ func (s *Service) Remove(ctx context.Context, user, device uuid.UUID) error {
 
 // Prefs es lo que se elige por dispositivo. QuietFrom y QuietTo son minutos desde las 00:00 en su zona, o nil los dos.
 type Prefs struct {
-	Broken, Review, Mentions, ShowText bool
-	QuietFrom, QuietTo                 *int16
+	Broken, Review, Mentions                  bool
+	Questions, AgentStuck, SwarmStall, Limits bool
+	AgentIdle, QueueDrained                   bool
+	ShowText                                  bool
+	QuietFrom, QuietTo                        *int16
 }
 
 // Update cambia las preferencias de un dispositivo de la cuenta.
 func (s *Service) Update(ctx context.Context, user, device uuid.UUID, p Prefs) error {
 	n, err := s.q.UpdatePushDevice(ctx, store.UpdatePushDeviceParams{ID: device, UserID: user, Broken: p.Broken, Review: p.Review,
-		Mentions: p.Mentions, ShowText: p.ShowText, QuietFrom: p.QuietFrom, QuietTo: p.QuietTo})
+		Mentions: p.Mentions, Questions: p.Questions, AgentStuck: p.AgentStuck, SwarmStall: p.SwarmStall, Limits: p.Limits,
+		AgentIdle: p.AgentIdle, QueueDrained: p.QueueDrained,
+		ShowText: p.ShowText, QuietFrom: p.QuietFrom, QuietTo: p.QuietTo})
 	if err != nil {
 		return err
 	}

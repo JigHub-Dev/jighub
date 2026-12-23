@@ -22,11 +22,17 @@ const starterLanguages = 12
 
 // StarterQuery es lo que pide la pantalla «Para empezar».
 type StarterQuery struct {
-	Label    string     // labels.FirstChange o labels.AgentReady
-	Language string     // un lenguaje de project_facets; vacío no filtra
-	Viewer   *uuid.UUID // raíz de quien mira (Root), para no mostrarle lo de cuentas que bloqueó; nil sin cuenta
-	Limit    int
-	Offset   int
+	Label    string // labels.FirstChange o labels.AgentReady
+	Language string // un lenguaje de project_facets; vacío no filtra
+	// Project: solo las de ese proyecto, sea o no público. Quien llama comprueba antes que puede leerlo.
+	Project *uuid.UUID
+	// AlsoLabel: otra etiqueta que también vale (busca_ayuda.go mira las dos a la vez). Vacía: solo Label.
+	AlsoLabel string
+	// Among, si no es nil, deja solo esos proyectos (siempre con la regla de Project: sin él, los públicos y listados).
+	Among  []uuid.UUID
+	Viewer *uuid.UUID // raíz de quien mira (Root), para no mostrarle lo de cuentas que bloqueó; nil sin cuenta
+	Limit  int
+	Offset int
 }
 
 // StarterIssue es una issue lista para que alguien nuevo la tome.
@@ -51,7 +57,8 @@ type StarterResult struct {
 	Languages []FacetOption
 }
 
-// Starters lista las issues abiertas «para empezar» que quien mira puede tomar. Quedan fuera las asignadas, las bloqueadas,
+// Starters lista las issues abiertas «para empezar» que quien mira puede tomar. Quedan fuera las asignadas, las que alguien
+// apartó (apartar.go), las bloqueadas,
 // las que una propuesta abierta dice cerrar («cierra #N»), las que tienen la descripción oculta por moderación y las de
 // cuentas desactivadas, bloqueadas en el proyecto o su organización, o bloqueadas por quien mira.
 func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, error) {
@@ -78,10 +85,12 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		LEFT JOIN project_facets f ON f.project_id = p.id
 		LEFT JOIN users a ON a.id = i.author_id
 		WHERE i.state = 'open' AND NOT i.locked
-		  AND p.visibility = 'public' AND p.listed AND p.quarantined_at IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
+		  AND (p.id = $4 OR ($4::uuid IS NULL AND p.visibility = 'public' AND p.listed)) AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
+		  AND ($6::uuid[] IS NULL OR p.id = ANY($6))
 		  AND EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
-		              WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND lower(l.name) = lower($1) OFFSET 0)
+		              WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND (lower(l.name) = lower($1) OR lower(l.name) = lower($5)) OFFSET 0)
 		  AND NOT EXISTS (SELECT 1 FROM issue_assignees x WHERE x.issue_id = i.id)
+		  AND NOT `+claimedNow+`
 		  AND NOT EXISTS (SELECT 1 FROM conv_comments d JOIN conv_moderation m ON m.comment_id = d.id AND m.kind = 'hidden'
 		                  WHERE d.project_id = i.project_id AND d.subject_kind = 'issue' AND d.subject_key = i.number::text AND d.role = 'description')
 		  AND (a.id IS NULL OR (a.disabled_at IS NULL
@@ -91,7 +100,7 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		       AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND (ob.user_id = a.id OR ob.user_id = a.responsible_user_id))
 		       AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $2 AND (ub.blocked_id = a.id OR ub.blocked_id = a.responsible_user_id))))
 		ORDER BY i.created_at DESC, o.slug, p.slug, i.number DESC
-		LIMIT $3`, q.Label, viewer, starterScan)
+		LIMIT $3`, q.Label, viewer, starterScan, q.Project, q.AlsoLabel, q.Among)
 	if err != nil {
 		return out, err
 	}
@@ -183,7 +192,9 @@ func (s *Service) proposedIssues(ctx context.Context, candidates []StarterIssue)
 		FROM proposals pr
 		LEFT JOIN conv_comments d ON d.project_id = pr.project_id AND d.subject_kind = 'proposal' AND d.subject_key = pr.number::text
 		     AND d.role = 'description' AND d.deleted_at IS NULL
-		WHERE pr.state = 'open' AND pr.project_id = ANY($1)`, ids)
+		WHERE pr.state = 'open' AND pr.project_id = ANY($1)
+		  -- Sin un «#N» no se cierra nada: el texto de las demás no hace falta traerlo.
+		  AND pr.title || E'\n' || coalesce(d.body, '') ~ '#[0-9]'`, ids)
 	if err != nil {
 		return nil, err
 	}

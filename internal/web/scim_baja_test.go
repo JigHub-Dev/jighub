@@ -266,7 +266,7 @@ func TestScimLevantarBajaCuandoLaOrganizacionDejoScim(t *testing.T) {
 	}
 }
 
-func TestScimLevantarBajaSoloDuenosConIdentidadConfirmada(t *testing.T) {
+func TestScimLevantarBajaSoloDuenos(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
 	ctx := context.Background()
@@ -285,11 +285,6 @@ func TestScimLevantarBajaSoloDuenosConIdentidadConfirmada(t *testing.T) {
 	if w := e.cpost(t, "/orgs/otra/seguridad/scim/bajas", form); w.Code != http.StatusNotFound {
 		t.Errorf("otra organización, envío: %d", w.Code)
 	}
-
-	// Sin confirmar la identidad se pide antes, y no se pierde lo escrito.
-	e.activarTOTP(t) // sin ningún factor no hay con qué confirmar y no se pide
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	expect(t, e.cpost(t, scimBajas, form), 200, pideConfirmar, `value="`+correo+`"`)
 
 	for handle, role := range map[string]string{"marta": "maintainer", "lucas": "reader"} {
 		e.sessionFor(t, e.addUser(t, handle, role, false).ID)

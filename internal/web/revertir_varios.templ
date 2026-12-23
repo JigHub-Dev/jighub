@@ -8,7 +8,7 @@ import (
 	"jighub/internal/web/ui"
 )
 
-templ revertManyView(vm VariosVM) {
+templ revertManyView(vm RevertManyVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-edicion pagina-angosta revertir" hx-boost="false">
 			<header class="pagina-cab">
@@ -94,7 +94,7 @@ templ variosStepBox(project string, st VariosStep, done bool) {
 	</li>
 }
 
-templ variosConfirm(vm VariosVM) {
+templ variosConfirm(vm RevertManyVM) {
 	if vm.AddAll != "" {
 		<p class="var-sumar">
 			<a class="btn" href={ templ.SafeURL(vm.AddAll) }>Añadir también { variosList(vm.With) }</a>
@@ -130,7 +130,7 @@ templ variosConfirm(vm VariosVM) {
 	}
 }
 
-templ variosPicker(vm VariosVM) {
+templ variosPicker(vm RevertManyVM) {
 	<form class="ed-form var-form" method="get" action={ templ.SafeURL(vm.Action) }>
 		<div class="campo">
 			<label for="var-cambios">Cambios o rangos</label>

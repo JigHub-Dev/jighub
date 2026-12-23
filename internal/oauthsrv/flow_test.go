@@ -249,8 +249,17 @@ func TestFullFlowConfidentialClientBasicAndPost(t *testing.T) {
 	wantStatusAndCode(status, body, 401, "invalid_client")
 	status, body = e.post(e.token, form())
 	wantStatusAndCode(status, body, 401, "invalid_client")
-	// con el secreto rotado, el viejo ya no sirve
-	if _, newSecret, err := e.svc.RotateSecret(e.ctx, e.caller(e.beto), app.ID); err != nil || newSecret == secret {
+	// recién rotado valen el nuevo y el viejo; rotando otra vez, el viejo deja de servir
+	_, newSecret, err := e.svc.RotateSecret(e.ctx, e.caller(e.beto), app.ID)
+	if err != nil || newSecret == secret {
+		t.Fatalf("RotateSecret: %v", err)
+	}
+	for _, s := range []string{secret, newSecret} {
+		if status, body := e.post(e.token, form(), app.ClientID, s); status != 200 {
+			t.Errorf("recién rotado: %d %v", status, body)
+		}
+	}
+	if _, _, err := e.svc.RotateSecret(e.ctx, e.caller(e.beto), app.ID); err != nil {
 		t.Fatalf("RotateSecret: %v", err)
 	}
 	status, body = e.post(e.token, form(), app.ClientID, secret)

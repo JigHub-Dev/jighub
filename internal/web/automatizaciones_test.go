@@ -50,3 +50,20 @@ func TestAutomatizacionesEnAjustes(t *testing.T) {
 	expect(t, e.postForm(t, base+"/"+m[1]+"/borrar", nil), 303)
 	expect(t, e.get(t, base), 200, "Todavía no hay reglas")
 }
+
+// El formulario ofrece los disparadores «se abre» y «se arregla» y la acción «etiquetar», y guarda lo elegido.
+func TestAutomatizacionesFormularioEtiquetar(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	const base = "/equipo/jig/ajustes/automatizaciones"
+	expect(t, e.get(t, "/equipo/jig/etiquetas"), 200) // siembra las etiquetas de fábrica
+	b := expect(t, e.get(t, base+"?nueva=etiquetar"), 200, "Cuando un issue", "Se abre", "Entra un cambio que lo arregla", "Ponerle la etiqueta")
+	m := regexp.MustCompile(`(?s)id="au-poner".*?<option value="([^"]+)"`).FindStringSubmatch(b)
+	if m == nil {
+		t.Fatal("no ofrece etiquetas que poner")
+	}
+	rule := url.Values{"nueva": {"etiquetar"}, "cuando": {"opened"}, "poner": {m[1]}}
+	expect(t, e.get(t, base+"?ver=1&"+rule.Encode()), 200, "Abiertos en los últimos 30 días", "Crear regla")
+	expect(t, e.postForm(t, base, rule), 303)
+	expect(t, e.get(t, base), 200, "Cuando se abre un issue", "Ponerle la etiqueta «")
+}

@@ -36,7 +36,6 @@ func TestFreezeGate(t *testing.T) {
 		{"revertir", ctx, "revert", map[string]any{"project": "app", "tx": uint64(3)}, true},
 		{"unir un tronco", ctx, "graft", map[string]any{"project": "app"}, true},
 		{"aprobar en el tronco de la llamada", WithTrunk(ctx, "v2"), "approve", map[string]any{"project": "app", "id": "1"}, true},
-		{"un espejo que empuja", ctx, "git_push", map[string]any{"project": "app"}, true},
 		{"leer", ctx, "log", map[string]any{"project": "app"}, false},
 	} {
 		var shut *ClosedGate

@@ -14,9 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/config"
@@ -90,7 +87,6 @@ require_client_id = true
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Enqueue = func(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 	srv.SetOnboarding(svc)
 	svc.Remote = public
 

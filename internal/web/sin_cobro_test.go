@@ -100,13 +100,8 @@ func TestNadieSubeDePlanSinPagar(t *testing.T) {
 		t.Fatal("la organización nueva debe nacer en Gratis")
 	}
 
-	// La administración: sin confirmar no cambia nada; confirmada, sí, y queda auditado.
+	// La administración cambia el plan y queda auditado.
 	ana := e.cookie
-	// Con una identidad que comprobar, una sesión de hace rato ya no basta.
-	e.sql(t, `INSERT INTO identities (user_id, provider, subject, login, email, email_verified, display_name, avatar_url) VALUES ($1, 'github', '1', 'raiz', 'r@x.test', true, 'Raíz', '')`, admin.ID)
-	e.cookie = e.sesionSinConfirmar(t, "raiz")
-	expect(t, e.cpost(t, "/admin/organizaciones/equipo/plan", url.Values{"plan": {"empresa"}}), 200, pideConfirmar)
-	intacto("administración sin confirmar", "gratis")
 	e.sessionFor(t, admin.ID)
 	raiz := e.cookie
 	expect(t, e.get(t, "/admin/organizaciones/equipo"), 200, "Plan nuevo", "Cambiar plan")

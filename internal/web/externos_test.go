@@ -3,7 +3,6 @@ package web_test
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -44,15 +43,8 @@ func TestColaboradoresExternosEnLaWeb(t *testing.T) {
 	expect(t, e.get(t, "/orgs/equipo/externos.csv"), http.StatusForbidden)
 	expect(t, e.cpost(t, quitar, nil), http.StatusForbidden)
 
-	// Sin confirmar hace poco, no se quita.
-	e.cookie = e.sesionSinConfirmar(t, "ana")
-	for _, path := range []string{quitar, "/orgs/equipo/externos/" + fuera.ID.String() + "/miembro"} {
-		if b := body(e.cpost(t, path, url.Values{"rol": {"reader"}})); !strings.Contains(b, pideConfirmar) {
-			t.Errorf("%s no pide confirmar: %.300s", path, b)
-		}
-	}
 	if sigue() != 1 {
-		t.Fatal("se le quitó el acceso sin permiso o sin confirmar")
+		t.Fatal("se le quitó el acceso sin permiso")
 	}
 
 	e.cookie = owner

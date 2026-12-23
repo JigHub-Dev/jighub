@@ -18,9 +18,27 @@ templ incidentsPage(vm IncidentsVM) {
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
 				</div>
 			</header>
+			@incidentsAuto(vm)
 			@livePoller(vm.Proj.Base()+"/incidentes/vivo", "#incidentes-vivo", vm.Proj.Base()+"/eventos")
 			@incidentsLive(vm)
 		</div>
+	}
+}
+
+// incidentsAuto es el ajuste de mandar solos los incidentes a la cola; apagado y sin permiso no se enseña nada.
+templ incidentsAuto(vm IncidentsVM) {
+	if vm.CanAuto {
+		@ui.Form(ui.FormProps{Action: vm.Proj.Base() + "/incidentes/cola-sola"}) {
+			if vm.AutoOn {
+				<p class="mut">Cada incidente entra solo en la cola de agentes al abrirse, con prioridad alta.</p>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de mandarlos solos", Type: "submit", Small: true})
+			} else {
+				<input type="hidden" name="on" value="1"/>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mandar cada incidente solo a la cola", Type: "submit", Small: true})
+			}
+		}
+	} else if vm.AutoOn {
+		<p class="mut">Cada incidente entra solo en la cola de agentes al abrirse, con prioridad alta.</p>
 	}
 }
 
@@ -34,6 +52,9 @@ templ incidentsLive(vm IncidentsVM) {
 		} else {
 			@incidentsSummary(vm.Sum)
 			@incidentsTable(vm)
+			if len(vm.Weeks) > 0 {
+				@incidentsWeeks(vm.Weeks)
+			}
 		}
 	</div>
 }
@@ -60,6 +81,47 @@ templ incidentsSummary(sm IncidentSummary) {
 			<dd>{ strconv.Itoa(sm.Reverted) }<small>de { strconv.Itoa(sm.Total) }</small></dd>
 		</div>
 	</dl>
+}
+
+templ incidentsWeeks(weeks []IncidentWeek) {
+	@ui.Panel(ui.PanelProps{Title: "Por semana"}) {
+		<div class="tabla-envoltura">
+			<table class="tabla" aria-label="Incidentes por semana">
+				<thead>
+					<tr>
+						<th scope="col">Semana del</th>
+						<th scope="col" class="num">Abiertos</th>
+						<th scope="col" class="num">Recuperados</th>
+						<th scope="col" class="num">Tiempo en rojo</th>
+						<th scope="col" class="num">Recuperación media</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, w := range weeks {
+						<tr>
+							<th scope="row">{ diaCorto(w.From) }</th>
+							<td class="num">{ strconv.Itoa(w.Opened) }</td>
+							<td class="num">{ strconv.Itoa(w.Recovered) }</td>
+							<td class="num">
+								if w.Red != "" {
+									{ w.Red }
+								} else {
+									<span class="mut">nada</span>
+								}
+							</td>
+							<td class="num">
+								if w.MeanRecovery != "" {
+									{ w.MeanRecovery }
+								} else {
+									<span class="mut">sin dato</span>
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
 }
 
 templ incidentsTable(vm IncidentsVM) {
@@ -171,6 +233,7 @@ templ incidentDetailPage(vm IncidentPageVM) {
 					</p>
 				</div>
 				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar informe", Icon: "arrow-down", Href: vm.Base + "/informe", Attrs: templ.Attributes{"hx-boost": "false"}})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los incidentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
 				</div>
 			</header>
@@ -277,6 +340,20 @@ templ incFacts(vm IncidentPageVM) {
 				<dd>
 					if vm.Claimed {
 						@ui.PillIcon("info", "users", ui.NombreVisible(vm.OwnerName))
+						if vm.Stale {
+							@ui.PillIcon("aviso", "eye", "sin señales")
+						}
+						if vm.CanClaim {
+							<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Row.ID, 10) + "/tomar") }>
+								<input type="hidden" name="volver" value="incidente"/>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el relevo", Icon: "check", Type: "submit", Small: true})
+							</form>
+						}
+						if vm.CanRelease {
+							<form method="post" action={ templ.SafeURL(vm.Base + "/soltar") }>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Soltar", Type: "submit", Small: true})
+							</form>
+						}
 					} else if vm.Row.Open {
 						@ui.PillIcon("aviso", "eye", "sin dueño")
 						if vm.CanClaim {
@@ -290,6 +367,21 @@ templ incFacts(vm IncidentPageVM) {
 					}
 				</dd>
 			</div>
+			if vm.Issue != 0 {
+				<div>
+					<dt>Tarea en la cola</dt>
+					<dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + strconv.Itoa(vm.Issue)) }>{ "#" + strconv.Itoa(vm.Issue) }</a></dd>
+				</div>
+			} else if vm.CanQueue {
+				<div>
+					<dt>Tarea en la cola</dt>
+					<dd>
+						@ui.Form(ui.FormProps{Action: vm.Base + "/cola"}) {
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mandar a la cola", Type: "submit", Small: true})
+						}
+					</dd>
+				</div>
+			}
 		</dl>
 	}
 }
@@ -375,6 +467,9 @@ templ incNotes(vm IncidentPageVM) {
 				}
 			} else {
 				<p class="mut panel-nota">Cada nota lleva su autor y su hora y no se edita: una corrección va en otra nota, y quien la escribió puede borrarla. Se escriben en markdown.</p>
+				if !vm.Row.Open && vm.CanWrite {
+					<p class="mut panel-nota">El incidente está cerrado: la primera nota queda también, recortada, en las notas para agentes del proyecto.</p>
+				}
 				if len(vm.Notes) == 0 {
 					<p class="mut">Nadie escribió el postmortem todavía. Lo útil: qué pasó, por qué la batería no lo vio antes y qué cambia para que no se repita.</p>
 				} else {

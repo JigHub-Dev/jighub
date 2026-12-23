@@ -155,12 +155,12 @@ func TestHorasDeSilencioEnLaZonaDelDispositivo(t *testing.T) {
 		{"2026-12-23T03:00:00Z", "2026-12-23T12:00:00Z"}, // 22:00, antes de medianoche
 	} {
 		now, _ := time.Parse(time.RFC3339, c.utc)
-		end, quiet := quietUntil(now, d)
+		end, quiet := QuietUntil(now, d)
 		if quiet != (c.end != "") || quiet && end.UTC().Format(time.RFC3339) != c.end {
 			t.Errorf("%s: %v %v", c.utc, end.UTC(), quiet)
 		}
 	}
-	if _, quiet := quietUntil(time.Now(), store.PushDevice{Tz: "UTC"}); quiet {
+	if _, quiet := QuietUntil(time.Now(), store.PushDevice{Tz: "UTC"}); quiet {
 		t.Error("sin horas no hay silencio")
 	}
 }
@@ -178,5 +178,15 @@ func TestSinTextoElAvisoSoloDiceLaClase(t *testing.T) {
 	}
 	if m := compose(two, false, false); m.U != inbox || m.T != "2 avisos nuevos" || !strings.Contains(m.B, "Te mencionaron: 1") {
 		t.Errorf("resumen: %+v", m)
+	}
+}
+
+func TestVariasPreguntasAbrenLaPaginaDePreguntas(t *testing.T) {
+	two := []item{{class: classQuestion, path: "/a/b/preguntas#p-1"}, {class: classQuestion, path: "/a/c/preguntas#p-2"}}
+	if m := compose(two, false, false); m.U != "/preguntas" || m.B != "Un agente te pregunta: 2" {
+		t.Errorf("solo preguntas: %+v", m)
+	}
+	if m := compose(append(two, item{class: classLimit}), false, false); m.U != inbox {
+		t.Errorf("mezcladas: %+v", m)
 	}
 }

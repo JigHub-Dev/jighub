@@ -1,0 +1,416 @@
+package proposals
+
+// Propuestas encadenadas: una abierta sobre otra que todavía no entró. En jig no hay ramas, así que la cadena es de jighub: la de
+// arriba guarda sus cambios contra «el tronco más lo de las de debajo» (la capa `underlay`), y por eso enseña y cuenta solo lo
+// suyo. Entra siempre de abajo arriba (inOrder, dentro de mergeable: el mismo sitio para «Unir», «Unir cuando pase», la web, la API
+// y MCP). Mientras tenga algo sin entrar debajo no tiene tronco corto: probarla sobre principal no diría nada. Una de debajo que
+// entró y hoy está revertida tampoco cuenta como dentro (revertedBelow).
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/authz"
+	"jighub/internal/store"
+	"jighub/internal/trunks"
+)
+
+// MaxChain es cuántas propuestas caben en una cadena, contando la de abajo del todo.
+const MaxChain = 5
+
+// ---------- la capa: lo de las de debajo sobre el tronco ----------
+
+type underlayKey struct{}
+
+// underlay son los archivos que las de debajo dejan puestos sobre el @tx del tronco; nil: borrado. readBase la mira.
+type underlay struct {
+	project string
+	tx      uint64
+	files   map[string]*underFile
+}
+
+type underFile struct {
+	content []byte
+	exec    bool
+}
+
+func underlayOf(ctx context.Context, project string, tx uint64) *underlay {
+	l, _ := ctx.Value(underlayKey{}).(*underlay)
+	if l == nil || l.project != project || l.tx != tx {
+		return nil
+	}
+	return l
+}
+
+// under son las que pr tiene debajo y todavía no entraron, de abajo arriba, cada una en la versión sobre la que está hecha la de
+// encima. Los números bajan en cada paso (proposals_cadena), así que termina.
+func (s *Service) under(ctx context.Context, p store.Project, pr Proposal) ([]Proposal, error) {
+	return s.underAt(ctx, p, pr, 0)
+}
+
+// underAt es under visto desde un @N del tronco: las que entraron después de él tampoco estaban (0: ninguna de las que entraron).
+func (s *Service) underAt(ctx context.Context, p store.Project, pr Proposal, since uint64) ([]Proposal, error) {
+	var out []Proposal
+	for n, rev := pr.Below, pr.BelowRev; n != 0; {
+		low, err := s.Get(ctx, p, n)
+		if errors.Is(err, ErrNotFound) {
+			return nil, fail("La propuesta de abajo (#%d) ya no existe.", n)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if low.State == StateMerged && (since == 0 || low.MergedTx <= since) {
+			break // lo suyo ya está en el tronco, y lo de sus debajo también
+		}
+		low.Rev = rev
+		out = append(out, low)
+		n, rev = low.Below, low.BelowRev
+	}
+	slices.Reverse(out)
+	return out, nil
+}
+
+// overlay devuelve un contexto en el que leer el @tx del tronco da además lo de under, puesto con la misma mezcla que «Unir».
+func (s *Service) overlay(ctx context.Context, p store.Project, under []Proposal, tx uint64) (context.Context, error) {
+	if len(under) == 0 {
+		return ctx, nil
+	}
+	lay := &underlay{project: p.JigdProject, tx: tx, files: map[string]*underFile{}}
+	ctx = context.WithValue(ctx, underlayKey{}, lay)
+	for _, low := range under {
+		m, _, err := s.planAt(ctx, p, low, tx) // con la capa ya puesta lee lo de las de más abajo y no la rehace
+		if err != nil {
+			return ctx, err
+		}
+		if len(m.clashes()) > 0 {
+			return ctx, fail("Lo de #%d ya no entra limpio en @%d: hay que ponerla al día antes de seguir con las de encima.", low.Number, tx)
+		}
+		for _, it := range m.items {
+			switch it.action {
+			case actWrite:
+				lay.files[it.change.Path] = &underFile{it.content, it.exec}
+				if it.change.Op == "rename" && it.change.OldPath != "" {
+					lay.files[it.change.OldPath] = nil
+				}
+			case actDelete:
+				lay.files[it.change.Path] = nil
+			}
+		}
+	}
+	return ctx, nil
+}
+
+// stacked es overlay con lo que pr tiene debajo; sin nada, el mismo contexto.
+func (s *Service) stacked(ctx context.Context, p store.Project, pr Proposal, tx uint64) (context.Context, error) {
+	if pr.Below == 0 || underlayOf(ctx, p.JigdProject, tx) != nil {
+		return ctx, nil
+	}
+	under, err := s.under(ctx, p, pr)
+	if err != nil {
+		return ctx, err
+	}
+	return s.overlay(ctx, p, under, tx)
+}
+
+// overBase es stacked para leer la base de la versión actual tal como era en tx: cuenta también lo de las de debajo que
+// entraron después de ese @N.
+func (s *Service) overBase(ctx context.Context, p store.Project, pr Proposal, tx uint64) (context.Context, error) {
+	if pr.Below == 0 || underlayOf(ctx, p.JigdProject, tx) != nil {
+		return ctx, nil
+	}
+	under, err := s.underAt(ctx, p, pr, tx)
+	if err != nil {
+		return ctx, err
+	}
+	return s.overlay(ctx, p, under, tx)
+}
+
+// ---------- abrir ----------
+
+// onto comprueba que u puede abrir una propuesta sobre la #in.On y devuelve la cadena que queda debajo, de abajo arriba. Solo del
+// mismo proyecto (los números son suyos) y del mismo tronco. Una que no se puede leer se contesta como una que no existe.
+func (s *Service) onto(ctx context.Context, p store.Project, u store.User, in Input) ([]Proposal, error) {
+	if in.Source != nil {
+		return nil, fail("Una propuesta que viene de otro proyecto no se abre sobre otra: espera a que entre.")
+	}
+	unreadable := fail("No hay ninguna propuesta #%d en este proyecto.", in.On)
+	if s.access != nil && !s.access.Can(ctx, authz.ActorIn(ctx, u), authz.ProjectRead, authz.ProjectRes(p)) {
+		return nil, unreadable
+	}
+	low, err := s.Get(ctx, p, in.On)
+	if errors.Is(err, ErrNotFound) {
+		return nil, unreadable
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case low.State == StateMerged:
+		return nil, fail("#%d ya entró: propón sobre el tronco.", low.Number)
+	case low.State != StateOpen:
+		return nil, fail("#%d está cerrada: no se propone encima de ella.", low.Number)
+	case low.Trunk != trunks.Principal:
+		return nil, fail("#%d es de otro tronco.", low.Number)
+	}
+	under, err := s.under(ctx, p, low)
+	if err != nil {
+		return nil, err
+	}
+	if len(under)+2 > MaxChain {
+		return nil, fail("Una cadena admite hasta %d propuestas: espera a que entre alguna de abajo.", MaxChain)
+	}
+	return append(under, low), nil
+}
+
+// ---------- el orden ----------
+
+// inOrder: nada entra antes que lo que tiene debajo. Lo llama mergeable.
+func (s *Service) inOrder(ctx context.Context, pr Proposal) error {
+	if pr.Below == 0 {
+		return nil
+	}
+	low, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: pr.project, Number: int32(pr.Below)})
+	if err != nil {
+		return err // ante la duda, no se une
+	}
+	switch low.State {
+	case StateMerged:
+		n, err := s.revertedBelow(ctx, pr, s.jigReverts())
+		if err != nil {
+			return err // ante la duda, no se une
+		}
+		if n != 0 {
+			return fail("#%d va encima de #%d, que entró y se revirtió: así no puede entrar. Vuelve a meter lo de #%d o quita #%d de la cadena.", pr.Number, n, n, pr.Number)
+		}
+		return nil
+	case StateClosed:
+		return fail("#%d va encima de #%d, que se cerró sin entrar: así no puede entrar. Reabre #%d o quita #%d de la cadena.", pr.Number, pr.Below, pr.Below, pr.Number)
+	}
+	return fail("#%d va encima de #%d: primero tiene que entrar #%d.", pr.Number, pr.Below, pr.Below)
+}
+
+// revertedBelow es la primera de las que pr tiene debajo, bajando, que entró y hoy está revertida (0: ninguna). Es la misma
+// cuenta que la de las dependencias (markReverted).
+func (s *Service) revertedBelow(ctx context.Context, pr Proposal, lq revertLog) (int, error) {
+	var merged []Dependency
+	for n, seen := pr.Below, 0; n != 0 && seen < 4*MaxChain; seen++ {
+		low, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: pr.project, Number: int32(n)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+		if low.State == StateMerged && low.MergedTx != nil {
+			merged = append(merged, Dependency{Number: n, State: StateMerged, project: low.ProjectID,
+				trunk: cmp.Or(low.Trunk, trunks.Principal), mergedTx: uint64(*low.MergedTx)})
+		}
+		n = 0
+		if low.BelowNumber != nil {
+			n = int(*low.BelowNumber)
+		}
+	}
+	if err := s.markReverted(ctx, merged, lq); err != nil {
+		return 0, err
+	}
+	for _, d := range merged {
+		if d.State == StateReverted {
+			return d.Number, nil
+		}
+	}
+	return 0, nil
+}
+
+// ---------- ver la cadena ----------
+
+// Link es un eslabón de la cadena.
+type Link struct {
+	Number, Version int
+	Title, State    string // State como Proposal.Visible
+}
+
+// Chain es la cadena vista desde una propuesta.
+type Chain struct {
+	// Below son las que tiene debajo, de abajo arriba (también las que ya entraron); Above, las abiertas que van encima.
+	Below, Above []Link
+	// Waiting: hay algo debajo que no ha entrado, así que esta no puede entrar.
+	Waiting bool
+	// Status es qué le pasa con la de abajo, para enseñar ("" si nada).
+	Status string
+	// Stale: la de abajo tiene una versión que esta todavía no vio. Orphan: algo de debajo se cerró sin entrar o entró y se
+	// revirtió (se puede quitar de la cadena).
+	Stale, Orphan bool
+	// Reverted es la de debajo que entró y hoy está revertida (0: ninguna).
+	Reverted int
+	// Updating: se quedó atrás y se está poniendo al día sola. Failed: por qué no se pudo.
+	Updating bool
+	Failed   string
+}
+
+func linkOf(pr Proposal) Link {
+	return Link{Number: pr.Number, Version: pr.Rev, Title: pr.Title, State: pr.Visible()}
+}
+
+// Chain lee la cadena de pr. No autoriza nada: quien puede leer pr puede leer las demás, que son del mismo proyecto.
+func (s *Service) Chain(ctx context.Context, p store.Project, pr Proposal) (Chain, error) {
+	var c Chain
+	var lows []Proposal // de la de justo debajo hacia abajo
+	for n := pr.Below; n != 0 && len(c.Below) < 4*MaxChain; {
+		x, err := s.Get(ctx, p, n)
+		if errors.Is(err, ErrNotFound) {
+			break
+		}
+		if err != nil {
+			return c, err
+		}
+		lows = append(lows, x)
+		c.Below = append(c.Below, linkOf(x))
+		n = x.Below
+	}
+	slices.Reverse(c.Below)
+	seen := map[uuid.UUID]bool{}
+	for next := []int{pr.Number}; len(next) > 0 && len(c.Above) < 4*MaxChain; next = next[1:] {
+		rows, err := s.q.ListProposalsAbove(ctx, store.ListProposalsAboveParams{ProjectID: p.ID, BelowNumber: int32(next[0])})
+		if err != nil {
+			return c, err
+		}
+		for _, r := range rows {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				c.Above = append(c.Above, linkOf(fromRow(r)))
+				next = append(next, int(r.Number))
+			}
+		}
+	}
+	if pr.State != StateOpen || len(lows) == 0 {
+		return c, nil
+	}
+	low := lows[0]
+	if low.State == StateMerged {
+		var err error
+		if c.Reverted, err = s.revertedBelow(ctx, pr, s.jigReverts()); err != nil {
+			// Para enseñarlo vale lo que sabe el índice; «Unir» no se fía de esto (inOrder).
+			slog.WarnContext(ctx, "propuestas: no se pudo leer de jig lo revertido", "propuesta", pr.Number, "error", err)
+			if c.Reverted, err = s.revertedBelow(ctx, pr, noRevertLog{}); err != nil {
+				return c, err
+			}
+		}
+	}
+	c.Waiting = low.State != StateMerged || c.Reverted != 0
+	c.Status = belowStatus(pr, low)
+	if c.Reverted != 0 {
+		c.Status = fmt.Sprintf("#%d entró y se revirtió: esta no puede entrar mientras vaya encima.", c.Reverted)
+	}
+	c.Stale = low.State == StateOpen && low.Rev != pr.BelowRev
+	c.Orphan = low.State == StateClosed || c.Reverted != 0
+	if behind(pr, low) {
+		c.Failed = restackFailed(pr, low)
+		c.Updating = c.Failed == ""
+	}
+	if c.Waiting {
+		why, err := s.stuckBelow(ctx, p, lows)
+		if err != nil {
+			return c, err
+		}
+		if why != "" {
+			c.Status += " " + why
+		}
+	}
+	return c, nil
+}
+
+// belowStatus dice qué le pasa a la abierta pr con la de justo debajo.
+func belowStatus(pr, low Proposal) string {
+	head := ""
+	switch {
+	case low.State == StateClosed:
+		return fmt.Sprintf("#%d se cerró sin entrar: esta no puede entrar mientras vaya encima.", low.Number)
+	case low.State == StateMerged && !behind(pr, low):
+		return ""
+	case low.State == StateMerged:
+		head = fmt.Sprintf("#%d ya entró como @%d", low.Number, low.MergedTx)
+	case behind(pr, low):
+		head = fmt.Sprintf("#%d cambió (va por la versión %d)", low.Number, low.Rev)
+	default:
+		return fmt.Sprintf("Va encima de #%d: entra después de ella.", low.Number)
+	}
+	if why := restackFailed(pr, low); why != "" {
+		return head + ". No se pudo poner esta al día sola: " + why
+	}
+	return head + ": poniéndose al día."
+}
+
+// sameResult dice si changes dejan los mismos archivos con el mismo contenido que la versión rev de pr: entonces las de encima
+// siguen hechas sobre lo mismo.
+func (s *Service) sameResult(ctx context.Context, pr Proposal, rev int, changes []Change) bool {
+	old, err := s.Files(ctx, pr, rev)
+	if err != nil || len(old) != len(changes) {
+		return false
+	}
+	was := map[string]string{}
+	for _, c := range old {
+		was[c.Path] = c.Op + " " + c.OldPath + " " + c.NewHash
+	}
+	for _, c := range changes {
+		if v, ok := was[c.Path]; !ok || v != c.Op+" "+c.OldPath+" "+c.NewHash {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------- avisar y quitar de la cadena (ponerse al día sola: puesta_al_dia.go) ----------
+
+// authorNow es la cuenta de quien propuso, si hoy sigue pudiendo proponer aquí.
+func (s *Service) authorNow(ctx context.Context, p store.Project, row store.Proposal) (store.User, error) {
+	if row.AuthorID == nil {
+		return store.User{}, fail("La cuenta que la propuso ya no existe.")
+	}
+	u, err := s.q.GetUser(ctx, *row.AuthorID)
+	if err != nil {
+		return u, err
+	}
+	now, err := s.q.GetProjectByID(ctx, p.ID)
+	if err != nil {
+		return u, err
+	}
+	switch {
+	case u.DisabledAt.Valid:
+		return u, fail("La cuenta que la propuso está desactivada.")
+	case now.ArchivedAt.Valid:
+		return u, fail("El proyecto está archivado.")
+	case s.access != nil && !s.access.Can(ctx, authz.ActorOf(u), authz.ProjectPropose, authz.ProjectRes(now)):
+		return u, fail("@%s ya no puede proponer en este proyecto.", u.Handle)
+	}
+	if err := s.mayStillPropose(ctx, now, u); err != nil {
+		return u, err
+	}
+	return u, nil
+}
+
+// tellAbove avisa a quienes tienen algo justo encima de la #number de que la de abajo se cerró o cambió. Al mirarlas se ve.
+func (s *Service) tellAbove(ctx context.Context, p store.Project, number int, by *uuid.UUID, who, what string) {
+	rows, err := s.q.ListProposalsAbove(ctx, store.ListProposalsAboveParams{ProjectID: p.ID, BelowNumber: int32(number)})
+	if err != nil {
+		slog.Warn("propuestas: no se pudo avisar a lo que va encima", "proyecto", p.Slug, "propuesta", number, "error", err)
+		return
+	}
+	for _, r := range rows {
+		if to, ok := recipientOf(r); ok && (by == nil || to != *by) {
+			s.notifyAuthor(ctx, p, r, by, who, what, "cadena")
+		}
+	}
+}
+
+// Unstack quita de la cadena una abierta cuya de abajo se cerró sin entrar (o entró y se revirtió): sus cambios pasan a ir sobre
+// el tronco, en una versión nueva, si entran limpios. Con la de abajo abierta no se puede: sería colarse.
+func (s *Service) Unstack(ctx context.Context, p store.Project, u store.User, number, version int) (Proposal, error) {
+	return s.rebase(ctx, p, u, number, version, rebaseOpts{unstack: true})
+}

@@ -15,8 +15,8 @@ import (
 const changeLine = 300 // caracteres de un motivo
 
 type searchChangesInput struct {
-	Query string `json:"query" jsonschema:"palabras o \"frases\" del motivo, la tarea o las notas y -palabra; filtros org:, proyecto:organización/nombre, agente:, -agente:, persona:, -persona:, tarea:, tipo:cambio|reversión|importación, desde:AAAA-MM-DD, hasta:AAAA-MM-DD y antes:@N (con proyecto:)"`
-	After string `json:"after,omitempty" jsonschema:"para seguir con los proyectos que faltan: el valor que dio la respuesta anterior"`
+	Query string `json:"query" jsonschema:"palabras, «frases» o -palabra; org:, proyecto:org/nombre, agente:, persona: (con - excluyen), tarea:, tipo:cambio|reversión|importación, desde:, hasta:, antes:@N (con proyecto:); lo que entró desde una fecha: desde:AAAA-MM-DD, con org: si quieres"`
+	After string `json:"after,omitempty" jsonschema:"cursor de la respuesta anterior"`
 	textInput
 }
 
@@ -44,6 +44,7 @@ type changesResult struct {
 	Matches  int    `json:"matches"`
 	Stopped  string `json:"stopped"`
 	Next     string `json:"next"`
+	Hint     string `json:"hint"`
 }
 
 func (s *session) searchChanges(ctx context.Context, in searchChangesInput) (string, error) {
@@ -73,6 +74,9 @@ func (s *session) searchChanges(ctx context.Context, in searchChangesInput) (str
 		t.line("Sin coincidencias en lo que se miró. %s", looked)
 	default:
 		t.line("%d cambio(s). %s", d.Matches, looked)
+	}
+	if d.Hint != "" {
+		t.line("%s", t.inline(d.Hint, 400))
 	}
 	next := d.Next
 	for i, p := range d.Projects {
@@ -118,5 +122,34 @@ func (s *session) searchChanges(ctx context.Context, in searchChangesInput) (str
 	if next != "" {
 		t.line("\nQuedan proyectos: repite la misma búsqueda con after=%q.", next)
 	}
+	if in.After == "" {
+		s.changeTalk(ctx, t, query)
+	}
 	return t.finish(), nil
+}
+
+// changeTalk añade lo dicho al revisar los @N, que no está en los motivos. Con filtros que la conversación no tiene (o si no
+// se puede buscar) no se añade nada.
+func (s *session) changeTalk(ctx context.Context, t *text, query string) {
+	var d page[struct {
+		Org       string    `json:"org"`
+		Project   string    `json:"project"`
+		Tx        uint64    `json:"tx"`
+		Author    person    `json:"author"`
+		Snippet   string    `json:"snippet"`
+		CreatedAt time.Time `json:"created_at"`
+	}]
+	s.drop()
+	if err := s.get(ctx, "/api/v1/search/change-comments?"+url.Values{"q": {query}, "limit": {"15"}}.Encode(), &d); err != nil || len(d.Data) == 0 {
+		return
+	}
+	t.line("\nEn la conversación de revisión de algún cambio (se lee con get_review):")
+	t.open()
+	for _, x := range d.Data {
+		t.line("%s/%s @%d, %s (%s): %s", x.Org, x.Project, x.Tx, t.who(x.Author), day(x.CreatedAt), t.inline(x.Snippet, 200))
+	}
+	t.close()
+	if d.Next != "" {
+		t.line("(hay más comentarios que coinciden: añade palabras o proyecto:)")
+	}
 }

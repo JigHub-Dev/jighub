@@ -36,10 +36,14 @@ jighub no guarda la clave: anota dónde está, y en los tokens con prefijo conoc
 
 En las firmas de símbolos y en los «usos» de un nombre, lo que se reconoce como clave sale tapado. El archivo, el diff y la búsqueda de texto enseñan el código tal cual.
 
+## Al escribir o proponer a mano
+
+Con el freno encendido o apagado, jighub pide confirmar lo que parece una clave privada en formato PEM, un token de AWS, de GitHub o de Stripe en vivo, o un archivo cuyo nombre suele guardarlas (`.env.example` no cuenta por su nombre; su contenido sí se revisa). En el editor, al restaurar un archivo, con sugerencias y con parches solo se pide por lo nuevo, y cambiar cualquier línea dentro de un bloque de clave privada cuenta como nuevo. Vale en el editor y en la subida de la web, al restaurar un archivo o una carpeta, en el formulario de propuesta, al aplicar sugerencias, en la API (`allow_secrets`), en MCP y en `jh` (`--permitir-secretos`). No mira lo que entra con `jig`.
+
 ## Retener antes de que entre
 
 En los ajustes de la página se puede **retener** los cambios que traigan una clave: no entran, y el mensaje dice en qué archivo y línea está. Si es una falsa alarma, quien mantiene el proyecto la marca y el cambio se puede repetir.
 
 Retiene lo que entra desde jighub: editar, subir y borrar en la web, aplicar sugerencias y unir propuestas.
 
-**No retiene** lo que entra directo con `jig land` (tus agentes o tu terminal) ni desde git (el espejo, una importación o un `git push`), porque jig no pregunta a jighub antes de unir. Eso entra al tronco y **solo se avisa después**: la clave ya está en la historia y hay que cambiarla.
+**No retiene** lo que entra directo con `jig land` (tus agentes o tu terminal) ni desde git (`jig git upload` o un `git push`), porque jig no pregunta a jighub antes de unir. Eso entra al tronco y **solo se avisa después**: la clave ya está en la historia y hay que cambiarla.

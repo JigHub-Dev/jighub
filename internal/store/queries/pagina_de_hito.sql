@@ -10,7 +10,9 @@ ORDER BY CASE WHEN state = 'open' THEN milestone_rank END NULLS LAST, closed_at 
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip_rows);
 
 -- name: CountMilestoneIssues :many
-SELECT state, count(*)::bigint AS n FROM issues WHERE project_id = $1 AND milestone_id = $2 GROUP BY state;
+SELECT state, count(*)::bigint AS n, COALESCE(sum(estimate), 0)::bigint AS points,
+       count(*) FILTER (WHERE estimate IS NULL)::bigint AS unestimated
+FROM issues WHERE project_id = $1 AND milestone_id = $2 GROUP BY state;
 
 -- Cuántas issues de las que hoy tiene el hito se abrieron cada día (UTC).
 -- name: MilestoneOpenedDays :many

@@ -25,6 +25,7 @@ type avisosEnv struct {
 	cs              *conv.Service
 	p               store.Project
 	owner, ana, bea store.User
+	fj              *fakeJig
 }
 
 func newAvisosEnv(t *testing.T) *avisosEnv {
@@ -50,6 +51,7 @@ func newAvisosEnv(t *testing.T) *avisosEnv {
 	e := &avisosEnv{ctx: ctx, pool: pool, q: q, p: p, owner: mk("carmen", "owner"), ana: mk("ana", ""), bea: mk("bea", "")}
 	fj := newFake(t)
 	fj.seed("app", map[string]string{"README.md": "# app\n"})
+	e.fj = fj
 	e.cs = conv.New(pool, q)
 	e.svc = proposals.New(pool, q, fj, e.cs, trunks.New(q, noTrunks{}))
 	e.cs.Register(e.svc.Kind())

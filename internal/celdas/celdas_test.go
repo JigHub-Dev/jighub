@@ -49,6 +49,44 @@ func TestTablaColumnaRenombradaYFormato(t *testing.T) {
 	}
 }
 
+func TestTablaMovidas(t *testing.T) {
+	a := "id,nombre,precio\n1,pan,10\n2,leche,20\n3,sal,5\n4,té,7\n"
+	b := "id,precio,nombre\n4,7,té\n1,10,pan\n2,20,leche\n3,5,sal\n"
+	r := Tables(context.Background(), []byte(a), []byte(b), 0, 0)
+	if r.Why != "" {
+		t.Fatal(r.Why)
+	}
+	if r.Table.Moved != 1 || r.Table.Added+r.Table.Removed+r.Table.Changed != 0 {
+		t.Errorf("cuentas: %+v", r.Table)
+	}
+	if got := kinds(r.Table.Rows); !strings.HasPrefix(got, "mov:4/1 :1/2") {
+		t.Errorf("filas: %s", got)
+	}
+	moved := 0
+	for _, c := range r.Table.Cols {
+		if c.Op == "mov" && c.From > 0 {
+			moved++
+		}
+		if c.Op == "add" || c.Op == "del" || c.Op == "ren" {
+			t.Errorf("columna: %+v", c)
+		}
+	}
+	if moved != 1 {
+		t.Errorf("columnas movidas: %+v", r.Table.Cols)
+	}
+}
+
+func TestFilasMovidasTope(t *testing.T) {
+	all := func(int) bool { return true }
+	if _, ok := movedRows([]int32{1, 2}, []int32{2, 1}, []int{-1, -1}, all, 1); ok {
+		t.Error("pasado el tope no se buscan")
+	}
+	from, ok := movedRows([]int32{7, 7}, []int32{7, 7, 7}, []int{-1, -1, -1}, all, 10)
+	if !ok || len(from) != 2 || from[0] != 0 || from[1] != 1 {
+		t.Errorf("repetidas, en orden y una vez cada una: %v", from)
+	}
+}
+
 func TestTablaTopesDichos(t *testing.T) {
 	var a, b strings.Builder
 	a.WriteString("id,v\n")

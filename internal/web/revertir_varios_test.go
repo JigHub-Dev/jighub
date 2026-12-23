@@ -21,7 +21,7 @@ func variosEnv(t *testing.T) (*env, *edToy) {
 	return e, toy
 }
 
-func variosForm(changes, motive, seen string) url.Values {
+func revertManyForm(changes, motive, seen string) url.Values {
 	return url.Values{"cambios": {changes}, "motivo": {motive}, "envio": {"k1"}, "visto": {seen}}
 }
 
@@ -55,12 +55,12 @@ func TestRevertirVarios(t *testing.T) {
 	// Los dos: @4 entra limpio y con él @2. Nada se escribe al mirar.
 	b = expect(t, e.get(t, variosURL+"?tx=2&tx=4"), http.StatusOK, "entra limpio", "Revertir 2 cambios")
 	seen := variosSeen(t, b)
-	expect(t, e.postForm(t, variosURL, variosForm("@2 @4", "", seen)), http.StatusUnprocessableEntity, "Escribe por qué se revierte")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @4", "", seen)), http.StatusUnprocessableEntity, "Escribe por qué se revierte")
 	if n := len(toy.revertsSent()); n != 0 {
 		t.Fatalf("todavía no se debía pedir nada a jig: %d", n)
 	}
 
-	expect(t, e.postForm(t, variosURL, variosForm("@2 @4", "sobraban", seen)), http.StatusOK, "2 cambios revertidos")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @4", "sobraban", seen)), http.StatusOK, "2 cambios revertidos")
 	if got := variosSent(toy); !slices.Equal(got, []int{4, 2}) {
 		t.Fatalf("se revierte del más nuevo al más viejo: %v", got)
 	}
@@ -72,7 +72,7 @@ func TestRevertirVarios(t *testing.T) {
 	}
 
 	// Repetir no revierte dos veces.
-	expect(t, e.postForm(t, variosURL, variosForm("@2 @4", "sobraban", "")), http.StatusConflict, "No queda nada que revertir")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @4", "sobraban", "")), http.StatusConflict, "No queda nada que revertir")
 	edNoCambio(t, toy, 6)
 	if n := len(toy.revertsSent()); n != 2 {
 		t.Errorf("la repetición llegó a jig: %d", n)
@@ -85,16 +85,16 @@ func TestRevertirVariosAMitad(t *testing.T) {
 	toy.noEntra = 2
 	toy.mu.Unlock()
 
-	expect(t, e.postForm(t, variosURL, variosForm("@2 @3", "fuera", "")), http.StatusConflict, "choca") // @4 toca a.go: nada se escribe
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @3", "fuera", "")), http.StatusConflict, "choca") // @4 toca a.go: nada se escribe
 	edNoCambio(t, toy, 4)
 
-	expect(t, e.postForm(t, variosURL, variosForm("@2..@4", "fuera", "")), http.StatusOK, "2 cambios revertidos", "1 sin revertir", "no entró", "Revisar lo que queda")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2..@4", "fuera", "")), http.StatusOK, "2 cambios revertidos", "1 sin revertir", "no entró", "Revisar lo que queda")
 	edNoCambio(t, toy, 6)
 
 	toy.mu.Lock()
 	toy.noEntra = 0
 	toy.mu.Unlock()
-	expect(t, e.postForm(t, variosURL, variosForm("@2..@4", "fuera", "")), http.StatusOK, "1 cambio revertido", "ya estaba revertido")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2..@4", "fuera", "")), http.StatusOK, "1 cambio revertido", "ya estaba revertido")
 	edNoCambio(t, toy, 7)
 	if got := variosSent(toy); !slices.Equal(got, []int{4, 3, 2, 2}) {
 		t.Errorf("lo mandado a jig: %v", got)
@@ -105,21 +105,21 @@ func TestRevertirVariosVistaVieja(t *testing.T) {
 	e, toy := variosEnv(t)
 	seen := variosSeen(t, expect(t, e.get(t, variosURL+"?cambios=3"), http.StatusOK))
 	toy.externo("eva", "otro README", "README.md", "# Hola\n\nTercero.\n", false)
-	expect(t, e.postForm(t, variosURL, variosForm("@3", "fuera", seen)), http.StatusConflict, "El tronco cambió desde la vista previa")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@3", "fuera", seen)), http.StatusConflict, "El tronco cambió desde la vista previa")
 	edNoCambio(t, toy, 5)
 }
 
 func TestRevertirVariosRetenidoYPermisos(t *testing.T) {
 	e, toy := variosEnv(t)
 	toy.retener()
-	expect(t, e.postForm(t, variosURL, variosForm("@2 @4", "fuera", "")), http.StatusOK, "1 esperando aprobación", "sin intentar")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @4", "fuera", "")), http.StatusOK, "1 esperando aprobación", "sin intentar")
 	edNoCambio(t, toy, 4)
 
 	// Con su reversión esperando no se pide otra, ni se toca lo que depende de ella.
 	toy.mu.Lock()
 	toy.hold = false
 	toy.mu.Unlock()
-	expect(t, e.postForm(t, variosURL, variosForm("@2 @4", "fuera", "")), http.StatusConflict, "hasta que se apruebe")
+	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @4", "fuera", "")), http.StatusConflict, "hasta que se apruebe")
 	if got := variosSent(toy); !slices.Equal(got, []int{4}) {
 		t.Errorf("lo mandado a jig: %v", got)
 	}

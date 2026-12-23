@@ -11,7 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/diferido"
 	"jighub/internal/issues"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
@@ -32,7 +34,7 @@ const (
 
 // FilterAlerts revisa los avisos de filtros que tocan a la hora now y dice cuántos publicó. ctx cruza organizaciones: cada filtro
 // se mira después solo en la suya. El fallo de uno se anota en el registro y no detiene a los demás.
-func FilterAlerts(ctx context.Context, q store.Querier, hub *notify.Hub, now time.Time) (int, error) {
+func FilterAlerts(ctx context.Context, pool store.DBTX, q store.Querier, hub *notify.Hub, now time.Time) (int, error) {
 	due, err := q.ListIssueFilterAlertsDue(ctx, store.ListIssueFilterAlertsDueParams{
 		Before: pgtype.Timestamptz{Time: now.Add(-filterAlertEvery), Valid: true}, MaxRows: filterAlertBatch, PerUser: filterAlertPer,
 	})
@@ -44,7 +46,7 @@ func FilterAlerts(ctx context.Context, q store.Querier, hub *notify.Hub, now tim
 		if time.Since(start) > filterAlertBudget {
 			break // lo que quede sigue siendo lo más antiguo en la pasada siguiente
 		}
-		ok, err := filterAlert(ctx, q, hub, now, row)
+		ok, err := filterAlert(ctx, pool, q, hub, now, row)
 		if err != nil {
 			slog.WarnContext(ctx, "filtros: no se pudo revisar un aviso", "filtro", row.FilterID, "error", err)
 			// Se anota la hora para que uno que falla siempre no tape a los demás.
@@ -59,7 +61,7 @@ func FilterAlerts(ctx context.Context, q store.Querier, hub *notify.Hub, now tim
 	return sent, nil
 }
 
-func filterAlert(ctx context.Context, q store.Querier, hub *notify.Hub, now time.Time, row store.ListIssueFilterAlertsDueRow) (bool, error) {
+func filterAlert(ctx context.Context, pool store.DBTX, q store.Querier, hub *notify.Hub, now time.Time, row store.ListIssueFilterAlertsDueRow) (bool, error) {
 	save := store.SaveIssueFilterAlertParams{
 		FilterID: row.FilterID, UserID: row.UserID, Seen: row.Seen, Ready: row.Ready, TooBroad: row.TooBroad, Round: row.Round, WasRound: row.Round,
 		NotifiedAt: row.NotifiedAt, CheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
@@ -81,6 +83,25 @@ func filterAlert(ctx context.Context, q store.Querier, hub *notify.Hub, now time
 		save.Ready = false
 		return false, q.SaveIssueFilterAlert(ctx, save)
 	}
+	// Encendido con un token: vale lo más estrecho entre él y la cuenta. Revocado o vencido, el aviso se apaga, como las reglas.
+	limit, err := issues.AlertLimit(ctx, pool, row.FilterID, row.UserID)
+	if err != nil {
+		return false, err
+	}
+	within, alive, err := diferido.Actors(ctx, pool, now, authz.ActorOf(user), limit)
+	if err != nil {
+		return false, err
+	}
+	if !alive {
+		slog.InfoContext(ctx, "filtros: aviso apagado, su token ya no vale", "filtro", row.FilterID)
+		return false, q.DeleteIssueFilterAlert(ctx, store.DeleteIssueFilterAlertParams{FilterID: row.FilterID, UserID: row.UserID})
+	}
+	if reads, err = diferido.AllRead(ctx, q, within, row.ProjectID); err != nil {
+		return false, err
+	} else if !reads {
+		save.Ready = false
+		return false, q.SaveIssueFilterAlert(ctx, save)
+	}
 	project, err := q.GetProjectByID(ctx, row.ProjectID)
 	if err != nil {
 		return false, err
@@ -94,7 +115,7 @@ func filterAlert(ctx context.Context, q store.Querier, hub *notify.Hub, now time
 	if query.UsesMe() {
 		query = query.Resolve(user.Handle)
 	}
-	found, over, err := issues.Matching(ctx, q, conv.Project{ID: project.ID, OrgID: org.ID, OrgSlug: org.Slug, Slug: project.Slug}, query, issues.MaxFilterMatches)
+	found, over, err := issues.Matching(ctx, q, row.UserID, conv.Project{ID: project.ID, OrgID: org.ID, OrgSlug: org.Slug, Slug: project.Slug}, query, issues.MaxFilterMatches, within...)
 	if err != nil {
 		return false, err
 	}

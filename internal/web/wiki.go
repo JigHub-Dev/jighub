@@ -20,6 +20,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/conv"
 	"jighub/internal/gallery"
 	"jighub/internal/md"
 	"jighub/internal/quota"
@@ -30,8 +31,9 @@ import (
 
 func init() {
 	auditLabels[audit.WikiPageDelete] = "Borró una página de la wiki"
+	auditLabels[audit.WikiPageRestore] = "Restauró una página borrada de la wiki"
 	auditLabels[audit.WikiImageDelete] = "Borró una imagen de la wiki"
-	auditLabels[audit.WikiSettings] = "Cambió quién edita la wiki"
+	auditLabels[audit.WikiSettings] = "Cambió los ajustes de la wiki"
 }
 
 // wikiBodyLimit deja pasar una página de 256 KiB codificada en un formulario (hasta tres bytes por byte), con su título.
@@ -50,17 +52,21 @@ func isWikiImages(path string) bool {
 }
 
 func (s *Server) registerWiki(p *http.ServeMux) {
-	p.HandleFunc("GET /{org}/{proj}/wiki", s.project(s.wikiIndex))
+	p.HandleFunc("GET /{org}/{proj}/wiki", s.textGate(s.project(s.wikiIndex)))
+	p.HandleFunc("GET /{org}/{proj}/wiki.atom", s.project(s.wikiAtom)) // wiki_feed.go
 	p.HandleFunc("POST /{org}/{proj}/wiki", s.project(s.wikiCreate))
 	p.HandleFunc("GET /{org}/{proj}/wiki/nueva", s.project(s.wikiNew))
 	p.HandleFunc("GET /{org}/{proj}/wiki/{slug}", s.project(s.wikiShow))
 	p.HandleFunc("POST /{org}/{proj}/wiki/{slug}", s.project(s.wikiSave))
 	p.HandleFunc("GET /{org}/{proj}/wiki/{slug}/editar", s.project(s.wikiEdit))
+	p.HandleFunc("GET /{org}/{proj}/wiki/{slug}/enlazan", s.project(s.wikiBacklinks))
+	p.HandleFunc("POST /{org}/{proj}/wiki/{slug}/actualizar-enlaces", s.project(s.wikiRelink)) // wiki_actualizar.go
 	p.HandleFunc("GET /{org}/{proj}/wiki/{slug}/historia", s.project(s.wikiHistory))
 	p.HandleFunc("GET /{org}/{proj}/wiki/{slug}/version/{rev}", s.project(s.wikiVersion))
 	p.HandleFunc("GET /{org}/{proj}/wiki/{slug}/comparar", s.project(s.wikiCompare))
 	p.HandleFunc("POST /{org}/{proj}/wiki/{slug}/volver", s.project(s.wikiRestore))
 	p.HandleFunc("POST /{org}/{proj}/wiki/{slug}/borrar", s.project(s.wikiDelete))
+	p.HandleFunc("POST /{org}/{proj}/wiki/{slug}/fijar", s.project(s.wikiPin)) // wiki_fijar.go
 	// «-» no es la dirección de ninguna página (md.WikiSlug nunca empieza por guion).
 	p.HandleFunc("GET /{org}/{proj}/wiki/-/imagenes", s.project(s.wikiImages))
 	p.HandleFunc("POST /{org}/{proj}/wiki/-/imagenes", s.project(s.wikiImageUpload))
@@ -68,6 +74,11 @@ func (s *Server) registerWiki(p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/wiki/-/imagen/{id}/borrar", s.project(s.wikiImageDelete))
 	p.HandleFunc("POST /{org}/{proj}/wiki/-/ajustes", s.project(s.wikiSettings))
 	p.HandleFunc("GET /{org}/{proj}/wiki/-/p/{number}", s.project(s.wikiByNumber))
+	p.HandleFunc("GET /{org}/{proj}/wiki/-/borradas", s.project(s.wikiTrash))
+	p.HandleFunc("GET /{org}/{proj}/wiki/-/enlaces", s.project(s.wikiLinks))
+	p.HandleFunc("GET /{org}/{proj}/wiki/-/cambios", s.project(s.wikiChanges))
+	p.HandleFunc("POST /{org}/{proj}/wiki/-/borradas/{id}/restaurar", s.project(s.wikiUndelete))
+	s.registerWikiSuggestions(p) // wiki_sugerencias.go
 }
 
 // ---------- quién, errores y render ----------
@@ -147,11 +158,18 @@ type wikiIndexVM struct {
 	Access          wiki.Access
 	Why             string // por qué quien mira, con cuenta, no edita
 	MaintainersOnly bool
+	Suggest         bool // puede sugerir
+	SuggestionsOn   bool
+	OpenSuggestions int    // las abiertas que puede ver
+	Feed            string // canal de cambios para el autodescubrimiento; vacío si no lo hay (wiki_feed.go)
 }
 
 func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx, who := r.Context(), wikiWho(u)
 	vm := wikiIndexVM{Base: wikiBase(ref), Query: strings.TrimSpace(r.URL.Query().Get("q"))}
+	if s.announceFeeds(ctx) {
+		vm.Feed = wikiFeedHref(ref)
+	}
 	if utf8.RuneCountInString(vm.Query) > 100 || !utf8.ValidString(vm.Query) {
 		vm.Query = ""
 	}
@@ -173,7 +191,20 @@ func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref ProjectRe
 	if u != nil && vm.Access.Why != nil {
 		vm.Why = vm.Access.Why.Error()
 	}
+	if u != nil {
+		if vm.SuggestionsOn, err = s.wiki.SuggestionsOn(ctx, ref.Project.ID); err == nil {
+			vm.OpenSuggestions, err = s.wiki.OpenSuggestions(ctx, ref.Project, who)
+		}
+		if err != nil {
+			s.wikiFail(w, r, err)
+			return
+		}
+		vm.Suggest = vm.SuggestionsOn && s.wikiMaySuggest(ctx, ref, u, vm.Access)
+	}
 	vm.Page = s.wikiPage(w, r, ref, u, "Wiki")
+	if vm.Query == "" {
+		vm.Page.Meta = s.metaWikiIndex(ref, u, vm.Pages) // al compartir el enlace (seo_compartir.go)
+	}
 	s.render(w, r, http.StatusOK, wikiIndexView(vm))
 }
 
@@ -182,8 +213,13 @@ type wikiShowVM struct {
 	Base     string
 	Doc      wiki.Page
 	HTML     string
+	Index    []wikiHeading // solo en páginas con varios apartados
+	Menu     wikiExtra     // la «Barra lateral» y el «Pie de página» de la wiki (wiki_menu.go)
+	Footer   wikiExtra
 	Access   wiki.Access
 	LoggedIn bool
+	Suggest  bool // puede sugerir un cambio
+	Saved    bool // quien mira la tiene guardada para después (para_despues.go)
 }
 
 type wikiMissingVM struct {
@@ -218,8 +254,13 @@ func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := wikiShowVM{Base: wikiBase(ref), Doc: doc, HTML: html, Access: access, LoggedIn: u != nil}
+	vm := wikiShowVM{Base: wikiBase(ref), Doc: doc, HTML: html, Index: wikiIndexOf(html), Access: access, LoggedIn: u != nil}
+	vm.Saved = s.savedLater(ctx, ref, u, conv.SavedWikiPage, doc.Slug)
+	vm.Menu = s.wikiExtraOf(ctx, ref, who, slug, "wiki-menu-", wikiMenuSlugs)
+	vm.Footer = s.wikiExtraOf(ctx, ref, who, slug, "wiki-pie-", wikiFooterSlugs)
+	vm.Suggest = !doc.Hidden && s.wikiMaySuggest(ctx, ref, u, access)
 	vm.Page = s.wikiPage(w, r, ref, u, doc.Title, Crumb{Label: doc.Title})
+	vm.Page.Meta = s.metaWiki(ref, u, doc) // al compartir el enlace (seo_compartir.go)
 	s.render(w, r, http.StatusOK, wikiShowView(vm))
 }
 
@@ -470,7 +511,11 @@ func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref ProjectRef
 		s.wikiRefused(w, r, ref, u, err, vm)
 		return
 	}
-	s.avisoSet(w, "ok", "Página guardada.")
+	msg := "Página guardada."
+	if to != slug {
+		msg = "Página guardada con dirección nueva; la anterior sigue llevando aquí. En «Qué enlaza aquí» puedes actualizar los enlaces de otras páginas."
+	}
+	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, wikiBase(ref)+"/"+to, http.StatusSeeOther)
 }
 
@@ -538,7 +583,7 @@ func (s *Server) wikiDelete(w http.ResponseWriter, r *http.Request, ref ProjectR
 		s.wikiFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Página borrada. Su texto queda en Ajustes → Borrado hasta que se elimine.")
+	s.avisoSet(w, "ok", "Página borrada. Se puede restaurar desde «Borradas», en la wiki.")
 	http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)
 }
 
@@ -625,25 +670,32 @@ type wikiCompareVM struct {
 func (s *Server) wikiCompare(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx, who, slug := r.Context(), wikiWho(u), r.PathValue("slug")
 	q := r.URL.Query()
-	from, err1 := strconv.ParseInt(q.Get("de"), 10, 32)
-	to, err2 := strconv.ParseInt(q.Get("a"), 10, 32)
-	if err1 != nil || err2 != nil {
+	// Sin «a», la vigente; sin «de», la anterior a «a».
+	number := func(k string) (int32, bool) {
+		if q.Get(k) == "" {
+			return 0, true
+		}
+		n, err := strconv.ParseInt(q.Get(k), 10, 32)
+		return int32(n), err == nil && n > 0
+	}
+	from, ok1 := number("de")
+	to, ok2 := number("a")
+	if !ok1 || !ok2 {
 		s.notFound(w, r)
 		return
 	}
-	doc, a, err := s.wiki.Version(ctx, ref.Project, who, slug, int32(min(from, to)))
-	if err != nil {
+	if from > 0 && to > 0 {
+		from, to = min(from, to), max(from, to) // siempre de la más vieja a la más nueva
+	}
+	c, err := s.wiki.Compare(ctx, ref.Project, who, slug, from, to)
+	if err != nil && !errors.Is(err, wiki.ErrGone) {
 		s.wikiFail(w, r, err)
 		return
 	}
-	_, b, err := s.wiki.Version(ctx, ref.Project, who, slug, int32(max(from, to)))
-	if err != nil {
-		s.wikiFail(w, r, err)
-		return
-	}
-	vm := wikiCompareVM{Base: wikiBase(ref), Doc: doc, From: a, To: b, Missing: !a.Kept || !b.Kept}
+	doc := c.Page
+	vm := wikiCompareVM{Base: wikiBase(ref), Doc: doc, From: c.From, To: c.To, Missing: err != nil}
 	if !vm.Missing {
-		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, a.Body, b.Body)
+		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, c.From.Body, c.To.Body)
 	}
 	vm.Page = s.wikiPage(w, r, ref, u, "Comparar versiones de "+doc.Title, Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
 		Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, Crumb{Label: "Comparar"})
@@ -696,12 +748,15 @@ type wikiImageRow struct {
 	Src     string
 	Snippet string // lo que se pega en una página
 	Delete  bool
+	Hide    bool // quien modera la puede ocultar
+	Report  bool
 }
 
 type wikiImagesVM struct {
 	Page   Page
 	Base   string
 	Images []wikiImageRow
+	Hidden []wiki.HiddenImageInfo // solo para quien modera
 	Upload bool
 }
 
@@ -718,10 +773,16 @@ func (s *Server) wikiImages(w http.ResponseWriter, r *http.Request, ref ProjectR
 		return
 	}
 	vm := wikiImagesVM{Base: wikiBase(ref), Upload: access.Edit}
+	if s.canModerate(ctx, u, ref) {
+		if vm.Hidden, err = s.wiki.HiddenImages(ctx, ref.Project, who); err != nil {
+			s.wikiFail(w, r, err)
+			return
+		}
+	}
 	for _, i := range list {
 		mine := u != nil && i.ByID != nil && *i.ByID == u.ID
 		vm.Images = append(vm.Images, wikiImageRow{Image: i, Src: vm.Base + "/" + wiki.ImagePath(i.ID),
-			Snippet: "![" + i.Name + "](" + wiki.ImagePath(i.ID) + ")", Delete: !ref.Project.ArchivedAt.Valid && (mine && access.Edit || access.Moderator)})
+			Snippet: "![" + i.Name + "](" + wiki.ImagePath(i.ID) + ")", Delete: !ref.Project.ArchivedAt.Valid && (mine && access.Edit || access.Moderator), Hide: s.canModerate(ctx, u, ref), Report: !mine})
 	}
 	vm.Page = s.wikiPage(w, r, ref, u, "Imágenes de la wiki", Crumb{Label: "Imágenes"})
 	s.render(w, r, http.StatusOK, wikiImagesView(vm))
@@ -801,6 +862,9 @@ func (s *Server) wikiImage(w http.ResponseWriter, r *http.Request, ref ProjectRe
 		return
 	}
 	mime, data, err := s.wiki.Image(r.Context(), ref.Project, wikiWho(u), id)
+	if errors.Is(err, wiki.ErrNotFound) && s.canModerate(r.Context(), u, ref) { // quien modera sigue viendo la oculta
+		mime, data, err = s.wiki.HiddenImage(r.Context(), ref.Project, wikiWho(u), id)
+	}
 	if err != nil {
 		s.wikiFail(w, r, err)
 		return

@@ -20,9 +20,9 @@ VALUES ($1, 'running', 1, 1, now() - interval '10 minutes', '{}', $2::jsonb, 'de
 		}
 		return id
 	}
-	vivo := add("import_project", `{"latido": 9999999999}`)
-	mudo := add("import_project", `{"latido": 1}`)
-	sinLatido := add("mirror_sync", `{}`)
+	vivo := add(MigrateArgs{}.Kind(), `{"latido": 9999999999}`)
+	mudo := add(MigrateArgs{}.Kind(), `{"latido": 1}`)
+	sinLatido := add(PushMirrorArgs{}.Kind(), `{}`)
 	ajeno := add("refresh_all", `{}`)
 	copia := add("copy_project", `{"latido": 1}`)
 	// Recién vuelto de una espera: el latido es del intento anterior, pero acaba de arrancar.

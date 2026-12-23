@@ -35,7 +35,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 	}
 	pg := AuthPage{Title: "Entrar", Origin: s.origin, Providers: s.providerLinks(""), SSO: s.ssoAvailable(r.Context()), Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
-	pg.Signup = s.cfg.Signup
+	pg.Signup = s.signupPolicy(r.Context())
 	s.render(w, r, http.StatusOK, loginPage(pg))
 }
 

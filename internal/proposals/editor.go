@@ -64,13 +64,16 @@ func (s *Service) keepUnshown(ctx context.Context, p store.Project, cur Proposal
 		}
 		if resent {
 			out[j].Executable = out[j].Executable || c.Executable // el formulario no lo enseña
+			if c.ModeOnly() {
+				out[j].Executable, out[j].SetMode = c.Executable, true
+			}
 			continue
 		}
 		content := c.content
 		if it.action == actWrite {
 			content = it.content
 		}
-		out = append(out, FileInput{Path: c.Path, Content: content, Delete: c.Op == "delete", Executable: c.Executable})
+		out = append(out, FileInput{Path: c.Path, Content: content, Delete: c.Op == "delete", Executable: c.Executable, SetMode: c.ModeOnly()})
 	}
 	if len(stale) > 0 {
 		return nil, fail("No se subió nada: el tronco cambió %s y lo que propone la versión %d ahí ya no se junta solo, así que este formulario no puede conservarlo sin pisar el tronco. Sube un parche con la propuesta entera.",

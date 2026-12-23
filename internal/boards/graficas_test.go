@@ -130,14 +130,14 @@ func TestArchivedTallies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := e.svc.ArchivedTallies(ctx, e.board, f.ID, func(id uuid.UUID) bool { return id == e.p1.ID })
+	got, err := e.svc.ArchivedTallies(ctx, e.board, f.ID, func(id uuid.UUID) bool { return id == e.p1.ID }, uuid.Nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].N != 1 || !got[0].Closed || got[0].Iteration != f.Iterations[0].ID || got[0].ClosedOn.IsZero() {
 		t.Fatalf("archivados: %+v", got)
 	}
-	if none, err := e.svc.ArchivedTallies(ctx, e.board, f.ID, nil); err != nil || len(none) != 0 {
+	if none, err := e.svc.ArchivedTallies(ctx, e.board, f.ID, nil, uuid.Nil); err != nil || len(none) != 0 {
 		t.Fatalf("sin permisos: %v %+v", err, none)
 	}
 }

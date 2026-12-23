@@ -57,8 +57,18 @@ type ImportInput struct {
 	Milestone     *ImportMilestone
 	Type          string   // nombre del tipo en el origen; se pone solo si la organización tiene uno que corresponda
 	Assignees     []string // handles de jighub ya comprobados con MatchAssignees
-	Comments      []ImportComment
-	By            string // quién importó (handle), para el registro
+	Estimate      *int32   // en puntos (0 a MaxEstimate); como el tipo, solo se pone si el issue no tiene una
+	Due           string   // fecha límite AAAA-MM-DD; como el tipo, solo se pone si el issue no tiene una
+	// Locked bloquea la conversación al abrirlo (LockReason, uno de LockReasons; otro queda sin motivo). En uno que ya
+	// estaba no se toca: aquí pudieron abrirla.
+	Locked     bool
+	LockReason string
+	// Kind (issue, pregunta o idea) y Column (todo, doing o review) solo valen al abrirlo; vacíos, issue y todo.
+	Kind, Column string
+	Comments     []ImportComment
+	By           string // quién importó (handle), para el registro
+	// Pending deja anotado que al issue le falta algo que se hace después de guardarlo (SettleImport lo quita).
+	Pending bool
 }
 
 // ImportResult dice qué pasó con un issue.
@@ -79,6 +89,8 @@ type ImportState struct {
 	Comments      int
 	// Moved: el issue se transfirió a otro proyecto; volver a importar aquí no toca el original (lo reabriría).
 	Moved bool
+	// Pending: una importación anterior lo guardó y no llegó a completarlo.
+	Pending bool
 }
 
 // ImportStateOf dice si el issue de origen ya se importó, hasta qué cambio y con cuántos comentarios.
@@ -97,7 +109,12 @@ func (s *Service) ImportStateOf(ctx context.Context, p conv.Project, source stri
 	if err != nil {
 		return ImportState{}, err
 	}
-	return ImportState{Known: true, Number: int(r.IssueNumber), SourceUpdated: r.SourceUpdatedAt.Time, Comments: len(ids), Moved: moved}, nil
+	return ImportState{Known: true, Number: int(r.IssueNumber), SourceUpdated: r.SourceUpdatedAt.Time, Comments: len(ids), Moved: moved, Pending: r.Pending}, nil
+}
+
+// SettleImport anota que al issue de origen ya no le falta nada por traer.
+func (s *Service) SettleImport(ctx context.Context, p conv.Project, source string, number int) error {
+	return s.q.SettleIssueImport(ctx, store.SettleIssueImportParams{ProjectID: p.ID, Source: source, SourceNumber: int32(number)})
 }
 
 // MatchAssignees separa a los asignados de origen: los que son un handle de jighub que participa en el proyecto o tiene
@@ -338,7 +355,16 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 			}
 			res.Number = int(iss.Number)
 			res.Created, res.Changed = true, true
-			if err := q.InsertIssueImport(ctx, store.InsertIssueImportParams{ProjectID: p.ID, Source: in.Source, SourceNumber: int32(in.SourceNumber), IssueNumber: iss.Number, SourceUpdatedAt: tstz(in.SourceUpdated), ImportedBy: in.By}); err != nil {
+			if in.Locked {
+				reason := in.LockReason
+				if !has(LockReasons, reason) {
+					reason = ""
+				}
+				if err := q.SetIssueLock(ctx, store.SetIssueLockParams{ProjectID: p.ID, Number: iss.Number, Locked: true, LockReason: reason}); err != nil {
+					return err
+				}
+			}
+			if err := q.InsertIssueImport(ctx, store.InsertIssueImportParams{ProjectID: p.ID, Source: in.Source, SourceNumber: int32(in.SourceNumber), IssueNumber: iss.Number, SourceUpdatedAt: tstz(in.SourceUpdated), ImportedBy: in.By, Pending: in.Pending}); err != nil {
 				return err
 			}
 		}
@@ -354,6 +380,24 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 				if n > 0 && known {
 					res.Changed = true
 				}
+			}
+		}
+		if in.Estimate != nil && iss.Estimate == nil && *in.Estimate >= 0 && *in.Estimate <= MaxEstimate {
+			n, err := q.SetIssueEstimate(ctx, store.SetIssueEstimateParams{ProjectID: p.ID, Number: iss.Number, Estimate: in.Estimate})
+			if err != nil {
+				return err
+			}
+			if n > 0 && known {
+				res.Changed = true
+			}
+		}
+		if due, err := ParseDue(in.Due); err == nil && due.Valid && !iss.DueOn.Valid {
+			n, err := q.SetImportedIssueDue(ctx, store.SetImportedIssueDueParams{ProjectID: p.ID, Number: iss.Number, DueOn: due, DueQuiet: QuietDue(due, time.Now())})
+			if err != nil {
+				return err
+			}
+			if n > 0 && known {
+				res.Changed = true
 			}
 		}
 		if known {
@@ -439,7 +483,7 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 			return err
 		}
 		if known {
-			return q.TouchIssueImport(ctx, store.TouchIssueImportParams{ProjectID: p.ID, Source: in.Source, SourceNumber: int32(in.SourceNumber), SourceUpdatedAt: tstz(in.SourceUpdated), ImportedBy: in.By})
+			return q.TouchIssueImport(ctx, store.TouchIssueImportParams{ProjectID: p.ID, Source: in.Source, SourceNumber: int32(in.SourceNumber), SourceUpdatedAt: tstz(in.SourceUpdated), ImportedBy: in.By, Pending: in.Pending})
 		}
 		return nil
 	})
@@ -456,8 +500,16 @@ func (s *Service) importNew(ctx context.Context, q *store.Queries, p conv.Projec
 	if updated.IsZero() || updated.Before(in.CreatedAt) {
 		updated = in.CreatedAt
 	}
+	kind, column := "issue", "todo"
+	if in.Kind == "pregunta" || in.Kind == "idea" {
+		kind = in.Kind
+	}
+	// La columna solo dice algo de un issue abierto.
+	if in.Open && (in.Column == "doing" || in.Column == "review") {
+		column = in.Column
+	}
 	params := store.InsertIssueImportedParams{
-		ProjectID: p.ID, Number: int32(n), Title: title, State: "open", AuthorName: in.Author, MilestoneID: milestoneID,
+		ProjectID: p.ID, Number: int32(n), Title: title, Kind: kind, Status: column, State: "open", AuthorName: in.Author, MilestoneID: milestoneID,
 		CreatedAt: tstz(in.CreatedAt), UpdatedAt: tstz(updated),
 	}
 	if !in.Open {

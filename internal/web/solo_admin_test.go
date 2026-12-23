@@ -69,7 +69,7 @@ func TestSoloLaAdministracionLlegaAJig(t *testing.T) {
 	e.cookie = e.loginAs(t, "bob")
 	_, mark := written(0)
 
-	for _, p := range []string{"/nuevo", "/importar", "/migrar/github", "/equipo/jig/derivar", "/equipo/jig/editar/README.md", "/equipo/jig/crear/", "/equipo/jig/eliminar/README.md", "/equipo/jig/mover/README.md", "/equipo/jig/nueva-carpeta/", "/bienvenida", "/proyectos", "/equipo/jig/contribuir"} {
+	for _, p := range []string{"/nuevo", "/migrar/github", "/equipo/jig/derivar", "/equipo/jig/editar/README.md", "/equipo/jig/crear/", "/equipo/jig/eliminar/README.md", "/equipo/jig/mover/README.md", "/equipo/jig/nueva-carpeta/", "/bienvenida", "/proyectos", "/equipo/jig/contribuir"} {
 		if w := e.get(t, p); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Crear proyectos se abrirá pronto.") {
 			t.Errorf("GET %s: %d, sin la frase", p, w.Code)
 		}
@@ -88,7 +88,7 @@ func TestSoloLaAdministracionLlegaAJig(t *testing.T) {
 		"/equipo/jig/editar":                     {"orig": {"README.md"}, "content": {"x"}},
 		"/equipo/jig/eliminar":                   {"orig": {"README.md"}},
 		"/equipo/jig/mover":                      {"ruta_orig": {"README.md"}},
-		"/equipo/jig/vista-previa-readme":        {"content": {"x"}},
+		"/equipo/jig/vista-previa-archivo":       {"content": {"x"}},
 		"/equipo/jig/verificacion/cancelar":      {},
 		"/equipo/jig/aprobaciones/1/aprobar":     {},
 		"/equipo/jig/aprobaciones/1/rechazar":    {"motivo": {"no"}},
@@ -97,7 +97,6 @@ func TestSoloLaAdministracionLlegaAJig(t *testing.T) {
 		"/equipo/jig/marcadores/borrar":          {"nombre": {"v1"}},
 		"/equipo/jig/troncos":                    {"nombre": {"otro"}, "proposito": {"x"}},
 		"/equipo/jig/troncos/cerrar":             {"nombre": {"otro"}},
-		"/equipo/jig/ajustes/espejo":             {"url": {"https://example.com/x.git"}},
 		"/equipo/jig/ajustes/borrar":             {"confirmacion": {"jig"}},
 		"/equipo/jig/cambio/1/sugerencia/000001": {"accion": {"aplicar"}},
 		"/equipo/jig/cambio/1/sugerencias":       {"s": {"000001:1"}},

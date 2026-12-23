@@ -3,15 +3,19 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/replies"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -51,8 +55,14 @@ type RepliesVM struct {
 	EditError map[string]string // id de la respuesta -> motivo del último intento fallido
 }
 
-// RepliesPickerVM es el fragmento del selector del cuadro de comentario.
-type RepliesPickerVM struct{ Rows []ReplyRow }
+// RepliesPickerVM es el fragmento del selector del cuadro de comentario: lo de la persona y, al comentar en un proyecto, sus
+// plantillas y las de su organización, con las variables puestas.
+type RepliesPickerVM struct {
+	Rows         []ReplyRow
+	Project, Org []ReplyRow
+	// ProjectHref y OrgHref son dónde se ven y administran; vacíos si no hay nada que enseñar ahí.
+	ProjectHref, OrgHref string
+}
 
 func replyRow(r replies.Reply) ReplyRow {
 	first, _, _ := strings.Cut(r.Body, "\n")
@@ -199,7 +209,9 @@ func (s *Server) replyDelete(w http.ResponseWriter, r *http.Request, u store.Use
 	http.Redirect(w, r, "/ajustes/respuestas", http.StatusSeeOther)
 }
 
-// repliesPicker devuelve el contenido del selector: lo pide el cuadro de comentario al abrirlo (hx-get). Solo lectura.
+// repliesPicker devuelve el contenido del selector: lo pide el cuadro de comentario al abrirlo (hx-get). Solo lectura. Con
+// ?en=org/proyecto trae también las plantillas compartidas y pone las variables ({autor}, {yo}, {proyecto}, {numero}); la isla
+// del diff lo pide como JSON.
 func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	if !s.canReplies(r, u) {
 		s.notFound(w, r)
@@ -210,12 +222,111 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus respuestas guardadas", err.Error())
 		return
 	}
+	q := r.URL.Query()
+	vars := replies.Vars{Me: u.Handle, Author: q.Get("autor")}
+	if n, err := strconv.ParseUint(q.Get("n"), 10, 32); err == nil && n > 0 {
+		vars.Number = strconv.FormatUint(n, 10)
+	}
 	vm := RepliesPickerVM{}
+	shared, err := s.pickerShared(r, u, q.Get("en"), &vars, &vm)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las plantillas del proyecto", err.Error())
+		return
+	}
 	for _, x := range list {
+		x.Body = replies.Fill(x.Body, vars)
 		vm.Rows = append(vm.Rows, replyRow(x))
 	}
+	for _, x := range shared {
+		row := replyRow(replies.Reply{ID: x.ID, Title: x.Title, Body: replies.Fill(x.Body, vars)})
+		if x.Project {
+			vm.Project = append(vm.Project, row)
+		} else {
+			vm.Org = append(vm.Org, row)
+		}
+	}
 	noStore(w)
+	if wantsJSON(r) {
+		s.writeJSON(w, http.StatusOK, pickerJSON(vm))
+		return
+	}
 	s.render(w, r, http.StatusOK, repliesPickerList(vm))
+}
+
+// pickerShared lee las plantillas que u ve al comentar en «org/proyecto». La dirección del selector no lleva la organización:
+// se fija aquí (rls.go). Un proyecto que no existe o que no ve no añade nada.
+func (s *Server) pickerShared(r *http.Request, u store.User, en string, vars *replies.Vars, vm *RepliesPickerVM) ([]replies.Shared, error) {
+	orgSlug, projSlug, found := strings.Cut(en, "/")
+	if !found {
+		return nil, nil
+	}
+	org, err := s.q.GetOrgBySlug(r.Context(), orgSlug)
+	if err != nil {
+		return nil, ignoreNoRows(err)
+	}
+	ctx := rls.WithOrg(r.Context(), org.ID)
+	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: projSlug})
+	if err != nil {
+		return nil, ignoreNoRows(err)
+	}
+	actor := authz.ActorOf(u)
+	if !s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(p)) {
+		return nil, nil
+	}
+	vars.Project = org.Slug + "/" + p.Slug
+	list, err := replies.New(s.q).Visible(ctx, s.authz, actor, p)
+	if err != nil {
+		return nil, err
+	}
+	ref := ProjectRef{Org: org, Project: p}
+	if s.authz.Member(ctx, actor, authz.ProjectRes(p)) {
+		vm.ProjectHref = ref.Base() + "/ajustes/plantillas-de-respuesta"
+	}
+	if role, err := s.authz.OrgRole(ctx, actor, org.ID); err == nil && role != authz.RoleNone {
+		vm.OrgHref = "/orgs/" + org.Slug + "/plantillas-de-respuesta"
+	}
+	return list, nil
+}
+
+func ignoreNoRows(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+type pickerReplyJSON struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	Group string `json:"group"`
+}
+
+func pickerJSON(vm RepliesPickerVM) map[string][]pickerReplyJSON {
+	out := []pickerReplyJSON{}
+	for _, g := range []struct {
+		name string
+		rows []ReplyRow
+	}{{"Tuyas", vm.Rows}, {"Del proyecto", vm.Project}, {"De la organización", vm.Org}} {
+		for _, x := range g.rows {
+			out = append(out, pickerReplyJSON{Title: x.Title, Text: x.Body, Group: g.name})
+		}
+	}
+	return map[string][]pickerReplyJSON{"replies": out}
+}
+
+// replyPickerURL es de dónde pide un cuadro de comentario sus respuestas, con las variables de su conversación: el proyecto, el
+// número con que acaba la dirección de la conversación y quién la abrió.
+func replyPickerURL(projectBase, convBase, author string) string {
+	q := url.Values{"en": {strings.TrimPrefix(projectBase, "/")}}
+	if n := path.Base(convBase); n != "" {
+		if _, err := strconv.ParseUint(n, 10, 32); err == nil {
+			q.Set("n", n)
+		}
+	}
+	if author != "" {
+		q.Set("autor", author)
+	}
+	return "/ajustes/respuestas/selector?" + q.Encode()
 }
 
 func charsText(n, max int) string { return strconv.Itoa(n) + " de " + strconv.Itoa(max) }

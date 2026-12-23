@@ -14,9 +14,9 @@ import (
 // sin entrarlo (nadaEntra) no deja esa duda.
 
 // repetiblePorID son las escrituras que se pueden volver a enviar aunque la primera saliera: jigd comprueba el estado y contesta lo
-// de la primera vez para un mismo `id` (land, graft, revert, blob_put, project_create, git_import), o repetirla no cambia
+// de la primera vez para un mismo `id` (land, graft, revert, blob_put, project_create), o repetirla no cambia
 // nada (project_access, project_group, blob_missing).
-var repetiblePorID = map[string]bool{"land": true, "graft": true, "revert": true, "blob_missing": true, "blob_put": true, "project_create": true, "git_import": true, "project_access": true, "project_group": true}
+var repetiblePorID = map[string]bool{"land": true, "graft": true, "revert": true, "blob_missing": true, "blob_put": true, "project_create": true, "project_access": true, "project_group": true}
 
 // DefaultWait es lo más que el servidor espera a que jigd vuelva (WaitFor).
 const DefaultWait = 15 * time.Second
@@ -109,6 +109,12 @@ func (c *Client) sendWaiting(ctx context.Context, op string, args map[string]any
 		dudosa = dudosa || MaybeDone(err)
 		if !errors.Is(err, ErrUnavailable) {
 			c.downSince.Store(0) // jigd contestó (aunque fuera con un error suyo)
+			return err
+		}
+		if errors.Is(ctx.Err(), context.Canceled) { // quien pedía se fue: no dice nada de jigd
+			if dudosa && !MaybeDone(err) {
+				return quizaHecha{err}
+			}
 			return err
 		}
 		ahora := time.Now()

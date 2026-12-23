@@ -24,6 +24,8 @@ type fakeJig struct {
 	created []string
 	closed  []jigd.TrunkCloseInput
 	failNew error
+	// principalGrafts es lo que `Client.Trunks` deja en la fila de `principal`.
+	principalGrafts []jigd.GraftedChange
 }
 
 func (f *fakeJig) openCount() int {
@@ -38,7 +40,7 @@ func (f *fakeJig) openCount() int {
 
 // Trunks da las filas como jig: toda la que no es `principal` trae `pending_graft`.
 func (f *fakeJig) Trunks(context.Context, string) (jigd.TrunksResult, error) {
-	all := []jigd.TrunkInfo{{Name: "principal", State: "abierto", Tip: 70, Keep: true}}
+	all := []jigd.TrunkInfo{{Name: "principal", State: "abierto", Tip: 70, Keep: true, GraftedChanges: f.principalGrafts}}
 	for _, t := range f.trunks {
 		if t.PendingGraft == nil {
 			t.PendingGraft = &jigd.PendingGraft{To: "principal"}
@@ -125,7 +127,7 @@ func (f *fakeJig) MarkDelete(ctx context.Context, _, name, _, _ string) error {
 	return &jigd.Error{Code: "NotFound", Message: "no existe"}
 }
 
-func setup(t *testing.T, f *fakeJig) (*trunks.Service, store.Project) {
+func setup(t *testing.T, f trunks.Jig) (*trunks.Service, store.Project) {
 	t.Helper()
 	pool := dbtest.Pool(t)
 	q := store.New(pool)
@@ -249,6 +251,26 @@ func TestMarkers(t *testing.T) {
 func ptr(v uint64) *uint64 { return &v }
 
 func msp(v int64) *int64 { return &v }
+
+// Lo llevado de `principal` a una versión tiene que verse en ella: de ahí salen «qué le falta» y «dónde está ya un cambio».
+func TestListCopiesPrincipalGraftsIntoTheirTrunk(t *testing.T) {
+	f := &fakeJig{
+		max:             8,
+		trunks:          []jigd.TrunkInfo{{Name: "v1", State: "abierto", Origin: &jigd.Origin{Trunk: "principal", Tx: 50}, Tip: 2}},
+		principalGrafts: []jigd.GraftedChange{{Trunk: "v1", Tx: 2, From: 66, To: 66, Exact: true}},
+	}
+	s, p := setup(t, f)
+	ts, _, _, err := s.List(context.Background(), p, trunks.PrincipalState{Tip: 70})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ts) != 2 || len(ts[1].GraftsIn) != 1 {
+		t.Fatalf("injertos que entraron a v1: %+v", ts)
+	}
+	if g := ts[1].GraftsIn[0]; g.FromTrunk != "principal" || g.FromTx != 66 || g.ToTx != 2 {
+		t.Fatalf("injerto: %+v", g)
+	}
+}
 
 func TestListMapsTrunksFromJig(t *testing.T) {
 	f := &fakeJig{

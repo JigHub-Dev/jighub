@@ -1,9 +1,73 @@
 package web
 
 import (
+	"strings"
+
+	"jighub/internal/issues"
 	"jighub/internal/proposals"
 	"jighub/internal/web/ui"
 )
+
+// propAssigneesPanel es «Asignados» de una propuesta, como el de un issue.
+templ propAssigneesPanel(vm PropVM) {
+	if vm.CanAssign || len(vm.Assignees) > 0 {
+		<section class="caja" id="asignados">
+			<header class="caja-cab"><h2>Asignados</h2></header>
+			<div class="caja-cuerpo">
+				if len(vm.Assignees) == 0 {
+					<p class="mut">Sin asignar. Puede ser una persona o un agente.</p>
+				} else {
+					<ul class="iss-asig" role="list">
+						for _, a := range vm.Assignees {
+							<li>
+								@ui.Cuenta(a.Name, a.Kind == "agent")
+								@estadoJunto(estadoDe(vm.Estados, a.Name))
+								if vm.CanAssign {
+									<form method="post" action={ templ.SafeURL(vm.Base() + "/asignados") }>
+										<input type="hidden" name="volver" value={ vm.Base() }/>
+										<input type="hidden" name="quitar" value={ a.Name }/>
+										<button class="boton-icono" type="submit" aria-label={ "Quitar a " + a.Name }>@ui.Icon("x")</button>
+									</form>
+								}
+							</li>
+						}
+					</ul>
+				}
+				if vm.CanAssign && len(vm.People) > 0 {
+					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/asignados") }>
+						<input type="hidden" name="volver" value={ vm.Base() }/>
+						<label class="sr" for="asig-sel">Asignar a</label>
+						<select class="entrada" id="asig-sel" name="asignado">
+							<optgroup label="Personas">
+								for _, p := range vm.People {
+									if p.Kind == "person" && !assignedTo(issues.Issue{Assignees: vm.Assignees}, p.Name) {
+										<option value={ p.Name }>{ nombreConEstado(vm.Estados, p.Name) }</option>
+									}
+								}
+							</optgroup>
+							<optgroup label="Agentes">
+								for _, p := range vm.People {
+									if p.Kind == "agent" && !assignedTo(issues.Issue{Assignees: vm.Assignees}, p.Name) {
+										<option value={ p.Name }>{ nombreConEstado(vm.Estados, p.Name) }</option>
+									}
+								}
+							</optgroup>
+						</select>
+						<button class="btn btn-secundario btn-pequeno" type="submit">Asignar</button>
+					</form>
+				}
+				if vm.CanAssign {
+					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/asignados") }>
+						<input type="hidden" name="volver" value={ vm.Base() }/>
+						<label class="sr" for="asig-agente">Nombre de un agente nuevo</label>
+						<input class="entrada" id="asig-agente" name="agente" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Agente nuevo: claude-1"/>
+						<button class="btn btn-secundario btn-pequeno" type="submit">Asignar agente</button>
+					</form>
+				}
+			</div>
+		</section>
+	}
+}
 
 // propReviewersPanel es «Revisión pedida» de una propuesta.
 templ propReviewersPanel(vm PropVM) {
@@ -19,9 +83,10 @@ templ propReviewersPanel(vm PropVM) {
 							<li>
 								<div class="solic-fila">
 									@ui.Cuenta(r.Handle, r.Kind == "agent")
+									@estadoJunto(estadoDe(vm.Estados, r.Handle))
 									<span class="mut">
 										if r.Answered {
-											comentó
+											respondió
 										} else {
 											pendiente desde
 											@ui.TimeEl(r.At)
@@ -39,11 +104,50 @@ templ propReviewersPanel(vm PropVM) {
 						}
 					</ul>
 				}
+				if len(vm.Owners) > 0 {
+					<p class="mut">Según CODEOWNERS:</p>
+					<ul class="solic-lista" role="list">
+						for _, o := range vm.Owners {
+							<li>
+								<div class="solic-fila">
+									<span>{ o.Owner }</span>
+									@estadoJunto(estadoDe(vm.Estados, o.Owner))
+									<span class="mut">{ strings.Join(o.Paths, ", ") }</span>
+								</div>
+								<form method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
+									<input type="hidden" name="quien" value={ o.Owner }/>
+									<input type="hidden" name="volver" value={ vm.Base() }/>
+									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir<span class="sr"> revisión a { o.Owner }</span></span></button>
+								</form>
+							</li>
+						}
+					</ul>
+				}
+				if len(vm.Authors) > 0 {
+					<p class="mut">Según quién escribió lo que cambia:</p>
+					<ul class="solic-lista" role="list">
+						for _, a := range vm.Authors {
+							<li>
+								<div class="solic-fila">
+									@ui.Cuenta(a.User, a.Kind == "agent")
+									@estadoJunto(estadoDe(vm.Estados, a.User))
+									<span class="mut">{ a.Why() }</span>
+								</div>
+								<form method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
+									<input type="hidden" name="quien" value={ a.User }/>
+									<input type="hidden" name="volver" value={ vm.Base() }/>
+									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir<span class="sr"> revisión a { a.User }</span></span></button>
+								</form>
+							</li>
+						}
+					</ul>
+				}
 				if vm.CanAsk && vm.P.State == proposals.StateOpen {
 					<form class="solic-nueva" method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
 						<input type="hidden" name="volver" value={ vm.Base() }/>
 						<label class="sr" for="rev-quien">Usuario o equipo a quien pedírsela</label>
 						<input class="entrada" id="rev-quien" name="quien" type="text" required maxlength="100" autocomplete="off" placeholder="Usuario u organización/equipo"/>
+						<label class="solic-uno"><input type="checkbox" name="uno" value="1"/> Si es un equipo, solo a una persona</label>
 						<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir revisión</span></button>
 					</form>
 				}

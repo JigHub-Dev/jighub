@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,18 +23,27 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/aparatos"
 	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/bitacora"
 	"jighub/internal/claves"
+	"jighub/internal/comprobar"
 	"jighub/internal/congelacion"
+	"jighub/internal/cuentas"
 	"jighub/internal/estadisticas"
 	"jighub/internal/fragmentos"
+	"jighub/internal/informeuso"
+	"jighub/internal/integridad"
+	"jighub/internal/jobs"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/obs"
 	"jighub/internal/onboarding"
+	"jighub/internal/presupuesto"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
+	"jighub/internal/ritmo"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -59,18 +69,27 @@ type Deps struct {
 	Accounts *accounts.Service
 	// Apps es el directorio de aplicaciones (aplicaciones.go). nil: esas rutas contestan 503.
 	Apps *oauthsrv.Service
+	// Sessions son las sesiones y aparatos de la cuenta (aparatos.go). nil: esas rutas contestan 503.
+	Sessions *aparatos.Service
+	// Activity dice qué hizo un agente (agente_actividad.go). nil: esas rutas contestan 503.
+	Activity *bitacora.Service
 }
 
 // API es el manejador de /api/v1.
 type API struct {
-	d    Deps
-	au   *audit.Recorder
-	mux  *http.ServeMux
-	iss  IssueTools    // issues.go
-	prop ProposalTools // propuestas.go
-	rel  ReleaseTools  // versiones.go
+	d     Deps
+	au    *audit.Recorder
+	mux   *http.ServeMux
+	iss   IssueTools         // issues.go
+	auto  AutomationTools    // automatizaciones.go
+	prop  ProposalTools      // propuestas.go
+	rel   ReleaseTools       // versiones.go
+	forks ForkTools          // derivados.go
+	whole ProjectExportTools // exportar_proyecto.go
 	// agentLimits son los topes por agente (topes_agente.go).
 	agentLimits *topesagente.Service
+	consumption ConsumptionTools // consumo.go
+	budgets     *presupuesto.Service
 	pkg         PackageTools    // Paquetes (paquetes.go)
 	checks      CheckTools      // checks.go
 	dep         DeploymentTools // despliegues.go
@@ -78,10 +97,33 @@ type API struct {
 	com         CommunityTools  // comunidad.go: bloqueos, interruptor y límites en las escrituras
 	wiki        *wiki.Service   // wiki.go
 	purged      *purgados.List  // avisos.go
+	mailOn      bool            // hoy.go: la instalación envía correo
 	t           Tools           // tools.go
 	sites       SiteTools       // sitios.go: solo con dominio de sitios
+	health      HealthSource    // salud.go: comprobaciones de la instalación
 	files       IssueFileTools  // issues_archivo.go
 	images      IssueImageTools // issues_imagenes.go: solo con JIGHUB_ISSUE_IMAGES
+
+	support func(context.Context) string // soporte.go: el informe de soporte
+
+	integrity    func(context.Context) integridad.Informe // integridad.go
+	integrityJob integridad.Fondo                         // integridad_fondo.go
+
+	mailTest func(context.Context, string) []comprobar.Resultado // correo_prueba.go
+
+	jobsControl jobs.Control // trabajos_fondo.go
+
+	accountList func(context.Context, cuentas.Filtro) ([]cuentas.Cuenta, error) // accesos.go
+	// registration cuenta quién puede crear una cuenta (altas.go).
+	registration func(context.Context) (RegistrationStatus, error)
+
+	projectImage ProjectImageTools // proyectos_imagen.go
+	design       DesignTools       // diseno.go
+	archive      ArchiveTools      // archivo_codigo.go
+	avatar       AvatarTools       // foto_perfil.go
+
+	reviewTools func() accounts.ReviewTools // revision_de_accesos.go
+
 	// figures recuerda un minuto las estadísticas calculadas (estadisticas.go).
 	figures estadisticas.Guardadas
 	// plantillas_proyecto.go; nil: esas rutas contestan 503.
@@ -94,7 +136,8 @@ type API struct {
 	commitLim   *limiter
 	usage       *apiusage.Recorder // uso.go; nil: no se cuenta
 	commitKeys  commitKeys
-	analysisLim *limiter // envíos de informes por proyecto (analisis.go)
+	idem        idemStore // idempotencia.go: `Idempotency-Key` en los demás POST
+	analysisLim *limiter  // envíos de informes por proyecto (analisis.go)
 	routes      []string
 
 	// orgPerMinute es el tope por organización del modo cloud (limite_org.go).
@@ -108,6 +151,37 @@ type API struct {
 
 	specMu sync.Mutex
 	spec   *Spec // la especificación resuelta; se descarta si se registra otra ruta
+	// sources importa issues de otro sitio (issues_importar.go).
+	sources IssueSourceTools
+	// migrations es /migrar por la API (migraciones.go).
+	migrations   MigrationTools
+	jigAccess    JigAccess    // primeros_pasos.go
+	accountSteps AccountSteps // bienvenida.go
+	// maintenance es el interruptor del mantenimiento (mantenimiento.go).
+	maintenance MaintenanceSwitch
+	// limits son los límites de peticiones que cambia quien administra (limite_instalacion.go); nil: rige la configuración.
+	limits *ritmo.Live
+	// usageReport arma el informe de uso (uso_instalacion.go).
+	usageReport func(context.Context, int) (informeuso.Informe, error)
+	// metering resume la medición de un mes (medicion_instalacion.go).
+	metering func(context.Context, time.Time) (informeuso.Medicion, error)
+	help     HelpSource // ayuda.go
+	// instanceCaps son los topes de toda la instalación (topes_instalacion.go).
+	instanceCaps InstanceCapsStore
+	// serviceStatus es la página de estado del servicio (estado_instalacion.go).
+	serviceStatus ServiceStatusTools
+	// backups son el estado y el pedido de respaldos (respaldos_instalacion.go).
+	backups BackupTools
+	// leftovers son las importaciones sin terminar (importaciones_instalacion.go).
+	leftovers ImportLeftoverTools
+	// setupSteps arma los primeros pasos de la instalación (pasos_instalacion.go).
+	setupSteps func(context.Context, authz.Actor) ([]SetupStep, error)
+	// Las esperas de «?wait=» en los eventos (eventos_espera.go).
+	waits    eventWaits
+	stopping context.Context
+
+	// dispatch es por donde entra cada lectura de GET /api/v1/batch (lecturas_juntas.go).
+	dispatch http.Handler
 }
 
 // handle registra una ruta y la anota: el documento OpenAPI y su prueba salen de esta lista.
@@ -143,28 +217,57 @@ func New(d Deps) *API {
 	}
 	a := &API{d: d, au: audit.New(d.Q), mux: http.NewServeMux(), lim: newLimiter(time.Minute), orgAgentsPerMinute: d.TokenPerMinute}
 	a.handle("GET /api/v1/user", a.need(a.user))
+	a.handle("GET /api/v1/instance/health", a.need(a.instanceHealth)) // salud.go
+	a.handle(uploadInfoRoute, a.need(a.uploadInfo))                   // subida.go
 	a.handle("GET /api/v1/orgs", a.need(a.orgs))
 	a.handle("GET /api/v1/orgs/{org}", a.need(a.org))
 	a.handle("GET /api/v1/orgs/{org}/members", a.need(a.members))
+	a.registerTeams()               // equipos.go
+	a.registerTeamWrites()          // equipos_gestion.go
+	a.registerTeamJoins()           // equipos_peticiones.go
+	a.registerOrgAnnouncement()     // aviso_org.go
+	a.registerProjectAnnouncement() // anuncio_proyecto.go
+	a.registerPendingInvites()      // invitaciones_pendientes.go
+	a.handle(customRolesRoute, a.need(a.customRoles))
 	a.handle("GET /api/v1/orgs/{org}/outside-collaborators", a.need(a.outsideCollaborators))
+	a.registerOutsideRemove()  // externos_quitar.go
+	a.registerIssueTypes()     // tipos_de_issue.go
+	a.registerOrgVisibility()  // visibilidad_org.go
+	a.registerProjectLeave()   // proyecto_salir.go
+	a.registerAccessRequests() // accesos_peticiones.go
 	a.handle("GET /api/v1/orgs/{org}/projects", a.any(a.orgProjects))
 	a.handle("GET /api/v1/projects", a.any(a.projects))
 	a.handle("GET /api/v1/projects/{org}/{project}", a.any(a.project))
 	a.registerAccounts()
 	a.registerHours()
 	a.registerRules()
+	a.registerMemberPrivileges()
 	a.registerNewProjects() // ajustes_proyectos_nuevos.go
 	a.registerProperties()
 	a.registerSettingsCopy()
 	a.registerAutolinks()
 	a.registerAuthorship()
 	a.registerStats()
+	a.registerReliability() // estadisticas_fiabilidad.go
 	a.registerTraffic()
 	a.registerCodeSearch()
 	a.registerSymbolUses()
+	a.registerExternalDefinitions()
+	a.registerImpact()
 	a.registerChangeSearch()
 	a.registerTicketSearch()
+	a.registerDiscussionSearch()
+	a.registerQuestionSearch()      // busqueda_preguntas.go
+	a.registerChangeCommentSearch() // busqueda_comentarios_cambios.go
 	a.registerSavedReplies()
+	a.registerReplyTemplates() // plantillas_respuesta.go
+	a.registerSavedSearches()
+	a.registerSummaries()    // resumenes.go
+	a.registerVisits()       // visitas.go
+	a.registerPins()         // fijados.go
+	a.registerParticipants() // participantes.go
+	a.registerReminders()    // recordatorios.go
+	a.registerUnread()       // pendientes.go
 	a.registerFragments()
 	a.registerCommunity()
 	a.registerApps()
@@ -173,7 +276,64 @@ func New(d Deps) *API {
 	a.registerFreeze()
 	a.registerToday()
 	a.registerAgentLimits() // topes_agente.go
+	a.registerSupport()     // soporte.go
+	a.registerIntegrity()
+	a.registerMailTest()
+	a.registerInstanceAnnouncement()
+	a.registerInstanceJobs()
+	a.registerMaintenance()         // mantenimiento.go
+	a.registerInstanceLimits()      // limite_instalacion.go
+	a.registerInstanceAlerts()      // alertas_instalacion.go
+	a.registerInstanceUsage()       // uso_instalacion.go
+	a.registerServiceStatus()       // estado_instalacion.go
+	a.registerInstanceBackups()     // respaldos_instalacion.go
+	a.registerInstanceSites()       // sitios_instalacion.go
+	a.registerInstanceSetup()       // pasos_instalacion.go
+	a.registerAccountLimits()       // topes_cuenta.go
+	a.registerImportLeftovers()     // importaciones_instalacion.go
+	a.registerAppReviews()          // aplicaciones_instalacion.go
+	a.registerInstanceSuspensions() // suspensiones_instalacion.go
+	a.registerInstanceMetering()    // medicion_instalacion.go
+	a.registerInactiveAccounts()    // cuentas_inactivas.go
+	a.registerSignInNotice()        // aviso_entrada.go
+	a.registerInstanceCaps()        // topes_instalacion.go
+	a.registerInstanceAccounts()
+	a.registerAccountState()   // cuentas_estado.go
+	a.registerAvatar()         // foto_perfil.go
+	a.registerRegistration()   // altas.go
+	a.registerInstanceOrgs()   // organizaciones_instalacion.go
+	a.registerInstanceQuotas() // cuotas_instalacion.go
+	a.registerAccountSessions()
+	a.registerOwnToken()       // token_propio.go
+	a.registerUserBlocks()     // bloqueos_personas.go
+	a.registerNotifySettings() // ajustes_avisos.go
+	a.registerAgentControl()
+	a.registerAgentPauseAll()
+	a.registerHalt()
+	a.registerSwarmReport() // parte.go
+	a.registerOrgSwarm()    // enjambre_org.go
+	a.registerStalls()      // atascos.go
+	a.registerSwarmReady()  // listo.go
+	a.registerAgentReport() // parte_agente.go
+	a.registerAgentOverview()
+	a.registerAgentActivity() // agente_actividad.go
+	a.registerResume()        // retomar.go
 	a.registerUsage()
+	a.registerTokenUsage()   // gasto.go
+	a.registerIssueSources() // issues_importar.go
+	a.registerMigrations()   // migraciones.go
+	a.registerFirstSteps()   // primeros_pasos.go
+	a.registerAccountSteps() // bienvenida.go
+
+	a.registerAccessReports()  // informe_de_accesos.go
+	a.registerAccessReview()   // revision_de_accesos.go
+	a.registerMembersExport()  // miembros_exportar.go
+	a.registerOrgTokenAccess() // accesos_org.go
+	a.registerRateLimit()      // limite_consulta.go
+	a.registerConsumption()    // consumo.go
+	a.registerHelp()           // ayuda.go
+	a.registerHere()           // que_puedo.go
+	a.registerHereOrg()        // que_puedo_org.go
 	a.handle("GET /api/v1/openapi.json", a.any(a.serveSpec))
 	a.handle("/api/v1/", a.notFound)
 	return a
@@ -194,10 +354,10 @@ func (a *API) notFound(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(allow) > 0 {
 		w.Header().Set("Allow", strings.Join(allow, ", "))
-		fail(w, http.StatusMethodNotAllowed, "method_not_allowed", "Ese método no existe en esta ruta.")
+		fail(w, http.StatusMethodNotAllowed, "method_not_allowed", "Ese método no existe en esta ruta. Admite: "+strings.Join(allow, ", ")+".")
 		return
 	}
-	fail(w, http.StatusNotFound, "not_found", "Esa ruta de la API no existe.")
+	fail(w, http.StatusNotFound, "not_found", "Esa ruta de la API no existe. Las que hay están en /api/v1/openapi.json.")
 }
 
 // ServeHTTP implementa http.Handler. Toda respuesta lleva X-Request-Id; las lecturas llevan ETag y Cache-Control (core.go).
@@ -206,7 +366,11 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "application/json; charset=utf-8")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Vary", "Authorization")
-	h.Set("X-Request-Id", newRequestID())
+	id := obs.RequestID(r.Context()) // el mismo con que sale en el registro
+	if id == "" {
+		id = newRequestID()
+	}
+	h.Set("X-Request-Id", id)
 	bw := &bufWriter{w: w, h: h}
 	defer bw.release() // hasta que la respuesta termina de salir
 	if br, cancel, inside := bounded(bw, r); inside {
@@ -223,6 +387,19 @@ func fail(w http.ResponseWriter, status int, code, msg string) {
 
 // failDetails es fail con `error.details`: datos del fallo que un programa puede leer sin interpretar el mensaje.
 func failDetails(w http.ResponseWriter, status int, code, msg string, details any) {
+	if status == http.StatusNotFound {
+		if what, d := policyFor(w, msg); d != nil { // politicas_noes.go
+			msg, details = what, d
+		} else {
+			msg = hinted(w, msg) // errores_accionables.go
+		}
+	}
+	if status == http.StatusForbidden {
+		msg = whatNow(w, code, askResponsible(w, msg))
+	}
+	if status == http.StatusForbidden || status == http.StatusPaymentRequired {
+		msg, details = withAsk(w, code, msg, details) // errores_accionables.go
+	}
 	w.WriteHeader(status)
 	body := errorBody(w.Header().Get("X-Request-Id"), code, msg)
 	body.Error.Details = details
@@ -260,6 +437,13 @@ func ipOf(r *http.Request) string {
 	return strings.Trim(h, "[]")
 }
 
+// tokenExpiryHeader dice cuándo vence (RFC 3339) el token largo con el que se entró, cuando le quedan menos de
+// tokenExpiryWarning: quien lo usa se entera mientras todavía sirve. La leen jh (internal/terminal/vence.go) y los programas.
+const (
+	tokenExpiryHeader  = "Jighub-Token-Expires"
+	tokenExpiryWarning = 7 * 24 * time.Hour
+)
+
 // authedKey guarda en la petición a quien ya se identificó.
 type authedKey struct{}
 
@@ -268,6 +452,8 @@ type authedKey struct{}
 func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool) {
 	// followMoved ya la identificó y le descontó el ritmo.
 	if c, done := r.Context().Value(authedKey{}).(caller); done {
+		remember(w, c)
+		a.rememberPolicy(w, r, c)
 		return c, true
 	}
 	c := caller{actor: authz.Anonymous(), ip: ipOf(r)}
@@ -288,18 +474,24 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 			return c, false
 		}
 		pr, err := a.d.Tokens.Authenticate(r.Context(), strings.TrimSpace(raw), c.ip)
+		if errors.Is(err, tokens.ErrAgentPaused) { // token bueno: ni cuenta como intento ni se anota cada reintento
+			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
+			fail(w, http.StatusUnauthorized, "agent_paused", tokens.PausedMessage)
+			return c, false
+		}
 		if err != nil {
 			if errors.Is(err, tokens.ErrInvalidToken) {
 				// Quien prueba tokens al azar tiene el ritmo de un anónimo, y pasado el tope ya no llena la auditoría.
 				if retry, allowed := a.BadToken(c.ip); !allowed {
 					obs.CountRateLimited(obs.LimiterAPI)
 					tope.SetRetryAfter(w.Header(), retry)
-					fail(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Demasiados tokens no válidos desde tu dirección (el máximo es %d por minuto); espera %s.", a.d.AnonPerMinute, tope.Wait(retry)))
+					failDetails(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Demasiados tokens no válidos desde tu dirección (el máximo es %d por minuto); espera %s.", a.anonLimit(), tope.Wait(retry)),
+						rateOf("bad_token", a.anonLimit(), time.Now().Add(retry), waitSeconds(retry)))
 					return c, false
 				}
 				a.au.Log(r.Context(), audit.Event{Action: audit.TokenRejected, ResourceKind: "api", Result: audit.Denied, IP: c.ip, Detail: map[string]any{"ruta": r.URL.Path}})
 				w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-				fail(w, http.StatusUnauthorized, "invalid_token", "El token no es válido, venció o se revocó.")
+				fail(w, http.StatusUnauthorized, "invalid_token", "El token no es válido, venció o se revocó. "+a.howToSignIn())
 			} else {
 				fail(w, http.StatusInternalServerError, "server_error", "No se pudo validar el token.")
 			}
@@ -308,14 +500,23 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 		c.actor, c.token = pr.Actor, &pr
 		c.payer, c.payerOrg = a.payer(r.Context(), pr)
 	}
+	remember(w, c) // para decir dónde mirar si luego no está (errores_accionables.go)
+	a.rememberPolicy(w, r, c)
+	// El de una aplicación (OAuth) dura una hora y se renueva solo (oauthsrv.AccessTTL): ese no avisa.
+	if t := c.token; t != nil && t.App == uuid.Nil && t.Token.ExpiresAt.Valid && time.Until(t.Token.ExpiresAt.Time) < tokenExpiryWarning {
+		w.Header().Set(tokenExpiryHeader, t.Token.ExpiresAt.Time.UTC().Format(time.RFC3339))
+	}
 	if internal {
 		return c, a.orgBudget(w, r, c)
+	}
+	if r.Pattern == rateLimitRoute { // consultar el cupo no gasta (limite_consulta.go)
+		return c, true
 	}
 	var got rate
 	if c.token != nil {
 		got = a.spend(*c.token, c.payer, c.payerOrg)
 	} else {
-		got = a.count(tope.OriginKey(c.ip), a.d.AnonPerMinute, "Pasaste el límite de %d peticiones por minuto sin token desde tu dirección. Con un token el límite es mayor.")
+		got = a.count(tope.OriginKey(c.ip), a.anonLimit(), "Pasaste el límite de %d peticiones por minuto sin token desde tu dirección. Con un token el límite es mayor.")
 	}
 	rh := w.Header()
 	if got.limit > 0 {
@@ -327,7 +528,11 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 		obs.CountRateLimited(obs.LimiterAPI)
 		wait := strconv.Itoa(max(int(time.Until(got.reset).Seconds())+1, 1))
 		rh.Set("Retry-After", wait)
-		fail(w, http.StatusTooManyRequests, "rate_limited", got.over+" Espera "+wait+" s.")
+		scope := "token"
+		if c.token == nil {
+			scope = "anonymous"
+		}
+		failDetails(w, http.StatusTooManyRequests, "rate_limited", got.over+" Espera "+wait+" s.", rateOf(scope, got.limit, got.reset, atoi(wait)))
 		return c, false
 	}
 	return c, a.orgBudget(w, r, c)
@@ -339,7 +544,8 @@ type handler func(w http.ResponseWriter, r *http.Request, c caller)
 func (a *API) any(h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c, ok := a.authenticate(w, r); ok && a.ssoAllows(w, r, c, true) && a.sectionOpen(w, r, c) {
-			h(w, c.signed(r), c)
+			a.announceErrands(w, r, c)                 // recados.go
+			a.readable(a.braked(h))(w, c.signed(r), c) // qué otros proyectos lee quien llama: citas (issues_entre_proyectos.go)
 		}
 	}
 }
@@ -352,13 +558,14 @@ func (a *API) need(h handler) http.HandlerFunc {
 		}
 		if c.actor.IsAnonymous() {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub"`)
-			fail(w, http.StatusUnauthorized, "unauthorized", "Esta ruta necesita un token.")
+			fail(w, http.StatusUnauthorized, "unauthorized", "Esta ruta necesita un token: mándalo en «Authorization: Bearer <token>» (con «jh», «jh entrar»).")
 			return
 		}
 		if !a.ssoAllows(w, r, c, false) || !a.reaches(w, r, c) || !a.writable(w, r, c) || !a.sectionOpen(w, r, c) {
 			return
 		}
-		h(w, c.signed(r), c)
+		a.announceErrands(w, r, c) // recados.go
+		a.readable(a.conditional(a.braked(a.idempotent(h))))(w, c.signed(r), c)
 	}
 }
 
@@ -382,12 +589,23 @@ func (a *API) sectionOpen(w http.ResponseWriter, r *http.Request, c caller) bool
 		return false
 	}
 	sec, off := secciones.FirstOff(p, ss)
-	if !off || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p)) {
+	locked := false
+	if !off { // en solo lectura se lee todo y se frena lo que escribe
+		sec, locked = secciones.Locked(p, ss, r.Method, r.Pattern)
+	}
+	if !off && !locked || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p)) {
 		return true
+	}
+	if locked {
+		fail(w, http.StatusForbidden, codeSectionReadOnly, sec.ReadOnlyText())
+		return false
 	}
 	fail(w, http.StatusNotFound, "section_off", "Este proyecto tiene apagada la sección "+sec.Name()+".")
 	return false
 }
+
+// codeSectionReadOnly: la sección está en solo lectura (docs/diseno/secciones-del-proyecto.md).
+const codeSectionReadOnly = "section_read_only"
 
 // signed deja en el contexto quién hace la petición, con los límites de su token: con eso decide el emisor de tokens hacia jigd.
 func (c caller) signed(r *http.Request) *http.Request {
@@ -401,7 +619,16 @@ func (c caller) signed(r *http.Request) *http.Request {
 func (a *API) deny(w http.ResponseWriter, r *http.Request, c caller, act authz.Action, kind, id string) {
 	a.au.Log(r.Context(), audit.Event{Action: audit.AccessDenied, ResourceKind: kind, ResourceID: id, Result: audit.Denied, IP: c.ip,
 		Detail: map[string]any{"acción": string(act), "origen": "api"}}.By(c.actor))
-	fail(w, http.StatusForbidden, "forbidden", "El token no permite esto.")
+	msg, details := a.denialOf(c, act)
+	if kind == "project" {
+		msg, details = a.withOwnRole(r, c, act, id, msg, details)
+	}
+	if details.Reason == "role" { // contar como nadie por una política no se arregla con un rol
+		if what, d := a.orgPolicy(r, c); d != nil {
+			msg, details = what+" "+d.How, denial{Permission: string(act), Reason: d.Reason, How: d.How}
+		}
+	}
+	failDetails(w, http.StatusForbidden, "forbidden", msg, details)
 }
 
 // ---- formas de respuesta ----
@@ -426,11 +653,13 @@ type respJSON struct {
 }
 
 type tokenJSON struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Permissions []string  `json:"permissions"`
-	ProjectIDs  []string  `json:"project_ids,omitempty"` // vacío: todos los proyectos del titular
-	ExpiresAt   time.Time `json:"expires_at"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Permissions []string `json:"permissions"`
+	ProjectIDs  []string `json:"project_ids,omitempty"` // vacío: todos los proyectos del titular
+	// DeployEnvironments son los únicos entornos en los que puede desplegar; vacío: en todos.
+	DeployEnvironments []string  `json:"deploy_environments,omitempty"`
+	ExpiresAt          time.Time `json:"expires_at"`
 }
 
 type orgRoleJSON struct {
@@ -450,6 +679,7 @@ type orgJSON struct {
 	// DiscussionsProject es el proyecto del que salen las discusiones de la organización; solo en GET /orgs/{org} y si puedes
 	// leerlo.
 	DiscussionsProject string `json:"discussions_project,omitempty"`
+	URL                string `json:"url,omitempty"` // la página web; va al crearlo
 }
 
 type projectJSON struct {
@@ -460,11 +690,14 @@ type projectJSON struct {
 	Description string `json:"description"`
 	Visibility  string `json:"visibility"`
 	// ClosingInJig: ya no es público en jighub y jig aún no lo ha confirmado: allí puede seguir leyéndose.
-	ClosingInJig bool     `json:"closing_in_jig,omitempty"`
-	JigProject   string   `json:"jig_project"`
-	URL          string   `json:"url"`
-	Role         string   `json:"role,omitempty"`
-	Can          []string `json:"can,omitempty"`
+	ClosingInJig bool `json:"closing_in_jig,omitempty"`
+	// ClosedInJig: aquí es público pero en jig no se abre, porque otra organización de la instalación registró el mismo proyecto
+	// de jig y no lo tiene público. Solo lo ve quien puede cambiar el proyecto.
+	ClosedInJig bool     `json:"closed_in_jig,omitempty"`
+	JigProject  string   `json:"jig_project"`
+	URL         string   `json:"url"`
+	Role        string   `json:"role,omitempty"`
+	Can         []string `json:"can,omitempty"`
 	// Sections: qué secciones opcionales están encendidas (solo en el detalle de un proyecto).
 	Sections *sectionsJSON `json:"sections,omitempty"`
 }
@@ -473,6 +706,9 @@ type sectionsJSON struct {
 	Issues      bool `json:"issues"`
 	Wiki        bool `json:"wiki"`
 	Discussions bool `json:"discussions"`
+	// La sección se lee pero no admite escritura.
+	WikiReadOnly        bool `json:"wiki_read_only,omitempty"`
+	DiscussionsReadOnly bool `json:"discussions_read_only,omitempty"`
 }
 
 type memberJSON struct {
@@ -511,8 +747,14 @@ func (a *API) projectView(ctx context.Context, c caller, org store.Organization,
 		pending, err := a.d.Q.IsClosePending(ctx, p.JigdProject)
 		j.ClosingInJig = pending || err != nil // sin poder comprobarlo no se da por cerrado
 	}
+	if detail && p.Visibility == authz.VisPublic && a.d.Accounts != nil && !accounts.Replaced(p.JigdProject) &&
+		(a.d.Authz.Can(ctx, c.actor, authz.ProjectSettings, authz.ProjectRes(p)) || a.d.Authz.Can(ctx, c.actor, authz.ProjectVisibility, authz.ProjectRes(p))) {
+		public, err := a.d.Accounts.JigPublic(ctx, p.JigdProject)
+		j.ClosedInJig = err == nil && !public
+	}
 	if detail {
-		j.Sections = &sectionsJSON{Issues: !p.IssuesOff, Wiki: !p.WikiOff, Discussions: p.DiscussionsOn}
+		j.Sections = &sectionsJSON{Issues: !p.IssuesOff, Wiki: !p.WikiOff, Discussions: p.DiscussionsOn,
+			WikiReadOnly: secciones.ReadOnly(p, secciones.Wiki), DiscussionsReadOnly: secciones.ReadOnly(p, secciones.Discussions)}
 		if role, err := a.d.Authz.ProjectRole(ctx, c.actor, authz.ProjectRes(p)); err == nil {
 			j.Role = string(role)
 		}
@@ -540,7 +782,7 @@ func (a *API) user(w http.ResponseWriter, r *http.Request, c caller) {
 	j := a.userView(r.Context(), u)
 	if c.token != nil {
 		t := c.token.Token
-		tj := &tokenJSON{ID: t.ID.String(), Name: t.Name, Permissions: t.Permissions, ExpiresAt: t.ExpiresAt.Time}
+		tj := &tokenJSON{ID: t.ID.String(), Name: t.Name, Permissions: t.Permissions, ExpiresAt: t.ExpiresAt.Time, DeployEnvironments: t.DeployEnvironments}
 		for _, id := range t.ProjectIds {
 			tj.ProjectIDs = append(tj.ProjectIDs, id.String())
 		}
@@ -612,6 +854,11 @@ func (a *API) members(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
+	f := accounts.MemberFilter{Text: r.URL.Query().Get("q"), Role: r.URL.Query().Get("role"), Kind: r.URL.Query().Get("kind")}
+	if err := f.Valid(); err != nil {
+		a.failAccounts(w, err)
+		return
+	}
 	rows, err := a.d.Q.ListOrgMembers(r.Context(), org.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los miembros.")
@@ -619,7 +866,7 @@ func (a *API) members(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := []memberJSON{}
 	for _, m := range rows {
-		if m.DisabledAt.Valid {
+		if m.DisabledAt.Valid || !f.Matches(m.Handle, m.DisplayName, m.Kind, m.Role) {
 			continue
 		}
 		out = append(out, memberJSON{Handle: m.Handle, DisplayName: m.DisplayName, Kind: m.Kind, Role: m.Role, JoinedAt: m.CreatedAt.Time})
@@ -645,13 +892,16 @@ func (a *API) orgProjects(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
+	want := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	out := []projectJSON{}
 	for _, p := range visible {
-		if p.OrgID == org.ID {
+		if p.OrgID == org.ID && matchesProject(p, want) {
 			out = append(out, a.projectView(r.Context(), c, org, p, false))
 		}
 	}
-	if len(out) == 0 && !a.d.Authz.Can(r.Context(), c.actor, authz.OrgRead, authz.OrgRes(org.ID)) {
+	// Sin búsqueda, no ver ningún proyecto y no ser de la organización es no encontrarla; buscando, puede no haber coincidencias.
+	seen := len(out) > 0 || want != "" && slices.ContainsFunc(visible, func(p store.Project) bool { return p.OrgID == org.ID })
+	if !seen && !a.d.Authz.Can(r.Context(), c.actor, authz.OrgRead, authz.OrgRes(org.ID)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return
 	}

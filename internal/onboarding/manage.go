@@ -12,252 +12,26 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/hechos"
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
-	"jighub/internal/quota"
+	"jighub/internal/reservas"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
-
-// CanSeeImport dice si esa cuenta puede ver (y manejar) una importación: quien la pidió y quien puede crear proyectos en la organización.
-func (s *Service) CanSeeImport(ctx context.Context, actor authz.Actor, imp store.ProjectImport) bool {
-	if actor.IsAnonymous() {
-		return false
-	}
-	if imp.RequestedBy != nil && *imp.RequestedBy == actor.ID {
-		return true
-	}
-	return s.Authz.Can(ctx, actor, authz.OrgProjectCreate, authz.OrgRes(imp.OrgID))
-}
-
-func (s *Service) loadManaged(ctx context.Context, c accounts.Caller, id uuid.UUID) (store.ProjectImport, error) {
-	imp, err := s.Q.GetImport(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !s.CanSeeImport(ctx, c.Actor, imp)) {
-		return store.ProjectImport{}, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa importación no existe."}
-	}
-	return imp, err
-}
-
-// Resume vuelve a poner en la cola una importación que falló. Si falló por el token, `token` trae uno nuevo. Sigue donde se quedó:
-// un clon completo no se baja otra vez.
-func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, token string) (store.ProjectImport, error) {
-	if err := s.gitImport(); err != nil {
-		return store.ProjectImport{}, err
-	}
-	imp, err := s.loadManaged(ctx, c, id)
-	if err != nil {
-		return imp, err
-	}
-	if imp.State != StFailed {
-		return imp, conflict("Solo se reanuda una importación que falló.")
-	}
-	if s.Enqueue == nil {
-		return imp, errors.New("la cola de trabajos no está conectada")
-	}
-	token, err = cleanToken(token)
-	if err != nil {
-		return imp, err
-	}
-	if imp.SshPublicKey != "" {
-		if token != "" {
-			return imp, invalid("Por ssh no se usa token.")
-		}
-		if imp.SshKeySealed == nil {
-			return imp, conflict("La llave de esta importación ya se borró. Empieza una importación nueva.")
-		}
-	}
-	var sealed []byte
-	var expires pgtype.Timestamptz
-	if token != "" {
-		if sealed, err = s.seal(id, token); err != nil {
-			return imp, err
-		}
-		expires = pgtype.Timestamptz{Time: s.now().Add(tokenTTL), Valid: true}
-	}
-	keep, back, err := s.spendDaily(ctx, c.Actor.ID)
-	if err != nil {
-		return imp, err
-	}
-	defer back()
-	source := imp.SourceUrl
-	if token != "" { // un token nuevo sobre una dirección que quizá se guardó sin «.git», cuando aún no había con qué preguntar
-		if u, err := s.Policy.Check(ctx, source); err == nil {
-			if full := s.Policy.withGitSuffix(ctx, u, token, "git-upload-pack"); full != u {
-				source = Remote(full)
-			}
-		}
-	}
-	ctx = rls.WithOrg(ctx, imp.OrgID)
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return imp, err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('jighub.org_id', $1, true)", imp.OrgID.String()); err != nil {
-		return imp, err
-	}
-	q := store.New(tx)
-	// Una importación fallida no ocupa plaza ni nombre: al reanudarla vuelve a pedirlos. La que aún tiene algo escrito en jig ya
-	// ocupa su plaza.
-	slots := 1
-	if _, err := q.GetImportWrite(ctx, id); err == nil {
-		slots = 0
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return imp, err
-	}
-	if err := s.Quota.Check(ctx, q, imp.OrgID, quota.Projects, slots); err != nil {
-		_ = tx.Rollback(ctx)
-		return imp, s.quotaRefused(ctx, c, err)
-	}
-	if held, err := q.ReservationLive(ctx, store.ReservationLiveParams{OrgID: imp.OrgID, Slug: imp.Slug, JigdProject: imp.JigdProject}); err != nil {
-		return imp, err
-	} else if held {
-		return imp, conflict("Se está creando otro proyecto con el nombre «%s». Espera a que termine o elige otro.", imp.Slug)
-	}
-	out, err := q.ResumeImport(ctx, store.ResumeImportParams{ID: id, TokenSealed: sealed, TokenExpiresAt: expires})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return imp, conflict("Esa importación ya no está en estado de reanudar.")
-	}
-	if err != nil {
-		return imp, err
-	}
-	if source != imp.SourceUrl {
-		if _, err := tx.Exec(ctx, "UPDATE project_imports SET source_url = $2 WHERE id = $1", id, source); err != nil {
-			return imp, err
-		}
-		out.SourceUrl = source
-	}
-	if err := audit.Write(ctx, q, audit.Event{OrgID: &imp.OrgID, Action: "project.import.resumed", ResourceKind: "import", ResourceID: id.String(), IP: c.IP,
-		Detail: map[string]any{"con_token_nuevo": token != ""}}.By(c.Actor)); err != nil {
-		return imp, err
-	}
-	if err := s.Enqueue(ctx, tx, id); err != nil {
-		return imp, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return out, err
-	}
-	keep()
-	return out, nil
-}
-
-// LaunchImport pone en la cola una importación por ssh cuando ya se pegó su clave pública en el servidor de git.
-func (s *Service) LaunchImport(ctx context.Context, c accounts.Caller, id uuid.UUID) error {
-	if err := s.gitImport(); err != nil {
-		return err
-	}
-	imp, err := s.loadManaged(ctx, c, id)
-	if err != nil {
-		return err
-	}
-	if imp.State != StAwaitingKey {
-		return conflict("Esa importación ya no está esperando la llave.")
-	}
-	if s.Enqueue == nil {
-		return errors.New("la cola de trabajos no está conectada")
-	}
-	ctx = rls.WithOrg(ctx, imp.OrgID)
-	org, err := s.Q.GetOrg(ctx, imp.OrgID)
-	if err != nil {
-		return err
-	}
-	if err := s.mayCreate(ctx, c, org); err != nil {
-		return err
-	}
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('jighub.org_id', $1, true)", imp.OrgID.String()); err != nil {
-		return err
-	}
-	q := store.New(tx)
-	if _, err := q.LaunchImport(ctx, id); errors.Is(err, pgx.ErrNoRows) {
-		return conflict("Esa importación ya no está esperando la llave.")
-	} else if err != nil {
-		return err
-	}
-	if err := audit.Write(ctx, q, audit.Event{OrgID: &imp.OrgID, Action: ActImportLaunched, ResourceKind: "import", ResourceID: id.String(), IP: c.IP}.By(c.Actor)); err != nil {
-		return err
-	}
-	if err := s.Enqueue(ctx, tx, id); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// Cancel detiene una importación que todavía no empezó a escribir en jig (o descarta una por ssh que falló, borrando su llave). Una vez
-// que jig escribe, ya no se puede cancelar: se haría a medias y el proyecto quedaría en jig sin registro en jighub.
-func (s *Service) Cancel(ctx context.Context, c accounts.Caller, id uuid.UUID) error {
-	imp, err := s.loadManaged(ctx, c, id)
-	if err != nil {
-		return err
-	}
-	switch imp.State {
-	case StAwaitingKey, StQueued, StCloning:
-	case StFailed:
-		return s.discard(ctx, c, imp)
-	case StImporting, StRegistering:
-		return conflict("jig ya está escribiendo el proyecto: no se puede cancelar a medias. Termina en un momento.")
-	default:
-		return conflict("Esa importación ya terminó.")
-	}
-	if _, err := s.Q.RequestImportCancel(ctx, id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("Esa importación ya terminó.")
-		}
-		return err
-	}
-	if imp.State == StQueued || imp.State == StAwaitingKey {
-		s.finishFail(ctx, imp, &Failure{Code: CodeCanceled, Permanent: true, Msg: "Importación cancelada."})
-	}
-	return nil
-}
-
-// discard cierra una importación por ssh que falló: borra su llave y lo que se haya traído.
-func (s *Service) discard(ctx context.Context, c accounts.Caller, imp store.ProjectImport) error {
-	ctx = rls.WithOrg(ctx, imp.OrgID)
-	if _, err := s.Q.DiscardImport(ctx, imp.ID); errors.Is(err, pgx.ErrNoRows) {
-		return conflict("Esa importación ya terminó.")
-	} else if err != nil {
-		return err
-	}
-	s.dropClone(ctx, imp.ID)
-	return audit.Record(ctx, s.Q, audit.Event{OrgID: &imp.OrgID, Action: ActImportCanceled, ResourceKind: "import", ResourceID: imp.ID.String(), IP: c.IP}.By(c.Actor))
-}
-
-// Authors son los autores de la historia con la cuenta que los reclama por un correo verificado.
-type Authors struct {
-	Rows    []store.ListImportAuthorsRow
-	Matched int
-}
-
-// ImportAuthors lista los autores de una importación y cuántos ya corresponden a una cuenta.
-func (s *Service) ImportAuthors(ctx context.Context, id uuid.UUID) (Authors, error) {
-	rows, err := s.Q.ListImportAuthors(ctx, id)
-	out := Authors{Rows: rows}
-	for _, r := range rows {
-		if r.UserID != nil {
-			out.Matched++
-		}
-	}
-	return out, err
-}
 
 // ---- archivar y borrar ----
 
 // Archive deja un proyecto como solo lectura (o lo reabre). Es una marca de jighub: jig sigue aceptando `land` de quien tenga acceso por
 // su protocolo, así que para detener de verdad el trabajo hay que quitar los permisos de escritura.
 func (s *Service) Archive(ctx context.Context, c accounts.Caller, p store.Project, archive bool) (store.Project, error) {
-	if !s.Authz.Can(ctx, c.Actor, authz.ProjectVisibility, authz.ProjectRes(p)) {
-		return p, s.denied(ctx, c, p, authz.ProjectVisibility)
+	if !s.Authz.Can(ctx, c.Actor, authz.ProjectArchive, authz.ProjectRes(p)) {
+		return p, s.denied(ctx, c, p, authz.ProjectArchive)
 	}
 	var out store.Project
 	act, msg := ActProjectArchive, "El proyecto ya está archivado."
@@ -280,6 +54,11 @@ func (s *Service) Archive(ctx context.Context, c accounts.Caller, p store.Projec
 	if err != nil {
 		return p, err
 	}
+	kind := hechos.Archived
+	if !archive {
+		kind = hechos.Reopened
+	}
+	hechos.Anotar(ctx, s.Q, out, kind, c.Actor, nil)
 	return out, nil
 }
 
@@ -396,6 +175,10 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 	if gone {
 		detail["jigd_ya_no_lo_tenia"] = true
 	}
+	// Con jig por red, los tokens ya entregados para este nombre lo alcanzan hasta que caducan: nadie lo vuelve a usar antes.
+	if n, ok := s.JD.(interface{ CanStream() bool }); ok && n.CanStream() {
+		detail[reservas.CoolingDetail] = true
+	}
 	for org, ids := range ours {
 		err := s.tx(rls.WithOrg(ctx, org), &org, func(q *store.Queries) error {
 			deleted, err := q.DeleteProjectsByJigdName(ctx, store.DeleteProjectsByJigdNameParams{OrgID: org, JigdProject: p.JigdProject, Ids: ids})
@@ -484,87 +267,31 @@ func (s *Service) denied(ctx context.Context, c accounts.Caller, p store.Project
 	return forbidden("Solo quien es dueño del proyecto puede hacer eso, y tiene que ser una persona.")
 }
 
-// Sweep borra los tokens y llaves vencidos o ya inútiles y las carpetas de trabajo de importaciones terminadas hace más de un día, y
-// descarta las que llevan un día esperando que se pegue su llave. Lo corre la cola.
+// Sweep limpia lo que un corte dejó en la carpeta de trabajo y deshace las altas desde plantilla que no terminaron. Lo corre la
+// cola.
 func (s *Service) Sweep(ctx context.Context) {
-	stale, err := s.Q.ListImportsAwaitingKeySince(ctx, pgtype.Timestamptz{Time: s.now().Add(-keyWait), Valid: true})
-	if err != nil {
-		slog.Warn("importar: no se pudo mirar las que esperan llave", "error", err)
-	}
-	for _, imp := range stale {
-		s.finishFail(ctx, imp, &Failure{Code: CodeCanceled, Permanent: true, Msg: "Pasó un día sin añadir la clave pública: la importación se descartó."})
-	}
-	if _, err := s.Q.PurgeImportKeys(ctx); err != nil {
-		slog.Warn("importar: no se pudieron purgar las llaves", "error", err)
-	}
-	if n, err := s.Q.PurgeImportTokens(ctx); err != nil {
-		slog.Warn("importar: no se pudieron purgar los tokens", "error", err)
-	} else if n > 0 {
-		slog.Info("importar: tokens borrados", "cantidad", n)
-	}
-	s.sweepImports(ctx) // respeta el clon de lo que todavía hay que demostrar
-	s.sweepMirrors(ctx)
+	s.sweepWorkDir()
 	if s.SweepFiles != nil {
 		s.SweepFiles(ctx)
 	}
 	s.sweepWrites(ctx) // lo último: borrar en jig es lento y no puede dejar sin correr lo demás
 }
 
-// sweepImports borra de importaciones/ todo lo que no sea de una importación viva (sin terminar, o fallida hace menos de un día).
-// Manda lo que hay en la carpeta y no una lista de terminadas: así no queda nada fuera, por muchas que haya.
-func (s *Service) sweepImports(ctx context.Context) {
+// sweepWorkDir borra de importaciones/ todo lo que no sea el repositorio temporal de un envío en marcha. Manda lo que hay en la
+// carpeta: así no queda nada fuera, por mucho que haya.
+func (s *Service) sweepWorkDir() {
+	_ = os.RemoveAll(filepath.Join(s.WorkDir, "espejos")) // clones de cuando había espejos entrantes: nadie más los borra
 	root := filepath.Join(s.WorkDir, "importaciones")
-	entries, err := os.ReadDir(root) // antes de preguntar cuáles viven: la fila existe antes que su carpeta
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
-	}
-	live, err := s.Q.ListLiveImportIDs(ctx)
-	if err != nil {
-		return
-	}
-	keep := map[string]bool{}
-	for _, id := range live {
-		keep[id.String()] = true
 	}
 	for _, e := range entries {
-		if keep[e.Name()] {
-			continue
-		}
-		if id, err := uuid.Parse(e.Name()); err == nil && id.String() == e.Name() {
-			s.dropClone(ctx, id)
-			continue
-		}
-		if strings.HasPrefix(e.Name(), wikiDirPrefix) { // una wiki que se está leyendo; la que quedó de un corte sale después
-			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) < time.Hour {
-				continue
-			}
-		}
 		if strings.HasPrefix(e.Name(), pushDirPrefix) { // un envío en marcha
 			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) < pushLeftover {
 				continue
 			}
 		}
 		_ = os.RemoveAll(filepath.Join(root, e.Name())) // de un enlace se borra él, no a donde apunta
-	}
-}
-
-// sweepMirrors borra los clones de espejos que ya no existen (se desactivaron o su proyecto se borró).
-func (s *Service) sweepMirrors(ctx context.Context) {
-	live, err := s.Q.ListMirrorIDs(ctx)
-	if err != nil {
-		return
-	}
-	keep := map[string]bool{}
-	for _, id := range live {
-		keep[id.String()+".git"] = true
-	}
-	entries, err := os.ReadDir(filepath.Join(s.WorkDir, "espejos"))
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !keep[e.Name()] {
-			_ = os.RemoveAll(filepath.Join(s.WorkDir, "espejos", e.Name()))
-		}
 	}
 }

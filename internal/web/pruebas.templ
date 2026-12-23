@@ -3,6 +3,7 @@ package web
 import (
 	"strconv"
 
+	"jighub/internal/historiaprueba"
 	"jighub/internal/web/ui"
 )
 
@@ -49,7 +50,7 @@ templ testsTab(vm ChangeVM) {
 							} else {
 								@ui.PillIcon("peligro", "circle-x", "falló")
 							}
-							<span class="mono reciente-motivo" title={ f.Package }>{ f.Test }</span>
+							<a class="mono reciente-motivo" title={ f.Package } href={ templ.SafeURL(testHref(vm.Proj.Base(), historiaprueba.Etiqueta(f))) }>{ f.Test }</a>
 							if f.File != "" {
 								<span class="mono mut">{ f.File }:{ strconv.Itoa(f.Line) }</span>
 							}

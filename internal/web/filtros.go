@@ -185,7 +185,7 @@ func (s *Server) filterPin(w http.ResponseWriter, r *http.Request, ref ProjectRe
 
 func (s *Server) filterDelete(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
 	s.filterChange(w, r, ref, u, "filtro-borrado", func(who issues.FilterUser, id uuid.UUID) error {
-		return s.issues.DeleteFilter(r.Context(), convProject(ref), who, id)
+		return s.issues.DeleteFilter(r.Context(), convProject(ref), who, authz.ActorOf(u), id)
 	})
 }
 

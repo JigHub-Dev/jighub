@@ -76,6 +76,10 @@ func TestFusionar(t *testing.T) {
 	put(old.ID, "issue", "2")
 	put(into.ID, "issue", "2")
 	put(old.ID, "land", "3")
+	// Ana sigue la de origen en las discusiones: después sigue la de destino.
+	if _, err := pool.Exec(ctx, `INSERT INTO discussion_follows (project_id, user_id, label_id) VALUES ($1, $2, $3)`, p.ID, ana.ID, old.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	exec := func(sql string, args ...any) {
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -106,6 +110,9 @@ VALUES ($1, 'labeled', 'assign', $2, 'robot', now() - interval '1 day', now()) R
 	}
 	if _, err := ls.Merge(ctx, proj, inherited.ID, into.ID, 0, actor, ""); !errors.Is(err, labels.ErrMergeInherited) {
 		t.Fatalf("heredada: %v", err)
+	}
+	if _, err := ls.Merge(ctx, proj, old.ID, into.ID, 3, authz.Actor{ID: actor.ID, Kind: "agent"}, ""); !errors.Is(err, labels.ErrMergePeople) {
+		t.Fatalf("un agente: %v", err)
 	}
 	if _, err := ls.Merge(ctx, proj, old.ID, old.ID, 3, actor, ""); !errors.Is(err, labels.ErrMergeSame) {
 		t.Fatalf("consigo misma: %v", err)
@@ -143,6 +150,10 @@ VALUES ($1, 'labeled', 'assign', $2, 'robot', now() - interval '1 day', now()) R
 	got, err := ls.ForSubjects(ctx, proj, "issue", []string{"1", "2"})
 	if err != nil || len(got["1"]) != 1 || len(got["2"]) != 1 || got["1"][0].ID != into.ID || !got["1"][0].Is("fallo") {
 		t.Fatalf("usos: %+v %v", got, err)
+	}
+	var followed uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT label_id FROM discussion_follows WHERE project_id = $1 AND user_id = $2`, p.ID, ana.ID).Scan(&followed); err != nil || followed != into.ID {
+		t.Fatalf("seguimiento: %v %v", followed, err)
 	}
 	var since, ready bool
 	var ruleLabel uuid.UUID

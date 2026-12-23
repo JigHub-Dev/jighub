@@ -30,6 +30,8 @@ type OrgAgentToken struct {
 	LastUsed time.Time // cero: sin usar
 
 	BeforeSSO, BeforeStrongAuth, IssuerWithoutFactor bool
+	Session                                          bool // autorización OAuth o sesión de jig, no un token
+	CI                                               bool // política de identidad de CI
 }
 
 // mayCut es el permiso de las dos operaciones: la seguridad de la organización es de quienes son dueñas.
@@ -48,7 +50,7 @@ func orgAgentTokens(ctx context.Context, q *store.Queries, org uuid.UUID) ([]Org
 	var out []OrgAgentToken
 	for _, r := range rows {
 		t := OrgAgentToken{ID: r.ID, Agent: r.Handle, AgentName: r.DisplayName, Own: r.Propio, Issuer: r.Emisor,
-			Created: r.CreatedAt.Time, BeforeSSO: r.AntesSso, BeforeStrongAuth: r.AntesDosPasos, IssuerWithoutFactor: r.EmisorSinDosPasos}
+			Created: r.CreatedAt.Time, Session: r.Kind == "sesion", CI: r.Kind == "ci", BeforeSSO: r.AntesSso, BeforeStrongAuth: r.AntesDosPasos, IssuerWithoutFactor: r.EmisorSinDosPasos}
 		if r.Propio {
 			t.Name = r.Name
 		}
@@ -105,6 +107,15 @@ func (s *Service) CutFromOrg(ctx context.Context, c accounts.Caller, org store.O
 		return 0, nil
 	}
 	if err := q.MarkTokenOrgCuts(ctx, store.MarkTokenOrgCutsParams{OrgID: org.ID, CutBy: c.Actor.ID, Ids: ids}); err != nil {
+		return 0, err
+	}
+	if err := q.MarkPolicyOrgCuts(ctx, store.MarkPolicyOrgCutsParams{OrgID: org.ID, CutBy: c.Actor.ID, Ids: ids}); err != nil {
+		return 0, err
+	}
+	if err := q.MarkGrantOrgCuts(ctx, store.MarkGrantOrgCutsParams{OrgID: org.ID, CutBy: c.Actor.ID, Ids: ids}); err != nil {
+		return 0, err
+	}
+	if err := q.MailTokenOrgCuts(ctx, store.MailTokenOrgCutsParams{OrgID: org.ID, CutBy: c.Actor.ID, Ids: ids}); err != nil {
 		return 0, err
 	}
 	if err := q.TrimTokensOutOfOrg(ctx, store.TrimTokensOutOfOrgParams{OrgID: org.ID, Revoker: c.Actor.ID}); err != nil {

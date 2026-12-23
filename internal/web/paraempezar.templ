@@ -22,7 +22,8 @@ templ startersPage(vm StartersVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Para empezar</h1>
-					<p>Issues abiertas de proyectos públicos con la etiqueta «{ vm.Label }», las más recientes primero. No salen las que ya tienen responsable ni las que una propuesta abierta dice cerrar.</p>
+					<p>Issues abiertas de proyectos públicos con la etiqueta «{ vm.Label }», las más recientes primero. No salen las que ya tienen responsable, las que alguien apartó ni las que una propuesta abierta dice cerrar.</p>
+					<p><a href="/agentes">Ver los agentes públicos</a></p>
 				</div>
 			</header>
 			@ui.Tabs(startersTabs(vm.Language), startersTab(vm))

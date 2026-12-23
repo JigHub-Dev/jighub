@@ -49,11 +49,15 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request, c caller, approve b
 		return
 	}
 	svc := approvals.Service{Q: a.d.Q, Authz: a.d.Authz, JD: a.t.JD, OnDecided: a.t.OnApproval}
+	if a.prop.Props != nil {
+		svc.Gate = a.prop.Props.BeforeApproval
+	}
 	trunk := strings.TrimSpace(r.URL.Query().Get("trunk"))
 	if trunk == jigd.Principal {
 		trunk = ""
 	}
 	res, err := svc.Decide(jigd.WithTrunk(r.Context(), trunk), c.actor, p, r.PathValue("id"), approve, in.Reason, c.ip)
+	var stale *approvals.StaleError
 	switch {
 	case err == nil:
 		ok(w, decisionJSON{Trunk: trunk, ID: res.ID, State: res.State, DecidedBy: res.By, Tx: res.Tx, Already: res.Repeated})
@@ -64,9 +68,11 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request, c caller, approve b
 	case errors.Is(err, approvals.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", "No existe esa aprobación.")
 	case errors.Is(err, approvals.ErrDecided):
-		fail(w, http.StatusConflict, "already_decided", err.Error())
+		failConflict(w, "already_decided", err)
+	case errors.As(err, &stale), errors.Is(err, approvals.ErrBusy):
+		failConflict(w, "conflict", err)
 	case errors.Is(err, approvals.ErrTrunkClosed):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case errors.Is(err, approvals.ErrReason):
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 	default:

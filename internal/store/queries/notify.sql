@@ -8,7 +8,8 @@ RETURNING *;
 -- name: ListEventsAfter :many
 SELECT * FROM events e
 WHERE project_id = sqlc.narg(project_id) AND id > sqlc.arg(after_id)::bigint AND NOT (kind = ANY(sqlc.arg(skip_kinds)::text[]))
-  AND jighub_asunto_abierto(e.project_id, CASE WHEN e.kind LIKE 'issue.%' THEN 'issue' ELSE e.data->'subject'->>'kind' END)
+  AND jighub_asunto_abierto(e.project_id, CASE WHEN e.kind LIKE 'issue.%' OR e.kind LIKE 'milestone.%' THEN 'issue'
+      WHEN e.kind LIKE 'wiki.%' THEN 'wiki' ELSE e.data->'subject'->>'kind' END)
 ORDER BY id LIMIT sqlc.arg(max_rows);
 
 -- La fuente de GET …/events. Solo las clases que se publican (así una página no sale vacía habiendo más) y nada que quien
@@ -18,13 +19,13 @@ ORDER BY id LIMIT sqlc.arg(max_rows);
 -- name: ListFeedEvents :many
 SELECT e.* FROM events e
 WHERE e.project_id = sqlc.arg(project_id)::uuid AND e.id > sqlc.arg(after_id)::bigint AND e.kind = ANY(sqlc.arg(kinds)::text[])
-  AND NOT EXISTS (SELECT 1 FROM conv_comments c
-                  WHERE c.id = (CASE WHEN e.data->>'comment_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (e.data->>'comment_id')::uuid END)
-                    AND (c.deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')))
+  AND (e.kind = 'comment.deleted' OR NOT EXISTS (SELECT 1 FROM (SELECT (CASE WHEN e.data->>'comment_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (e.data->>'comment_id')::uuid END) AS cid OFFSET 0) k JOIN conv_comments c ON c.id = k.cid
+                  WHERE (c.deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))))
   AND (e.data->'subject'->>'kind' IS DISTINCT FROM 'discussion'
        OR EXISTS (SELECT 1 FROM discussions d JOIN projects p ON p.id = d.project_id
                   WHERE d.project_id = e.project_id AND d.number::text = e.data->'subject'->>'key' AND NOT d.hidden AND p.discussions_on))
-  AND jighub_asunto_abierto(e.project_id, CASE WHEN e.kind LIKE 'issue.%' THEN 'issue' ELSE e.data->'subject'->>'kind' END)
+  AND jighub_asunto_abierto(e.project_id, CASE WHEN e.kind LIKE 'issue.%' OR e.kind LIKE 'milestone.%' THEN 'issue'
+      WHEN e.kind LIKE 'wiki.%' THEN 'wiki' ELSE e.data->'subject'->>'kind' END)
 ORDER BY e.id
 LIMIT sqlc.arg(max_rows);
 
@@ -51,7 +52,8 @@ INSERT INTO project_subscriptions (user_id, project_id, level) VALUES ($1, $2, $
 ON CONFLICT (user_id, project_id) DO UPDATE SET level = EXCLUDED.level, updated_at = now();
 
 -- name: IsAgentMuted :one
-SELECT EXISTS (SELECT 1 FROM muted_agents WHERE user_id = $1 AND agent = $2);
+SELECT EXISTS (SELECT 1 FROM muted_agents m WHERE m.user_id = $1 AND (m.agent = $2 OR m.agent IN
+    (SELECT r.handle FROM users a JOIN users r ON r.id = a.responsible_user_id WHERE a.handle = $2)));
 
 -- name: MuteAgent :exec
 INSERT INTO muted_agents (user_id, agent) VALUES ($1, $2) ON CONFLICT DO NOTHING;
@@ -108,9 +110,8 @@ SELECT * FROM notifications WHERE user_id = $1 AND group_key = $2 AND state <> '
 -- comprueba al leer.
 -- name: ListInbox :many
 SELECT n.id, n.user_id, n.project_id, n.event_id, n.kind, n.urgency, n.group_key, n.subject, n.title,
-       (CASE WHEN EXISTS (SELECT 1 FROM conv_comments c
-                          WHERE c.id = (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END)
-                            AND (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+       (CASE WHEN EXISTS (SELECT 1 FROM (SELECT (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END) AS cid OFFSET 0) k JOIN conv_comments c ON c.id = k.cid
+                          WHERE (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
                                  OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)))
              THEN '' ELSE n.body END)::text AS body,
        n.href, n.tx, n.count, n.detail, n.state, n.created_at, n.updated_at, n.seen_at, n.done_at, n.emailed_at, n.snoozed_until, n.saved_at, p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug FROM notifications n
@@ -205,9 +206,8 @@ LIMIT $1;
 -- toda la semana). Lo de hace más de tres días ya no sale por correo: queda en la web. Todo se filtra aquí para que lo que no
 -- va a salir no ocupe el tope de la consulta, y sale primero lo que lleva más esperando.
 SELECT n.id, n.user_id, n.project_id, n.event_id, n.kind, n.urgency, n.group_key, n.subject, n.title,
-       (CASE WHEN EXISTS (SELECT 1 FROM conv_comments c
-                          WHERE c.id = (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END)
-                            AND (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
+       (CASE WHEN EXISTS (SELECT 1 FROM (SELECT (CASE WHEN n.href ~ '#c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN right(n.href, 36)::uuid END) AS cid OFFSET 0) k JOIN conv_comments c ON c.id = k.cid
+                          WHERE (c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')
                                  OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)))
              THEN '' ELSE n.body END)::text AS body,
        n.href, n.tx, n.count, n.detail, n.state, n.created_at, n.updated_at, n.seen_at, n.done_at, n.emailed_at, n.snoozed_until, n.saved_at, u.handle, u.display_name,
@@ -276,10 +276,25 @@ UPDATE notifications SET
 WHERE id = sqlc.arg(id);
 
 -- name: ClaimIncident :exec
-INSERT INTO incident_owners (project_id, incident_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+INSERT INTO incident_owners (project_id, incident_id, user_id, agent, trunk) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING;
+
+-- name: RenewIncidentClaim :exec
+-- Señal de vida de quien lo tiene: volver a tomarlo o escribir una nota. Si la toma no tenía nombre de agente, se le pone.
+UPDATE incident_owners SET renewed_at = now(), agent = CASE WHEN agent = '' THEN sqlc.arg(agent)::text ELSE agent END
+WHERE project_id = sqlc.arg(project_id) AND incident_id = sqlc.arg(incident_id) AND trunk = sqlc.arg(trunk) AND user_id = sqlc.arg(user_id);
+
+-- name: RelayIncidentClaim :execrows
+-- Relevo de una toma sin señales de vida.
+UPDATE incident_owners SET user_id = sqlc.arg(user_id), agent = sqlc.arg(agent)::text, claimed_at = now(), renewed_at = now()
+WHERE project_id = sqlc.arg(project_id) AND incident_id = sqlc.arg(incident_id) AND trunk = sqlc.arg(trunk)
+    AND renewed_at < sqlc.arg(stale_before)::timestamptz;
+
+-- name: ReleaseIncidentClaim :execrows
+DELETE FROM incident_owners WHERE project_id = $1 AND incident_id = $2 AND user_id = $3 AND trunk = $4;
 
 -- name: GetIncidentOwner :one
-SELECT o.*, u.handle, u.display_name FROM incident_owners o JOIN users u ON u.id = o.user_id WHERE o.project_id = $1 AND o.incident_id = $2;
+SELECT o.*, u.handle, u.display_name FROM incident_owners o JOIN users u ON u.id = o.user_id
+WHERE o.project_id = $1 AND o.incident_id = $2 AND o.trunk = $3;
 
 -- name: RecordVerifyRun :exec
 INSERT INTO verify_runs (project_id, run_ms, ok, scope, tip, duration_ms) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING;
@@ -336,10 +351,11 @@ LEFT JOIN notification_prefs pr ON pr.user_id = u.id
 LEFT JOIN conv_comments c ON c.id = n.comment_id
 LEFT JOIN conv_moderation h ON h.comment_id = n.comment_id AND h.kind = 'hidden'
 CROSS JOIN LATERAL (
-    SELECT (CASE n.kind WHEN 'mention' THEN 'mencion' WHEN 'reply' THEN 'respuesta'
+    SELECT (CASE n.kind WHEN 'mention' THEN 'mencion' WHEN 'reply' THEN 'respuesta' WHEN 'answer_accepted' THEN 'respuesta'
         -- Lo de algo que sigue tiene interruptor y enlace de baja propios.
         WHEN 'follow_comment' THEN 'seguimiento' WHEN 'follow_version' THEN 'seguimiento' WHEN 'follow_merged' THEN 'seguimiento'
         WHEN 'follow_closed' THEN 'seguimiento' WHEN 'follow_approved' THEN 'seguimiento' WHEN 'follow_changes' THEN 'seguimiento'
+        WHEN 'announcement' THEN 'seguimiento'
         WHEN 'purge_request' THEN 'mencion' WHEN 'purge_confirm' THEN 'mencion' ELSE 'revision' END)::text AS category
 ) cat
 WHERE n.mail_pending AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
@@ -348,6 +364,9 @@ WHERE n.mail_pending AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.sno
   -- Lo de algo que sigue no sale si entre el aviso y el envío lo silenció o dejó de seguirlo.
   AND (left(n.kind, 7) <> 'follow_' OR EXISTS (SELECT 1 FROM conv_subscriptions f WHERE f.project_id = n.project_id
         AND f.subject_kind = n.subject_kind AND f.subject_key = n.subject_key AND f.user_id = u.id AND f.state = 'subscribed'))
+  -- Un anuncio ocultado antes de salir el correo no sale: su aviso lleva el título.
+  AND (n.kind <> 'announcement' OR NOT EXISTS (SELECT 1 FROM discussions da
+        WHERE da.project_id = n.project_id AND da.number::text = n.subject_key AND da.hidden))
   AND n.created_at > now() - interval '3 days' AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
   AND COALESCE(NULLIF(pr.email, ''), u.email, '') <> ''
   -- El aviso de que alguien pidió eliminar un texto tuyo es de seguridad (D111): sale aunque se hayan apagado las menciones o
@@ -380,3 +399,13 @@ ON CONFLICT (user_id) DO UPDATE SET
     email_immediate = notification_prefs.email_immediate AND NOT sqlc.arg(stop_immediate)::boolean,
     digest = CASE WHEN sqlc.arg(stop_digest)::boolean THEN 'nunca' ELSE notification_prefs.digest END,
     updated_at = now();
+
+-- name: SetAffectedNotice :exec
+-- El aviso de propuestas que afectan a lo que la persona mantiene.
+INSERT INTO notification_prefs (user_id, affects_outside) VALUES (sqlc.arg(user_id)::uuid, sqlc.arg(enabled)::boolean)
+ON CONFLICT (user_id) DO UPDATE SET affects_outside = EXCLUDED.affects_outside, updated_at = now();
+
+-- name: SetQueueNewNotice :exec
+-- El aviso de trabajo nuevo en la cola de agentes se guarda aparte del resto de ajustes.
+INSERT INTO notification_prefs (user_id, queue_new) VALUES (sqlc.arg(user_id)::uuid, sqlc.arg(enabled)::boolean)
+ON CONFLICT (user_id) DO UPDATE SET queue_new = EXCLUDED.queue_new, updated_at = now();

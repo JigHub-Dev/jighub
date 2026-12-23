@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // zipOf arma un zip con esas entradas, en ese orden.
@@ -180,5 +182,38 @@ func TestLasImagenes(t *testing.T) {
 	twice := append(good(), [2]string{name, "a"}, [2]string{ImagesDir + i + "_" + i, "b"})
 	if _, err := open(zipOf(t, twice), DefaultLimits); !errors.Is(err, ErrInvalid) {
 		t.Errorf("la misma imagen dos veces: %v", err)
+	}
+}
+
+func TestLosAdjuntosViajanConSuNombre(t *testing.T) {
+	c, i := uuid.MustParse("11111111-1111-1111-1111-111111111111"), uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	var buf bytes.Buffer
+	w := NewWriter(&buf, DefaultLimits)
+	for _, name := range []string{LabelsName, MilestonesName, IssuesName, CommentsName, EventsName, ChangesName} {
+		if err := w.Entry(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.File(c, i, "informe año.pdf", []byte("pdf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(Manifest{Format: Format, Version: Version}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := open(buf.Bytes(), DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := a.Files()
+	if len(list) != 1 || list[0].Comment != c.String() || list[0].ID != i || list[0].Name != "informe año.pdf" || len(a.Images()) != 0 {
+		t.Fatalf("adjuntos: %+v", list)
+	}
+	if b, err := a.ReadFile(list[0]); err != nil || string(b) != "pdf" {
+		t.Errorf("leer: %q %v", b, err)
+	}
+	none := DefaultLimits
+	none.Files = 0
+	if _, err := open(buf.Bytes(), none); !errors.Is(err, ErrInvalid) {
+		t.Errorf("más de los que se admiten: %v", err)
 	}
 }

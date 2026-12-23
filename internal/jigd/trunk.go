@@ -104,17 +104,26 @@ type TrunksResult struct {
 
 // Trunks lista los troncos del proyecto, cada uno con su cierre por inactividad, lo que le falta por injertar y adónde se injertó
 // cada cambio suyo. Una fila sin `pending_graft` es de un jigd viejo: da el mensaje de versión.
+//
+// La fila de `principal` no trae `grafted_changes`: jig solo los dice en el detalle del tronco que se pide con `name`, como
+// `grafted_to` al nivel de la respuesta. Se pide siempre y se deja en su fila; sin ellos, lo llevado de `principal` a una versión
+// parecería que le falta.
 func (c *Client) Trunks(ctx context.Context, project string) (TrunksResult, error) {
-	var out TrunksResult
-	if err := c.Call(ctx, "trunks", map[string]any{"project": project}, &out); err != nil {
-		return out, err
+	var out struct {
+		TrunksResult
+		PrincipalGrafts []GraftedChange `json:"grafted_to"`
 	}
-	for _, t := range out.Trunks {
-		if t.Name != Principal && t.PendingGraft == nil {
+	if err := c.Call(ctx, "trunks", map[string]any{"project": project, "name": Principal}, &out); err != nil {
+		return TrunksResult{}, err
+	}
+	for i, t := range out.Trunks {
+		if t.Name == Principal {
+			out.Trunks[i].GraftedChanges = out.PrincipalGrafts
+		} else if t.PendingGraft == nil {
 			return TrunksResult{}, outdatedErr("trunks", "`trunks` no dice lo que le falta por injertar a cada tronco")
 		}
 	}
-	return out, nil
+	return out.TrunksResult, nil
 }
 
 // TrunkCreateInput es lo que pide `trunk_create`.
@@ -202,7 +211,7 @@ func TrunkOf(ctx context.Context) string {
 // notRouted son las operaciones que hablan del proyecto entero o de los troncos mismos: `trunk` no les sirve (jig las atiende
 // sin apuntarlas a un tronco).
 var notRouted = map[string]bool{
-	"ping": true, "projects": true, "git_import": true, "import_status": true, "gc": true,
+	"ping": true, "projects": true, "gc": true,
 	"project_create": true, "project_delete": true, "project_copy": true, "derivatives": true, "project_info": true, "project_access": true,
 	"trunks": true, "trunk_create": true, "trunk_close": true,
 }

@@ -19,12 +19,8 @@ import (
 	"jighub/internal/store"
 )
 
-// Cuánto se guardan las ejecuciones y sus archivos.
-const (
-	fileRetention = 14 * 24 * time.Hour
-	runRetention  = 90 * 24 * time.Hour
-	orphanAge     = 24 * time.Hour
-)
+// orphanAge es cuánto espera el barrido antes de quitar lo que ya no es de nadie.
+const orphanAge = 24 * time.Hour
 
 // inOrg deja ctx en la organización del proyecto, como una tarea propia de jighub.
 func (s *Runs) inOrg(ctx context.Context, id uuid.UUID) (context.Context, store.Project, error) {
@@ -84,11 +80,11 @@ func (s *Runs) Tick(ctx context.Context) error {
 	return nil
 }
 
-// Clean borra los archivos de más de 14 días, las ejecuciones de más de 90 y las carpetas que ya no son de nadie.
+// Clean borra los archivos y las ejecuciones que pasaron del plazo de su proyecto y las carpetas que ya no son de nadie.
 func (s *Runs) Clean(ctx context.Context) error {
 	ctx = rls.Maintenance(ctx, "tareas: borrar lo vencido de todas las organizaciones")
 	now := time.Now()
-	files, err := s.q.ListExpiredTaskFiles(ctx, store.ListExpiredTaskFilesParams{Before: stamp(now.Add(-fileRetention)), MaxRows: 500})
+	files, err := s.q.ListExpiredTaskFiles(ctx, store.ListExpiredTaskFilesParams{Now: stamp(now), DefaultDays: DefaultFileDays, MaxRows: 500})
 	if err != nil {
 		return err
 	}
@@ -103,7 +99,7 @@ func (s *Runs) Clean(ctx context.Context) error {
 			return err
 		}
 	}
-	old, err := s.q.DeleteOldTaskRuns(ctx, stamp(now.Add(-runRetention)))
+	old, err := s.q.DeleteOldTaskRuns(ctx, store.DeleteOldTaskRunsParams{Now: stamp(now), DefaultDays: DefaultRunDays})
 	if err != nil {
 		return err
 	}
@@ -153,6 +149,9 @@ func (s *Runs) sweepDirs(ctx context.Context, old time.Time) error {
 		return err == nil && info.ModTime().Before(old)
 	}
 	for _, d := range dirs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		project, err := uuid.Parse(d.Name())
 		if err != nil || !d.IsDir() || d.Name() != project.String() {
 			continue

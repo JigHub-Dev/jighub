@@ -4,6 +4,7 @@ package web
 // lo mismo que `jighub admin importaciones`.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,14 +12,21 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/api"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
 )
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
+		s.api.SetImportLeftovers(api.ImportLeftoverTools{ // /api/v1/instance/import-leftovers
+			List: func(ctx context.Context) ([]onboarding.Leftover, error) { return onboarding.Leftovers(ctx, s.pool) },
+			Forget: func(ctx context.Context, id uuid.UUID) (string, error) {
+				return onboarding.ForgetLeftover(ctx, s.pool, id)
+			},
+		})
 		g.HandleFunc("GET /admin/importaciones", s.adminOnly(s.adminImports))
-		g.HandleFunc("POST /admin/importaciones/{id}/olvidar", s.adminOnly(s.fresh(s.adminForgetImport)))
+		g.HandleFunc("POST /admin/importaciones/{id}/olvidar", s.adminOnly(s.adminForgetImport))
 	})
 }
 

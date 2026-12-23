@@ -9,24 +9,29 @@ import "strings"
 func RemoteSteps(site, server, page, jigdProject string) []Step {
 	steps := []Step{
 		{Title: "Instala jig", Command: "curl -fsSL " + strings.TrimRight(site, "/") + "/install.sh | sh",
-			Note: "Deja jig en ~/.jig/bin, sin sudo y sin tocar los archivos de tu shell."},
+			Note: "Deja jig en ~/.jig/bin, sin sudo y sin tocar los archivos de tu shell. Es para macOS y Linux; en Windows, haz todo dentro de WSL2 (wsl --install)."},
 		{Title: "Ponlo en tu PATH", Command: `export PATH="$HOME/.jig/bin:$PATH"`,
 			Note: "Añade la línea a ~/.zshrc o ~/.bashrc para no repetirla."},
 		{Title: "Entra desde tu equipo", Command: "jig login " + server,
-			Note: "Te da un código que apruebas aquí, en «Conectar una máquina» (/dispositivo)."},
+			Note: "Te da un código que apruebas aquí, en «Conectar una máquina» (/dispositivo). Deja marcado «Entrar cambios al tronco». " +
+				"Un agente no puede aprobarlo: le pasa el código a quien responde por él, que en «En nombre de» elige el agente."},
 	}
 	if jigdProject == "" {
 		return steps
 	}
 	return append(steps,
 		Step{Title: "Trae el proyecto", Command: "jig clone " + cloneTarget(site, server, page, jigdProject),
-			Note: "Una vez por proyecto. Guarda una copia dentro de ~/.jig: en la carpeta donde estás no aparece nada."},
+			Note: "Una vez por proyecto. Guarda una copia dentro de ~/.jig: en la carpeta donde estás no aparece nada. " +
+				"Si dice que no existe o que no tienes acceso, te falta un rol en el proyecto: si te invitaron, abre el enlace y pulsa Aceptar; si no, pídelo a quien lo mantiene."},
 		Step{Title: "Pide una carpeta para la tarea y entra en ella",
 			Command: `cd "$(jig --server ` + server + ` --project ` + jigdProject + ` start "describe la tarea" | head -1)"`,
 			Note:    "Te deja dentro de una carpeta nueva con los archivos. Ábrela en tu editor, o dásela a tu agente, y haz ahí los cambios."},
 		Step{Title: "Trae lo nuevo", Command: "jig sync", Note: "Dentro de tu carpeta, cuando otros hayan entrado cambios."},
 		Step{Title: "Entra el cambio al tronco", Command: `jig land "por qué lo haces"`,
-			Note: "El cambio entra en el servidor. Si choca con otro, resuélvelo en tu carpeta y repite."},
+			Note: "El cambio entra en el servidor. Si choca con otro, resuélvelo en tu carpeta y repite. " +
+				"Si la tarea es un issue, apártalo antes («Me encargo» en su página) y escribe «cierra #12» en el motivo, con su número. " +
+				"Lo que entró sale en el Tronco del proyecto con su @N, y lo que te revisen llega a Para mirar. " +
+				"Con el rol de Lector no entra: propón el cambio desde la web o pide el de Contribuidor."},
 		Step{Title: "Libera la carpeta al terminar", Command: "jig release"})
 }
 

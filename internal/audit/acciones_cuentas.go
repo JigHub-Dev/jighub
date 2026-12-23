@@ -13,4 +13,12 @@ const (
 	StorageLimitCleared  = "storage.limit.cleared"
 	AgentLimitSet        = "agent.limit.set"
 	AgentLimitCleared    = "agent.limit.cleared"
+	SignupRulesChanged   = "instance.signup.changed"
+	RateLimitsChanged    = "instance.limits.changed"
+	HealthAlertsChanged  = "instance.alerts.changed"
+	UsageReportRead      = "instance.usage.read"
+	SignInNoticeChanged  = "instance.signin_notice.updated"
+	InactivePolicySet    = "instance.inactive.policy"
+	InactiveDisabled     = "instance.inactive.disabled"
+	InstanceCaps         = "instance.caps.updated"
 )

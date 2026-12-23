@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/accounts"
+	"jighub/internal/mcpsrv"
 	"jighub/internal/store"
 )
 
@@ -19,8 +20,12 @@ type ConnectVM struct {
 	// ClaudeOAuth autoriza desde el navegador; con el registro automático cerrado hace falta un client_id.
 	ClaudeOAuth  string
 	Registration bool
-	// IssueImages: las herramientas de imágenes de issues solo existen con JIGHUB_ISSUE_IMAGES.
+	// IssueImages: la herramienta de subir imágenes a un issue solo existe con JIGHUB_ISSUE_IMAGES.
 	IssueImages bool
+	// Sites: las del sitio web solo existen con JIGHUB_SITES_DOMAIN.
+	Sites bool
+	// Toolsets son los conjuntos de herramientas que se pueden pedir en la dirección (?toolsets=).
+	Toolsets string
 }
 
 // callbackPort es el puerto de retorno que se propone para autorizar Claude Code con una aplicación registrada a mano.
@@ -37,6 +42,8 @@ func (s *Server) connectView(w http.ResponseWriter, r *http.Request, u store.Use
 		Cursor:       "{\n  \"mcpServers\": {\n    \"jighub\": {\n      \"url\": \"" + url + "\",\n      \"headers\": { \"Authorization\": \"Bearer ${env:JIGHUB_TOKEN}\" }\n    }\n  }\n}",
 		Registration: s.oauth.DynamicRegistrationOpen(r.Context()),
 		IssueImages:  s.cfg.IssueImages,
+		Sites:        s.sites != nil,
+		Toolsets:     strings.Join(mcpsrv.ToolsetNames(), ", "),
 	}
 	vm.ClaudeOAuth = add
 	if !vm.Registration {

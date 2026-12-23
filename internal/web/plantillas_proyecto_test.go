@@ -6,9 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/config"
@@ -40,7 +37,6 @@ func TestPantallasDePlantillaDeProyecto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Enqueue = func(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 	srv.SetOnboarding(svc)
 
 	if w := e.cpost(t, "/nuevo", url.Values{"org": {"equipo"}, "nombre": {"molde"}, "visibilidad": {"private"}, "readme": {"1"}}); w.Code != 303 {

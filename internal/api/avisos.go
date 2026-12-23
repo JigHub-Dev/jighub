@@ -22,12 +22,18 @@ import (
 	"jighub/internal/relwatch"
 	"jighub/internal/secreports"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 func (a *API) registerAvisos() {
 	const b = "/api/v1/projects/{org}/{project}"
+	a.registerMyWatches() // avisos_mios.go
 	a.handle("GET "+b+"/release-watch", a.need(a.relWatchGet))
 	a.handle("PUT "+b+"/release-watch", a.need(a.relWatchPut))
+	a.handle("GET /api/v1/user/release-watches", a.need(a.myReleaseWatches))
+	a.handle("GET "+b+"/code-watch", a.need(a.codeWatchList))
+	a.handle("POST "+b+"/code-watch", a.need(a.codeWatchAdd))
+	a.handle("DELETE "+b+"/code-watch/{id}", a.need(a.codeWatchDelete))
 	a.handle("GET "+b+"/path-watch", a.need(a.pathWatchGet))
 	a.handle("PUT "+b+"/path-watch", a.need(a.pathWatchPut))
 	a.handle("GET "+b+"/security-reports", a.any(a.secList))
@@ -57,13 +63,14 @@ func (a *API) avisosFail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, secreports.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, secreports.ErrState):
-		fail(w, http.StatusConflict, "conflict", err.Error())
+		failConflict(w, "conflict", err)
 	case errors.As(err, &invalid):
 		fail(w, http.StatusUnprocessableEntity, "invalid", invalid.Error())
 	case errors.As(err, &limit):
+		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
 		fail(w, http.StatusTooManyRequests, "rate_limited", limit.Error())
 	case errors.Is(err, relwatch.ErrLimit):
-		fail(w, http.StatusTooManyRequests, "rate_limited", err.Error())
+		failCapped(w, http.StatusTooManyRequests, "rate_limited", err)
 	default:
 		slog.ErrorContext(r.Context(), "api: avisos", "ruta", r.Pattern, "error", err)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
@@ -85,7 +92,7 @@ type releaseWatchJSON struct {
 
 type releaseWatchIn struct {
 	Releases bool     `json:"releases"`
-	Markers  []string `json:"markers"`
+	Markers  []string `json:"markers"` // nombres de marcadores móviles o patrones (entorno-*)
 }
 
 // watcher es la persona que llama, con act sobre el proyecto; false: ya respondió.
@@ -95,7 +102,7 @@ func (a *API) watcher(w http.ResponseWriter, r *http.Request, c caller, p store.
 		return false
 	}
 	if c.actor.Kind == "agent" {
-		fail(w, http.StatusForbidden, "forbidden", "Los avisos son de personas: un agente consume eventos por la API.")
+		fail(w, http.StatusForbidden, "forbidden", "Los avisos son de personas: un agente aguarda con wait_for (MCP) o «jh esperar evento», y lee los eventos por la API.")
 		return false
 	}
 	return true
@@ -110,7 +117,7 @@ func (a *API) relWatchState(w http.ResponseWriter, r *http.Request, c caller, p 
 		a.avisosFail(w, r, err)
 		return
 	}
-	now, err := svc.Movable(r.Context(), p)
+	_, now, err := svc.Current(r.Context(), p)
 	if err != nil {
 		a.avisosFail(w, r, err)
 		return
@@ -118,6 +125,11 @@ func (a *API) relWatchState(w http.ResponseWriter, r *http.Request, c caller, p 
 	out := releaseWatchJSON{Releases: on, Markers: []movableMarkerJSON{}}
 	for name, tx := range now {
 		out.Markers = append(out.Markers, movableMarkerJSON{Name: name, Tx: tx, Watching: watched[name]})
+	}
+	for name := range watched { // los patrones: van con tx 0, para que un PUT con lo vigilado los conserve
+		if _, listed := now[name]; !listed {
+			out.Markers = append(out.Markers, movableMarkerJSON{Name: name, Watching: true})
+		}
 	}
 	slices.SortFunc(out.Markers, func(x, y movableMarkerJSON) int {
 		if x.Name < y.Name {
@@ -146,25 +158,31 @@ func (a *API) relWatchPut(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	svc := a.relWatches()
-	want := map[string]uint64{}
+	var all, movable map[string]uint64
+	var watched map[string]bool
 	if len(in.Markers) > 0 {
-		now, err := svc.Movable(r.Context(), p)
+		var err error
+		if _, watched, err = svc.Get(r.Context(), p.ID, c.actor.ID); err == nil {
+			all, movable, err = svc.Current(r.Context(), p)
+		}
 		if err != nil {
 			a.avisosFail(w, r, err)
 			return
 		}
-		for _, name := range in.Markers {
-			tx, found := now[name]
-			if !found {
-				fail(w, http.StatusUnprocessableEntity, "invalid", "No hay un marcador móvil con ese nombre: mira los que hay con GET.")
-				return
-			}
-			want[name] = tx
-		}
+	}
+	want, unknown := relwatch.Want(in.Markers, movable, watched)
+	if len(unknown) > 0 {
+		fail(w, http.StatusUnprocessableEntity, "invalid", relwatch.BadName(unknown[0]))
+		return
 	}
 	if err := svc.Set(r.Context(), p.ID, c.actor.ID, in.Releases, want); err != nil {
 		a.avisosFail(w, r, err)
 		return
+	}
+	if len(in.Markers) > 0 {
+		if err := svc.Prime(r.Context(), p.ID, c.actor.ID, all); err != nil { // lo hará la siguiente pasada
+			slog.WarnContext(r.Context(), "api: avisos, patrón", "proyecto", p.ID, "error", err)
+		}
 	}
 	a.relWatchState(w, r, c, p)
 }
@@ -214,6 +232,7 @@ type securityReportIn struct {
 type securityStateIn struct {
 	State string `json:"state"`
 	Note  string `json:"note"`
+	Spam  bool   `json:"spam,omitempty"` // al descartarlo: cuenta en los cupos de quien lo envió; solo personas
 }
 
 type securityPublishIn struct {
@@ -421,6 +440,12 @@ func (a *API) secState(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	a.secAudit(r, c, s, audit.SecurityReportState, report.State)
 	a.secNotify(r, s, secreports.Reporter(report), secreports.NoticeState)
+	spam := report.State == secreports.Dismissed && in.Spam && c.actor.Kind != "agent" && report.ReporterID != s.who.ID
+	if a.com.Com != nil && (spam || report.State == secreports.Open) { // reabrirlo quita la marca
+		if err := a.com.Com.SetSecurityReportSpam(r.Context(), report.ReporterID, s.p.ID, s.id, spam, &s.who.ID); err != nil {
+			slog.Error("no se pudo anotar el spam de un reporte de seguridad", "reporte", s.id, "error", err)
+		}
+	}
 	a.secReturn(w, r, s, http.StatusOK)
 }
 

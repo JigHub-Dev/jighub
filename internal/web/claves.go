@@ -36,8 +36,8 @@ func init() {
 }
 
 // wireClaves arma el servicio, le deja revisar lo que jighub hace entrar y conecta la API.
-func (s *Server) wireClaves(master []byte) {
-	s.claves = &claves.Service{Q: s.q, JD: s.jd, Key: claves.Key(master), Dir: notify.AuthzDirectory{Q: s.q, A: s.authz}}
+func (s *Server) wireClaves(huellas []byte) {
+	s.claves = &claves.Service{Q: s.q, JD: s.jd, Key: huellas, Dir: notify.AuthzDirectory{Q: s.q, A: s.authz}}
 	if s.jd != nil {
 		s.jd.Guard = s.claves
 	}

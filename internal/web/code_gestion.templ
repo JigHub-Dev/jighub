@@ -11,6 +11,15 @@ templ folderActions(a EditAccess) {
 	if a.Closed {
 		@closedNote()
 	}
+	if a.Show && a.Folder && a.RestoreHref != "" {
+		<div class="cod-gestion" role="group" aria-label="Restaurar esta carpeta">
+			<span class="ed-aviso-punta">Para editar, <a href={ templ.SafeURL(a.TipHref) }>abre la punta</a>.</span>
+			<a class="btn" href={ templ.SafeURL(a.RestoreHref) } title={ editButtonTitle(a) }>
+				@ui.Icon("undo-2")
+				<span>Restaurar esta carpeta</span>
+			</a>
+		</div>
+	}
 	if a.Show && a.Editable && a.CreateHref != "" {
 		<div class="cod-gestion" role="group" aria-label="Cambiar esta carpeta">
 			<a class="btn" href={ templ.SafeURL(a.UploadHref) } title={ editButtonTitle(a) }>
@@ -21,6 +30,12 @@ templ folderActions(a EditAccess) {
 				@ui.Icon("file-plus")
 				<span>Crear archivo</span>
 			</a>
+			if a.MultiHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.MultiHref) } title={ editButtonTitle(a) }>
+					@ui.Icon("pencil")
+					<span>Cambiar varios</span>
+				</a>
+			}
 			<a class="btn" href={ templ.SafeURL(a.FolderHref) }>
 				@ui.Icon("folder")
 				<span>Nueva carpeta</span>
@@ -29,6 +44,12 @@ templ folderActions(a EditAccess) {
 				<a class="btn" href={ templ.SafeURL(a.MoveHref) }>
 					@ui.Icon("corner-down-right")
 					<span>Renombrar o mover</span>
+				</a>
+			}
+			if a.CopyHref != "" {
+				<a class="btn" href={ templ.SafeURL(a.CopyHref) }>
+					@ui.Icon("copy")
+					<span>Duplicar carpeta</span>
 				</a>
 			}
 			if a.DeleteHref != "" {
@@ -75,6 +96,7 @@ templ gestionPage(vm GestionVM) {
 					}
 				</section>
 			}
+			@gestionPreview(vm)
 			if vm.Gone {
 				<div class="ed-form">
 					if vm.Move {
@@ -106,12 +128,23 @@ templ gestionFormView(vm GestionVM) {
 		<input type="hidden" name="ruta_orig" value={ vm.Form.Orig }/>
 		if vm.Move {
 			<div class="campo">
-				<label for="ges-destino">Ruta nueva</label>
+				<label for="ges-destino">
+					if vm.Copy {
+						Ruta de la copia
+					} else {
+						Ruta nueva
+					}
+				</label>
 				<input class="entrada mono" id="ges-destino" type="text" name="ruta" value={ vm.Form.Dest } required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="ges-destino-ayuda"/>
 				<p id="ges-destino-ayuda" class="campo-ayuda">
 					La ruta completa desde la raíz del proyecto, con el nombre. Si termina en «/», entra en esa carpeta sin cambiar de nombre. Las carpetas que falten se crean.
 				</p>
+				<p><button class="btn" type="submit" name="accion" value="ver" formnovalidate>Ver qué cambia</button></p>
 			</div>
+		} else if vm.Chmod {
+			<p class="ed-confirma">
+				<span class="mono">{ vm.Form.Orig }</span> es { vm.Mode(vm.Exec) } y quedaría { vm.Mode(!vm.Exec) }. El contenido no cambia.
+			</p>
 		} else if !vm.Dir {
 			<p class="ed-confirma">
 				Vas a eliminar <span class="mono">{ vm.Form.Orig }</span>
@@ -123,7 +156,9 @@ templ gestionFormView(vm GestionVM) {
 		}
 		<fieldset class="ed-guardar">
 			<legend>
-				if vm.Move {
+				if vm.Copy {
+					Guardar la copia
+				} else if vm.Move || vm.Chmod {
 					Guardar el cambio
 				} else {
 					Confirmar
@@ -153,18 +188,42 @@ templ gestionFormView(vm GestionVM) {
 				<input type="hidden" name="masivo" value="1"/>
 			}
 			<div class="form-acciones">
-				<button class={ "btn", templ.KV("btn-primario", vm.Move), templ.KV("btn-peligro", !vm.Move) } type="submit">
-					if vm.Move {
+				<button class={ "btn", templ.KV("btn-primario", vm.Move || vm.Chmod), templ.KV("btn-peligro", !vm.Move && !vm.Chmod) } type="submit">
+					if vm.Chmod {
+						@ui.Icon("sliders-horizontal")
+					} else if vm.Copy {
+						@ui.Icon("copy")
+					} else if vm.Move {
 						@ui.Icon("corner-down-right")
 					} else {
 						@ui.Icon("trash-2")
 					}
 					<span>{ vm.Button() }</span>
 				</button>
+				if vm.Direct {
+					<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+				}
 				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
 			</div>
 		</fieldset>
 	</form>
+}
+
+// Cómo quedaría cada ruta. Sale de «Ver qué cambia»: se comprobó todo y no se escribió nada.
+templ gestionPreview(vm GestionVM) {
+	if len(vm.Preview) > 0 {
+		<section class="caja ges-caja" aria-labelledby="ges-queda" role="status">
+			<header class="caja-cab"><h2 id="ges-queda">Así quedaría. Todavía no se ha cambiado nada</h2></header>
+			<ul class="ges-lista" role="list" aria-label="Rutas antes y después" tabindex="0">
+				for _, p := range vm.Preview {
+					<li class="mono">{ p.From } <span aria-hidden="true">→</span><span class="sr">{ vm.ArrowWord() }</span> { p.To }</li>
+				}
+				if vm.PreviewMore > 0 {
+					<li class="ges-mas">y { plural(vm.PreviewMore, "archivo más", "archivos más") }</li>
+				}
+			</ul>
+		</section>
+	}
 }
 
 templ gestionPaths(paths []string, label string, more int) {

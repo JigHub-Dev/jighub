@@ -1,6 +1,7 @@
 // Package automations son las automatizaciones sencillas de issues y tableros (docs/diseno/AUTOMATIZACIONES.md): reglas por
-// proyecto con parejas cerradas de disparo y acción, y los issues que se repiten (repetidos.go). No ejecuta código de nadie: cada acción es una llamada fija de jighub, y
-// ninguna pone etiquetas ni cierra issues, así que una regla no puede disparar otra.
+// proyecto con parejas cerradas de disparo y acción, y los issues que se repiten (repetidos.go). No ejecuta código de nadie: cada acción es una llamada fija de jighub.
+// Lo que hace una regla no dispara ninguna regla: la etiqueta que pone va firmada como `bot` y «al etiquetar» no la cuenta, y
+// las reglas propias del tablero no se aplican a lo que hace (boards.WithoutRules). Ninguna acción abre ni cierra issues.
 package automations
 
 import (
@@ -17,10 +18,12 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/boards"
+	"jighub/internal/campoerr"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -28,11 +31,14 @@ const (
 	TriggerLabeled = "labeled"
 	TriggerClosed  = "closed"
 	TriggerStale   = "stale"
+	TriggerOpened  = "opened" // se abre un issue
+	TriggerFixed   = "fixed"  // entra un cambio con `fixes` del issue
 
 	ActionAssign  = "assign"
 	ActionMove    = "move"
 	ActionArchive = "archive"
 	ActionNotify  = "notify"
+	ActionLabel   = "label"
 )
 
 // Topes.
@@ -80,6 +86,8 @@ var (
 func UserError(err error) bool {
 	for _, e := range []error{ErrNotFound, ErrForbidden, ErrPair, ErrDays, ErrLabel, ErrBoard, ErrColumn, ErrTooMany, issues.ErrAssignee,
 		ErrRecurringNotFound, ErrSchedule, ErrTemplate, ErrTemplateRequired, ErrTemplateBody, ErrTooManyRecurring, ErrTooManyPicked,
+		ErrPlanExtras, ErrQueueFields, ErrMaxOpen, ErrPlanSize, ErrNotNow, issues.ErrPlan, issues.ErrPriority, issues.ErrQueueSkill,
+		issues.ErrQueueSize, issues.ErrQueueLevel, issues.ErrQueueFolder, issues.ErrQueueFolders,
 		issues.ErrTitle, issues.ErrType, issues.ErrSectionOff, issues.ErrAgentName, conv.ErrTooLong} {
 		if errors.Is(err, e) {
 			return true
@@ -105,6 +113,8 @@ func ReasonText(code string) string {
 		return "La plantilla ya no está en el proyecto."
 	case ReasonContent:
 		return "El título o el texto ya no caben en un issue."
+	case ReasonBlank:
+		return "El proyecto exige ahora una plantilla para abrir issues, y un plan no la lleva."
 	}
 	return ""
 }
@@ -119,6 +129,7 @@ type Input struct {
 	Board    int    // move, archive: número del tablero
 	Field    string // move: nombre o id del campo
 	Option   string // move: nombre o id de la opción
+	AddLabel string // label: la etiqueta que pone
 }
 
 // Rule es una regla guardada, con los nombres de lo que señala.
@@ -147,10 +158,15 @@ type Rule struct {
 	Since          time.Time
 	SeenUntil      time.Time
 	ThrottledAt    *time.Time
+	// Hold dice por qué está encendida y aun así no actúa (HoldText); vacío si nada lo impide.
+	Hold string
 
 	boardVis string
 	boardBy  *uuid.UUID
 	limit    tokenLimit
+
+	AddLabelID *uuid.UUID
+	AddLabel   string
 }
 
 // TokenLimited dice si la regla actúa con los límites del token con el que se creó o se encendió.
@@ -166,6 +182,10 @@ func (r Rule) When() string {
 		return "a un issue abierto le ponen la etiqueta «" + r.Label + "»"
 	case TriggerClosed:
 		return "se cierra un issue"
+	case TriggerOpened:
+		return "se abre un issue"
+	case TriggerFixed:
+		return "entra un cambio que arregla un issue"
 	}
 	if r.Days == 1 {
 		return "un issue abierto lleva 1 día sin actividad"
@@ -192,6 +212,11 @@ func (r Rule) Then() string {
 		return "ponerlo en «" + r.Option + "» (" + r.Field + ") " + of
 	case ActionArchive:
 		return "archivarlo " + in
+	case ActionLabel:
+		if r.AddLabel == "" {
+			return "ponerle una etiqueta que ya no existe"
+		}
+		return "ponerle la etiqueta «" + r.AddLabel + "»"
 	}
 	return "avisar a sus asignados"
 }
@@ -271,8 +296,9 @@ const ruleSelect = `SELECT r.id, r.project_id, r.trigger, r.action, r.label_id, 
     r.assignee_user_id, coalesce(u.handle, r.assignee_agent), r.board_id, coalesce(b.number, 0), coalesce(b.title, ''),
     coalesce(b.visibility, ''), b.created_by, r.field_id, coalesce(f.name, ''), r.option_id, coalesce(o.name, ''),
     r.created_by, coalesce(c.handle, ''), r.created_at, r.enabled, r.disabled_reason, r.since, r.seen_until, r.throttled_at,
-    r.token_kind, r.token_ref, r.token_perms, r.token_projects, r.token_orgs
+    r.token_kind, r.token_ref, r.token_perms, r.token_projects, r.token_orgs, r.add_label_id, coalesce(al.name, '')
 FROM automation_rules r
+LEFT JOIN labels al ON al.id = r.add_label_id
 LEFT JOIN labels l ON l.id = r.label_id
 LEFT JOIN users u ON u.id = r.assignee_user_id
 LEFT JOIN boards b ON b.id = r.board_id
@@ -286,7 +312,7 @@ func scanRule(row pgx.Row) (Rule, error) {
 		&r.AssigneeUserID, &r.Assignee, &r.BoardID, &r.Board, &r.BoardTitle,
 		&r.boardVis, &r.boardBy, &r.FieldID, &r.Field, &r.OptionID, &r.Option,
 		&r.CreatedBy, &r.Owner, &r.CreatedAt, &r.Enabled, &r.Reason, &r.Since, &r.SeenUntil, &r.ThrottledAt,
-		&r.limit.Kind, &r.limit.Ref, &r.limit.Perms, &r.limit.Projects, &r.limit.Orgs)
+		&r.limit.Kind, &r.limit.Ref, &r.limit.Perms, &r.limit.Projects, &r.limit.Orgs, &r.AddLabelID, &r.AddLabel)
 	return r, err
 }
 
@@ -300,7 +326,8 @@ func (s *Service) load(ctx context.Context, project, id uuid.UUID) (Rule, error)
 
 // List devuelve las reglas del proyecto. De un tablero que actor no puede leer (boards.Access) no salen los nombres.
 func (s *Service) List(ctx context.Context, actor authz.Actor, cp conv.Project) ([]Rule, error) {
-	if _, err := s.manage(ctx, actor, cp); err != nil {
+	p, err := s.manage(ctx, actor, cp)
+	if err != nil {
 		return nil, err
 	}
 	access := boards.Access{Authz: s.authz}
@@ -321,6 +348,9 @@ func (s *Service) List(ctx context.Context, actor authz.Actor, cp conv.Project) 
 		return nil, err
 	}
 	for i, r := range out {
+		if r.Enabled {
+			out[i].Hold = ruleHold(p)
+		}
 		if r.BoardID != nil && !access.CanRead(ctx, actor, boards.Board{OrgID: cp.OrgID, Visibility: r.boardVis, CreatedBy: r.boardBy}) {
 			out[i].BoardTitle, out[i].Field, out[i].Option = "", "", ""
 		}
@@ -328,12 +358,23 @@ func (s *Service) List(ctx context.Context, actor authz.Actor, cp conv.Project) 
 	return out, nil
 }
 
+// ruleHold es por qué RunDue se salta las reglas del proyecto sin apagarlas; la condición es la de su consulta.
+func ruleHold(p store.Project) string {
+	switch {
+	case p.ArchivedAt.Valid:
+		return HoldArchived
+	case p.IssuesOff:
+		return HoldIssuesOff
+	case p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil:
+		return HoldUnlinked
+	}
+	return ""
+}
+
 // resolve convierte lo pedido en una regla, comprobando que actor puede pedirlo y que lo que señala existe.
 func (s *Service) resolve(ctx context.Context, actor authz.Actor, p store.Project, cp conv.Project, in Input) (Rule, error) {
 	r := Rule{ProjectID: p.ID, Trigger: in.Trigger, Action: in.Action}
-	switch in.Trigger + "/" + in.Action {
-	case "labeled/assign", "labeled/move", "closed/archive", "stale/notify":
-	default:
+	if !pair(in.Trigger, in.Action) {
 		return r, ErrPair
 	}
 	if err := s.canDo(ctx, actor, p, in.Action); err != nil {
@@ -341,18 +382,12 @@ func (s *Service) resolve(ctx context.Context, actor authz.Actor, p store.Projec
 	}
 	switch in.Trigger {
 	case TriggerLabeled:
-		list, err := s.labels.Effective(ctx, cp)
-		if err != nil {
-			return r, err
-		}
-		for _, l := range list {
-			if strings.EqualFold(l.Name, strings.TrimSpace(in.Label)) {
-				id := l.ID
-				r.LabelID, r.Label = &id, l.Name
+		var err error
+		if r.LabelID, r.Label, err = s.labelNamed(ctx, cp, in.Label); err != nil {
+			if errors.Is(err, ErrLabel) {
+				err = campoerr.Con(err, badLabel)
 			}
-		}
-		if r.LabelID == nil {
-			return r, ErrLabel
+			return r, err
 		}
 	case TriggerStale:
 		if in.Days < 1 || in.Days > MaxStaleDays {
@@ -361,13 +396,21 @@ func (s *Service) resolve(ctx context.Context, actor authz.Actor, p store.Projec
 		r.Days = in.Days
 	}
 	switch in.Action {
+	case ActionLabel:
+		var err error
+		if r.AddLabelID, r.AddLabel, err = s.labelNamed(ctx, cp, in.AddLabel); err != nil {
+			if errors.Is(err, ErrLabel) {
+				err = campoerr.Con(err, badAddLabel)
+			}
+			return r, err
+		}
 	case ActionAssign:
 		name := strings.TrimPrefix(strings.TrimSpace(in.Assignee), "@")
 		if name == "" {
-			return r, issues.ErrAssignee
+			return r, campoerr.Con(issues.ErrAssignee, badAssignee)
 		}
 		if err := s.issues.CheckAssignees(ctx, cp, []string{name}); err != nil {
-			return r, err
+			return r, assigneeField(err, badAssignee)
 		}
 		u, err := s.q.AssigneeUser(ctx, name)
 		switch {
@@ -413,6 +456,34 @@ func (s *Service) resolve(ctx context.Context, actor authz.Actor, p store.Projec
 	return r, nil
 }
 
+// pair dice si esa combinación de cuándo y qué hacer existe.
+func pair(trigger, action string) bool {
+	switch trigger {
+	case TriggerLabeled, TriggerOpened, TriggerFixed:
+		return action == ActionAssign || action == ActionMove || action == ActionLabel
+	case TriggerClosed:
+		return action == ActionAssign || action == ActionMove || action == ActionLabel || action == ActionArchive
+	case TriggerStale:
+		return action == ActionNotify
+	}
+	return false
+}
+
+// labelNamed es la etiqueta del proyecto (o heredada) con ese nombre.
+func (s *Service) labelNamed(ctx context.Context, cp conv.Project, name string) (*uuid.UUID, string, error) {
+	list, err := s.labels.Effective(ctx, cp)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, l := range list {
+		if strings.EqualFold(l.Name, strings.TrimSpace(name)) {
+			id := l.ID
+			return &id, l.Name, nil
+		}
+	}
+	return nil, "", ErrLabel
+}
+
 var epoch = time.Unix(0, 0).UTC()
 
 // start es la marca de una regla recién encendida: «sin actividad» mira también lo que ya está parado.
@@ -455,10 +526,10 @@ func (s *Service) Create(ctx context.Context, actor authz.Actor, cp conv.Project
 			return ErrTooMany
 		}
 		return tx.QueryRow(ctx, `INSERT INTO automation_rules (project_id, trigger, action, label_id, stale_days, assignee_user_id,
-    assignee_agent, board_id, field_id, option_id, created_by, since, seen_until, token_kind, token_ref, token_perms, token_projects, token_orgs)
-VALUES ($1, $2, $3, $4, nullif($5::int, 0), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+    assignee_agent, board_id, field_id, option_id, created_by, since, seen_until, token_kind, token_ref, token_perms, token_projects, token_orgs, add_label_id)
+VALUES ($1, $2, $3, $4, nullif($5::int, 0), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 RETURNING id`, p.ID, r.Trigger, r.Action, r.LabelID, r.Days, r.AssigneeUserID, agent, r.BoardID, r.FieldID, r.OptionID,
-			actor.ID, now, start(r.Trigger, now), limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs).Scan(&r.ID)
+			actor.ID, now, start(r.Trigger, now), limit.Kind, limit.Ref, limit.Perms, limit.Projects, limit.Orgs, r.AddLabelID).Scan(&r.ID)
 	})
 	if err != nil {
 		return r, err
@@ -490,7 +561,7 @@ func (s *Service) SetEnabled(ctx context.Context, actor authz.Actor, cp conv.Pro
 		s.record(ctx, actor, cp, audit.AutomationPaused, id, nil)
 		return true, nil
 	}
-	in := Input{Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee, Board: r.Board}
+	in := Input{Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee, Board: r.Board, AddLabel: r.AddLabel}
 	if r.FieldID != nil && r.OptionID != nil {
 		in.Field, in.Option = r.FieldID.String(), r.OptionID.String()
 	}
@@ -519,12 +590,15 @@ func (s *Service) Delete(ctx context.Context, actor authz.Actor, cp conv.Project
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM automation_rules WHERE project_id = $1 AND id = $2`, p.ID, id)
+	err = papelera.Delete(ctx, s.pool, actor, papelera.What{Kind: papelera.AutomationRule, ID: id, Org: p.OrgID, Project: p.ID}, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM automation_rules WHERE project_id = $1 AND id = $2`, p.ID, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return err
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
 	}
 	s.record(ctx, actor, cp, audit.AutomationDeleted, id, nil)
 	return nil
@@ -563,8 +637,8 @@ type Preview struct {
 	Issues []Match
 }
 
-// Preview usa la misma consulta que la ejecución. «labeled» enseña los abiertos que hoy llevan la etiqueta y «closed», los
-// cerrados en los últimos 30 días: al guardar, esas dos solo cuentan lo que pase después.
+// Preview usa la misma consulta que la ejecución. «labeled» enseña los abiertos que hoy llevan la etiqueta; «opened», «fixed» y
+// «closed», lo de los últimos 30 días: al guardar, todas ellas solo cuentan lo que pase después.
 func (s *Service) Preview(ctx context.Context, actor authz.Actor, cp conv.Project, in Input) (Preview, error) {
 	p, err := s.manage(ctx, actor, cp)
 	if err != nil {
@@ -577,7 +651,7 @@ func (s *Service) Preview(ctx context.Context, actor authz.Actor, cp conv.Projec
 	now := s.now()
 	from, until := epoch, now
 	switch r.Trigger {
-	case TriggerClosed:
+	case TriggerClosed, TriggerOpened, TriggerFixed:
 		from = now.AddDate(0, 0, -30)
 	case TriggerStale:
 		until = now.AddDate(0, 0, -r.Days)

@@ -54,7 +54,7 @@ type fakeJig struct {
 }
 
 func newFake(t *testing.T) *fakeJig {
-	return &fakeJig{t: t, trees: map[string]map[uint64]map[string]string{}, tips: map[string]uint64{}, diffs: map[string]jigd.Diff{}}
+	return &fakeJig{t: t, trees: map[string]map[uint64]map[string]string{}, tips: map[string]uint64{}, diffs: map[string]jigd.Diff{}, records: map[string][]jigd.Record{}}
 }
 
 func (f *fakeJig) seed(project string, files map[string]string) {
@@ -116,6 +116,13 @@ func (f *fakeJig) Tree(ctx context.Context, project string, tx uint64, dir strin
 			e.Files++
 		case f.symlinks[project+":"+p]:
 			e.Kind = "symlink"
+		}
+		if !nested { // como jig: los archivos traen su hash y las carpetas no
+			h := "h:" + f.trees[project][tx][p]
+			e.Hash = &h
+			if f.execs[project+":"+p] {
+				e.Mode = "100755"
+			}
 		}
 		found[name] = e
 	}

@@ -137,6 +137,13 @@ func TestReleaseAttachmentsCompareAndMarkerDownload(t *testing.T) {
 	if w = e.postFiles(t, "/equipo/jig/versiones/v0.2/adjuntos", map[string][]byte{"app-linux.zip": data}); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Ya hay un adjunto") {
 		t.Fatalf("subir un nombre repetido: %d", w.Code)
 	}
+	// El aviso nombra el archivo que no se guardó.
+	if w = e.postFiles(t, "/equipo/jig/versiones/v0.2/adjuntos", map[string][]byte{"hueco.bin": {}}); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "«hueco.bin» está vacío") {
+		t.Fatalf("un adjunto vacío: %d", w.Code)
+	}
+	if w = e.postFiles(t, "/equipo/jig/versiones/v0.2/adjuntos", map[string][]byte{"suma.sha256": []byte("x")}); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "No se guardó «suma.sha256»") {
+		t.Fatalf("un nombre reservado: %d", w.Code)
+	}
 	if w = e.postFiles(t, "/equipo/jig/versiones/v0.2/adjuntos", map[string][]byte{}); w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("subir sin archivo: %d", w.Code)
 	}

@@ -87,6 +87,9 @@ templ uploadPageView(vm UploadVM) {
 					</div>
 					<div class="form-acciones">
 						<button class="btn btn-primario" type="submit" data-subir-boton>{ vm.SaveLabel() }</button>
+						if vm.Direct {
+							<button class="btn" type="submit" formaction={ templ.SafeURL(vm.Action + "?accion=proponer") } data-subir-proponer>Proponer para revisión</button>
+						}
 						<button class="btn" type="button" data-cancelar hidden>Cancelar el envío</button>
 						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>Volver al código</a>
 					</div>

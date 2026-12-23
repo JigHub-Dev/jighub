@@ -68,7 +68,7 @@ func entersPrincipal(ctx context.Context, op string, args map[string]any) bool {
 		if files, ok := args["files"].([]map[string]any); ok && len(files) == 0 {
 			return false
 		}
-	case "graft", "git_push":
+	case "graft":
 	default:
 		return false
 	}

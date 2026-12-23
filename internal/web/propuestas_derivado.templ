@@ -1,0 +1,64 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"jighub/internal/proposals"
+	"jighub/internal/web/ui"
+)
+
+// propDerivado es «Desde un derivado»: derivado, tronco y hasta qué @N. Sin ningún derivado dice cómo tener uno y, a quien no
+// tiene espacio personal, le ofrece crearlo (el formulario «espacio-propio» está fuera del de la propuesta).
+templ propDerivado(vm PropFormVM) {
+	<section class="prop-seccion" data-modo="derivado">
+		if len(vm.Forks) == 0 {
+			<p>Se propone desde un derivado: tu copia del proyecto, donde trabajas con jig. Todavía no tienes ninguno en el que puedas entrar cambios.</p>
+			if vm.NoSpace {
+				<p>Tu cuenta todavía no tiene espacio personal, que es donde queda tu derivado por omisión.</p>
+				if vm.Terms != "" {
+					<p class="mut legal-nota">
+						Al crearlo aceptas las <a href="/legal/condiciones">condiciones de uso</a> y la <a href="/legal/privacidad">política de privacidad</a> (versión { vm.Terms }).
+					</p>
+				}
+			}
+			<p>
+				if vm.NoSpace {
+					<button class="btn btn-secundario" type="submit" form="espacio-propio">Crear tu espacio personal</button>
+				}
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Derivar este proyecto", Href: strings.TrimSuffix(vm.Base, "/propuestas") + "/derivar", Icon: "git-fork"})
+			</p>
+		} else {
+			<div class="campo">
+				<label for="p-der">Derivado y tronco</label>
+				<select class="entrada" id="p-der" name="derivado">
+					for _, f := range vm.Forks {
+						<option value={ f.ID } selected?={ f.ID == vm.Fork }>{ f.Name }, principal (punta { "@" + strconv.FormatUint(f.Tip, 10) })</option>
+						for _, t := range f.Trunks {
+							<option value={ propForkValue(f.ID, t.Name) } selected?={ propForkValue(f.ID, t.Name) == vm.Fork }>{ f.Name }, tronco { t.Name } (punta { "@" + strconv.FormatUint(t.Tip, 10) })</option>
+						}
+					}
+				</select>
+			</div>
+			<div class="prop-rango">
+				<div class="campo">
+					<label for="p-hasta">Hasta el cambio <span class="opcional">(vacío: la punta)</span></label>
+					<input class="entrada mono" id="p-hasta" type="text" name="hasta" value={ vm.To } inputmode="numeric" size="8" autocomplete="off"/>
+				</div>
+				<div class="campo">
+					<label for="p-desde">Desde el cambio <span class="opcional">(opcional)</span></label>
+					<input class="entrada mono" id="p-desde" type="text" name="desde" value={ vm.From } inputmode="numeric" size="8" autocomplete="off" aria-describedby="p-desde-ayuda"/>
+				</div>
+			</div>
+			<p class="campo-ayuda" id="p-desde-ayuda">
+				if vm.Update != nil && vm.Update.Source != nil {
+					La versión nueva reemplaza a la anterior. Con Desde vacío y el mismo derivado y tronco, empieza donde empezaba: en { "@" + strconv.FormatUint(vm.Update.Source.From, 10) }.
+				} else {
+					Con Desde vacío se propone todo lo tuyo: desde donde el derivado se separó, o desde que nació el tronco.
+				}
+				El cambio de Desde no se incluye.
+			</p>
+			<p class="campo-ayuda">{ proposals.CurrentLimits().Phrase() } Si el original cambió lo mismo, se rechaza y se dice dónde. Aunque tu derivado no sea público, quien vea las propuestas de este proyecto verá los archivos que propongas, y nada más del derivado.</p>
+		}
+	</section>
+}

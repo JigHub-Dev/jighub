@@ -213,6 +213,8 @@ func csvMapping(v url.Values) issueimport.CSVMapping {
 		return out
 	}
 	m.Labels, m.Closed, m.Assignees, m.Comments = cols("l"), cols("z"), cols("g"), cols("c")
+	m.Estimates, m.Dues = cols("e"), cols("u")
+	m.Parents, m.Blockers, m.Blocks = cols("p"), cols("q"), cols("k")
 	return m
 }
 
@@ -232,7 +234,7 @@ func csvQuery(m issueimport.CSVMapping) string {
 	for k, n := range map[string]int{"t": m.Title, "b": m.Body, "s": m.Status, "h": m.Milestone, "f": m.Date, "a": m.Author, "i": m.ID, "y": m.Type} {
 		v.Set(k, strconv.Itoa(n))
 	}
-	for k, list := range map[string][]int{"l": m.Labels, "z": m.Closed, "g": m.Assignees, "c": m.Comments} {
+	for k, list := range map[string][]int{"l": m.Labels, "z": m.Closed, "g": m.Assignees, "c": m.Comments, "e": m.Estimates, "u": m.Dues, "p": m.Parents, "q": m.Blockers, "k": m.Blocks} {
 		for _, n := range list {
 			v.Add(k, strconv.Itoa(n))
 		}

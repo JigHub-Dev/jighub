@@ -11,17 +11,27 @@ import (
 // misma ruta, con sus permisos. Nombres de tronco, propósitos y motivos de choque son texto ajeno.
 
 type graftInput struct {
-	Project string `json:"project" jsonschema:"organización/proyecto"`
+	Project string `json:"project" jsonschema:"org/proyecto"`
 	Change  uint64 `json:"change" jsonschema:"N del cambio @N de principal"`
 	Trunk   string `json:"trunk,omitempty" jsonschema:"tronco de destino; sin él, la lista de troncos a los que puede ir"`
 	Motive  string `json:"motive,omitempty" jsonschema:"por qué se lleva, en una línea; obligatorio sin dry_run y queda en la historia para siempre"`
 	DryRun  bool   `json:"dry_run,omitempty" jsonschema:"true: dice si entraría o dónde choca, sin escribir"`
+	Again   bool   `json:"again,omitempty" jsonschema:"true: repetir lo que entró en ese tronco y allí se deshizo"`
 	textInput
+	idemInput
 }
 
 type graftVersion struct {
 	Tag   string `json:"tag"`
 	Draft bool   `json:"draft"`
+}
+
+// bornOn nombra el tronco del que nació otro; vacío es principal.
+func bornOn(t *text, trunk string) string {
+	if trunk == "" {
+		return "principal"
+	}
+	return t.path(trunk)
 }
 
 func versionNames(t *text, in []graftVersion) string {
@@ -59,6 +69,9 @@ func (s *session) graftChange(ctx context.Context, in graftInput) (string, error
 		PendingApproval bool   `json:"pending_approval"`
 		Approval        string `json:"approval"`
 		BornFrom        uint64 `json:"born_from"`
+		BornTrunk       string `json:"born_trunk"`
+		CameFrom        bool   `json:"came_from"`
+		Undone          bool   `json:"undone"`
 		Nothing         bool   `json:"nothing_to_graft"`
 		Clean           bool   `json:"clean"`
 		Conflicts       []struct {
@@ -69,15 +82,23 @@ func (s *session) graftChange(ctx context.Context, in graftInput) (string, error
 		Blocked string   `json:"blocked"`
 		Next    string   `json:"next"`
 	}
-	if err := s.post(ctx, route, map[string]any{"trunk": trunk, "motive": in.Motive, "dry_run": in.DryRun}, &d); err != nil {
+	body := map[string]any{"trunk": trunk, "motive": in.Motive, "dry_run": in.DryRun}
+	if in.Again {
+		body["again"] = true
+	}
+	if err := s.post(ctx, route, body, &d); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
 	name := t.path(trunk)
 	k := name + "@" + strconv.FormatUint(d.Tx, 10)
 	switch {
+	case d.Undone:
+		t.line("%s entró en %s como %s y allí se deshizo. Para repetirlo, la misma llamada con again=true, solo si te lo pidieron.", n, name, k)
+	case d.CameFrom:
+		t.line("%s llegó a principal desde %s. No hay nada que llevar.", n, name)
 	case d.BornFrom > 0:
-		t.line("%s nació de principal@%d, que ya incluye %s. No hay nada que llevar.", name, d.BornFrom, n)
+		t.line("%s nació de %s@%d, que ya incluye %s. No hay nada que llevar.", name, bornOn(t, d.BornTrunk), d.BornFrom, n)
 	case d.PendingApproval:
 		t.line("%s espera la aprobación %s en %s por una zona protegida y aún no entró. La decide en la web de jighub (Aprobaciones) una persona con permiso que no haya puesto nada en el cambio; un agente no puede aprobarla.", n, t.inline(d.Approval, 20), name)
 	case d.Already:
@@ -110,11 +131,14 @@ func (s *session) graftTargets(ctx context.Context, route, n string, in graftInp
 	var d struct {
 		RevertedBy uint64 `json:"reverted_by"`
 		Targets    []struct {
-			Trunk    string         `json:"trunk"`
-			Purpose  string         `json:"purpose"`
-			Versions []graftVersion `json:"versions"`
-			As       uint64         `json:"as"`
-			BornFrom uint64         `json:"born_from"`
+			Trunk     string         `json:"trunk"`
+			Purpose   string         `json:"purpose"`
+			Versions  []graftVersion `json:"versions"`
+			As        uint64         `json:"as"`
+			BornFrom  uint64         `json:"born_from"`
+			BornTrunk string         `json:"born_trunk"`
+			CameFrom  bool           `json:"came_from"`
+			Undone    bool           `json:"undone"`
 		} `json:"targets"`
 		Without []graftVersion `json:"versions_without_trunk"`
 	}
@@ -137,10 +161,14 @@ func (s *session) graftTargets(ctx context.Context, route, n string, in graftInp
 				line += " [" + v + "]"
 			}
 			switch {
+			case g.Undone:
+				line += ": entró como @" + strconv.FormatUint(g.As, 10) + " y allí se deshizo"
 			case g.As > 0:
 				line += ": ya está, como @" + strconv.FormatUint(g.As, 10)
+			case g.CameFrom:
+				line += ": el cambio salió de aquí"
 			case g.BornFrom > 0:
-				line += ": ya lo trae desde que nació"
+				line += ": ya lo trae desde que nació de " + bornOn(t, g.BornTrunk) + "@" + strconv.FormatUint(g.BornFrom, 10)
 			}
 			if g.Purpose != "" {
 				line += ". " + t.inline(g.Purpose, 200)

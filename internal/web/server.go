@@ -29,6 +29,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/analysis"
+	"jighub/internal/aparatos"
 	"jighub/internal/api"
 	"jighub/internal/apiusage"
 	"jighub/internal/audit"
@@ -36,14 +37,18 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/automations"
+	"jighub/internal/averia"
 	"jighub/internal/aviso"
 	"jighub/internal/billing"
+	"jighub/internal/bitacora"
 	"jighub/internal/checks"
 	"jighub/internal/claves"
 	"jighub/internal/community"
+	"jighub/internal/comprobar"
 	"jighub/internal/config"
 	"jighub/internal/congelacion"
 	"jighub/internal/conv"
+	"jighub/internal/cuentas"
 	"jighub/internal/db"
 	"jighub/internal/deployments"
 	"jighub/internal/deps"
@@ -51,10 +56,14 @@ import (
 	"jighub/internal/estadisticas"
 	"jighub/internal/imgproxy"
 	"jighub/internal/index"
+	"jighub/internal/informeuso"
+	"jighub/internal/integridad"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
+	"jighub/internal/jobs"
 	"jighub/internal/labels"
+	"jighub/internal/llaves"
 	"jighub/internal/mantenimiento"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
@@ -64,16 +73,21 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/onboarding"
 	"jighub/internal/packages"
+	"jighub/internal/parada"
+	"jighub/internal/presupuesto"
 	"jighub/internal/proposals"
 	"jighub/internal/purgados"
 	"jighub/internal/push"
 	"jighub/internal/quota"
 	"jighub/internal/releases"
 	"jighub/internal/review"
+	"jighub/internal/ritmo"
 	"jighub/internal/rls"
 	"jighub/internal/runners"
+	"jighub/internal/salud"
 	"jighub/internal/secciones"
 	"jighub/internal/secretbox"
+	"jighub/internal/sobrecarga"
 	"jighub/internal/social"
 	"jighub/internal/sponsors"
 	"jighub/internal/store"
@@ -96,11 +110,13 @@ type Server struct {
 	accessMail    *accessMail     // alta y recuperación por correo (puerta.go); nil: sin correo saliente
 	img           *imgproxy.Proxy // imágenes externas (README, notas, comentarios)
 	designKey     []byte          // firma las imágenes de un diseño de perfil sin publicar
+	designKeyOld  [][]byte        // las de la clave anterior mientras se rota: solo verifican
 	sites         *siteHost       // sitios web de los proyectos (sitios_host.go); nil: la función no existe
 	cfg           config.Config
 	acerca        acercaEstado // panel «Acerca de» de la portada (code_acerca.go)
 	pool          *pgxpool.Pool
 	gate          *mantenimiento.Gate // modo de solo lectura
+	limits        *ritmo.Live         // límites de peticiones que cambia quien administra (ritmo); nil en pruebas
 	announcements *aviso.Board        // aviso de la instalación (aviso_instalacion.go)
 	q             store.Querier
 	auth          *auth.Service
@@ -122,6 +138,7 @@ type Server struct {
 	runners  *runners.Service     // registro de runners de jig (dispositivo.go)
 	// agentLimits son los topes por agente (topes_agente.go).
 	agentLimits *topesagente.Service
+	budgets     *presupuesto.Service
 	audit       *audit.Recorder
 	api         *api.API
 	social      *social.Registry
@@ -142,6 +159,7 @@ type Server struct {
 	conv         *conv.Service
 	wiki         *wiki.Service
 	unsubKey     []byte // firma los enlaces de baja del correo (avisos_baja.go)
+	unsubDerived []byte // la guardada de la instalación (internal/llaves), para dársela a unsubKey y al correo
 	com          *community.Service
 	sp           *sponsors.Service // patrocinio simulado (patrocinio.go)
 	labels       *labels.Service
@@ -169,7 +187,18 @@ type Server struct {
 
 	descargas descargasPuerta // topes y puestos de las descargas de código (code_descargas.go)
 
-	queueUp func() bool // estado del supervisor de la cola (SetQueueHealth, operacion.go); nil si no hay supervisor
+	queueUp func() bool  // estado del supervisor de la cola (SetQueueHealth, operacion.go); nil si no hay supervisor
+	vigia   *salud.Vigia // comprobaciones de la instalación (SetHealth, operacion.go); nil: sin vigilancia
+
+	support func(context.Context) string // informe de soporte (SetSupportReport, soporte.go)
+
+	integrity func(context.Context) integridad.Informe // SetIntegrity, integridad.go
+
+	mailTest func(context.Context, string) []comprobar.Resultado // SetMailTest, correo_prueba.go
+
+	jobsControl jobs.Control // SetJobsControl, trabajos_fondo.go
+
+	accountList func(context.Context, cuentas.Filtro) ([]cuentas.Cuenta, error) // SetInstanceAccounts, cuentas_csv.go
 
 	dbMetricsOnce sync.Once // métricas que salen de la base (metricas_db.go)
 	dbMetrics     *dbMetrics
@@ -276,6 +305,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	tk := tokens.New(pool, az)
 	tk.Quota = qs
+	if err := secretbox.DeclararAnterior(cfg.SecretKey, cfg.SecretKeyAnterior); err != nil {
+		return nil, err
+	}
 	master, err := secretbox.LoadMasterKey(cfg.SecretKey, cfg.DataDir)
 	if err != nil {
 		return nil, err
@@ -285,6 +317,10 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	img.PerHostPerMinute = cfg.ImagesPerHostPerMinute
 	img.SetOrigin(cfg.BaseURL)
 	designKey := newDesignKey(master)
+	var designKeyOld [][]byte
+	for _, old := range secretbox.Claves(master)[1:] {
+		designKeyOld = append(designKeyOld, newDesignKey(old))
+	}
 	md.SetImageProxy(img.URL)
 	keys, err := tokens.NewKeyring(ctx, q, master)
 	if err != nil {
@@ -303,17 +339,21 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	u, _ := url.Parse(cfg.BaseURL)
 	s := &Server{
 		gate: mantenimiento.NewGate(pool), announcements: aviso.NewBoard(pool, cfg.Mode == config.ModeCloud),
-		cfg: cfg, pool: pool, q: q, auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: q, Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa}), jd: jd, cache: newCache(512), org: org,
+		cfg: cfg, pool: pool, q: q, auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: q, Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az)}), jd: jd, cache: newCache(512), org: org,
 		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
 		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
-		img: img, designKey: designKey, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
+		img: img, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
 	}
 	if cfg.AnonReportsPerHour > 0 {
 		s.anonReports = newLimiter(cfg.AnonReportsPerHour, time.Hour).named(obs.LimiterReportes)
 	}
 	acc.Sink = jigdVisibility{jd: jd, forget: s.forgetJig}
 	acc.OnDoubt = s.notifyDoubt
+	exch.Frenos = append(exch.Frenos, parada.Freno(q))        // docs/diseno/PARAR-EL-ENJAMBRE.md
 	exch.Frenos = append(exch.Frenos, tokens.FrenoHorario(q)) // docs/diseno/HORARIOS-DE-AGENTES.md
+	// En mantenimiento no se entra ningún cambio, tampoco por jig (internal/tokens/solo_lectura.go).
+	exch.ReadOnly = func(ctx context.Context) (string, bool) { st := s.gate.State(ctx); return st.Message, st.On }
+	exch.Frenos = append(exch.Frenos, tokens.FrenoSoloLectura(exch.ReadOnly))
 	// Troncos (internal/tokens/troncos.go): agentes limitados a unos. Una congelación de un solo tronco se suma a esta lista.
 	exch.Troncos = append(exch.Troncos, tokens.ReglaAgente(q))
 	if jd != nil {
@@ -337,12 +377,23 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	s.wireFreeze(pool, jd) // docs/diseno/VENTANAS-DE-CONGELACION.md
 	s.api.SetEntryGate(exch)
+	s.api.SetMaintenance(mantenimiento.Switch{Pool: pool})
+	s.api.SetStopping(s.apagado.contexto()) // las esperas de «?wait=» contestan al apagar
+	s.api.SetInstanceCaps(instanceCapsBridge{s})
 	exch.JigdProjects = s.jigProjects // lo que dijo la última comparación: canjear no llama a jig
 	s.descargas.maxTotal, s.descargas.maxBytes = cfg.MaxDownloads, cfg.DownloadMaxMB<<20
 	// Planes, cuotas y facturación (modo cloud): se enganchan aquí para no tocar la línea de arriba.
 	s.quota, s.billing = qs, billing.New(pool, az, prov, qs)
 	s.api.SetQuota(qs)
 	s.api.SetOrgAgentsLimit(cfg.OrgAgentsPerMinute)
+	s.limits = ritmo.NewLive(pool) // límites de peticiones que cambia quien administra (jighub admin limites)
+	s.api.SetLimits(s.limits)
+	s.api.SetInstanceUsage(func(ctx context.Context, days int) (informeuso.Informe, error) { // jighub admin uso
+		return informeuso.Leer(ctx, pool, days, time.Now())
+	})
+	s.api.SetInstanceMetering(func(ctx context.Context, month time.Time) (informeuso.Medicion, error) { // jighub admin medicion
+		return informeuso.Mes(ctx, pool, month, time.Now())
+	})
 	s.usage = apiusage.NewRecorder(q) // uso por token y aplicación (uso_api.go)
 	s.api.SetUsage(s.usage)
 	if cfg.Mode == config.ModeCloud {
@@ -357,7 +408,11 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	s.social = social.NewRegistry(providers...)
 	if cfg.Push {
-		if s.push, err = push.New(pool, q, master, cfg.BaseURL); err != nil {
+		vapid, err := llaves.Cargar(ctx, pool, master, llaves.Avisos, push.Derive)
+		if err != nil {
+			return nil, err
+		}
+		if s.push, err = push.New(pool, q, vapid, cfg.BaseURL); err != nil {
 			return nil, err
 		}
 		s.push.Cloud, s.push.Subject = cfg.Mode == config.ModeCloud, s.MailSubject
@@ -370,10 +425,12 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		}
 	}
 	md.SetOrigin(cfg.BaseURL)
+	s.conv.Tip = s.lineTipOf // los enlaces a líneas sin @N se fijan al escribirlos (code_lineas.go)
 	s.com = community.New(pool, q)
 	s.com.Revoked = acc.NotifyRevokedRunners
 	s.conv.Meter = s.textLimit()
 	s.com.Meter = s.conv.Meter
+	s.com.First = s.conv
 	s.limitNotices()
 	// Los alcances que jig recibe son otra puerta de escritura: un agente de una organización privada no escribe fuera de ella.
 	exch.Outside = func(ctx context.Context, actor authz.Actor, org uuid.UUID) bool {
@@ -386,6 +443,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.wiki.Room = space
 	s.api.SetWiki(api.WikiTools{Wiki: s.wiki})
 	s.api.SetPurged(s.conv.Purged)
+	s.api.SetConsumption(api.ConsumptionTools{Text: s.textLimit(), Space: s.space}) // cuánto lleva cada cuenta de sus topes
 	s.sp = sponsors.New(pool, q)
 	s.conv.Register(discussionKind())
 	s.labels = labels.New(q, s.conv)
@@ -399,24 +457,42 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.wireCI()
 	s.wirePropuestas()
 	s.wireChecks()
-	s.wireClaves(master)
+	huellas, err := llaves.Cargar(ctx, pool, master, llaves.Huellas, func(m []byte) ([]byte, error) { return claves.Key(m), nil })
+	if err != nil {
+		return nil, err
+	}
+	if s.unsubDerived, err = llaves.Cargar(ctx, pool, master, llaves.Baja, func(m []byte) ([]byte, error) { return notify.UnsubscribeKey(m), nil }); err != nil {
+		return nil, err
+	}
+	s.wireClaves(huellas)
 	s.wireAgentLimits()
 	s.hookReleases()
 	s.wirePaquetes()
 	s.wireIssues()
+	s.wireBudgets() // tras wirePropuestas y wireIssues: frena en los dos
 	s.deps = &deps.Service{Q: q, Pool: pool, Authz: az}
-	s.analysis = &analysis.Service{Q: q, Pool: pool, Room: s.space.Fits, Checks: s.checks, OnAlert: s.bridge.AnalysisAlert} // tras wireChecks y wireWebhooks
+	s.analysis = &analysis.Service{Q: q, Pool: pool, Room: s.space.Fits, Checks: s.checks, OnAlert: s.bridge.AnalysisAlert, OnRegression: s.bridge.AnalysisRegression} // tras wireChecks y wireWebhooks
 	s.taskSecrets = tasks.NewSecrets(pool, q, az, master)
 	s.wireTaskRuns()
-	s.api.SetTools(api.Tools{JD: jd, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, SearchDB: pool})
+	s.api.SetTools(api.Tools{JD: jd, UploadMaxMB: cfg.LandMaxMB, UploadMaxFiles: cfg.MaxFiles, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, OnIncidentClaim: s.incidentClaimed, OnVerifyCancel: s.forgetVerify, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, IndexTextAt: s.enqueueTextAt, SearchDB: pool, TaskRuns: s.TaskRuns(), Sizes: s.space})
 	s.api.SetFragments(s.frags(), s.fragmentCommented)
 	s.api.SetPackages(s.apiPaquetes())
 	s.api.SetIssueFiles(s.issueFileTools())
+	s.api.SetIssueSources(s.issueSourceTools()) // issues_importar.go
+	s.api.SetMigrations(api.MigrationTools{Service: func() *migrate.Service { return s.mig }})
+	s.api.SetAccountSteps(s.accountSteps) // bienvenida_api.go
+	s.api.SetJigAccess(api.JigAccess{Folders: s.jigFolders(), Remote: cfg.JigdRemoteURL()})
+	s.api.SetProjectExports(api.ProjectExportTools{Exports: s.ProjectExports})
+	s.api.SetProjectImage(s.projectImageTools()) // permiso_imagen.go
+	s.api.SetDesign(designAPI{s})                // diseno_api.go
+	s.api.SetArchive(s.archiveTools())           // code_descargas.go
+	s.api.SetAvatar(s.avatarTools())             // permiso_foto.go
+	s.api.SetAccessReview(s.reviewTools)         // revision_accesos.go
 	if cfg.IssueImages {
 		s.api.SetIssueImages(s.issueImageTools())
 	}
 	if s.sites != nil {
-		s.api.SetSites(api.SiteTools{URL: s.siteURL, Withdrawn: s.siteWithdrawn, FolderCheck: s.siteFolderCheck})
+		s.api.SetSites(api.SiteTools{URL: s.siteURL, Withdrawn: s.siteWithdrawn, FolderCheck: s.siteFolderCheck, Serving: s.siteServing})
 	}
 	if cfg.Traffic {
 		s.traffic = trafico.New()
@@ -427,7 +503,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(s.recoverer(s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))
 }
 
 // reserved son los primeros segmentos de ruta que no son una organización.
@@ -440,31 +516,42 @@ var reserved = map[string]bool{
 	"":          true, "static": true, "assets": true, "entrar": true, "registro": true, "recuperar": true, "salir": true,
 	"salud": true, "listo": true, "metrics": true, "proyectos": true, "para-mirar": true, "avisos": true, "ajustes": true, "api": true, "favicon.ico": true, "robots.txt": true, "sitemap.xml": true, "temas.atom": true, "sitemap": true, "tarjeta.png": true,
 	"orgs": true, "oauth": true, "dispositivo": true, ".well-known": true, "invitacion": true, "mcp": true,
-	"avatar": true, "temas": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true, "propuestas": true,
+	"avatar": true, "temas": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "agentes": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true, "propuestas": true, "por-revisar": true,
 	"migrar": true, "migraciones": true, "traer": true, "img": true, "enlace": true, "sso": true, "hooks": true, "paleta": true,
+	"jh": true, "descargas": true, // jh.go
 	"v1":       true,                                                           // con jigd abierto, el proxy manda /v1/ a jigd
 	"registry": true,                                                           // registros de paquetes (paquetes_registro.go)
 	"push":     true, "pwa": true, "sw.js": true, "manifest.webmanifest": true, // el teléfono (telefono.go)
+}
+
+// muxFor es el mux que atiende una petición: una ruta registrada en otro no la recibe nunca.
+func (s *Server) muxFor(r *http.Request) *http.ServeMux {
+	seg := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
+	switch {
+	case reserved[seg]:
+		return s.global
+	case s.boards.owns(r): // /{org}/tableros...: los tableros de planificación tienen su propio mux (tableros.go)
+		return s.boards.mux
+	}
+	return s.projects
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	if s.followRenamed(w, r) { // direcciones de una organización o una cuenta que cambió de nombre (renombrar.go)
 		return
 	}
-	seg := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
-	if reserved[seg] {
+	switch s.muxFor(r) {
+	case s.global:
 		if s.unknownPage(r) { // una dirección mal escrita en un navegador no acaba en el «404 page not found» de Go
 			s.notFound(w, r)
 			return
 		}
-		s.global.ServeHTTP(w, r)
-		return
-	}
-	if s.boards.owns(r) { // /{org}/tableros...: los tableros de planificación tienen su propio mux (tableros.go)
+		s.braked(s.global, w, r)
+	case s.boards.mux:
 		s.serveBoards(w, r)
-		return
+	default:
+		s.braked(s.projects, w, r)
 	}
-	s.projects.ServeHTTP(w, r)
 }
 
 // unknownPage dice si es un navegador pidiendo una página que no existe; la API y los clientes reciben la respuesta corta.
@@ -511,7 +598,10 @@ func (s *Server) routes() {
 	g.HandleFunc("GET /proyectos/sin-acceso", s.accessLost)
 	g.HandleFunc("GET /para-mirar/contadores", s.needUser(s.inboxCounter))
 	g.HandleFunc("GET /issues", s.issuesGlobal)
+	g.HandleFunc("POST /issues/vistas", s.needUser(s.issueViewSave)) // vistas_globales.go
+	g.HandleFunc("POST /issues/vistas/{id}/borrar", s.needUser(s.issueViewRemove))
 	g.HandleFunc("GET /propuestas", s.needUser(s.propGlobal))
+	g.HandleFunc("GET /por-revisar", s.needUser(s.porRevisar)) // por_revisar.go
 	g.HandleFunc("GET /paleta", s.paletteJSON)
 	s.routesVivoGlobal(g)
 	s.routesWebhooksOrg(g)
@@ -522,13 +612,16 @@ func (s *Server) routes() {
 	g.HandleFunc("POST "+mySubsPath, s.needUser(s.mySubsDo))
 	g.HandleFunc("GET "+myWatchesPath, s.needUser(s.myWatchesPage)) // suscripciones_proyectos.go
 	g.HandleFunc("POST "+myWatchesPath, s.needUser(s.myWatchesDo))
+	g.HandleFunc("GET "+savedLaterPath, s.needUser(s.savedLaterPage)) // para_despues.go
 	s.global = g
 
 	p := http.NewServeMux()
+	p.HandleFunc("POST /{org}/{proj}/por-revisar/quitarme", s.project(s.writer(authz.ProjectComment, s.porRevisarQuitarme)))
 	p.HandleFunc("GET /{org}/{proj}/{$}", s.project(s.homePage))
 	p.HandleFunc("GET /{org}/{proj}/arbol/{path...}", s.project(s.codeDir))
 	p.HandleFunc("GET /{org}/{proj}/archivo/{path...}", s.visitorTurn(s.project(s.codeFile)))
 	p.HandleFunc("GET /{org}/{proj}/lineas/{path...}", s.project(s.codeLineQuote))
+	p.HandleFunc("GET /{org}/{proj}/hablan/{path...}", s.visitorTurn(s.project(s.codeTalks))) // code_hablan.go
 	p.HandleFunc("GET /{org}/{proj}/arbol-lateral/{path...}", s.project(s.arbolLateral))
 	p.HandleFunc("GET /{org}/{proj}/crudo/{path...}", s.project(s.codeRaw))
 	p.HandleFunc("GET /{org}/{proj}/descargar/{file}", s.projectBearer(s.codeDownload)) // aparta su memoria dentro, tras tomar puesto
@@ -537,18 +630,33 @@ func (s *Server) routes() {
 	p.HandleFunc("GET /{org}/{proj}/quien-puso", s.visitorTurn(s.heavy(fixed(textHistoryMemory), s.project(s.codeTextHistory))))
 	p.HandleFunc("GET /{org}/{proj}/historia/{path...}", s.visitorTurn(s.project(s.codeHistory)))
 	p.HandleFunc("GET /{org}/{proj}/historia", s.visitorTurn(s.project(s.codeHistory)))
+	p.HandleFunc("GET /{org}/{proj}/borrados", s.visitorTurn(s.project(s.codeDeleted)))            // code_borrados.go
+	p.HandleFunc("GET /{org}/{proj}/debajo", s.visitorTurn(s.project(s.codeUnder)))                // debajo.go
+	p.HandleFunc("GET /{org}/{proj}/borrados/{path...}", s.visitorTurn(s.project(s.codeDeleted)))  // code_borrados.go
+	p.HandleFunc("GET /{org}/{proj}/peso", s.visitorTurn(s.project(s.codeWeight)))                 // code_peso.go
+	p.HandleFunc("GET /{org}/{proj}/peso/{path...}", s.visitorTurn(s.project(s.codeWeight)))       // code_peso.go
+	p.HandleFunc("GET /{org}/{proj}/mas-cambiados", s.visitorTurn(s.project(s.codeHot)))           // code_cambiados.go
+	p.HandleFunc("GET /{org}/{proj}/mas-cambiados/{path...}", s.visitorTurn(s.project(s.codeHot))) // code_cambiados.go
 	p.HandleFunc("GET /{org}/{proj}/comparar/{range}", s.visitorTurn(s.heavy(fixed(compareMemory), s.project(s.codeCompare))))
 	p.HandleFunc("GET /{org}/{proj}/comparar", s.project(s.compareGo))
+	// Comparar con otro proyecto (comparar_proyectos.go).
+	p.HandleFunc("GET /{org}/{proj}/comparar-con", s.heavy(fixed(compareMemory), s.project(s.compareProjects)))
+	p.HandleFunc("GET /{org}/{proj}/comparar-con/diff.json", s.heavy(compareWeight, s.project(s.compareProjectsJSON)))
+	p.HandleFunc("GET /{org}/{proj}/comparar-con/resumen.json", s.heavy(fixed(reviewSummaryMemory), s.project(s.compareProjectsSummaryJSON))) // resumen_revision.go
 	p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}", s.visitorTurn(s.heavy(compareWeight, s.project(s.codeCompareJSON))))
 	p.HandleFunc("GET /{org}/{proj}/ir", s.project(s.goRef))
 	p.HandleFunc("GET /{org}/{proj}/buscar", s.searchGate(s.project(s.searchPage)))
+	p.HandleFunc("GET /{org}/{proj}/por-hacer", s.scanGate(s.project(s.codeMarks))) // code_porhacer.go
 	p.HandleFunc("GET /{org}/{proj}/contadores", s.project(s.projectCounters))
 	p.HandleFunc("GET /{org}/{proj}/acerca/lenguajes", s.project(s.acercaLenguajes))
 	p.HandleFunc("GET /{org}/{proj}/tronco", s.project(s.trunk))
 	p.HandleFunc("GET /{org}/{proj}/tronco.atom", s.projectBearer(s.trunkAtom))
+	p.HandleFunc("GET /{org}/{proj}/para-empezar.atom", s.project(s.startersAtom))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}", s.visitorTurn(s.project(s.changeSummary)))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/archivos", s.visitorTurn(s.project(s.changeFiles)))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/diff.json", s.visitorTurn(s.project(s.changeDiffJSON)))
+	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/resumen.json", s.visitorTurn(s.project(s.changeReviewSummaryJSON))) // resumen_revision.go
+	p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}/resumen.json", s.visitorTurn(s.project(s.rangeReviewSummaryJSON)))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/motivo.json", s.project(s.changeLineMotive))
 	p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}/motivo.json", s.project(s.compareLineMotive))
 	p.HandleFunc("GET /{org}/{proj}/estado", s.project(s.statusFragment))
@@ -563,6 +671,7 @@ func (s *Server) routes() {
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/comentarios.json", s.project(s.changeComments))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/vivo", s.project(s.changeLive))
 	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/vistos.json", s.project(s.changeViewed))
+	p.HandleFunc("GET /{org}/{proj}/cambio/{tx}/mios.json", s.project(s.changeMineJSON))
 	p.HandleFunc("POST /{org}/{proj}/cambio/{tx}/visto", s.project(s.writer(authz.ProjectComment, s.postViewed)))
 	p.HandleFunc("POST /{org}/{proj}/cambio/{tx}/comentarios", s.project(s.writer(authz.ProjectComment, s.postComment)))
 	p.HandleFunc("POST /{org}/{proj}/cambio/{tx}/descripcion", s.project(s.writer(authz.ProjectLand, s.postDescription)))
@@ -585,9 +694,9 @@ func (s *Server) routes() {
 	p.HandleFunc("POST /{org}/{proj}/vista-previa", s.project(s.writer(authz.ProjectComment, s.mdPreview)))
 	p.HandleFunc("GET /{org}/{proj}/autocompletar", s.project(s.autocomplete))
 	p.HandleFunc("GET /{org}/{proj}/etiquetas", s.project(s.labelsPage))
-	p.HandleFunc("POST /{org}/{proj}/etiquetas", s.project(s.writer(authz.ProjectSettings, s.labelCreate)))
-	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/editar", s.project(s.writer(authz.ProjectSettings, s.labelEdit)))
-	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/borrar", s.project(s.writer(authz.ProjectSettings, s.labelDelete)))
+	p.HandleFunc("POST /{org}/{proj}/etiquetas", s.project(s.labelWriter(s.labelCreate)))
+	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/editar", s.project(s.labelWriter(s.labelEdit)))
+	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/borrar", s.project(s.labelWriter(s.labelDelete)))
 	p.HandleFunc("POST /{org}/{proj}/etiquetas/de-la-organizacion", s.project(s.writer(authz.ProjectSettings, s.labelAddDefaults)))
 	p.HandleFunc("GET /{org}/{proj}/etiquetas/{id}/fusionar", s.project(s.labelMergePage))
 	p.HandleFunc("POST /{org}/{proj}/etiquetas/{id}/fusionar", s.project(s.writer(authz.ProjectSettings, s.labelMerge)))
@@ -598,7 +707,9 @@ func (s *Server) routes() {
 	s.registerGestion(p)
 	s.registerSubida(p)
 	s.registerRevertir(p)
+	s.registerFormatoMarcar(p)
 	s.registerLlevar(p)
+	s.registerReplace(p) // code_reemplazar.go
 	p.HandleFunc("GET /{org}/{proj}/{rest...}", s.notFound)
 	s.registerPropuestas(p)
 	s.registerCuentas(g, p)
@@ -606,15 +717,15 @@ func (s *Server) routes() {
 	s.registerSEO(g, p) // robots, sitemap, tarjetas sociales e insignia (seo.go, tarjeta.go)
 	s.registerProyectosNuevos(g, p)
 	s.registerPaquetes(g, p)
-	s.registerEspejo(p)
 	s.registerEnvio(p)
 	s.registerPortadas(p)
+	s.registerSummaries(p) // resumenes.go
+	s.registerPins(p)      // fijados.go
+	s.registerReminders(p) // recordatorios.go
 	s.registerWiki(p)
 	s.registerMigrar(g)
-	s.registerTraer(g)
 	s.registerTareas(p)
 	s.routesTaskRuns(g, p)
-	g.HandleFunc("POST "+mirrorHookPrefix+"{id}", s.mirrorHook)
 	s.projects = p
 }
 
@@ -701,10 +812,6 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 			if strings.HasPrefix(r.URL.Path, registryPrefix) {
 				break
 			}
-			// El webhook del espejo lo llama un servidor de git, sin cookie: lo autentica la firma (espejo.go).
-			if strings.HasPrefix(r.URL.Path, mirrorHookPrefix) {
-				break
-			}
 			// El buzón de las tareas lo llama la máquina que las ejecuta, sin cookie: la autentican su token y la prueba DPoP.
 			if strings.HasPrefix(r.URL.Path, tasks.OutboxPrefix) {
 				break
@@ -738,11 +845,11 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 type statusWriter struct {
 	http.ResponseWriter
 	code   int
-	stream bool // la respuesta es un flujo SSE: su duración es la de la conexión, no la de una petición lenta
+	stream bool // flujo SSE o espera de eventos: su duración no es la de una petición lenta
 }
 
 func (w *statusWriter) markStream() {
-	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") || w.Header().Get(api.WaitedHeader) != "" {
 		w.stream = true
 	}
 }
@@ -957,6 +1064,11 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 			s.sectionOff(w, r, sec)
 			return
 		}
+		// En solo lectura se ve todo y se frena lo que escribe.
+		if sec, locked := secciones.Locked(p, secciones.Web(r.Pattern), r.Method, r.Pattern); locked {
+			s.fail(w, r, http.StatusForbidden, "Solo lectura", sec.ReadOnlyText())
+			return
+		}
 		if p.JigdDoubtMs != nil && r.URL.Path != "/"+r.PathValue("org")+"/"+r.PathValue("proj")+"/enlace" { // en duda (solo llegan sus dueños): primero se decide
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				http.Redirect(w, r, ProjectRef{Org: org, Project: p}.Base()+"/enlace", http.StatusSeeOther)
@@ -976,10 +1088,15 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, ProjectRef, 
 		r = s.withProjectModBadge(r, p, up)                   // contador de reportes y apelaciones en el menú de quien modera (moderacion_sanciones.go)
 		r = s.withNav(r, p)                                   // cifras de las pestañas (navegacion.go)
 		r = s.withFreeze(r, ProjectRef{Org: org, Project: p}) // aviso de congelación (congelacion.go)
+		r = s.withScheduledDeletion(r, p)                     // «se borrará el…» en la cabecera (borrado_programado.go)
 		r = s.withReadable(r, up)                             // qué otros proyectos lee quien mira, para enlazar `otro#12` solo si puede (issues_entre_proyectos.go)
 		ref := ProjectRef{Org: org, Project: p}
+		r = s.withProjectNotice(r, ref) // anuncio_proyecto.go
 		if p.Visibility != authz.VisPublic {
 			w = &sinGuardar{ResponseWriter: w}
+		}
+		if up == nil && p.Visibility == authz.VisPublic && r.URL.RawQuery != "" && canonicalLists[r.Pattern] { // seo.go
+			s.linkCanonical(w, listCanonical(r.URL.EscapedPath(), r.URL.Query()))
 		}
 		w, counted := s.countVisit(w, r, ref, up)
 		h(w, r.WithContext(context.WithValue(r.Context(), claveProyecto{}, ref)), ref, up) // de qué carriles se habla (responsables.go)
@@ -1123,6 +1240,7 @@ func (s *Server) refresh(ctx context.Context, p store.Project) error {
 // --- respuestas ---
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	r = afterTimeout(r) // una página a medias por el plazo se pinta igual (freno_codigo.go)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if w.Header().Get("Cache-Control") == "" { // las respuestas con secretos ya pusieron no-store
 		w.Header().Set("Cache-Control", "private, no-cache")
@@ -1130,8 +1248,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c te
 	r = s.withBadge(r)
 	r = s.withLoginAlerts(r)
 	r = r.WithContext(context.WithValue(r.Context(), ctxNotice{}, s.gate.State(r.Context()).Banner()))
+	r = r.WithContext(ui.WithSignInNotice(r.Context(), s.signInNotice)) // aviso_entrada.go
 	r = s.withAnnouncement(r)
+	r = s.withOrgNotice(r)
 	r = s.conResponsables(r)
+	r = s.withNews(r) // novedades_marca.go
 	// Se pinta entero antes de responder: si una plantilla entra en pánico, sale la página de error y no media página con un 200.
 	var page bytes.Buffer
 	if err := c.Render(r.Context(), &page); err != nil {
@@ -1191,6 +1312,8 @@ func refusedStatus(err error) int {
 func (s *Server) jigdFail(w http.ResponseWriter, r *http.Request, err error) {
 	var mem *tope.MemoryError
 	switch {
+	case sobrecarga.TimedOut(r.Context()): // s.fail dice que fue el plazo
+		s.fail(w, r, http.StatusServiceUnavailable, "Tardó demasiado", sobrecarga.Code.TimeoutMessage())
 	case errors.As(err, &mem): // no es de jig: no hubo sitio en la memoria para este trabajo (tope.Heavy)
 		mem.SetHeader(w.Header())
 		s.fail(w, r, mem.Status(), "No se hizo", mem.UserMessage())

@@ -79,6 +79,7 @@ type PublicProfileVM struct {
 	Stats     community.PersonStats
 	GreenPct  int
 	HasGreen  bool
+	Merged    int // propuestas unidas, solo de proyectos que quien mira puede ver
 	Models    []community.ModelUse
 	Declared  string
 	Projects  []UseVM
@@ -113,6 +114,7 @@ type PublicProfileVM struct {
 	Intro   ProfileIntroVM // README y fijados
 	Sponsor *SponsorBoxVM  // botón y lista de patrocinio simulado (patrocinio.go)
 	Logros  []LogroVM      // insignias de logros (logros.go)
+	Credits []CreditLine   // ayuda reconocida a mano (reconocidas.go)
 
 	// Perfil completo (perfil_completo.go)
 	Status   StatusVM
@@ -254,6 +256,9 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	if vm.Self && s.com != nil { // los temas que sigue no se publican
 		vm.Topics, _ = s.com.FollowedTopics(ctx, who.ID)
 	}
+	if up == nil && r.URL.RawQuery != "" { // las pestañas y los filtros son vistas del mismo perfil
+		s.linkCanonical(w, "/u/"+who.Handle)
+	}
 	switch vm.Tab {
 	case "proyectos", "destacados":
 	case "seguidores", "siguiendo":
@@ -322,6 +327,11 @@ func (s *Server) profileSummary(ctx context.Context, vm *PublicProfileVM, who st
 	vm.Stats, _ = s.com.Stats(ctx, handles, ids)
 	vm.GreenPct, vm.HasGreen = vm.Stats.GreenPct()
 	vm.ProjectsN = vm.Stats.Projects
+	users := make([]uuid.UUID, len(fam))
+	for i, u := range fam {
+		users[i] = u.ID
+	}
+	vm.Merged, _ = s.com.MergedProposals(ctx, users, ids)
 	orgs := map[uuid.UUID]store.Organization{}
 	orgOf := func(id uuid.UUID) store.Organization {
 		o, ok := orgs[id]
@@ -360,27 +370,21 @@ func (s *Server) profileStars(ctx context.Context, vm *PublicProfileVM, who stor
 }
 
 func (s *Server) profilePeople(ctx context.Context, vm *PublicProfileVM, who store.User) {
+	list := s.com.Following
 	if vm.Tab == "seguidores" {
-		rows, _ := s.q.ListFollowersOfUser(ctx, store.ListFollowersOfUserParams{FolloweeUserID: &who.ID, Limit: 100})
-		for _, u := range rows {
-			if s.listed(ctx, u.Kind, u.ProfileHidden, u.AgentPublic, u.ResponsibleOrgID) {
-				vm.People = append(vm.People, personRef(u.Handle, u.DisplayName, u.Kind))
-			}
-		}
+		list = s.com.Followers
+	}
+	entries, err := list(ctx, actorOf(vm.User), who.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "no se pudo leer la lista de seguidores o seguidos", "cuenta", who.Handle, "error", err)
 		return
 	}
-	rows, _ := s.q.ListFollowedUsers(ctx, store.ListFollowedUsersParams{FollowerID: who.ID, Limit: 100})
-	for _, u := range rows {
-		if s.listed(ctx, u.Kind, u.ProfileHidden, u.AgentPublic, u.ResponsibleOrgID) {
-			vm.People = append(vm.People, personRef(u.Handle, u.DisplayName, u.Kind))
-		}
-	}
-	orgs, _ := s.q.ListFollowedOrgs(ctx, store.ListFollowedOrgsParams{FollowerID: who.ID, Limit: 100})
-	for _, o := range orgs {
-		if !s.orgShown(ctx, store.Organization{ID: o.ID}, vm.User) { // seguir algo privado no lo publica
+	for _, e := range entries {
+		if e.Kind == "org" {
+			vm.People = append(vm.People, PersonRef{Handle: e.Handle, DisplayName: e.DisplayName, Kind: "org", Href: "/" + e.Handle})
 			continue
 		}
-		vm.People = append(vm.People, PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug})
+		vm.People = append(vm.People, personRef(e.Handle, e.DisplayName, e.Kind))
 	}
 }
 
@@ -435,9 +439,10 @@ func (s *Server) followOrgPost(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	ctx := r.Context()
-	quitar := r.PostFormValue("accion") == "quitar"
+	accion := r.PostFormValue("accion")
+	quitar := accion == "quitar"
 	tie := community.TieNone
-	if quitar {
+	if quitar || accion == "sin-anuncios" { // retirar lo propio vale aunque ya no se vea
 		tie = community.TieFollow
 	}
 	org, _, err := s.com.OrgTarget(ctx, authz.ActorOf(u), r.PathValue("org"), tie)
@@ -448,6 +453,18 @@ func (s *Server) followOrgPost(w http.ResponseWriter, r *http.Request, u store.U
 	to := "/" + org.Slug
 	if quitar {
 		s.finish(w, r, to, s.com.UnfollowOrg(ctx, u.ID, org.ID), "")
+		return
+	}
+	switch accion {
+	case "sin-anuncios":
+		s.finish(w, r, to, s.com.SetOrgAnnouncements(ctx, u.ID, org.ID, false), "Ya no te avisamos de sus anuncios.")
+		return
+	case "anuncios":
+		err := comErr(s.com.FollowOrg(ctx, u, org.ID))
+		if err == nil {
+			err = s.com.SetOrgAnnouncements(ctx, u.ID, org.ID, true)
+		}
+		s.finish(w, r, to, err, "Te avisaremos de los anuncios de "+org.Name+" en Para mirar y por correo.")
 		return
 	}
 	s.finish(w, r, to, comErr(s.com.FollowOrg(ctx, u, org.ID)), "Sigues a "+org.Name+": lo que haga aparece en Actividad y en un resumen semanal.")
@@ -529,6 +546,7 @@ func (s *Server) profileFlagsPost(w http.ResponseWriter, r *http.Request, u stor
 // OrgProfileVM es el perfil público de una organización.
 type OrgProfileVM struct {
 	Page
+	FeedHref       string // canal de actividad pública (canales.go); vacío si no lo hay
 	Org            store.Organization
 	Projects       []CardVM
 	Members        []PersonRef // personas y agentes de la organización, en una sola lista
@@ -538,6 +556,17 @@ type OrgProfileVM struct {
 	LoggedIn       bool
 	IsMember       bool
 	Intro          ProfileIntroVM
+	Links          []community.Link // enlaces de la organización, además de su sitio (org_pagina.go)
+	Contact        community.OrgContact
+	Verified       string         // dominio verificado que cubre el sitio
+	Image          string         // dirección de su imagen; vacía, las iniciales (org_imagen.go)
+	Search         OrgSearchVM    // buscar y ordenar entre sus proyectos
+	Releases       []OrgReleaseVM // últimas versiones de sus proyectos
+	ForMembers     string         // HTML del texto que solo ven los miembros
+	Listing        *OrgListingVM  // solo para miembros: si salen en la lista
+	Topics         []string       // temas más repetidos en sus proyectos
+	Preview        bool           // un miembro mirando la página como alguien de fuera
+	PreviewHref    string         // el enlace para hacerlo
 	Lists          []ListRowVM    // listas de la organización (perfil_completo.go)
 	ListsHref      string         // gestionar las listas, para quien dirige la organización
 	Collections    []CollectionVM // colecciones que cura la organización (colecciones.go)
@@ -550,6 +579,9 @@ type OrgProfileVM struct {
 	MoreProjects   bool           // quien mira ve proyectos que el diseño no puede enseñar
 
 	Discussions *OrgDiscussionsVM // nil si quien mira no ve discusiones aquí (org_discusiones.go)
+	// AllDiscussions: algún proyecto que quien mira puede leer tiene las discusiones encendidas (org_discusiones_todas.go).
+	AllDiscussions string
+	Announcements  bool // quien mira la sigue y pidió el aviso de sus anuncios
 }
 
 func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
@@ -577,6 +609,14 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 			vm.IsMember = true
 		}
 	}
+	// «Como lo ve alguien de fuera» solo quita: el contenido se arma sin cuenta y la cabecera sigue siendo la de quien mira.
+	seen := up
+	if vm.IsMember && s.orgShown(ctx, org, nil) {
+		vm.PreviewHref = "/" + org.Slug + "?como=publico"
+		if r.URL.Query().Get("como") == "publico" {
+			vm.Preview, vm.IsMember, up = true, false, nil
+		}
+	}
 	projects, _ := s.visibleProjects(ctx, up)
 	var ids []uuid.UUID
 	for _, p := range projects {
@@ -585,16 +625,30 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pub, _ := s.q.ListPublicProjectsOfOrg(ctx, org.ID)
+	// Ni en la cuenta que se comparte ni en las listas: lo retirado, lo que está en duda y lo cerrado al restaurar.
+	pub = slices.DeleteFunc(pub, authz.Hidden)
 	if !s.orgShown(ctx, org, up) { // la misma regla que seguirla, sus listas y sus tableros (internal/community/visibilidad.go)
 		s.notFound(w, r)
 		return
 	}
-	vm.Page = s.liteUser(w, r, up, "", org.Name, Crumb{Label: "Organizaciones"}, Crumb{Label: org.Name})
+	vm.Page = s.liteUser(w, r, seen, "", org.Name, Crumb{Label: "Organizaciones"}, Crumb{Label: org.Name})
+	if s.orgShown(ctx, org, nil) && s.announceFeeds(ctx) {
+		vm.FeedHref = "/orgs/" + org.Slug + "/actividad.atom"
+	}
 	cards, _ := s.com.CardsOf(ctx, ids)
 	vm.Projects = cardVMs(cards)
+	s.markHelpWanted(ctx, up, cards, vm.Projects)
+	vm.Releases = s.orgReleases(ctx, cards)
 	canEdit := up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgSettings, authz.OrgRes(org.ID))
 	vm.Intro = s.orgIntro(ctx, up, org, canEdit)
+	vm.ForMembers = s.orgMemberIntro(ctx, up, org)
+	vm.Listing = s.orgListing(ctx, up, org)
+	vm.Links, _ = s.com.OrgLinks(ctx, org.ID)
+	vm.Contact, _ = s.com.OrgContact(ctx, org.ID)
+	vm.Verified, _ = s.com.OrgVerifiedDomain(ctx, org.ID, org.Website)
+	vm.Image = s.orgImageURL(ctx, org)
 	vm.Discussions = s.orgDiscussions(ctx, org, up)
+	vm.AllDiscussions = orgAllDiscussionsHref(org, projects)
 	ref := orgListRef(org)
 	if lists, err := s.com.ListsOf(ctx, ref.owner, false); err == nil && len(lists) > 0 {
 		vm.Lists = s.listRows(ctx, ref, lists, visibleSet(pub))
@@ -616,6 +670,9 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if up != nil {
 		vm.Follows, _ = s.q.IsFollowingOrg(ctx, store.IsFollowingOrgParams{FollowerID: up.ID, FolloweeOrgID: &org.ID})
+		if vm.Follows {
+			vm.Announcements, _ = s.com.OrgAnnouncements(ctx, up.ID, org.ID)
+		}
 	}
 	vm.Members = s.orgPeople(ctx, org)
 	vm.HasAgents = hasAgent(vm.Members)
@@ -638,7 +695,10 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		vm.Meta = s.metaSite(up, org.Name+" en jighub", desc, "/"+org.Slug, !listed)
 		if vm.Meta != nil {
 			vm.Meta.Image = s.abs("/" + org.Slug + "/tarjeta.png")
-			vm.Meta.ImageAlt = "Tarjeta de " + org.Name + ": sus proyectos públicos y el estado de sus troncos"
+			vm.Meta.ImageAlt = "Tarjeta de " + org.Name + " en jighub"
+			if len(pub) > 0 {
+				vm.Meta.ImageAlt = "Tarjeta de " + org.Name + ": sus proyectos públicos y el estado de sus troncos"
+			}
 		}
 	}
 	if vm.AgentFilter.On {
@@ -648,7 +708,7 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	if canEdit {
 		vm.DesignHref = "/orgs/" + org.Slug + "/diseno"
 	}
-	if s.orgHasDesign(ctx, org) && s.orgDesignSeen(ctx, org, up) {
+	if !vm.Preview && s.orgHasDesign(ctx, org) && s.orgDesignSeen(ctx, org, up) {
 		if s.wantsDesignAt(w, r, orgDesignCookie, "/") {
 			vm.MoreProjects = org.Private || len(vm.Projects) > len(pub)
 			s.render(w, r, http.StatusOK, designedOrgPage(vm))
@@ -656,29 +716,21 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		vm.DesignSee = "/" + org.Slug + "?normal=0"
 	}
+	vm.Topics = orgTopics(vm.Projects)
+	vm.Projects, vm.Search = searchOrgCards(vm.Projects, r.URL.Query())
 	s.render(w, r, http.StatusOK, orgProfilePage(vm))
 }
 
-// orgPeople son los miembros y los agentes que la página de una organización enseña.
+// orgPeople son los miembros y los agentes que la página de una organización enseña (community.OrgPeople).
 func (s *Server) orgPeople(ctx context.Context, org store.Organization) []PersonRef {
+	people, _ := s.com.OrgPeople(ctx, org.ID, 40)
 	var out []PersonRef
-	members, _ := s.q.ListOrgMembers(ctx, org.ID)
-	for _, m := range members {
-		if m.DisabledAt.Valid || len(out) >= 40 {
-			continue
+	for _, p := range people {
+		ref := personRef(p.Handle, p.Name, p.Kind)
+		if p.Role != authz.RoleNone {
+			ref.Note = p.Role.Label()
 		}
-		if mu, err := s.q.GetUser(ctx, m.UserID); err == nil && s.listed(ctx, mu.Kind, mu.ProfileHidden, mu.AgentPublic, mu.ResponsibleOrgID) {
-			ref := personRef(mu.Handle, mu.DisplayName, mu.Kind)
-			ref.Note = authz.Role(m.Role).Label()
-			out = append(out, ref)
-		}
-	}
-	// Los agentes a cargo de la organización que no son miembros van en la misma lista.
-	agents, _ := s.q.ListAgentsOfOrg(ctx, &org.ID)
-	for _, a := range agents {
-		if a.AgentPublic && !a.DisabledAt.Valid && !slices.ContainsFunc(out, func(p PersonRef) bool { return p.Handle == a.Handle }) {
-			out = append(out, personRef(a.Handle, a.DisplayName, "agent"))
-		}
+		out = append(out, ref)
 	}
 	return out
 }

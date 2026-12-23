@@ -21,6 +21,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/nombres"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -183,11 +184,11 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 		return Attachment{}, err
 	}
 	if use.N >= lim.count && !replacing {
-		return Attachment{}, fail("Una versión admite hasta %d adjuntos.", lim.count)
+		return Attachment{}, fail("Una versión admite hasta %d adjuntos. Borra alguno o junta varios en un zip.", lim.count)
 	}
 	room := lim.total - use.Used + oldSize
 	if room <= 0 {
-		return Attachment{}, fail("Los adjuntos de esta versión ya ocupan el tope de %s.", HumanBytes(lim.total))
+		return Attachment{}, fail("Los adjuntos de esta versión ya ocupan el tope de %s. Borra alguno antes de subir más.", HumanBytes(lim.total))
 	}
 	limit, perFile := lim.file, true
 	if room < limit {
@@ -222,13 +223,13 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 	switch {
 	case n == 0:
 		_ = os.Remove(part)
-		return Attachment{}, fail("El archivo está vacío.")
+		return Attachment{}, fail("«%s» está vacío: comprueba que se generó bien.", name)
 	case n > limit && perFile:
 		_ = os.Remove(part)
-		return Attachment{}, fail("«%s» pasa el tope de %s por archivo.", name, HumanBytes(lim.file))
+		return Attachment{}, fail("«%s» pasa el tope de %s por archivo. Divídelo, o publícalo en otro sitio y enlázalo en las notas.", name, HumanBytes(lim.file))
 	case n > limit:
 		_ = os.Remove(part)
-		return Attachment{}, fail("«%s» no cabe: a esta versión le quedan %s de los %s de adjuntos.", name, HumanBytes(room), HumanBytes(lim.total))
+		return Attachment{}, fail("«%s» no cabe: a esta versión le quedan %s de los %s de adjuntos. Borra alguno o súbelo en otra versión.", name, HumanBytes(room), HumanBytes(lim.total))
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if err := os.Rename(part, final); err != nil {
@@ -284,11 +285,19 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 	}
 	if use.N >= lim.count && !replacing {
 		removeFiles()
-		return Attachment{}, fail("Una versión admite hasta %d adjuntos.", lim.count)
+		return Attachment{}, fail("Una versión admite hasta %d adjuntos. Borra alguno o junta varios en un zip.", lim.count)
 	}
-	// Al reemplazar solo se apunta lo que crece.
+	// Al reemplazar solo se apunta lo que crece. Si quien reemplaza es un agente, el viejo va a la papelera y sigue ocupando.
+	keepOld := replacing && who.Kind == "agent"
+	if keepOld {
+		oldKey, oldSize = "", 0
+	}
 	err = s.Storage.ReserveStorage(ctx, s.q, p.OrgID, max(n-oldSize, 0), func(ctx context.Context, q store.Querier) (err error) {
-		if replacing {
+		if keepOld {
+			if err := s.trashAttachment(ctx, p, who, rel.ID, name); err != nil {
+				return err
+			}
+		} else if replacing {
 			row, err = q.ReplaceReleaseAttachment(ctx, store.ReplaceReleaseAttachmentParams{
 				ID: id, ReleaseID: rel.ID, Name: name, Mime: AttachmentMime(name), Size: n, Sha256: sum, StorageKey: key, UploadedBy: who.Name, UploadedByID: who.ID, MaxTotal: lim.total,
 			})
@@ -304,7 +313,7 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 		var pe *pgconn.PgError
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			return Attachment{}, fail("«%s» no cabe: se llenó el tope de %s de adjuntos de la versión.", name, HumanBytes(lim.total))
+			return Attachment{}, fail("«%s» no cabe: se llenó el tope de %s de adjuntos de la versión. Borra alguno o súbelo en otra versión.", name, HumanBytes(lim.total))
 		case errors.As(err, &pe) && pe.Code == "23505":
 			return Attachment{}, fail("Ya hay un adjunto llamado «%s».", name)
 		}
@@ -315,6 +324,7 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 		_ = os.Remove(gone)
 		_ = os.Remove(gone + ".sha256")
 	}
+	s.edited(ctx, p, cur, who, "assets")
 	return s.attachmentFromRow(row.ID, row.Name, row.Mime, row.Size, row.Sha256, row.UploadedBy, row.UploadedAt.Time, 0), nil
 }
 
@@ -335,7 +345,26 @@ func (s *Service) OpenAttachment(ctx context.Context, rel Release, name string) 
 	return f, att, nil
 }
 
-// DeleteAttachment borra un adjunto (su fila, sus archivos y su contador de descargas).
+// trashAttachment manda a la papelera el adjunto de ese nombre; sus archivos y su contador de descargas se quedan.
+func (s *Service) trashAttachment(ctx context.Context, p store.Project, who trunks.Actor, relID uuid.UUID, name string) error {
+	old, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: relID, Lower: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	what := papelera.What{Kind: papelera.ReleaseAttachment, ID: old.ID, Org: p.OrgID, Project: p.ID, Bytes: old.Size}
+	return s.trash(ctx, who, what, func(ctx context.Context, q *store.Queries) error {
+		_, err := q.DeleteReleaseAttachment(ctx, store.DeleteReleaseAttachmentParams{ReleaseID: relID, ID: old.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+}
+
+// DeleteAttachment borra un adjunto (su fila, sus archivos y su contador de descargas). El de un agente va a la papelera.
 func (s *Service) DeleteAttachment(ctx context.Context, p store.Project, who trunks.Actor, rel Release, id uuid.UUID) error {
 	defer s.lockTag(p.ID, rel.Tag)()
 	rel, err := s.Get(ctx, p.ID, rel.Tag) // pudo publicarse desde que la leyó quien llama
@@ -344,6 +373,18 @@ func (s *Service) DeleteAttachment(ctx context.Context, p store.Project, who tru
 	}
 	if err := s.guardPublished(ctx, p, who, rel); err != nil {
 		return err
+	}
+	if who.Kind == "agent" {
+		list, err := s.q.ListReleaseAttachments(ctx, rel.ID)
+		if err != nil {
+			return err
+		}
+		for _, a := range list {
+			if a.ID == id {
+				return s.trashAttachment(ctx, p, who, rel.ID, a.Name)
+			}
+		}
+		return ErrNotFound
 	}
 	row, err := s.q.DeleteReleaseAttachment(ctx, store.DeleteReleaseAttachmentParams{ReleaseID: rel.ID, ID: id})
 	if err != nil {
@@ -356,6 +397,7 @@ func (s *Service) DeleteAttachment(ctx context.Context, p store.Project, who tru
 	_ = os.Remove(file)
 	_ = os.Remove(file + ".sha256")
 	_ = s.q.DeleteReleaseDownload(ctx, store.DeleteReleaseDownloadParams{ReleaseID: rel.ID, Name: row.Name})
+	s.edited(ctx, p, rel, who, "assets")
 	return nil
 }
 

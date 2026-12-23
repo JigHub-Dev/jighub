@@ -3,9 +3,14 @@
 -- name: LockIssueRelations :exec
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(key)::text, 0));
 
+-- El que entra va al final de sus hermanos.
 -- name: SetIssueParent :exec
-INSERT INTO issue_parents (child_id, parent_id, created_by) VALUES ($1, $2, $3)
-ON CONFLICT (child_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, created_by = EXCLUDED.created_by, created_at = now();
+INSERT INTO issue_parents (child_id, parent_id, created_by, position)
+VALUES ($1, $2, $3, (SELECT COALESCE(max(s.position), 0) + 1 FROM issue_parents s WHERE s.parent_id = $2))
+ON CONFLICT (child_id) DO UPDATE SET parent_id = EXCLUDED.parent_id, created_by = EXCLUDED.created_by, created_at = now(), position = EXCLUDED.position;
+
+-- name: SetIssueChildPosition :exec
+UPDATE issue_parents SET position = sqlc.arg(position)::integer WHERE parent_id = sqlc.arg(parent_id) AND child_id = sqlc.arg(child_id);
 
 -- name: ClearIssueParent :execrows
 DELETE FROM issue_parents WHERE child_id = $1;
@@ -36,7 +41,7 @@ ORDER BY d.number LIMIT 101;
 
 -- name: ListIssueChildren :many
 SELECT c.id, c.number, c.title, c.state, c.close_reason FROM issue_parents ip JOIN issues c ON c.id = ip.child_id
-WHERE ip.parent_id = $1 ORDER BY c.number;
+WHERE ip.parent_id = $1 ORDER BY ip.position, c.number;
 
 -- name: ListBlockersOf :many
 SELECT b.id, b.number, b.title, b.state, b.close_reason FROM issue_blocks x JOIN issues b ON b.id = x.blocker_id
@@ -73,3 +78,12 @@ SELECT i.* FROM issue_blocks x JOIN issues i ON i.id = x.blocked_id
 WHERE x.blocker_id = $1 AND i.state = 'open'
   AND NOT EXISTS (SELECT 1 FROM issue_blocks y JOIN issues o ON o.id = y.blocker_id WHERE y.blocked_id = i.id AND o.state = 'open')
 ORDER BY i.number;
+
+-- Las dependencias entre issues abiertos de un proyecto, con la marca de si cada lado es del hito pedido (sin hito, ninguno).
+-- Una más que el tope (2000), para saber que hay más.
+-- name: ListOpenBlockEdges :many
+SELECT a.number AS blocker_number, a.title AS blocker_title, COALESCE(a.milestone_id = sqlc.narg(milestone_id), false)::boolean AS blocker_in,
+       b.number AS blocked_number, b.title AS blocked_title, COALESCE(b.milestone_id = sqlc.narg(milestone_id), false)::boolean AS blocked_in
+FROM issue_blocks x JOIN issues a ON a.id = x.blocker_id JOIN issues b ON b.id = x.blocked_id
+WHERE a.project_id = sqlc.arg(project_id) AND a.state = 'open' AND b.state = 'open'
+ORDER BY b.number, a.number LIMIT 2001;

@@ -14,7 +14,7 @@ templ copySettingsPage(vm CopySettingsVM) {
 			}
 			<section class="seccion" aria-labelledby="copiar-t">
 				<h2 id="copiar-t">Copiar ajustes entre proyectos</h2>
-				<p class="mut">Primero se enseña qué cambiaría. No se quita nada del destino: se añade lo que falta y se pone como en el origen lo que se llama igual. No se copian secretos, tokens, webhooks, miembros, permisos, visibilidad ni zonas protegidas.</p>
+				<p class="mut">Primero se enseña qué cambiaría. No se quita nada del destino: se añade lo que falta y se pone como en el origen lo que se llama igual. Las categorías, los hitos, las reglas de revisión y las automatizaciones que ya haya no se pisan. No se copian secretos, tokens, webhooks, miembros, permisos, visibilidad ni zonas protegidas.</p>
 				if len(vm.Targets) == 0 {
 					<p>No administras ningún proyecto de esta organización que se pueda cambiar.</p>
 				} else {
@@ -96,6 +96,9 @@ templ copySettingsReport(vm CopySettingsVM) {
 					}
 					@copySettingsLines("Se deja como está", x.Skipped)
 					@copySettingsLines("No salió", x.Failed)
+					if len(x.Parts) > 0 {
+						<p class="mut">{ x.Summary(vm.Report.Applied) }</p>
+					}
 				}
 			</article>
 		}

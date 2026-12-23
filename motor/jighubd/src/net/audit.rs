@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/audit.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/audit.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! The access record: one line per request that reached the network layer, in `<home>/access.log`

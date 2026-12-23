@@ -1,4 +1,4 @@
-// Copiado de jig @294, crates/jig-server/src/net/all_events.rs (Apache-2.0).
+// Copiado de jig 303, crates/jig-server/src/net/all_events.rs (Apache-2.0).
 // Cambios: sin la pausa de las pruebas de jig.
 
 //! `GET /v1/events?all=1`: one stream of server-sent events for every project the token may read
@@ -22,10 +22,11 @@ use http_body_util::channel::Channel;
 use hyper::Response;
 use hyper::body::Frame;
 use hyper::header;
+use jig_net::serve::Conn;
 use serde_json::{Value, json};
 
 use super::auth::Principal;
-use super::http::{Audit, Body, Conn, Shared, refuse};
+use super::http::{Audit, Body, Shared, refuse};
 use super::policy::{self, Refusal};
 use super::scope::{self, Class, Where};
 use crate::events::{DELETED_KEPT, Leave, stamp};
@@ -194,6 +195,7 @@ fn collect(
         }
         for (at, mut event) in page.events {
             policy::redact_event(&who.scopes, &mut event);
+            server.scrub_kept(&mut event);
             let kind = event
                 .get("type")
                 .and_then(Value::as_str)
@@ -230,6 +232,15 @@ fn collect(
 /// Why the token is no longer good, if it is not.
 pub(super) fn closed(sh: &Shared, who: &Principal) -> Option<&'static str> {
     if sh.now_ms() / 1000 >= who.exp {
+        return Some("token_expired");
+    }
+    sh.auth.is_revoked(who).then_some("token_revoked")
+}
+
+/// As [`closed`], for a request already let in: with the leeway its token got on arrival, so that
+/// none is refused only for that.
+pub(super) fn lapsed(sh: &Shared, who: &Principal) -> Option<&'static str> {
+    if sh.now_ms() / 1000 >= sh.auth.good_until(who) {
         return Some("token_expired");
     }
     sh.auth.is_revoked(who).then_some("token_revoked")

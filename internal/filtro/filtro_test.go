@@ -54,10 +54,4 @@ func TestAvisosYExcluidos(t *testing.T) {
 	if filtro.Warnings(nil) != nil || filtro.Warnings(json.RawMessage("null")) != nil {
 		t.Error("sin avisos no hay nada")
 	}
-	if got := filtro.Excluded([]jigd.ExcludedFile{{Path: "a.exe", Why: "es un binario compilado (PE)"}}, 3); !strings.Contains(got, "3 archivos") || !strings.Contains(got, "a.exe (es un binario compilado (PE)), y 2 más.") {
-		t.Error(got)
-	}
-	if filtro.Excluded(nil, 0) != "" {
-		t.Error("sin excluidos no hay nota")
-	}
 }

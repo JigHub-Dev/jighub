@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -468,10 +467,27 @@ func (e *env) sessionFor(t *testing.T, userID uuid.UUID) {
 	t.Helper()
 	tok := "prueba-" + userID.String() + "-sesion"
 	sum := sha256.Sum256([]byte(tok))
-	if _, err := e.pl.Exec(context.Background(), `INSERT INTO sessions (token_hash, user_id, expires_at, confirmed_at, confirmed_method) VALUES ($1, $2, now() + interval '1 day', now(), 'recuperacion')`, sum[:], userID); err != nil {
+	if _, err := e.pl.Exec(context.Background(), `INSERT INTO sessions (token_hash, user_id, expires_at, confirmed_at, confirmed_method) VALUES ($1, $2, now() + interval '1 day', now(), 'recuperacion') ON CONFLICT (token_hash) DO NOTHING`, sum[:], userID); err != nil {
 		t.Fatal(err)
 	}
 	e.cookie = &http.Cookie{Name: auth.CookieName, Value: tok}
+}
+
+// lectorDeJig da rol de lector en el proyecto «jig»: es privado, y sin verlo se responde 404 antes de mirar ningún permiso.
+func (e *env) lectorDeJig(t *testing.T, userID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	org, err := e.q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: p.ID, UserID: &userID, Role: "reader"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // login crea al dueño en la base y entra con un enlace de recuperación, como si ya hubiera registrado su passkey.
@@ -527,6 +543,5 @@ func (e *env) clickGet(t *testing.T, path string) *httptest.ResponseRecorder {
 }
 
 func body(w *httptest.ResponseRecorder) string {
-	b, _ := io.ReadAll(w.Result().Body)
-	return string(b)
+	return w.Body.String() // w.Result().Body se gasta al leerlo: la segunda lectura salía vacía
 }

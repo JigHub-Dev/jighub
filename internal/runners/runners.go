@@ -177,11 +177,17 @@ func (s *Service) audit(ctx context.Context, q *store.Queries, c accounts.Caller
 // Scopes es el alcance del siguiente token de un runner: `project:<nombre>:run` por cada proyecto asignado que su dueña sigue
 // administrando. Con la dueña desactivada o el runner revocado devuelve error.
 func (s *Service) Scopes(ctx context.Context, r store.Runner) ([]string, error) {
-	return tokenScopes(ctx, s.q, s.az, r)
+	return tokenScopes(ctx, s.q, s.az, r, uuid.Nil)
+}
+
+// SessionScopes es Scopes para quien emite el token de su sesión: fuera quedan además los proyectos de las organizaciones que
+// cerraron esa sesión (la quitaron o esperan aprobarla).
+func (s *Service) SessionScopes(ctx context.Context, r store.Runner, grant uuid.UUID) ([]string, error) {
+	return tokenScopes(ctx, s.q, s.az, r, grant)
 }
 
 // tokenScopes es la única decisión sobre qué proyectos entran en el token de un runner: la usan el emisor (Scopes) y Testers.
-func tokenScopes(ctx context.Context, q store.Querier, az *authz.Authorizer, r store.Runner) ([]string, error) {
+func tokenScopes(ctx context.Context, q store.Querier, az *authz.Authorizer, r store.Runner, session uuid.UUID) ([]string, error) {
 	if r.RevokedAt.Valid {
 		return nil, errors.New("el runner está revocado")
 	}
@@ -209,6 +215,15 @@ func tokenScopes(ctx context.Context, q store.Querier, az *authz.Authorizer, r s
 	closing = append(closing, held...)
 	out := []string{}
 	for _, p := range projects {
+		if session != uuid.Nil {
+			cut, err := az.TokenCut(ctx, actor.WithToken(authz.TokenScope{ID: session}), p.OrgID)
+			if err != nil {
+				return nil, err
+			}
+			if cut {
+				continue
+			}
+		}
 		res := authz.Resource{Kind: authz.KindProject, OrgID: p.OrgID, ProjectID: p.ID, Visibility: p.Visibility, Held: p.JigdDoubtMs != nil, Closed: p.QuarantinedAt.Valid}
 		if scope.ValidProject(p.JigdProject) && p.JigdDoubtMs == nil && p.JigdUnlinkedName == nil && !slices.Contains(closing, p.JigdProject) && az.Can(ctx, actor, authz.ProjectSettings, res) {
 			out = append(out, scope.Project(p.JigdProject, scope.Run))

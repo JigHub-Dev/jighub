@@ -226,6 +226,8 @@ var jigEvents = []string{"land", "incidente", "incidente-cerrado", "reversion", 
 	"dependencia",                // fallos conocidos en los archivos de bloqueo (internal/deps)
 	"verify.green", "verify.red", // estas dos las anota el puente de webhooks para GET …/events
 	"historia",                 // la subida de historia git (internal/live/historia.go; migración 20261231677000)
+	"tarea-espera",             // nombra tareas y archivos de jig.toml (migración 20261231447000)
+	"tarea-fallo",              // nombra la tarea y el @N que se ejecutó (migración 20261231447100)
 	"despliegue", "deployment"} // apuntan @N de ese proyecto (sus filas salen con PurgeDeploymentsSince)
 
 // purge quita lo que jighub guardó leído de jig para la fila (nada de lo que escribió una persona). Solo al desligar: quedar en
@@ -234,7 +236,7 @@ var jigEvents = []string{"land", "incidente", "incidente-cerrado", "reversion", 
 func purge(ctx context.Context, q *store.Queries, project uuid.UUID, since int64) error {
 	for _, del := range []func(context.Context, uuid.UUID) error{
 		q.PurgeCodeFiles, q.PurgeCodeIndexState, q.PurgeSymbolFiles, q.PurgeSymbolDefs, q.PurgeTrunkIndex, q.PurgeTrunkIndexState, q.PurgePathCurrent,
-		q.PurgeGallery, q.PurgeFacets, q.PurgeDepsAlerts, q.PurgeDepsFiles, q.PurgeDepsState,
+		q.PurgeProposalUndos, q.PurgeGallery, q.PurgeFacets, q.PurgeDepsAlerts, q.PurgeDepsFiles, q.PurgeDepsState,
 	} {
 		if err := del(ctx, project); err != nil {
 			return err
@@ -349,7 +351,7 @@ func (s *Service) RelinkJigProject(ctx context.Context, c Caller, p store.Projec
 // UnlinkJigProject es «es otro proyecto»: la fila deja de apuntar a él y recuerda el nombre. No da acceso a nada, así que lo
 // decide quien es dueño.
 func (s *Service) UnlinkJigProject(ctx context.Context, c Caller, p store.Project, seen int64) error {
-	if err := s.must(ctx, c, authz.ProjectVisibility, authz.ProjectRes(p), &p.OrgID, "project", p.Slug); err != nil {
+	if err := s.must(ctx, c, authz.ProjectArchive, authz.ProjectRes(p), &p.OrgID, "project", p.Slug); err != nil {
 		return err
 	}
 	if p.JigdDoubtMs == nil {

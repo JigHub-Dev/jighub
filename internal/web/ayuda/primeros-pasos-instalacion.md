@@ -33,12 +33,14 @@ De fábrica (`JIGHUB_PURGA=contar`) no se elimina nada de forma definitiva: se c
 
 Mientras falte algo, el panel de Administración lo avisa. El aviso se puede ocultar en este navegador; la pestaña sigue ahí y desde ella se puede volver a mostrar.
 
-## Respaldos, importaciones y avisos
+La misma lista sale con `jh instalacion pasos`, con la herramienta MCP `instance_setup` o en `GET /api/v1/instance/setup`.
+
+## Respaldos, escrituras sin terminar y avisos
 
 Todo esto es para quien administra una instalación propia.
 
-- **Respaldos**: en [Administración, Respaldos](/admin/respaldos) se ve el último respaldo completo, cuánto ocupa, si se comprobó y la última restauración de prueba buena. Donde la instalación lo permite, **Pedir uno ahora** lo encarga sin esperar a su hora.
-- **Importaciones sin terminar**: [Administración, Importaciones](/admin/importaciones) lista lo que dejó en `jig` una importación que no acabó, y que sigue contando en la cuota de quien la pidió. **Quitar el apunte** no borra nada en `jig`.
+- **Respaldos**: en [Administración, Respaldos](/admin/respaldos) se ve el último respaldo completo, cuánto ocupa, si se comprobó y la última restauración de prueba buena. Donde la instalación lo permite, **Pedir uno ahora** lo encarga sin esperar a su hora. Lo mismo con `jh instalacion respaldos [pedir]`, las herramientas MCP `instance_backups` y `request_instance_backup` o `GET` y `POST /api/v1/instance/backups`.
+- **Proyectos sin terminar**: [Administración, Importaciones](/admin/importaciones) lista lo que dejó en `jig` la creación de un proyecto desde una plantilla que no acabó, y que sigue contando en la cuota de quien la pidió. **Quitar el apunte** no borra nada en `jig`. Lo mismo con `jh instalacion importaciones [olvidar <id>]`, `instance_import_leftovers` y `forget_import_leftover` o `/api/v1/instance/import-leftovers`.
 - **Correo cuando algo falla**: con correo configurado, jighub escribe a la administración si el respaldo falla o se atrasa, si el disco llega al 80 % o si hay trabajos de fondo descartados. En un servidor con `JIGHUB_ALERT_EMAIL` avisa en su lugar el vigilante del servidor.
 - **Aviso de versión nueva**: viene apagado. Se enciende con `JIGHUB_UPDATE_CHECK_URL`; jighub pregunta como mucho una vez al día, sin mandar datos de la instalación, y lo dice en la portada de Administración.
 

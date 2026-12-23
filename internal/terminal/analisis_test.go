@@ -245,11 +245,25 @@ func TestBuscarIssuesYPropuestas(t *testing.T) {
 	}))
 	defer srv.Close()
 	code, out, errs := correr(conSesion(t, srv.URL), "buscar-issues", "is:open fallo", "--limite", "5")
-	if code != 0 || !strings.Contains(out, "o/p#3  issue  open") || !strings.Contains(out, "o/q#4  propuesta  merged  dos falsa  @leo") || !strings.Contains(out, "--cursor c2") {
+	if code != 0 || !strings.Contains(out, "o/p#3  issue  abierto") || !strings.Contains(out, "o/q#4  propuesta  unida  dos falsa  @leo") || !strings.Contains(out, "--cursor c2") {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
 	sinOrdenes(t, "buscar-issues", out)
 	if !strings.HasPrefix(pedido, "/api/v1/search/issues?") || !strings.Contains(pedido, "limit=5") || !strings.Contains(pedido, "q=is%3Aopen+fallo") {
 		t.Errorf("pedido: %s", pedido)
+	}
+}
+
+func TestBorrarUnInforme(t *testing.T) {
+	var metodo, ruta string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		metodo, ruta = r.Method, r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	id := "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+	code, out, errs := correr(conSesion(t, srv.URL), "analisis", "borrar", "o/p", id)
+	if code != 0 || metodo != http.MethodDelete || ruta != "/api/v1/projects/o/p/analysis/reports/"+id || !strings.Contains(out, id) {
+		t.Fatalf("%d %s %s %q %q", code, metodo, ruta, out, errs)
 	}
 }

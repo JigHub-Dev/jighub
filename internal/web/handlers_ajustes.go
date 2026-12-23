@@ -246,9 +246,9 @@ func (s *Server) projectOpts(r *http.Request, u store.User) ([]ProjectOpt, map[u
 // los permisos de authz.PersonalOnly.
 func permOpts(checked map[string]bool, personal bool) []PermOpt {
 	var out []PermOpt
-	offered := authz.TokenGrantable
+	offered := slices.Concat(authz.TokenGrantable, authz.TokenMarked)
 	if personal {
-		offered = slices.Concat(authz.TokenGrantable, authz.PersonalOnly)
+		offered = slices.Concat(offered, authz.PersonalOnly)
 	}
 	for _, a := range offered {
 		out = append(out, PermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: checked[string(a)]})
@@ -271,12 +271,12 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		}
 	}
 	for _, t := range rows {
-		row := TokenRow{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Created: t.CreatedAt.Time, Expires: t.ExpiresAt.Time, LastUsed: t.LastUsedAt.Time, Replaced: replaced[t.ID]}
+		row := TokenRow{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Created: t.CreatedAt.Time, Expires: t.ExpiresAt.Time, LastUsed: t.LastUsedAt.Time, Replaced: replaced[t.ID], Environments: t.DeployEnvironments}
 		have := map[string]bool{}
 		for _, p := range t.Permissions {
 			have[p] = true
 		}
-		for _, a := range slices.Concat(authz.TokenGrantable, authz.PersonalOnly) { // en el orden del formulario, no el alfabético
+		for _, a := range slices.Concat(authz.TokenGrantable, authz.TokenMarked, authz.PersonalOnly) { // en el orden del formulario, no el alfabético
 			if have[string(a)] {
 				row.Perms = append(row.Perms, authz.ActionLabel(a))
 			}
@@ -335,6 +335,7 @@ func preloadTokenForm(vm *TokensVM, r *http.Request) {
 // parseTokenForm lee el formulario de un token nuevo.
 func parseTokenForm(r *http.Request) tokens.CreateInput {
 	in := tokens.CreateInput{Name: formVal(r, "nombre")}
+	in.Environments = strings.FieldsFunc(formVal(r, "entornos"), func(c rune) bool { return c == ',' || c == ' ' })
 	if d, err := strconv.Atoi(formVal(r, "dias")); err == nil && d > 0 {
 		in.TTL = time.Duration(d) * 24 * time.Hour
 	}
@@ -427,6 +428,9 @@ func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User
 	for _, a := range agents {
 		vm.Agents = append(vm.Agents, AgentRow{User: a, Responsible: "tú", Href: "/ajustes/agentes/" + a.Handle})
 	}
+	s.summarizeAgents(r, c, vm.Agents)
+	vm.Needs, vm.OnlyNeeds = s.agentsDay(r, u, vm.Agents), r.URL.Query().Get("ver") == "atencion"
+	vm.Incoming = s.incomingAgents(r, u)
 	orgs, _ := s.q.ListOrgsForUser(ctx, u.ID)
 	for _, o := range orgs {
 		if s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(o.ID)) {
@@ -486,7 +490,8 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		}
 	}
 	crumbs := []Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
-	vm := AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID)}
+	vm := AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID),
+		Queue: s.agentQueueRulesSummary(ctx, a.ID)}
 	switch {
 	case a.ResponsibleOrgID != nil:
 		o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID)
@@ -507,6 +512,12 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		}
 	}
 	vm.Page = s.pageFor(w, r, u, "Agente "+a.Handle, "ajustes", crumbs...)
+	s.agentTransferState(ctx, u, &vm)
+	if a.PausedBy != nil {
+		if by, err := s.q.GetUser(ctx, *a.PausedBy); err == nil {
+			vm.PausedBy = by.Handle
+		}
+	}
 	access, err := s.q.ListProjectAccessOfUser(ctx, &a.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los accesos del agente", err.Error())
@@ -644,7 +655,7 @@ func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vm := SocialAskVM{AuthPage: AuthPage{Title: "Entrar con " + p.Label(), Origin: s.origin, Terms: s.terms()},
-		Creates: s.cfg.Signup == auth.SignupOpen}
+		Creates: s.signupPolicy(r.Context()) == auth.SignupOpen}
 	for _, l := range s.providerLinks("") {
 		if l.Name == p.Name() {
 			vm.Provider = l

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/issues"
 	"jighub/internal/store"
 )
 
@@ -34,11 +35,12 @@ type Card struct {
 	Reviewed         int // lands de la ventana con una revisión posterior en «ok»
 	Runs, RunsOK     int // corridas del verificador en la ventana
 	Agents24h        int
+	People           int // personas distintas detrás de lo verificado de la ventana (un agente cuenta como su responsable)
 	LastRunOK        *bool
 	LastOKAt         *time.Time
 	SinCubrir        bool    // el tronco avanzó desde el último verde: lo último que entró no está probado
 	Health           float64 // 0..1
-	Activity         float64 // 0..1, satura con pocos lands
+	Activity         float64 // 0..1: si algo entró y sigue, por cuánta gente distinta, no por cuánto
 	Rank             float64
 }
 
@@ -46,11 +48,11 @@ type Card struct {
 func (c Card) Base() string { return "/" + c.OrgSlug + "/" + c.Project.Slug }
 
 // Rank calcula la salud y el puesto de un proyecto. Premia lo que cuesta inflar: pruebas en verde, lands que siguen en el
-// tronco, lands revisados y el tronco en verde ahora. El volumen satura enseguida (20 lands netos ya dan toda la
-// puntuación de actividad) y las estrellas solo desempatan: un proyecto que entra mucho y se revierte no sube.
+// tronco, lands revisados, el tronco en verde ahora y la gente distinta que hay detrás. El número de lands no sube a nadie
+// (uno que sigue vale como mil) y las estrellas solo desempatan: un proyecto que entra mucho y se revierte no sube.
 //
 //	salud     = 0,35·verde + 0,30·siguen + 0,20·revisados + 0,15·verde-ahora
-//	actividad = min(1, ln(1 + lands que siguen) / ln(21))
+//	actividad = 0 sin nada que siga; si no, 0,5 + 0,5 · min(1, ln(personas) / ln(5))
 //	puesto    = salud · actividad + 0,02 · ln(1 + estrellas) / ln(101)
 func Rank(c Card) (health, activity, rank float64) {
 	green := 0.5 // sin corridas observadas: neutro
@@ -70,8 +72,9 @@ func Rank(c Card) (health, activity, rank float64) {
 		}
 	}
 	health = 0.35*green + 0.30*kept + 0.20*reviewed + 0.15*now
-	net := max(c.Lands-c.Reverts, 0)
-	activity = math.Min(1, math.Log(1+float64(net))/math.Log(21))
+	if c.Lands > c.Reverts {
+		activity = 0.5 + 0.5*math.Min(1, math.Log(float64(max(c.People, 1)))/math.Log(5))
+	}
 	rank = health*activity + 0.02*math.Log(1+float64(c.Stars))/math.Log(101)
 	return
 }
@@ -96,6 +99,10 @@ type ExploreQuery struct {
 	License   string // un SPDX («MIT»), LicenseOther o LicenseNone
 	GreenOnly bool   // la última corrida del verificador del tronco salió en verde
 	Agents    string // "", AgentsWith o AgentsWithout
+
+	HelpWanted bool             // con tareas para empezar libres («busca ayuda», busca_ayuda.go)
+	Active     issues.DateRange // cuándo entró lo último en su tronco
+	Viewer     *uuid.UUID       // raíz de quien mira, para no contar las tareas de cuentas que bloqueó
 }
 
 // cardSelect toma lo que pide recorrer el tronco y las corridas de project_figures cuando vale (del @N indexado y de hace menos
@@ -106,7 +113,7 @@ SELECT p.id, p.org_id, p.slug, p.name, p.description, p.jigd_project, p.visibili
        p.origin_project_id, p.origin_tx, p.fork_state, p.fork_via, p.discussions_on, o.slug, o.name,
        (SELECT count(*) FROM stars s WHERE s.project_id = p.id),
        (SELECT count(*) FROM project_subscriptions w WHERE w.project_id = p.id AND w.explicit AND w.level <> 'silencio'),
-       (SELECT count(*) FROM projects f WHERE f.origin_project_id = p.id AND f.visibility = 'public'),
+       (SELECT count(*) FROM projects f WHERE f.origin_project_id = p.id AND ` + publicFork + `),
        CASE WHEN k.project_id IS NOT NULL THEN k.lands ELSE
            (SELECT count(*) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land' AND t.landed_at > $1) END,
        CASE WHEN k.project_id IS NOT NULL THEN k.reverts ELSE
@@ -114,7 +121,7 @@ SELECT p.id, p.org_id, p.slug, p.name, p.description, p.jigd_project, p.visibili
                 AND EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = t.project_id AND r.kind = 'revert' AND r.of_tx = t.tx)) END,
        CASE WHEN k.project_id IS NOT NULL THEN k.reviewed ELSE
            (SELECT count(*) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land' AND t.landed_at > $1
-                AND EXISTS (SELECT 1 FROM land_reviews lr WHERE lr.project_id = t.project_id AND lr.tx = t.tx AND lr.state = 'ok')) END,
+                AND EXISTS (SELECT 1 FROM land_reviews lr WHERE lr.project_id = t.project_id AND lr.tx = t.tx AND lr.state = 'ok' AND lr.reviewer_kind <> 'agent' AND lr.withdrawn_at IS NULL)) END,
        CASE WHEN k.project_id IS NOT NULL THEN k.runs ELSE
            (SELECT count(*) FROM verify_runs v WHERE v.project_id = p.id AND v.run_ms > $2) END,
        CASE WHEN k.project_id IS NOT NULL THEN k.runs_ok ELSE
@@ -164,15 +171,61 @@ var exploreExact = 200
 const exploreFrom = `
 FROM projects p JOIN organizations o ON o.id = p.org_id
 LEFT JOIN project_gallery g ON g.project_id = p.id
-WHERE p.visibility = 'public' AND p.listed
+WHERE p.visibility = 'public' AND p.listed AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL
   AND ($1 = '' OR $1 = ANY(p.topics))
-  AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.description ILIKE '%' || $2 || '%' OR $2 = ANY(p.topics) OR o.slug ILIKE '%' || $2 || '%')
-  AND ($3::text = '' OR EXISTS (SELECT 1 FROM project_facets f WHERE f.project_id = p.id AND $3::text = ANY(f.languages)))
+  AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.description ILIKE '%' || $2 || '%' OR $2 = ANY(p.topics) OR o.slug ILIKE '%' || $2 || '%')` + exploreFacets
+
+// exploreFacets son los filtros de Explorar que se miran en la base, con los parámetros $3 a $8 (facetArgs). Los usan también
+// los resultados del inicio (FilterIDs).
+const exploreFacets = `
+  AND ($3::text = '' OR EXISTS (SELECT 1 FROM project_facets f, unnest(f.languages) AS lang WHERE f.project_id = p.id AND lower(lang) = lower($3::text)))
   AND ($4::text = '' OR EXISTS (SELECT 1 FROM project_facets f WHERE f.project_id = p.id
-                                AND f.license = CASE WHEN $4::text = 'ninguna' THEN '' ELSE $4::text END))
+                                AND lower(f.license) = CASE WHEN lower($4::text) = 'ninguna' THEN '' ELSE lower($4::text) END))
   AND (NOT $5::boolean OR coalesce((SELECT v.ok FROM verify_runs v WHERE v.project_id = p.id ORDER BY v.run_ms DESC LIMIT 1), false))
   AND ($6::text = '' OR ($6::text = 'con') = EXISTS (SELECT 1 FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land'
-                                                     AND t.landed_at > now() - interval '24 hours'))`
+                                                     AND t.landed_at > now() - interval '24 hours'))
+  AND ($7::timestamptz IS NULL OR (SELECT max(t.landed_at) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land') >= $7::timestamptz)
+  AND ($8::timestamptz IS NULL OR (SELECT max(t.landed_at) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land') < $8::timestamptz)`
+
+// facetArgs son los valores de $3 a $8 de exploreFacets.
+func facetArgs(q ExploreQuery) []any {
+	day := func(t time.Time) *time.Time {
+		if t.IsZero() {
+			return nil
+		}
+		return &t
+	}
+	return []any{strings.TrimSpace(q.Language), strings.TrimSpace(q.License), q.GreenOnly, q.Agents, day(q.Active.From), day(q.Active.To)}
+}
+
+// FilterIDs son los proyectos de la galería de quien mira (only, como en GalleryQuery) que pasan los filtros de q, sin mirar
+// su texto. Nunca nil: sin ninguno, la galería no enseña nada.
+func (s *Service) FilterIDs(ctx context.Context, only []uuid.UUID, q ExploreQuery) ([]uuid.UUID, error) {
+	rows, err := s.pool.Query(ctx, `SELECT p.id FROM projects p WHERE `+galleryScope+`
+  AND ($2::text = '' OR $2::text = ANY(p.topics))`+exploreFacets,
+		append([]any{only, strings.ToLower(strings.TrimSpace(q.Topic))}, facetArgs(q)...)...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uuid.UUID, 0, len(ids))
+	if !q.HelpWanted {
+		return append(out, ids...), nil
+	}
+	wanted, err := s.HelpWanted(ctx, ids, q.Viewer)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if wanted[id] > 0 {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
 
 // El desempate por nombre compara byte a byte, como sortCards.
 func exploreOrder(by string) string {
@@ -182,6 +235,8 @@ func exploreOrder(by string) string {
 		return `p.created_at DESC, ` + tie
 	case SortStars:
 		return `(SELECT count(*) FROM stars s WHERE s.project_id = p.id) DESC, ` + tie
+	case SortWeek:
+		return tie // el orden de la semana lo pone weekRefs
 	case SortSwarms:
 		return `(SELECT count(DISTINCT lower(t.agent)) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land'
 			AND t.landed_at > now() - interval '24 hours') DESC, coalesce(g.score, 0) DESC, ` + tie
@@ -194,14 +249,33 @@ func exploreOrder(by string) string {
 func (s *Service) ExploreRefs(ctx context.Context, q ExploreQuery) ([]ExploreRef, error) {
 	text := strings.TrimSpace(strings.ToLower(q.Text))
 	rows, err := s.pool.Query(ctx, `SELECT p.id, o.slug, p.slug`+exploreFrom+` ORDER BY `+exploreOrder(q.Sort),
-		strings.ToLower(strings.TrimSpace(q.Topic)), likeEscape(text),
-		strings.TrimSpace(q.Language), strings.TrimSpace(q.License), q.GreenOnly, q.Agents)
+		append([]any{strings.ToLower(strings.TrimSpace(q.Topic)), likeEscape(text)}, facetArgs(q)...)...)
 	if err != nil {
 		return nil, err
 	}
 	refs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ExploreRef])
 	if err != nil {
 		return nil, err
+	}
+	if q.HelpWanted {
+		ids := make([]uuid.UUID, len(refs))
+		for i, r := range refs {
+			ids[i] = r.ID
+		}
+		wanted, err := s.HelpWanted(ctx, ids, q.Viewer)
+		if err != nil {
+			return nil, err
+		}
+		kept := refs[:0]
+		for _, r := range refs {
+			if wanted[r.ID] > 0 {
+				kept = append(kept, r)
+			}
+		}
+		refs = kept
+	}
+	if q.Sort == SortWeek {
+		return s.weekRefs(ctx, refs)
 	}
 	if q.Sort == SortNew || q.Sort == SortStars || len(refs) > exploreExact {
 		return refs, nil
@@ -302,13 +376,13 @@ func (s *Service) FacetOptions(ctx context.Context, topic string) (FacetOptions,
 	var err error
 	if out.Languages, err = read(`
 		SELECT l, count(*)::int FROM project_facets f JOIN projects p ON p.id = f.project_id, unnest(f.languages) AS l
-		WHERE p.visibility = 'public' AND p.listed AND ($1::text = '' OR $1::text = ANY(p.topics))
+		WHERE `+listedProject+` AND ($1::text = '' OR $1::text = ANY(p.topics))
 		GROUP BY l ORDER BY count(*) DESC, l LIMIT $2`, 12, ""); err != nil {
 		return out, err
 	}
 	out.Licenses, err = read(`
 		SELECT f.license, count(*)::int FROM project_facets f JOIN projects p ON p.id = f.project_id
-		WHERE p.visibility = 'public' AND p.listed AND ($1::text = '' OR $1::text = ANY(p.topics))
+		WHERE `+listedProject+` AND ($1::text = '' OR $1::text = ANY(p.topics))
 		GROUP BY f.license ORDER BY count(*) DESC, f.license LIMIT $2`, 8, LicenseNone)
 	return out, err
 }
@@ -319,11 +393,25 @@ func (s *Service) CardsOf(ctx context.Context, ids []uuid.UUID) ([]Card, error) 
 		return nil, nil
 	}
 	win := time.Now().AddDate(0, 0, -WindowDays)
-	rows, err := s.pool.Query(ctx, cardSelect+` WHERE p.id = ANY($3)`, win, win.UnixMilli(), ids)
+	// Lo cerrado a todos no tiene portada, venga de donde venga la lista de ids.
+	rows, err := s.pool.Query(ctx, cardSelect+` WHERE p.id = ANY($3) AND `+openProject, win, win.UnixMilli(), ids)
 	if err != nil {
 		return nil, err
 	}
-	return scanCards(rows)
+	cards, err := scanCards(rows)
+	if err != nil {
+		return nil, err
+	}
+	behind, err := s.behind(ctx, ids, win)
+	if err != nil {
+		return nil, err
+	}
+	for i := range cards {
+		c := &cards[i]
+		c.People = behind[c.Project.ID].People
+		c.Health, c.Activity, c.Rank = Rank(*c)
+	}
+	return cards, nil
 }
 
 // ActiveAgents cuenta los agentes distintos con lands en las últimas 24 h en esos proyectos (uno que trabaja en varios cuenta una vez).
@@ -371,11 +459,12 @@ type TopicCount struct {
 	N     int
 }
 
-// Topics lista los temas de los proyectos públicos listados, los más usados primero.
+// Topics lista los temas de los proyectos públicos listados, primero los de más organizaciones distintas.
 func (s *Service) Topics(ctx context.Context, limit int) ([]TopicCount, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT t, count(*) FROM projects p, unnest(p.topics) AS t
-		WHERE p.visibility = 'public' AND p.listed GROUP BY t ORDER BY count(*) DESC, t LIMIT $1`, limit)
+		WHERE `+listedProject+`
+		GROUP BY t ORDER BY count(DISTINCT p.org_id) DESC, count(*) DESC, t LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +531,8 @@ func (s *Service) SearchPeople(ctx context.Context, text string, limit int, hide
 	rows, err := s.pool.Query(ctx, `
 		SELECT u.id, u.handle, u.display_name, u.kind, u.bio, coalesce(r.handle, o.slug, '')
 		FROM users u LEFT JOIN users r ON r.id = u.responsible_user_id LEFT JOIN organizations o ON o.id = u.responsible_org_id
-		WHERE u.disabled_at IS NULL AND ((u.kind = 'person' AND NOT u.profile_hidden) OR (u.kind = 'agent' AND u.agent_public
+		WHERE u.disabled_at IS NULL AND u.quarantined_at IS NULL AND r.quarantined_at IS NULL
+		  AND ((u.kind = 'person' AND NOT u.profile_hidden) OR (u.kind = 'agent' AND u.agent_public
 		  AND NOT coalesce(o.private, false)))
 		  AND (u.handle ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%')
 		  AND (NOT $3::boolean OR u.kind <> 'agent')

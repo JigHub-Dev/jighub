@@ -41,13 +41,13 @@ func ParsePatterns(in []string) ([]string, error) {
 			if len(shown) > 70 {
 				shown = shown[:70]
 			}
-			return nil, &Error{Msg: fmt.Sprintf("«%s» no sirve como patrón: empieza con una letra o *, usa minúsculas, números, . _ - y * (hasta 64 caracteres)", string(shown))}
+			return nil, bad(badPatterns, fmt.Sprintf("«%s» no sirve como patrón: empieza con una letra o *, usa minúsculas, números, . _ - y * (hasta 64 caracteres)", string(shown)))
 		}
 		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 		if len(out) > MaxProtected {
-			return nil, &Error{Msg: fmt.Sprintf("un proyecto admite hasta %d patrones protegidos", MaxProtected)}
+			return nil, bad(badPatterns, fmt.Sprintf("un proyecto admite hasta %d patrones protegidos", MaxProtected))
 		}
 	}
 	slices.Sort(out)
@@ -104,7 +104,12 @@ func (s *Service) denied(ctx context.Context, p store.Project, who Actor, name s
 	if err != nil {
 		return "", authz.Actor{}, err
 	}
-	if authz.New(s.q).Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p)) {
+	// Un fallo al comprobarlo se devuelve como fallo, no como negativa: la publicación programada se quitaría con ella.
+	d, err := authz.New(s.q).Decide(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
+	if err != nil {
+		return "", authz.Actor{}, err
+	}
+	if d.Allowed {
 		return "", actor, nil
 	}
 	return pattern, actor, nil
@@ -132,27 +137,45 @@ func (s *Service) GuardName(ctx context.Context, p store.Project, who Actor, nam
 	return &Error{Code: "Forbidden", Msg: fmt.Sprintf("El nombre @%s está protegido por el patrón «%s»: solo quien mantiene el proyecto lo crea, lo mueve o lo borra, y cambia las notas y los adjuntos de su versión publicada. Con un token, además tiene que llevar project.settings.", string(shown), pattern)}
 }
 
-// SaveProtected cambia los patrones protegidos. Quién puede hacerlo (`project.settings`) lo comprueba quien llama.
+// SaveProtected cambia los patrones protegidos. Quién puede hacerlo (`project.settings`) lo comprueba quien llama. Un agente
+// solo puede endurecer la lista: cada patrón que había tiene que seguir cubierto por uno de los nuevos. La regla vale para
+// todas las rutas.
 func (s *Service) SaveProtected(ctx context.Context, p store.Project, who Actor, in []string) ([]string, error) {
 	patterns, err := ParsePatterns(in)
 	if err != nil {
 		return nil, err
 	}
-	before, err := s.Protected(ctx, p.ID)
-	if err != nil {
-		return nil, err
-	}
-	if slices.Equal(before, patterns) {
-		return patterns, nil
-	}
 	actor, err := s.account(ctx, who)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.q.SetProtectedMarkers(ctx, store.SetProtectedMarkersParams{ProjectID: p.ID, ProtectedMarkers: patterns}); err != nil {
-		return nil, err
+	// La escritura solo vale si la lista sigue siendo la que se comprobó; si otro la cambió, se comprueba de nuevo.
+	for range 4 {
+		before, err := s.Protected(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Equal(before, patterns) {
+			return patterns, nil
+		}
+		if actor.Kind == "agent" {
+			for _, old := range before {
+				// Con `*` como único comodín, un patrón que casa con el texto de otro casa con todo lo que ese protegía.
+				if _, covered := ProtectedBy(patterns, old); !covered {
+					return nil, &Error{Code: "Forbidden", Msg: fmt.Sprintf("Un agente puede añadir patrones protegidos o ensancharlos, pero no quitar ni estrechar ninguno, y este cambio deja fuera «%s»: eso lo hace una persona que mantenga el proyecto. Pídeselo o envía la lista sin relajar ninguno. No se cambió nada.", old)}
+				}
+			}
+		}
+		n, err := s.q.ReplaceProtectedMarkers(ctx, store.ReplaceProtectedMarkersParams{ProjectID: p.ID, Patterns: patterns, Seen: append([]string{}, before...)})
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			continue
+		}
+		audit.New(s.q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: audit.MarkersProtected, ResourceKind: "project", ResourceID: p.ID.String(),
+			Result: audit.OK, Detail: map[string]any{"antes": before, "ahora": patterns}}.By(actor))
+		return patterns, nil
 	}
-	audit.New(s.q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: audit.MarkersProtected, ResourceKind: "project", ResourceID: p.ID.String(),
-		Result: audit.OK, Detail: map[string]any{"antes": before, "ahora": patterns}}.By(actor))
-	return patterns, nil
+	return nil, &Error{Code: "Conflict", Msg: "La lista cambió mientras la guardabas. Vuelve a leerla e inténtalo otra vez: no se cambió nada."}
 }

@@ -9,8 +9,9 @@ WHERE (SELECT count(*) FROM issue_images i JOIN users w ON w.id = i.uploader_id
          AND i.created_at > now() - interval '1 hour') < sqlc.arg(max_hour)::int
 RETURNING id;
 
+-- Una fila con file_name es un archivo copiado del origen, no una imagen (internal/conv/archivos.go).
 -- name: GetIssueImage :one
-SELECT mime, data, comment_id, uploader_id FROM issue_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id) AND quarantined_at IS NULL;
+SELECT mime, data, comment_id, uploader_id, file_name FROM issue_images WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id) AND quarantined_at IS NULL;
 
 -- Publicar: solo lo propio, del mismo proyecto y que no sea ya de otro comentario.
 -- name: AttachIssueImages :exec
@@ -56,3 +57,8 @@ ORDER BY created_at, id;
 -- name: InsertLoadedImage :exec
 INSERT INTO issue_images (id, project_id, comment_id, uploader_id, mime, data, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(comment_id)::uuid, sqlc.arg(uploader_id), sqlc.arg(mime), sqlc.arg(data), now() - interval '2 hours');
+
+-- Un adjunto que no es una imagen, copiado del origen: ya publicado en su texto y fuera del tope por hora.
+-- name: InsertImportedFile :exec
+INSERT INTO issue_images (id, project_id, comment_id, uploader_id, mime, data, file_name, created_at)
+VALUES (sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(comment_id)::uuid, sqlc.arg(uploader_id), 'application/octet-stream', sqlc.arg(data), sqlc.arg(file_name)::text, now() - interval '2 hours');

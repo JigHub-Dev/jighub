@@ -86,6 +86,12 @@ func (s *Service) Copy(ctx context.Context, src Board, actor conv.Actor, o CopyO
 		if err != nil {
 			return err
 		}
+		if src.ArchiveAfterDays > 0 {
+			if err := q.SetBoardArchiveAfter(ctx, store.SetBoardArchiveAfterParams{ID: out.ID, ArchiveAfterDays: int32(src.ArchiveAfterDays)}); err != nil {
+				return err
+			}
+			out.ArchiveAfterDays = int32(src.ArchiveAfterDays)
+		}
 		// ids lleva cada campo, opción e iteración del original a su copia.
 		ids, err := copyShape(ctx, q, src.ID, out.ID)
 		if err != nil {
@@ -162,6 +168,11 @@ func copyShape(ctx context.Context, q *store.Queries, from, to uuid.UUID) (map[u
 			return nil, err
 		}
 		ids[o.ID] = n.ID
+		if o.ClosesIssue {
+			if err := q.SetBoardOptionCloses(ctx, store.SetBoardOptionClosesParams{ID: n.ID, ClosesIssue: true}); err != nil {
+				return nil, err
+			}
+		}
 		if o.ItemLimit != nil {
 			if _, err := q.SetBoardOptionLimit(ctx, store.SetBoardOptionLimitParams{FieldID: n.FieldID, ID: n.ID, ItemLimit: o.ItemLimit}); err != nil {
 				return nil, err

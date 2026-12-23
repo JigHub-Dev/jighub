@@ -1,0 +1,119 @@
+package web
+
+import (
+	"strings"
+
+	"jighub/internal/web/ui"
+)
+
+templ orgTokenAccessView(vm OrgTokenAccessVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			@orgHeader(vm.OrgVM, "Accesos que alcanzan la organización", "Tokens, sesiones y políticas de CI vivos, de personas y de agentes, que llegan a ella.")
+			<section class="seccion" aria-labelledby="apr-t">
+				<h2 id="apr-t">Aprobación antes de entrar</h2>
+				if vm.ApprovalSince.IsZero() {
+					<p>Los accesos entran sin pedir aprobación. Al exigirla, los tokens, autorizaciones de aplicaciones, sesiones de jig y jh y políticas de CI nuevos de miembros, colaboradores y agentes no entran en { vm.Org.Name } hasta que un dueño los apruebe. Los de ahora siguen, y los que emite un dueño no esperan.</p>
+				} else {
+					<p>
+						Los tokens, sesiones y políticas de CI nuevos esperan la aprobación de un dueño. Exigida desde
+						@ui.TimeEl(vm.ApprovalSince)
+						.
+					</p>
+				}
+				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/aprobacion"}) {
+					<div class="form-acciones">
+						if vm.ApprovalSince.IsZero() {
+							<input type="hidden" name="exigir" value="si"/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Exigir aprobación", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Los tokens, sesiones y políticas de CI nuevos no entrarán hasta que un dueño los apruebe. ¿Exigirla?"}})
+						} else {
+							<input type="hidden" name="exigir" value="no"/>
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de exigirla", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Lo que espera aprobación entrará sin ella. ¿Apagarla?"}})
+						}
+					</div>
+				}
+			</section>
+			<section class="seccion" aria-labelledby="tope-t">
+				<h2 id="tope-t">Permisos máximos de los agentes</h2>
+				<p class="mut">Vale para todo agente que actúe en { vm.Org.Name }, tenga el rol que tenga. Las personas no cambian.</p>
+				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/tope-agentes"}) {
+					<label class="campo-fila">
+						<span>Llegan como mucho a</span>
+						<select class="entrada" name="tope">
+							for _, o := range agentTops {
+								<option value={ string(o.Role) } selected?={ o.Role == vm.AgentTop }>{ o.Label }</option>
+							}
+						</select>
+					</label>
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+					</div>
+				}
+			</section>
+			<form method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/tokens") } class="form form-ancho">
+				@ui.TextInput(ui.FieldProps{ID: "a-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.Account, Hint: "Vacío: todas."})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver", Type: "submit"})
+				</div>
+			</form>
+			<p class="mut">Quitar el acceso solo corta en { vm.Org.Name } y no se deshace; la cuenta puede crear otro. <a href="/ayuda/tokens">Cómo funciona</a>.</p>
+			if vm.Truncated {
+				@ui.Flash("aviso", "Hay más accesos de los que se muestran: filtra por cuenta.")
+			}
+			if len(vm.List) == 0 {
+				@ui.EmptyState("No hay accesos", "Ningún token, sesión ni política de CI vivo llega a la organización.", nil)
+			} else {
+				<ul class="filas" role="list">
+					for _, a := range vm.List {
+						<li class="fila">
+							<div class="fila-id">
+								@ui.AvatarCuenta(a.Account, a.Agent)
+								<div>
+									<b>{ a.AccountName }</b>
+									<small><span class="mono">{ "@" + a.Account }</span> · { orgAccessKind(a) }</small>
+									<small>{ orgAccessReach(a) }</small>
+									if a.Pending {
+										<small><b>Espera aprobación: todavía no entra.</b></small>
+									}
+									if len(a.Permissions) > 0 {
+										<small class="mono">{ strings.Join(a.Permissions, ", ") }</small>
+									}
+								</div>
+							</div>
+							<div class="fila-datos">
+								<span>
+									Dado
+									@ui.TimeEl(a.CreatedAt)
+								</span>
+								<span>
+									if a.LastUsedAt == nil {
+										Sin usar
+									} else {
+										Último uso
+										@ui.TimeEl(*a.LastUsedAt)
+									}
+								</span>
+								if a.ExpiresAt != nil {
+									<span>
+										Vence
+										@ui.TimeEl(*a.ExpiresAt)
+									</span>
+								}
+							</div>
+							<div class="fila-acciones">
+								if a.Pending {
+									@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/" + a.ID.String() + "/aprobar"}) {
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Aprobar " + orgAccessKind(a) + " de @" + a.Account}})
+									}
+								}
+								@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/" + a.ID.String() + "/quitar"}) {
+									@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar acceso", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar el acceso a " + orgAccessKind(a) + " de @" + a.Account, "hx-confirm": "@" + a.Account + " no volverá a entrar en " + vm.Org.Name + " con este acceso. No se deshace. ¿Quitar el acceso?"}})
+								}
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}

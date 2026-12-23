@@ -33,12 +33,23 @@ type tareasFalsas struct {
 	cancels    []string                  // ids cancelados
 	fail       *jigd.Error               // contesta el siguiente job_submit (el trabajo queda en jig igual)
 	onSubmit   func()
+	otras      map[string]map[string]any // más tareas, además de `revisar`, iguales en todos los @N
+	salidas    map[string]int            // id de trabajo → código con el que ya terminó
+	changed    []string                  // archivos que contesta `diff` entre cualquier par de @N distintos
 }
 
 func (f *tareasFalsas) hook(op string, args map[string]any) (any, *jigd.Error, bool) {
 	switch op {
 	case "project_info":
 		return map[string]any{}, nil, true
+	case "log": // nada revertido
+		return map[string]any{"records": []any{}}, nil, true
+	case "diff":
+		files := []any{}
+		for _, p := range f.changed {
+			files = append(files, map[string]any{"path": p, "op": "modify"})
+		}
+		return map[string]any{"files": files}, nil, true
 	case "trunks":
 		trunk := map[string]any{"name": "principal", "tip": f.tip}
 		if f.green > 0 {
@@ -54,7 +65,11 @@ func (f *tareasFalsas) hook(op string, args map[string]any) (any, *jigd.Error, b
 		if table == nil {
 			table = f.defs[0]
 		}
-		return map[string]any{"tx": tx, "tasks": []any{map[string]any{"name": "revisar", "table": table}}}, nil, true
+		list := []any{map[string]any{"name": "revisar", "table": table}}
+		for name, other := range f.otras {
+			list = append(list, map[string]any{"name": name, "table": other})
+		}
+		return map[string]any{"tx": tx, "tasks": list}, nil, true
 	case "job_submit":
 		key := args["key"].(string)
 		f.submits = append(f.submits, key)
@@ -77,6 +92,9 @@ func (f *tareasFalsas) hook(op string, args map[string]any) (any, *jigd.Error, b
 		}
 		return map[string]any{"job_id": f.jobs[key]}, nil, true
 	case "job_status":
+		if code, ok := f.salidas[fmt.Sprint(args["job_id"])]; ok {
+			return map[string]any{"state": "done", "exit_code": code}, nil, true
+		}
 		return map[string]any{"state": f.state}, nil, true
 	case "job_cancel":
 		f.cancels = append(f.cancels, args["job_id"].(string))
@@ -97,7 +115,8 @@ type revision struct {
 func newRevision(t *testing.T, table map[string]any) *revision {
 	t.Helper()
 	e := newEnv(t)
-	f := &tareasFalsas{tip: 3, state: "queued", jobs: map[string]string{}, needs: map[string]string{}, defs: map[uint64]map[string]any{0: table}}
+	f := &tareasFalsas{tip: 3, state: "queued", jobs: map[string]string{}, needs: map[string]string{}, defs: map[uint64]map[string]any{0: table},
+		otras: map[string]map[string]any{}, salidas: map[string]int{}}
 	lastJigd.mu.Lock()
 	lastJigd.hook = f.hook
 	lastJigd.mu.Unlock()
@@ -149,7 +168,7 @@ func (r *revision) aceptar() {
 	if m == nil {
 		r.t.Fatalf("la pantalla no ofrece aceptar: %s", page)
 	}
-	expect(r.t, r.postForm(r.t, "/equipo/jig/tareas/aceptar", url.Values{"tarea": {"revisar"}, "huella": {m[1]}}), 303)
+	expect(r.t, r.postForm(r.t, "/equipo/jig/tareas/aceptar", url.Values{"tarea": {"revisar"}, "huella": {m[1]}, "tx": {strconv.FormatUint(r.jig.tip, 10)}}), 303)
 	if n := r.cuenta(r.t, `SELECT count(*) FROM task_accepts`); n != 1 {
 		r.t.Fatalf("no se aceptó: %d", n)
 	}
@@ -566,5 +585,26 @@ func TestTareasBorrarProyectoQuitaSusArchivos(t *testing.T) {
 	expect(t, e.cpost(t, "/equipo/borrable/ajustes/borrar", url.Values{"confirmar": {"borrable"}}), 303)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("quedan los archivos: %v", err)
+	}
+}
+
+// Con el dueño sin espacio no se guarda más registro, y la ejecución dice por qué.
+func TestTareasRegistroSinEspacio(t *testing.T) {
+	r := newRevision(t, map[string]any{"run": "true"})
+	run, err := r.ejecutar(r.ana, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.sql(t, `INSERT INTO project_storage (project_id, owner_full) VALUES ($1, true)
+		ON CONFLICT (project_id) DO UPDATE SET owner_full = true`, r.proj.ID)
+	stop, err := r.srv.TaskRuns().AppendLog(r.ctx, tasks.Box{Project: r.proj, Run: r.run(run.ID)}, 0, []byte("hola\n"))
+	if err != nil || !stop {
+		t.Fatalf("siguió pidiendo registro: %v %v", stop, err)
+	}
+	if n := r.cuenta(t, `SELECT count(*) FROM task_run_log`); n != 0 {
+		t.Fatalf("guardó registro sin espacio: %d", n)
+	}
+	if d := r.run(run.ID).Detail; !strings.Contains(d, "no tiene espacio") {
+		t.Fatalf("no dice por qué: %q", d)
 	}
 }

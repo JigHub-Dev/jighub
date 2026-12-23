@@ -52,6 +52,10 @@ func (m *memoQ) GetUserByHandleLower(ctx context.Context, h string) (store.User,
 	return remember(m, "handle", h, func() (store.User, error) { return m.Querier.GetUserByHandleLower(ctx, h) })
 }
 
+func (m *memoQ) ListDeletedUsersByHandle(ctx context.Context, h string) ([]store.User, error) {
+	return remember(m, "deleted", h, func() ([]store.User, error) { return m.Querier.ListDeletedUsersByHandle(ctx, h) })
+}
+
 func (m *memoQ) LinkedAccountForName(ctx context.Context, a store.LinkedAccountForNameParams) (uuid.UUID, error) {
 	return remember(m, "link", a, func() (uuid.UUID, error) { return m.Querier.LinkedAccountForName(ctx, a) })
 }

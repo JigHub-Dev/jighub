@@ -69,6 +69,7 @@ const (
 	TeamMemberRemoved = "team.member.removed"
 	TeamParentSet     = "team.parent.set"
 	TeamProviderAllow = "team.provider.allow"
+	TeamUpdated       = "team.updated" // nombre, descripción o reparto de revisiones
 	// TeamJoined va en el registro de seguridad de quien entra en un equipo, con quién lo aprobó; es suyo, sin organización.
 	TeamJoined = "account.team.joined"
 	// Pedir entrar a un equipo; aceptar es un team.member.added con «por_peticion».
@@ -102,9 +103,10 @@ const (
 	DependencyDismissed = "project.dependency.dismissed"
 	DependencyReopened  = "project.dependency.reopened"
 	// Descartar y reabrir un resultado de análisis y borrar un informe (internal/analysis).
-	AnalysisDismissed     = "project.analysis.dismissed"
-	AnalysisReopened      = "project.analysis.reopened"
-	AnalysisReportDeleted = "project.analysis.report.deleted"
+	AnalysisDismissed      = "project.analysis.dismissed"
+	AnalysisReopened       = "project.analysis.reopened"
+	AnalysisReportDeleted  = "project.analysis.report.deleted"
+	AnalysisReportRestored = "project.analysis.report.restored"
 	// Cambiar los umbrales y el aviso de los informes de análisis.
 	AnalysisSettings = "project.analysis.settings"
 	// Un envío que deja fuera resultados abiertos (un informe vacío, por ejemplo): queda quién lo mandó.
@@ -124,6 +126,7 @@ const (
 	AutomationEnabled  = "automation.enabled"
 	AutomationDeleted  = "automation.deleted"
 	AutomationDisabled = "automation.disabled"
+	AutomationUpdated  = "automation.updated"
 
 	// LoginEmailRecovery es recuperar el acceso con un código por correo y una passkey nueva.
 	LoginEmailRecovery = "auth.recovery.email"
@@ -160,6 +163,9 @@ func (e Event) By(a authz.Actor) Event {
 	if a.Token != nil {
 		id := a.Token.ID
 		e.TokenID = &id
+		if e.OnBehalfOf == nil {
+			e.OnBehalfOf = a.Token.Responsible
+		}
 	}
 	return e
 }

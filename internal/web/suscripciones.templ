@@ -111,6 +111,36 @@ templ mySubsView(vm MySubsVM) {
 					}
 				</nav>
 			}
+			if len(vm.Topics) > 0 {
+				<section class="seccion">
+					<h2>Categorías y etiquetas de discusión que sigues</h2>
+					<p class="mut">Te avisan de las discusiones nuevas que entren en ellas.</p>
+					<form method="post" action="/avisos/suscripciones">
+						<input type="hidden" name="volver" value={ vm.Back }/>
+						<ul class="avisos" role="list">
+							for _, row := range vm.Topics {
+								<li class="aviso">
+									<div class="aviso-enlace">
+										<label class="marca-fila">
+											<input type="checkbox" name="t" value={ row.Value }/>
+											<span>Marcar { row.What } de { row.Project }</span>
+										</label>
+										if row.Href != "" {
+											<a href={ templ.SafeURL(row.Href) }>{ row.What }</a>
+										} else {
+											<span class="mut">{ row.Missing }</span>
+										}
+										<span class="mut">{ row.Project }</span>
+									</div>
+								</li>
+							}
+						</ul>
+						<div class="form-acciones">
+							<button class="btn btn-secundario" type="submit" name="accion" value="dejar-temas">Dejar de seguir</button>
+						</div>
+					</form>
+				</section>
+			}
 		</div>
 	}
 }
@@ -202,6 +232,22 @@ templ myWatchesView(vm MyWatchesVM) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Icon: "arrow-right", Small: true, Href: vm.Next})
 					}
 				</nav>
+			}
+			if len(vm.Releases) > 0 {
+				<section class="seccion">
+					<h2>Versiones que vigilas</h2>
+					<p class="mut">Se cambia en la página de cada proyecto.</p>
+					<ul class="avisos" role="list">
+						for _, row := range vm.Releases {
+							<li class="aviso">
+								<div class="aviso-enlace">
+									<a href={ templ.SafeURL(row.Href) }>{ row.Project }</a>
+									<span class="mut">{ row.What }</span>
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
 			}
 		</div>
 	}

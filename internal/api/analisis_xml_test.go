@@ -48,7 +48,7 @@ func TestAnalisisCoberturaXML(t *testing.T) {
 	if n := f.analysisRows(t, "analysis_coverage"); n != 1 {
 		t.Fatalf("archivos guardados: %d", n)
 	}
-	for _, q := range []string{"cobertura&source_root=..", "lcov&source_root=src", "clover"} {
+	for _, q := range []string{"cobertura&source_root=..", "lcov&source_root=src", "tap"} {
 		if code, _, _ := f.send("POST", up+q, ci, doc); code != 400 {
 			t.Errorf("%s: %d", q, code)
 		}

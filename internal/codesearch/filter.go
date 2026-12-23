@@ -18,14 +18,46 @@ import (
 //
 //	ruta:src/web  ruta:*.go  ruta:src/**/*.ts   solo rutas que cumplen (sin comodines: «contiene»)
 //	-ruta:vendor                                excluye las rutas que cumplen
-//	lenguaje:go                                 por lenguaje (el que detecta chroma por el nombre del archivo)
-//	agente:ana                                  el último cambio que tocó el archivo lo hizo ese agente
+//	archivo:server.go  archivo:web/a.go         ese archivo: el nombre o el final de la ruta, entero (con comodines, un patrón)
+//	-archivo:*_test.go                          excluye esos archivos
+//	lenguaje:go  -lenguaje:markdown             por lenguaje (el que detecta chroma por el nombre del archivo)
+//	agente:ana  -agente:robot                   quién hizo el último cambio que tocó el archivo
 type Filters struct {
-	Paths    []string
-	NotPaths []string
-	Langs    []string
-	Agent    string
-	TooBig   bool // había más filtros o comodines de los que se admiten
+	Paths     []string
+	NotPaths  []string
+	Names     []string
+	NotNames  []string
+	Langs     []string
+	NotLangs  []string
+	Agent     string
+	NotAgents []string
+	// Has y HasNot (contiene: y -contiene:) miran el contenido: el archivo tiene que llevar además esos textos, o ninguno,
+	// sin distinguir mayúsculas.
+	Has    []string
+	HasNot []string
+	TooBig bool // había más filtros o comodines de los que se admiten
+}
+
+// count es cuántos filtros hay puestos, sin contar agente:.
+func (f Filters) count() int {
+	return len(f.Paths) + len(f.NotPaths) + len(f.Names) + len(f.NotNames) + len(f.Langs) + len(f.NotLangs) + len(f.NotAgents) + f.ByContent()
+}
+
+// ByContent es cuántos filtros miran el contenido.
+func (f Filters) ByContent() int { return len(f.Has) + len(f.HasNot) }
+
+// byPath dice si hay algún filtro que se decide con la ruta del archivo.
+func (f Filters) byPath() bool { return f.count() > len(f.NotAgents)+f.ByContent() }
+
+// ByAuthor dice si los filtros miran quién tocó el archivo por última vez.
+func (f Filters) ByAuthor() bool { return f.Agent != "" || len(f.NotAgents) > 0 }
+
+// AuthorOK dice si un archivo cuyo último cambio es de agent cumple agente: y -agente:.
+func (f Filters) AuthorOK(agent string) bool {
+	if f.Agent != "" && !strings.EqualFold(agent, f.Agent) {
+		return false
+	}
+	return !slices.ContainsFunc(f.NotAgents, func(a string) bool { return strings.EqualFold(a, agent) })
 }
 
 // Topes de los filtros que escribe la gente: cada uno se prueba contra cada ruta del árbol.
@@ -42,9 +74,7 @@ const (
 var ErrSlowFilter = errors.New("los filtros costaban demasiado")
 
 // Any dice si hay algún filtro puesto.
-func (f Filters) Any() bool {
-	return len(f.Paths) > 0 || len(f.NotPaths) > 0 || len(f.Langs) > 0 || f.Agent != ""
-}
+func (f Filters) Any() bool { return f.count() > 0 || f.Agent != "" }
 
 // ParseQuery separa los filtros del patrón. El patrón conserva los espacios tal como se escribieron entre sus palabras.
 func ParseQuery(raw string) (string, Filters) {
@@ -60,7 +90,8 @@ func ParseQuery(raw string) (string, Filters) {
 		tok, after := nextToken(trimmed)
 		rest = after
 		if key, val, ok := filterToken(tok); ok {
-			if key != "agente" && (len(f.Paths)+len(f.NotPaths)+len(f.Langs) >= maxFilters || strings.Count(val, "*")+strings.Count(val, "?") > maxWildcards) {
+			literal := key == "contiene" || key == "-contiene" // * y ? son texto
+			if key != "agente" && (f.count() >= maxFilters || !literal && strings.Count(val, "*")+strings.Count(val, "?") > maxWildcards) {
 				f.TooBig = true
 				continue
 			}
@@ -69,12 +100,22 @@ func ParseQuery(raw string) (string, Filters) {
 				f.Paths = append(f.Paths, val)
 			case "-ruta":
 				f.NotPaths = append(f.NotPaths, val)
+			case "archivo":
+				f.Names = append(f.Names, val)
+			case "-archivo":
+				f.NotNames = append(f.NotNames, val)
 			case "lenguaje":
-				if !slices.ContainsFunc(f.Langs, func(l string) bool { return strings.EqualFold(l, val) }) {
-					f.Langs = append(f.Langs, val)
-				}
+				f.Langs = appendFold(f.Langs, val)
+			case "-lenguaje":
+				f.NotLangs = appendFold(f.NotLangs, val)
+			case "-agente":
+				f.NotAgents = appendFold(f.NotAgents, val)
 			case "agente":
 				f.Agent = val
+			case "contiene":
+				f.Has = appendFold(f.Has, val)
+			case "-contiene":
+				f.HasNot = appendFold(f.HasNot, val)
 			}
 			continue
 		}
@@ -84,6 +125,14 @@ func ParseQuery(raw string) (string, Filters) {
 		keep.WriteString(tok)
 	}
 	return keep.String(), f
+}
+
+// appendFold añade v si no está ya, sin distinguir mayúsculas.
+func appendFold(list []string, v string) []string {
+	if slices.ContainsFunc(list, func(x string) bool { return strings.EqualFold(x, v) }) {
+		return list
+	}
+	return append(list, v)
 }
 
 // nextToken toma el primer token (hasta un espacio fuera de comillas) y devuelve lo que sigue.
@@ -102,8 +151,12 @@ func nextToken(s string) (tok, rest string) {
 
 var filterKeys = map[string]string{
 	"ruta": "ruta", "path": "ruta", "-ruta": "-ruta", "-path": "-ruta",
+	"archivo": "archivo", "filename": "archivo", "-archivo": "-archivo", "-filename": "-archivo",
 	"lenguaje": "lenguaje", "lang": "lenguaje", "language": "lenguaje",
-	"agente": "agente", "agent": "agente",
+	"-lenguaje": "-lenguaje", "-lang": "-lenguaje", "-language": "-lenguaje",
+	"agente": "agente", "agent": "agente", "-agente": "-agente", "-agent": "-agente",
+	// Sin alias en inglés: «content:» es texto corriente en CSS.
+	"contiene": "contiene", "-contiene": "-contiene",
 }
 
 func filterToken(tok string) (key, val string, ok bool) {
@@ -130,19 +183,21 @@ func Unquote(p string) string {
 // PathFilter prepara los filtros de ruta y de lenguaje y devuelve quien dice si una ruta los cumple.
 func (f Filters) PathFilter() func(string) bool {
 	langs, _ := resolveLangs(f.Langs)
-	return f.pathFilter(langs)
+	notLangs, _ := resolveLangs(f.NotLangs)
+	return f.pathFilter(langs, notLangs)
 }
 
 // pathFilter es PathFilter con los lenguajes ya resueltos: por cada ruta solo se compara.
-func (f Filters) pathFilter(langs []string) func(string) bool {
-	globs := func(patterns []string) []func(string) bool {
+func (f Filters) pathFilter(langs, notLangs []string) func(string) bool {
+	globs := func(patterns []string, of func(string) func(string) bool) []func(string) bool {
 		out := make([]func(string) bool, len(patterns))
 		for i, p := range patterns {
-			out[i] = glob(p)
+			out[i] = of(p)
 		}
 		return out
 	}
-	paths, notPaths := globs(f.Paths), globs(f.NotPaths)
+	paths, notPaths := globs(f.Paths, glob), globs(f.NotPaths, glob)
+	names, notNames := globs(f.Names, nameGlob), globs(f.NotNames, nameGlob)
 	return func(p string) bool {
 		lp := strings.ToLower(p)
 		for _, match := range paths {
@@ -155,12 +210,34 @@ func (f Filters) pathFilter(langs []string) func(string) bool {
 				return false
 			}
 		}
-		if len(f.Langs) == 0 {
+		for _, match := range names {
+			if !match(lp) {
+				return false
+			}
+		}
+		for _, match := range notNames {
+			if match(lp) {
+				return false
+			}
+		}
+		if len(f.Langs) == 0 && len(notLangs) == 0 {
 			return true
 		}
 		lang := Language(p)
-		return lang != "" && slices.Contains(langs, lang)
+		if lang != "" && slices.Contains(notLangs, lang) {
+			return false
+		}
+		return len(f.Langs) == 0 || lang != "" && slices.Contains(langs, lang)
 	}
+}
+
+// nameGlob prepara un patrón de `archivo:`: sin comodines, el nombre o el final de la ruta enteros; con ellos, como `ruta:`.
+func nameGlob(pattern string) func(lp string) bool {
+	lpat := strings.ToLower(pattern)
+	if strings.ContainsAny(lpat, "*?") {
+		return glob(lpat)
+	}
+	return func(lp string) bool { return lp == lpat || strings.HasSuffix(lp, "/"+lpat) }
 }
 
 // glob prepara un patrón de `ruta:` para rutas en minúsculas. Sin comodines es «contiene» (sin distinguir mayúsculas). Con * ? o
@@ -188,7 +265,8 @@ func glob(pattern string) func(lp string) bool {
 		case '?':
 			b.WriteString("[^/]")
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			// Byte a byte: string(c) lo leería como un carácter y rompería «diseño/».
+			b.WriteString(regexp.QuoteMeta(lpat[i : i+1]))
 		}
 	}
 	b.WriteString("$")
@@ -205,7 +283,7 @@ func glob(pattern string) func(lp string) bool {
 // Con filtros pide el hueco de búsqueda antes de preparar nada, gasta del tiempo de quien lo pide y del plazo de su búsqueda (como
 // mucho maxFilterTime) y respeta ctx. Un lenguaje que no conoce es *UnknownLangError.
 func Select(ctx context.Context, f Filters, all []File) (files []File, noise int, err error) {
-	filtered := len(f.Paths)+len(f.NotPaths)+len(f.Langs) > 0
+	filtered := f.byPath()
 	if filtered {
 		done, err := turn(ctx)
 		if err != nil {
@@ -217,10 +295,11 @@ func Select(ctx context.Context, f Filters, all []File) (files []File, noise int
 	pass := func(string) bool { return true }
 	if filtered {
 		langs, unknown := resolveLangs(f.Langs)
-		if len(unknown) > 0 {
+		notLangs, unknownNot := resolveLangs(f.NotLangs)
+		if unknown = append(unknown, unknownNot...); len(unknown) > 0 {
 			return nil, 0, &UnknownLangError{Langs: unknown}
 		}
-		pass = f.pathFilter(langs)
+		pass = f.pathFilter(langs, notLangs)
 	}
 	// Sin nada fuera se devuelve all, sin copiarla (con 190 000 archivos son megas). La copia crece con lo que queda: un filtro
 	// que deja pocos no retiene el sitio de todos.
@@ -243,7 +322,7 @@ func Select(ctx context.Context, f Filters, all []File) (files []File, noise int
 			drop(i)
 			continue
 		}
-		if len(f.Paths) == 0 && IsNoise(file.Path) {
+		if len(f.Paths) == 0 && len(f.Names) == 0 && IsNoise(file.Path) {
 			noise++
 			drop(i)
 			continue

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ func (s *Server) routesSimbolos(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/simbolos/definiciones", s.symGate(s.project(s.symbolsDefs)))
 	p.HandleFunc("GET /{org}/{proj}/simbolos/referencias", s.symGate(s.project(s.symbolsRefs)))
 	p.HandleFunc("GET /{org}/{proj}/simbolos/nombres", s.symGate(s.project(s.symbolsNames)))
+	p.HandleFunc("GET /{org}/{proj}/simbolos/llamadas", s.symGate(s.project(s.symbolsCalls))) // simbolos_llamadas.go
 }
 
 // symGate es la memoria de una consulta de símbolos. Sin sesión hace la misma cola que la búsqueda de texto (una por
@@ -91,6 +93,8 @@ type SymRow struct {
 	Href      string
 	Why       *SymWhy // último cambio que escribió la definición (solo en el panel)
 	UsesURL   string  // sus usos en otros proyectos ("" sin sesión o si el lenguaje no se analiza)
+	Match     string  // elegida por el tipo del valor: symbols.MatchSure, symbols.MatchPossible o ""
+	CallsURL  string  // quién la llama y a qué llama ("" si no es algo que se llame)
 }
 
 // symEnv reúne lo que comparten las rutas de símbolos: el proyecto y el @N que se mira.
@@ -171,7 +175,8 @@ func (e symEnv) rows(defs []symbols.Def, here string) []SymRow {
 			href = "#L" + strconv.Itoa(d.Line)
 		}
 		out = append(out, SymRow{Name: d.Name, Kind: d.Kind, KindLabel: symKindLabel(d.Kind), Lang: d.Lang, LangLabel: symbols.LangLabel(d.Lang),
-			Path: d.Path, Line: d.Line, Scope: d.Scope, Sig: d.Sig, Href: href})
+			Path: d.Path, Line: d.Line, Scope: d.Scope, Sig: d.Sig, Href: href, Match: d.Match,
+			CallsURL: symCallsURL(e.ref.Base(), e.links.Trunk, e.tx, d.Name, d.Kind, d.Path, d.Line)})
 	}
 	return out
 }
@@ -190,9 +195,15 @@ type SymDefsVM struct {
 	Base    string
 	AtTip   bool
 	SymURL  string
+	OutURL  string           // su definición en otros proyectos, si el archivo que se mira lo importa de fuera
+	Recv    symbols.Receiver // el valor sobre el que se llama, si se sabe su tipo y alguna candidata es de él
 }
 
 func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en")); otro != "" {
+		s.symbolsTrunkDefs(w, r, ref, otro) // simbolos_troncos.go
+		return
+	}
 	e, ok := s.symFor(w, r, ref)
 	if !ok {
 		return
@@ -217,7 +228,12 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 	if len(defs) > symMaxDefs {
 		vm.More, defs = true, defs[:symMaxDefs]
 	}
-	symbols.Rank(defs, near) // candidatas: se ordenan por cercanía y se enseñan todas
+	line := 0
+	if here != "" { // en un diff la línea no es la del archivo
+		line, _ = strconv.Atoi(r.URL.Query().Get("linea"))
+	}
+	// candidatas: se ordenan por cercanía y por el tipo del valor, y se enseñan todas
+	vm.Recv, _ = s.symService().RankFrom(fctx, ref.Project, e.tx, defs, near, line)
 	dctx, cancel := symDeadline(ctx)
 	defer cancel()
 	why := s.symService().Why(dctx, ref.Project, defs)
@@ -239,6 +255,9 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref Project
 	}
 	vm.RefsURL = ref.Base() + "/simbolos/referencias?" + q.Encode()
 	vm.SymURL = ref.Base() + "/simbolos?q=" + url.QueryEscape(name) + "&en=" + at(e.tx)
+	if u != nil && s.importedFromOutside(ctx, ref.Project, e.tx, near, name) {
+		vm.OutURL = symDefOutURL(ref, name, near, line, e.tx)
+	}
 	s.render(w, r, http.StatusOK, symDefsFragment(vm))
 }
 
@@ -276,6 +295,10 @@ type SymRefsVM struct {
 }
 
 func (s *Server) symbolsRefs(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	if otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en")); otro != "" {
+		s.symbolsTrunkRefsPanel(w, r, ref, otro) // simbolos_troncos.go
+		return
+	}
 	e, ok := s.symFor(w, r, ref)
 	if !ok {
 		return
@@ -378,7 +401,7 @@ type SymWhy struct {
 }
 
 func (e symEnv) why(c symbols.Change) *SymWhy {
-	return &SymWhy{Tx: c.Tx, Href: txHref(e.ref.Base(), c.Tx), Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At, WholeFile: c.WholeFile}
+	return &SymWhy{Tx: c.Tx, Href: e.ref.TxHref(c.Tx), Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At, WholeFile: c.WholeFile}
 }
 
 // ---------- nombres pulsables del diff ----------
@@ -417,6 +440,12 @@ func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref Projec
 	}
 	out.Lang = lang
 	names := symbols.WordsIn(lang, data)
+	outside := map[string]bool{}
+	if u != nil {
+		for _, n := range s.externalNames(ctx, p, rel, e.tx, data) {
+			outside[n] = true
+		}
+	}
 	if len(names) > symNamesMax {
 		names = names[:symNamesMax]
 	}
@@ -430,7 +459,7 @@ func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref Projec
 		return
 	}
 	for _, n := range names {
-		if known[n] && symbols.ValidName(n) {
+		if (known[n] || outside[n]) && symbols.ValidName(n) {
 			out.Names = append(out.Names, n)
 		}
 	}
@@ -447,6 +476,7 @@ type SymOutlineRow struct {
 	Line      int
 	Scope     string
 	Sig       string
+	CallsURL  string
 }
 
 // SymOutlineVM es el contenido del panel «Símbolos» de un archivo.
@@ -457,6 +487,8 @@ type SymOutlineVM struct {
 	Skip  string // motivo por el que el archivo no se indexa
 	Known bool   // el lenguaje se entiende
 	Err   string
+	// Imports son las importaciones que llevan a algo del proyecto.
+	Imports []SymImportRow
 }
 
 func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -469,6 +501,10 @@ func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref Proj
 	rel, err := cleanPath(rel)
 	if err != nil || rel == "" {
 		s.notFound(w, r)
+		return
+	}
+	if otro := s.otroTronco(r, ref.Project); otro != "" {
+		s.symbolsTrunkOutline(w, r, ref, otro, rel, tx, hasRef) // simbolos_troncos.go
 		return
 	}
 	st, err := s.loadStatus(ctx, ref.Project)
@@ -511,8 +547,10 @@ func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref Proj
 		return
 	}
 	vm.Skip = fs.Skip
+	vm.Imports = s.outlineImports(ctx, p, codeLinks{Base: ref.Base(), Tx: rf.Tx}, rel)
 	for _, sy := range fs.Symbols {
-		vm.Rows = append(vm.Rows, SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig})
+		vm.Rows = append(vm.Rows, SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
+			CallsURL: symCallsURL(ref.Base(), "", rf.Tx, sy.Name, sy.Kind, rel, sy.Line)})
 	}
 	s.render(w, r, http.StatusOK, symOutlineFragment(vm))
 }
@@ -539,7 +577,8 @@ type SymbolsVM struct {
 	More     bool
 	Exact    string // nombre que coincide exactamente con la consulta y tiene definiciones
 	Refs     *SymRefsVM
-	Otro     string // el tronco que se pidió; los símbolos solo cubren principal
+	Trunk    string // el tronco de versión que se mira; "" es principal
+	Partial  bool   // en otro tronco, árbol tan grande que quedaron carpetas sin listar
 	Totals   symbols.Totals
 	Left     int
 	Paths    bool
@@ -551,12 +590,9 @@ type SymbolsVM struct {
 
 func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
 	ctx := r.Context()
-	otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en"))
-	if otro != "" { // el @N era de otro tronco: se mira la punta de principal y la página lo dice
-		q := r.URL.Query()
-		q.Del("en")
-		r = r.Clone(ctx)
-		r.URL.RawQuery = q.Encode()
+	if otro := s.otroTronco(r, ref.Project, r.URL.Query().Get("en")); otro != "" {
+		s.symbolsTrunkPage(w, r, ref, u, otro) // simbolos_troncos.go
+		return
 	}
 	e, ok := s.symFor(w, r, ref)
 	if !ok {
@@ -572,7 +608,7 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref Project
 	if utf8.RuneCountInString(text) > 100 {
 		text = string([]rune(text)[:100])
 	}
-	vm := SymbolsVM{Page: pg, Otro: otro, Base: ref.Base(), Q: text, Contains: q.Get("coincide") != "empieza", Tx: e.tx, Tip: e.tip, AtTip: e.atTip}
+	vm := SymbolsVM{Page: pg, Base: ref.Base(), Q: text, Contains: q.Get("coincide") != "empieza", Tx: e.tx, Tip: e.tip, AtTip: e.atTip}
 	kind, lang := q.Get("tipo"), q.Get("lenguaje")
 	var kinds, langs []string
 	for _, k := range symbols.Kinds {
@@ -660,6 +696,32 @@ func (s *Server) paletteSymbols(ctx context.Context, ref ProjectRef, st Status, 
 
 // ---------- vista de archivo: identificadores clicables ----------
 
+// maxScopes son los comienzos que se mandan a la página para el encabezado fijo.
+const maxScopes = 1000
+
+// scopeLines son las líneas, en orden y separadas por espacios, donde empieza algo con cuerpo (función, tipo, clase…). Dónde
+// acaba cada uno lo saca la página del sangrado (web/src/js/cabecera-fija.js).
+func scopeLines(syms []symbols.Symbol) string {
+	var lines []int
+	for _, sy := range syms {
+		switch sy.Kind {
+		case symbols.KindFunc, symbols.KindMethod, symbols.KindTempl, symbols.KindType, symbols.KindStruct, symbols.KindInterface,
+			symbols.KindClass, symbols.KindTrait, symbols.KindEnum, symbols.KindModule:
+			lines = append(lines, sy.Line)
+		}
+	}
+	slices.Sort(lines)
+	lines = slices.Compact(lines)
+	var out []byte
+	for i, n := range lines[:min(len(lines), maxScopes)] {
+		if i > 0 {
+			out = append(out, ' ')
+		}
+		out = strconv.AppendInt(out, int64(n), 10)
+	}
+	return string(out)
+}
+
 // linkSymbols marca en el código resaltado los nombres que tienen definición en el proyecto, para poder hacer clic en ellos.
 // Si la versión del archivo aún no está en el índice, la indexa con el texto que ya se tiene.
 func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, data []byte, lines []string) []string {
@@ -667,10 +729,17 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 	if lang == "" {
 		return lines
 	}
+	if vm.L.Trunk != "" {
+		return s.linkTrunkSymbols(ctx, p, vm, lines) // simbolos_troncos.go: el índice de principal no vale
+	}
 	svc := s.symService()
 	if vm.Version > 0 && vm.Kind == KindText {
-		if f, err := svc.InFile(ctx, p, vm.Path, vm.Version); err == nil && !f.Indexed {
-			_ = svc.IndexContent(ctx, p, vm.Path, vm.Version, data)
+		f, err := svc.InFile(ctx, p, vm.Path, vm.Version)
+		if err == nil && !f.Indexed && svc.IndexContent(ctx, p, vm.Path, vm.Version, data) == nil {
+			f, err = svc.InFile(ctx, p, vm.Path, vm.Version)
+		}
+		if err == nil {
+			vm.Ambitos = scopeLines(f.Symbols)
 		}
 	}
 	names := highlight.NameTokens(lines)
@@ -687,7 +756,19 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 	cancel()
 	vm.SymsPending = left > 0 || !pathsOK
 	known, err := svc.Known(ctx, p, vm.Ref.Tx, names)
-	if err != nil || len(known) == 0 {
+	if err != nil {
+		s.kickSymbols(ctx, p, vm.Ref.Tx)
+		return lines
+	}
+	// Lo que el archivo importa de fuera también se pulsa, aunque aquí no se defina: lleva a su definición en otro proyecto.
+	linked := map[string]bool{}
+	for n := range known {
+		linked[n] = known[n]
+	}
+	for _, n := range s.externalNames(ctx, p, vm.Path, vm.Ref.Tx, data) {
+		linked[n] = true
+	}
+	if len(linked) == 0 {
 		s.kickSymbols(ctx, p, vm.Ref.Tx)
 		return lines
 	}
@@ -696,7 +777,11 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *FileVM, d
 	if !vm.Ref.AtTip {
 		en = "&en=" + at(vm.Ref.Tx)
 	}
-	out, _ := highlight.LinkNames(lines, known, func(name string) string {
+	out, _ := highlight.LinkNames(lines, linked, func(name string) string {
+		if !known[name] { // sin definición aquí: fuera (externalNames solo da nombres a quien tiene sesión)
+			return "/buscar/definicion?" + url.Values{"proyecto": {strings.TrimPrefix(base, "/")}, "nombre": {name}, "ruta": {vm.Path},
+				"en": {at(vm.Ref.Tx)}}.Encode()
+		}
 		return base + "/simbolos?q=" + url.QueryEscape(name) + en
 	})
 	s.kickSymbols(ctx, p, vm.Ref.Tx)

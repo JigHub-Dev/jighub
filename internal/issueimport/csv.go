@@ -319,6 +319,14 @@ type CSVMapping struct {
 	Labels                                           []int
 	// Closed son las columnas de la fecha de cierre (Linear trae «Completed» y «Canceled»): vale la primera con dato.
 	Closed, Assignees, Comments []int
+	// Estimates son las columnas de la estimación (puntos o talla); vale la primera con dato. Es una lista, y no una columna
+	// suelta, porque el valor cero de un número sería la columna 0.
+	Estimates []int
+	// Dues son las columnas de la fecha límite; vale la primera con dato.
+	Dues []int
+	// Parents son las columnas del padre (vale la primera que nombre otra fila); Blockers, quién bloquea a la fila; Blocks,
+	// a quién bloquea ella (csv_relaciones.go).
+	Parents, Blockers, Blocks []int
 	// People es lo que quien importa emparejó a mano: asignado tal como viene en el archivo → handles de aquí (vacío: se
 	// queda como texto). Lo que no está aquí solo se asigna si es, entero, el handle de un miembro.
 	People map[string]string
@@ -334,14 +342,18 @@ var (
 	csvStatusNames    = []string{"status", "state", "estado"}
 	csvLabelNames     = []string{"labels", "label", "etiquetas", "tags"}
 	csvMilestoneNames = []string{"fix version/s", "fix versions", "fix version", "milestone", "milestone title", "milestonetitle", "project milestone", "hito", "cycle name", "sprint"}
-	csvDateNames      = []string{"created", "created at", "createdat", "created_at", "creation date", "fecha de creación", "fecha de creacion", "fecha", "date"}
+	csvDateNames      = []string{"created", "created at", "createdat", "created_at", "creation date", "creado_utc", "fecha de creación", "fecha de creacion", "fecha", "date"}
 	// «Issue Type» es Jira; «Work Item Type», Azure DevOps; «Tracker», Redmine; «tipo», la descarga en CSV de jighub.
 	csvTypeNames   = []string{"issue type", "issuetype", "issue_type", "work item type", "tipo de issue", "tipo_issue", "tipo", "type", "tracker"}
 	csvAuthorNames = []string{"reporter", "creator", "author", "author.login", "user.login", "autor"}
 	csvIDNames     = []string{"issue key", "key", "id", "number", "issue id", "número", "numero"}
 	// Jira pone «Resolved»; Linear, «Completed» y «Canceled»; GitHub, «closedAt». «Closed» a secas suele ser un sí o no.
-	csvClosedNames   = []string{"resolved", "resolution date", "resolved at", "closed at", "closedat", "closed_at", "closed date", "completed", "completed at", "canceled", "canceled at", "cancelled at", "fecha de cierre"}
+	csvClosedNames   = []string{"resolved", "resolution date", "resolved at", "closed at", "closedat", "closed_at", "closed date", "completed", "completed at", "canceled", "canceled at", "cancelled at", "cerrado_utc", "fecha de cierre"}
 	csvAssigneeNames = []string{"assignee", "assignees", "assignee.login", "assigned to", "asignado", "asignados", "asignado a"}
+	// Jira pone «Story Points» (o «Custom field (Story Points)»); Linear, «Estimate»; «estimacion», la descarga en CSV de jighub.
+	csvEstimateNames = []string{"estimacion", "estimación", "estimate", "story points", "story point estimate", "custom field (story points)", "custom field (story point estimate)", "points", "puntos"}
+	// Jira y Linear ponen «Due date»; «vence», la descarga en CSV de jighub.
+	csvDueNames = []string{"vence", "due date", "due_date", "duedate", "due", "fecha límite", "fecha limite", "fecha de vencimiento", "target date"}
 	// Jira repite «Comment», una columna por comentario. «Comments» en plural suele ser la cuenta.
 	csvCommentNames = []string{"comment", "comentario"}
 )
@@ -373,7 +385,37 @@ func (f *CSVFile) Propose() CSVMapping {
 	}
 	m.Labels = all(csvLabelNames) // Jira repite la columna Labels, una por etiqueta
 	m.Closed, m.Assignees, m.Comments = all(csvClosedNames), all(csvAssigneeNames), all(csvCommentNames)
+	m.Estimates = all(csvEstimateNames)
+	m.Dues = all(csvDueNames)
+	m.Parents, m.Blockers, m.Blocks = all(csvParentNames), all(csvBlockerNames), all(csvBlocksNames)
 	return m
+}
+
+// ---------- la descarga de jighub ----------
+
+// csvOwnHeader son encabezados que juntos solo pone la descarga en CSV de la lista de issues de jighub.
+var csvOwnHeader = []string{"numero", "titulo", "estado", "clase", "columna", "creado_utc", "cerrado_utc", "direccion"}
+
+// ownDownload devuelve dónde están «clase» y «columna» si el archivo es la descarga de jighub; ok es false con cualquier otro.
+func (f *CSVFile) ownDownload() (class, column int, ok bool) {
+	at := map[string]int{}
+	for i, h := range f.Header {
+		at[strings.ToLower(h)] = i
+	}
+	for _, n := range csvOwnHeader {
+		if _, has := at[n]; !has {
+			return -1, -1, false
+		}
+	}
+	return at["clase"], at["columna"], true
+}
+
+// csvUnquote quita la comilla que la descarga pone delante de lo que una hoja de cálculo leería como fórmula.
+func csvUnquote(s string) string {
+	if len(s) > 1 && s[0] == '\'' && strings.IndexByte("=+-@\t\r", s[1]) >= 0 {
+		return s[1:]
+	}
+	return s
 }
 
 // ---------- filas ----------
@@ -384,6 +426,11 @@ type csvRow struct {
 	source                              string // clave para no duplicar (issue_imports.source)
 	title, body, status, author, origin string
 	kind                                string // el tipo de issue que dice el archivo
+	class, column                       string // clase, solo en la descarga de jighub, y columna del tablero
+	priority                            string // la prioridad que dice el archivo; queda en la nota al pie
+	attachments                         string // enlaces a los adjuntos, uno por línea (csv_jira.go)
+	estimate                            *int32 // en puntos; nil: sin estimar
+	due                                 string // fecha límite AAAA-MM-DD; vacía: sin ella
 	open                                bool
 	reason                              string
 	labels                              []string
@@ -394,6 +441,7 @@ type csvRow struct {
 	comments                            []csvComment
 	notes                               []string // lo que no entra de una fila que sí entra
 	moreNotes                           int
+	links                               []csvLink         // relaciones con otras filas
 	people                              map[string]string // CSVMapping.People
 }
 
@@ -451,6 +499,7 @@ type csvTable struct {
 	monthFirst    bool
 	slashDates    bool // hay fechas como 03/04/2024
 	ambiguous     bool // y ninguna dice si va primero el día o el mes
+	links         int  // relaciones entre filas
 }
 
 var (
@@ -523,6 +572,15 @@ var (
 // csvState traduce un estado de origen. known es false con uno que no se conoce, que entra abierto.
 func csvState(s string) (open bool, reason string, known bool) {
 	s = strings.ReplaceAll(strings.ToLower(s), "’", "'")
+	// Así escribe los cerrados la descarga de jighub: «Cerrado · resuelto», «Cerrado · duplicado de #3».
+	if why, ok := strings.CutPrefix(s, "cerrado · "); ok {
+		switch {
+		case why == "resuelto":
+			return false, issues.Resolved, true
+		case why == "no se hará", strings.HasPrefix(why, "duplicado"):
+			return false, issues.NotPlanned, true
+		}
+	}
 	switch {
 	case slices.Contains(csvDoneStates, s):
 		return false, issues.Resolved, true
@@ -542,9 +600,13 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 	if err != nil {
 		return t, err
 	}
+	classAt, columnAt, ours := f.ownDownload()
 	cell := func(r []string, col int) string {
 		if col < 0 || col >= len(r) {
 			return ""
+		}
+		if ours {
+			return csvUnquote(r[col])
 		}
 		return r[col]
 	}
@@ -564,6 +626,9 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 		for _, col := range m.Closed {
 			look(cell(r, col))
 		}
+		for _, col := range m.Dues {
+			look(cell(r, col))
+		}
 		for _, col := range m.Comments {
 			date, _, _ := strings.Cut(cell(r, col), ";")
 			look(date)
@@ -573,11 +638,14 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 	t.ambiguous = t.slashDates && !monthHigh && !dayHigh
 	seen := map[string]int{}
 	unknown := map[string]bool{}
+	var refs []csvRefs // en el orden de t.rows
+	priorityAt := slices.IndexFunc(f.Header, func(h string) bool { return strings.EqualFold(h, "priority") || strings.EqualFold(h, "prioridad") })
+	resolutionAt := slices.IndexFunc(f.Header, func(h string) bool { return strings.EqualFold(h, "resolution") || strings.EqualFold(h, "resolución") })
 	for n, r := range recs[1:] {
 		if blankRecord(r) {
 			continue
 		}
-		row := csvRow{num: n + 2, open: true}
+		row := csvRow{num: n + 2, open: true, attachments: csvAttachments(f, r)}
 		fail := func(format string, a ...any) {
 			if row.bad == "" {
 				row.bad = fmt.Sprintf(format, a...)
@@ -589,9 +657,21 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 		title := cleanLine(cell(r, m.Title))
 		body := cleanText(cell(r, m.Body))
 		row.status = cleanLine(cell(r, m.Status))
+		if p := cleanLine(cell(r, priorityAt)); len(p) <= csvMaxField && !strings.EqualFold(p, "no priority") && !strings.EqualFold(p, "none") {
+			row.priority = p
+		}
 		row.author = cleanLine(cell(r, m.Author))
 		row.origin = cleanLine(cell(r, m.ID))
 		row.kind = issues.CleanTypeName(cell(r, m.Type))
+		if ours {
+			row.class = strings.ToLower(cleanLine(cell(r, classAt)))
+			switch strings.ToLower(cleanLine(cell(r, columnAt))) {
+			case "en curso":
+				row.column = "doing"
+			case "para revisar":
+				row.column = "review"
+			}
+		}
 		for name, v := range map[string]string{"el autor": row.author, "el estado": row.status, "el identificador": row.origin} {
 			if len(v) > csvMaxField {
 				fail("%s pasa de %d bytes", name, csvMaxField)
@@ -652,12 +732,47 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 			if row.status == "" && !row.closed.IsZero() {
 				row.open, row.reason = false, issues.Resolved
 			}
+			if !row.open && csvDropped(cleanLine(cell(r, resolutionAt))) {
+				row.reason = issues.NotPlanned
+			}
 			if row.open {
 				row.closed = time.Time{}
+				if row.column == "" { // «In Progress», «In Review»… de Jira o Linear
+					row.column = labelColumns[strings.ToLower(row.status)]
+				}
 			}
+		}
+		for _, col := range m.Estimates {
+			v := cleanLine(cell(r, col))
+			if v == "" {
+				continue
+			}
+			if n, ok := issues.EstimateValue(v); ok {
+				points := int32(n)
+				row.estimate = &points
+			} else {
+				row.note("no entendimos la estimación «" + Clip(v, 20) + "»: entra sin estimar")
+			}
+			break
+		}
+		for _, col := range m.Dues {
+			v := cleanLine(cell(r, col))
+			if v == "" {
+				continue
+			}
+			// Una fecha límite puede estar lejos en el futuro, al contrario que las de apertura y cierre.
+			if when, ok := parseCSVDate(v, t.monthFirst, now.AddDate(50, 0, 0)); ok {
+				row.due = when.Format(time.DateOnly)
+			} else {
+				row.note("no entendimos la fecha límite «" + Clip(v, 20) + "»: entra sin ella")
+			}
+			break
 		}
 		for _, col := range m.Assignees {
 			for _, name := range splitPeople(cell(r, col)) {
+				if ours {
+					name = strings.TrimSuffix(name, " (agente)")
+				}
 				switch {
 				case slices.Contains(row.assignees, name):
 				case len(name) > maxName:
@@ -728,8 +843,10 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 		if row.bad == "" {
 			seen[row.source] = row.num
 		}
+		refs = append(refs, f.refsOf(&row, m, func(col int) string { return cell(r, col) }))
 		t.rows = append(t.rows, row)
 	}
+	t.linkRows(refs)
 	return t, nil
 }
 
@@ -747,7 +864,7 @@ type CSVSample struct {
 	Title, Body, Labels, Milestone, Date, Author string
 	Origin                                       string
 	Open                                         bool
-	Closed, Assignees                            string
+	Closed, Assignees, Estimate, Due             string
 	Comments                                     int
 }
 
@@ -774,6 +891,8 @@ type CSVPreview struct {
 	NotesTotal  int
 	People      []CSVPerson
 	OtherPeople int
+	// Relations es cuántas relaciones (padre y bloqueos) hay entre filas que entrarán.
+	Relations int
 }
 
 // CSVType es un tipo de issue del archivo y cuántas filas lo llevan.
@@ -788,7 +907,7 @@ func (f *CSVFile) Preview(m CSVMapping, now time.Time) (CSVPreview, error) {
 	if err != nil {
 		return CSVPreview{}, err
 	}
-	p := CSVPreview{UnknownStates: t.unknownStates}
+	p := CSVPreview{UnknownStates: t.unknownStates, Relations: t.links}
 	switch {
 	case t.ambiguous:
 		p.DateNote = "Las fechas como 03/04/2024 se leen día/mes/año."
@@ -837,7 +956,10 @@ func (f *CSVFile) Preview(m CSVMapping, now time.Time) (CSVPreview, error) {
 		}
 		if len(p.Sample) < csvSample {
 			s := CSVSample{Row: r.num, Title: r.title, Body: shorten(r.body, 200), Labels: strings.Join(r.labels, ", "), Milestone: r.milestone,
-				Author: r.author, Origin: r.origin, Open: r.open, Assignees: strings.Join(r.assignees, ", "), Comments: len(r.comments)}
+				Author: r.author, Origin: r.origin, Open: r.open, Assignees: strings.Join(r.assignees, ", "), Comments: len(r.comments), Due: r.due}
+			if r.estimate != nil {
+				s.Estimate = strconv.Itoa(int(*r.estimate))
+			}
 			if !r.created.IsZero() {
 				s.Date = r.created.Format("2006-01-02")
 			}
@@ -951,6 +1073,9 @@ func csvInput(ctx context.Context, file string, i Issue, by string) (issues.Impo
 	if r.status != "" {
 		foot += " Estado en el origen: " + codeSpan(r.status) + "."
 	}
+	if r.priority != "" {
+		foot += " Prioridad en el origen: " + codeSpan(r.priority) + "."
+	}
 	if r.kind != "" {
 		foot += " Tipo en el origen: " + codeSpan(r.kind) + "."
 	}
@@ -974,12 +1099,15 @@ func csvInput(ctx context.Context, file string, i Issue, by string) (issues.Impo
 	if body != "" {
 		text = body + "\n\n---\n\n" + text
 	}
+	if list := "\n\nAdjuntos en el origen:\n" + r.attachments; r.attachments != "" && len(text)+len(list) <= conv.MaxBody {
+		text += list
+	}
 	if len(text) > conv.MaxBody {
 		return issues.ImportInput{}, &plainErr{msg: fmt.Sprintf("el texto con su nota de procedencia pasa de %d KiB", conv.MaxBody>>10)}
 	}
 	in := issues.ImportInput{
 		Source: r.source, SourceNumber: 1, SourceUpdated: i.UpdatedAt, Title: i.Title, Body: text, Author: by, Open: i.Open,
-		CreatedAt: i.CreatedAt, Labels: i.Labels, Milestone: i.Milestone, Type: i.Type, By: by,
+		CreatedAt: i.CreatedAt, Labels: i.Labels, Milestone: i.Milestone, Type: i.Type, By: by, Estimate: r.estimate, Due: r.due, Kind: r.class, Column: r.column,
 	}
 	if !in.Open {
 		in.Reason, in.ClosedBy, in.ClosedAt = i.Reason, by, i.ClosedAt

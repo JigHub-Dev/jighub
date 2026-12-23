@@ -1,8 +1,8 @@
 package api
 
 // Referencias automáticas (docs/diseno/referencias-automaticas.md). Las del proyecto: los permisos, los topes y qué vale los
-// pone internal/accounts, el mismo camino que la web. Las de la organización solo se leen: cambiarlas pide org.settings, que
-// ningún token puede llevar.
+// pone internal/accounts, el mismo camino que la web. Aquí se leen las de la organización; cambiarlas, con org.defaults, está en
+// ajustes_org_escribir.go.
 
 import (
 	"encoding/json"

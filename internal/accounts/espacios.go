@@ -24,7 +24,7 @@ func (s *Service) checkNewOrg(ctx context.Context, q *store.Queries, actor authz
 	// El nombre propio vale; uno ajeno, reservado o que se le parezca, no.
 	if slug != actor.Handle {
 		if _, err := q.GetOrgBySlug(ctx, slug); err == nil {
-			return conflict("Ya existe una organización llamada «%s».", slug)
+			return conflict("Ya existe una organización llamada «%s». Elige otro nombre.", slug)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -110,14 +110,42 @@ func (s *Service) OpenOwnSpace(ctx context.Context, c Caller, org store.Organiza
 	if visibility != authz.VisPublic || !org.Private {
 		return org, nil
 	}
-	mine, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "publicar en el espacio propio"), c.Actor.ID)
+	// El de un agente es el de quien responde por él.
+	who := c.Actor.ID
+	if t := c.Actor.Token; t != nil && t.Responsible != nil {
+		who = *t.Responsible
+	}
+	mine, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "publicar en el espacio propio"), who)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && mine != org.ID {
 		return org, nil
 	}
 	if err != nil {
 		return org, err
 	}
-	if _, err := s.SetOrgPrivate(rls.WithOrg(ctx, org.ID), c, org, false); err != nil {
+	ctx = rls.WithOrg(ctx, org.ID)
+	if err := CheckVisibilityRule(ctx, s.q, org.ID, visibility); err != nil { // antes de abrir nada
+		return org, err
+	}
+	// Ningún token toca los ajustes de una organización. Con uno, publicar vale si la persona le marcó project.visibility, y
+	// el permiso sobre el espacio se le pide a ella; la auditoría sigue apuntando el token.
+	asPerson := c
+	if t := c.Actor.Token; t != nil {
+		if !t.Permissions[authz.ProjectVisibility] || t.DenyOrgs[org.ID] {
+			return org, nil
+		}
+		asPerson.Actor.Token = nil
+		if who != c.Actor.ID {
+			u, err := s.q.GetUser(ctx, who)
+			if err != nil {
+				return org, err
+			}
+			asPerson.Actor = authz.ActorOf(u)
+		}
+	}
+	if err := s.must(ctx, asPerson, authz.OrgSettings, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
+		return org, err
+	}
+	if _, err := s.setOrgPrivate(ctx, c, org, false); err != nil {
 		return org, err
 	}
 	org.Private = false

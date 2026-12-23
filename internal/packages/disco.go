@@ -81,7 +81,7 @@ func (s *Service) Stage(ctx context.Context, org uuid.UUID, r io.Reader, hint, l
 		return nil, err
 	case n > limit:
 		out.Discard()
-		return nil, tooBig("El archivo pasa el tope de %s.", human(limit))
+		return nil, tooBig("El archivo pasa el tope de %s. %s", human(limit), shrink)
 	}
 	out.Size = n
 	out.SHA1, out.SHA256 = hex.EncodeToString(h1.Sum(nil)), hex.EncodeToString(h256.Sum(nil))

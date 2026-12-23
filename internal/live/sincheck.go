@@ -3,27 +3,30 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
 
 // uncheckedEvents guarda por qué entró sin `check` cada cambio nuevo: jig (@234) lo dice en su evento `land_entered`; uno
-// anterior no, y no se guarda nada. Lee el diario con un cursor propio que empieza en la primera pasada: lo que entró antes de
-// arrancar no queda apuntado.
+// anterior no, y no se guarda nada. Lee el diario con un cursor propio que empieza la primera vez que se mira el proyecto y se
+// guarda: tras un arranque se sigue desde ahí, así lo que pasó con jighub parado también queda apuntado (si jig aún lo tiene).
 //
-// De paso guarda los choques (evento `conflict`) para las estadísticas, y tras un arranque sigue desde el último que guardó.
+// De paso guarda los choques (evento `conflict`) para las estadísticas.
 func (w *Watcher) uncheckedEvents(ctx context.Context, p store.Project, st *projState) error {
 	if st.diary == nil && !st.diarySeeded {
-		seq, err := w.Q.LastLandClashSeq(ctx, p.ID)
-		if err != nil {
+		seq, err := w.Q.DiaryCursor(ctx, p.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		st.diarySeeded = true
 		if seq > 0 {
-			st.diary = &seq
+			st.diary, st.diarySaved = &seq, seq
 		}
 	}
 	for range 10 { // lo que quede se lee en la próxima pasada
@@ -40,8 +43,7 @@ func (w *Watcher) uncheckedEvents(ctx context.Context, p store.Project, st *proj
 			return err
 		}
 		if st.diary == nil {
-			st.diary = &res.Cursor
-			return nil
+			return w.saveDiaryCursor(ctx, p, st, res.Cursor)
 		}
 		if err := w.still(ctx, p); err != nil {
 			return err
@@ -60,11 +62,26 @@ func (w *Watcher) uncheckedEvents(ctx context.Context, p store.Project, st *proj
 				return fmt.Errorf("motivo de @%d sin comprobar: %w", ev.Tx, err) // el cursor no avanza: se reintenta
 			}
 		}
-		st.diary = &res.Cursor
+		if err := w.saveDiaryCursor(ctx, p, st, res.Cursor); err != nil {
+			return err
+		}
 		if !res.More {
 			break
 		}
 	}
+	return nil
+}
+
+// saveDiaryCursor avanza el cursor y, si cambió, lo apunta para seguir desde él tras un arranque.
+func (w *Watcher) saveDiaryCursor(ctx context.Context, p store.Project, st *projState, seq int64) error {
+	st.diary = &seq
+	if seq == st.diarySaved {
+		return nil
+	}
+	if err := w.Q.SaveDiaryCursor(ctx, store.SaveDiaryCursorParams{ProjectID: p.ID, Seq: seq}); err != nil {
+		return fmt.Errorf("cursor del diario: %w", err)
+	}
+	st.diarySaved = seq
 	return nil
 }
 

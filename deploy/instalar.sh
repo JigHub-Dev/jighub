@@ -72,4 +72,5 @@ else
   echo "Ya hay usuarios: entra por  ${base}/entrar  (si perdiste la passkey: docker compose exec jighub /usr/local/bin/jighub admin enlace)."
 fi
 echo "Estado: ${base}/salud    Métricas: ${base}/metrics (con JIGHUB_METRICS_TOKEN)"
+echo "Qué falta por configurar (correo, jig desde otras máquinas): docker compose exec jighub /usr/local/bin/jighub admin comprobar"
 echo "Respaldo diario a las $(env_get BACKUP_HORA 03:17) UTC en el volumen «backups»."

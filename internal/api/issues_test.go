@@ -34,9 +34,7 @@ func (f *fixture) send(method, path, token, body string) (int, map[string]any, [
 	var obj map[string]any
 	var arr []any
 	_ = json.Unmarshal(w.Body.Bytes(), &obj)
-	if _, paged := obj["next_cursor"]; paged {
-		arr, _ = obj["data"].([]any)
-	}
+	arr, _ = obj["data"].([]any) // las listas vienen como {data, next_cursor} o, enteras, como {data}
 	return w.Code, obj, arr
 }
 

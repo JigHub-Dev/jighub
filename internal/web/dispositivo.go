@@ -41,7 +41,7 @@ func init() {
 		g.HandleFunc("GET "+machinesPath, s.acct(s.machinesView))
 		g.HandleFunc("POST "+machinesPath+"/sesiones/{id}/revocar", s.acct(s.machineRevoke))
 		g.HandleFunc("GET "+machinesPath+"/runners/{id}", s.acct(s.runnerView))
-		g.HandleFunc("POST "+machinesPath+"/runners/{id}/proyectos", s.acct(s.fresh(s.runnerAssign)))
+		g.HandleFunc("POST "+machinesPath+"/runners/{id}/proyectos", s.acct(s.runnerAssign))
 		g.HandleFunc("POST "+machinesPath+"/runners/{id}/proyectos/{project}/quitar", s.acct(s.runnerUnassign))
 		g.HandleFunc("POST "+machinesPath+"/runners/{id}/revocar", s.acct(s.runnerRevoke))
 	})
@@ -91,6 +91,8 @@ type DeviceApproveVM struct {
 	Error       string
 	Fingerprint string
 	Marked      []string                    // permisos marcados para el programa de terminal
+	MarkedAll   bool                        // se pidió «Todo lo que puede hacer un agente»
+	First       bool                        // el programa de terminal y una cuenta sin rol en ningún proyecto
 	SSOOrgs     []store.ListSSOGatedOrgsRow // dónde habrá que autorizar la sesión con SSO; un runner, en ninguna
 }
 
@@ -168,7 +170,17 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 		}
 	} else if req.Terminal {
 		projects, err = s.authz.VisibleProjects(ctx, c.Actor)
-		if vm.Marked = r.PostForm["permiso"]; msg == "" {
+		vm.Marked = r.PostForm["permiso"]
+		vm.First = !s.hasOwnProject(ctx, c.Actor, projects)
+		switch vm.MarkedAll = formVal(r, "marcar") == "todo"; {
+		case vm.MarkedAll: // vuelve a la pantalla con todo marcado; aprobar sigue siendo otro paso
+			vm.Marked = nil
+			for _, p := range oauthsrv.TerminalPermissions {
+				vm.Marked = append(vm.Marked, string(p))
+			}
+		case msg == "" && vm.First: // el primer paso (crear el proyecto y subirlo) pide «Todos»: no viene nada marcado
+			vm.Marked = nil
+		case msg == "":
 			vm.Marked = []string{string(authz.ProjectComment), string(authz.ProjectPropose)}
 		}
 	} else {
@@ -186,17 +198,14 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 	if err == nil {
 		vm.Projects, err = s.projectOptions(r, projects, r.PostForm["proyecto"])
 	}
-	// Sin ningún proyecto que marcar, «Todos» es lo único que puede aprobarse.
-	if msg == "" && !req.Runner && !req.Terminal && len(vm.Projects) == 0 {
-		vm.All = true
-	}
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", "Es un fallo nuestro; mira el registro del servidor.")
 		return
 	}
-	// Con uno solo no hay nada que elegir: la primera vez sale marcado. Con varios no se marca ninguno. A un runner no se le marca
-	// ninguno nunca: ejecuta código, y ese único proyecto puede ser uno al que otra persona acaba de sumarte.
-	if msg == "" && !req.Runner && len(vm.Projects) == 1 {
+	// Con uno solo no hay nada que elegir: la primera vez sale marcado, si tienes rol en él. Con varios no se marca ninguno. A un
+	// runner no se le marca ninguno nunca: ejecuta código, y ese único proyecto puede ser uno al que otra persona acaba de sumarte.
+	// «Todos» no viene marcado en ningún caso: alcanza también los de organizaciones que te den después.
+	if msg == "" && !req.Runner && len(vm.Projects) == 1 && s.hasOwnProject(ctx, c.Actor, projects) {
 		vm.Projects[0].Checked = true
 	}
 	if !req.Runner {
@@ -234,6 +243,14 @@ func formIDs(values []string) []uuid.UUID {
 		}
 	}
 	return out
+}
+
+// hasOwnProject dice si la cuenta tiene rol en alguno: ver uno por ser público o interno no es tener proyectos.
+func (s *Server) hasOwnProject(ctx context.Context, actor authz.Actor, projects []store.Project) bool {
+	return slices.ContainsFunc(projects, func(p store.Project) bool {
+		ok, err := s.authz.HasRole(ctx, actor, authz.ProjectRes(p))
+		return err == nil && ok
+	})
 }
 
 // deviceMarked devuelve a la pantalla, con lo que falta, un «Aprobar» sin ningún proyecto marcado. Va antes de «Confirma que
@@ -344,6 +361,19 @@ type MachinesVM struct {
 var machinePermLabel = map[string]string{
 	string(authz.ProjectRead): "leer", string(authz.ProjectComment): "comentar", string(authz.ProjectPropose): "proponer",
 	string(authz.ProjectLand): "entrar cambios", string(authz.ProjectApprove): "aprobar zonas",
+	string(authz.ProjectVisibility): "publicar y cambiar quién ve", string(authz.ProjectSettings): "ajustar",
+	string(authz.ProjectChecks): "reportar CI", string(authz.ProjectRename): "renombrar", string(authz.ProjectArchive): "archivar",
+	string(authz.ProjectExport): "exportar", string(authz.ProjectTasksRun): "lanzar tareas",
+	string(authz.ProjectDeploy): "despliegues", string(authz.OrgRead): "ver la organización",
+	string(authz.OrgProjectCreate): "crear proyectos y tableros", string(authz.IssuesExport): "exportar issues",
+	string(authz.IssuesImport): "importar issues", string(authz.UserNotifications): "avisos", string(authz.UserCommunity): "destacar y seguir",
+	string(authz.OrgCollections): "colecciones", string(authz.UserProfile): "perfil",
+	string(authz.OrgExport):   "descargar la organización",
+	string(authz.OrgAnnounce): "avisos de organización",
+	string(authz.OrgTeams):    "equipos", string(authz.OrgProperties): "definir propiedades", string(authz.OrgInvites): "invitar a organizaciones", string(authz.ProjectInvites): "invitar a proyectos",
+	string(authz.UserSnippets): "fragmentos", string(authz.AccountSessions): "sesiones",
+	string(authz.UserBlocks): "bloqueos", string(authz.UserNotifySettings): "ajustes de avisos",
+	string(authz.OrgAudit): "leer la auditoría", string(authz.OrgSecurityRead): "estado de seguridad",
 }
 
 func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

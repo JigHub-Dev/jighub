@@ -33,3 +33,15 @@ func TestNingunaImagenAjenaSobrevive(t *testing.T) {
 		t.Errorf("la que sí viene: %q (%d)", out, lost)
 	}
 }
+
+func TestReferenciasAArchivos(t *testing.T) {
+	mine, other, here := uuid.New(), uuid.New(), uuid.New()
+	body := "[a](-/archivo/" + mine.String() + ") [b](/o/p/issues/-/archivo/" + other.String() + ") [c](-/archivo/" + mine.String() + ")"
+	if got := FileRefs(body); len(got) != 2 || got[0] != mine || got[1] != other {
+		t.Errorf("referencias: %v", got)
+	}
+	out, lost := RewriteFileRefs(body, func(id uuid.UUID) (uuid.UUID, bool) { return here, id == mine })
+	if lost != 1 || strings.Contains(out, other.String()) || strings.Contains(out, mine.String()) || strings.Count(out, IssueFilePath(here)) != 2 {
+		t.Errorf("reescrito (%d): %s", lost, out)
+	}
+}

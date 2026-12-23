@@ -136,6 +136,11 @@ templ boardView(vm BoardVM) {
 						if vm.Data.Board.Closed() {
 							@ui.PillIcon("", "circle-check", "cerrado")
 						}
+						if vm.LastStatus != nil {
+							<a href={ templ.SafeURL(vm.Base + "/informes") }>
+								@ui.PillIcon(statusTone(vm.LastStatus.Status), statusIcon(vm.LastStatus.Status), boards.StatusLabel(vm.LastStatus.Status))
+							</a>
+						}
 						<span>{ tbCount(vm) }</span>
 if vm.Mine {
 <span>Solo los ítems asignados a ti</span>
@@ -148,6 +153,7 @@ if vm.Mine {
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Gráficas", Href: boardChartsHref(vm)})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Informes", Href: vm.Base + "/informes"})
 					if vm.User != nil {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar CSV", Href: boardCSVHref(vm), Icon: "arrow-down"})
 					}
@@ -514,6 +520,20 @@ templ boardAdd(vm BoardVM) {
 				<input class="entrada" id="tb-refs" name="refs" type="text" autocomplete="off" placeholder="#12, acuario#3, jighub#40"/>
 				<button class="btn btn-secundario" type="submit">Añadir issues</button>
 			</form>
+			if len(vm.AddFrom) > 0 {
+				<form class="tb-linea" method="post" action={ templ.SafeURL(vm.Base + "/anadir-busqueda") }>
+					<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
+					<label class="sr" for="tb-de-proyecto">Proyecto del que añadir por búsqueda</label>
+					<select class="entrada" id="tb-de-proyecto" name="proyecto">
+						for _, p := range vm.AddFrom {
+							<option value={ p.Slug }>{ p.Slug }</option>
+						}
+					</select>
+					<label class="sr" for="tb-de-busqueda">Búsqueda de los issues que se añaden</label>
+					<input class="entrada" id="tb-de-busqueda" name="buscar" type="text" autocomplete="off" required placeholder="is:open etiqueta:bug"/>
+					<button class="btn btn-secundario" type="submit">Añadir los que coinciden</button>
+				</form>
+			}
 			<form class="tb-linea" method="post" action={ templ.SafeURL(vm.Base + "/items") }>
 				<input type="hidden" name="volver" value={ vm.Base + "?v=" + vm.View.ID.String() }/>
 				<label class="sr" for="tb-borrador">Título del borrador</label>
@@ -779,6 +799,9 @@ templ boardCell(vm BoardVM, it boards.Item, c ColDef, gi int) {
 			} else {
 				<a class="tbl-titulo" href={ templ.SafeURL(it.Path(vm.Org.Slug)) }>{ it.Title }</a>
 				<span class="mono mut tbl-ref">{ it.Ref() }</span>
+			}
+			if it.EstimateLabel != "" {
+				<span class="com-rol num"><span class="sr">Estimación: </span>{ issues.EstimateText(it.EstimateLabel) }</span>
 			}
 		case "estado":
 			if it.Draft {
@@ -1411,6 +1434,30 @@ templ boardSettingsView(vm BoardSettingsVM) {
 					</div>
 				</div>
 			</section>
+			<section class="caja" id="archivar-solo">
+				<header class="caja-cab"><h2>Archivar solo lo cerrado</h2></header>
+				<div class="caja-cuerpo">
+					<p class="mut" id="aa-ayuda">Un issue cerrado sale de las vistas pasado el plazo, sin perder sus valores. Lo archivado no cuenta en el avance ni en las gráficas; vuelve si se reabre o si lo devuelves en «Archivados».</p>
+					if vm.Board.Closed() {
+						<p class="mut">El tablero está cerrado: reábrelo para cambiarlo.</p>
+					} else {
+						<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/archivar-solo") }>
+							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#archivar-solo" }/>
+							<div class="campo">
+								<label for="aa-dias">Cuándo</label>
+								<select class="entrada" id="aa-dias" name="dias" aria-describedby="aa-ayuda">
+									for _, o := range archiveAfterOptions(vm.Board.ArchiveAfterDays) {
+										<option value={ strconv.Itoa(o) } selected?={ o == vm.Board.ArchiveAfterDays }>{ archiveAfterText(o) }</option>
+									}
+								</select>
+							</div>
+							<div class="form-acciones">
+								<button class="btn btn-secundario" type="submit">Guardar</button>
+							</div>
+						</form>
+					}
+				</div>
+			</section>
 			<section class="caja" id="copiar">
 				<header class="caja-cab"><h2>Copiar este tablero</h2></header>
 				<div class="caja-cuerpo">
@@ -1445,7 +1492,7 @@ templ boardSettingsView(vm BoardSettingsVM) {
 			<section class="caja" id="automatizacion">
 				<header class="caja-cab"><h2>Automatización</h2></header>
 				<div class="caja-cuerpo">
-					<p class="mut">Un campo de selección cambia solo cuando el issue cambia. Un issue cerrado por un «fixes #N» del tronco también cuenta; si ese cambio se revierte y el issue se reabre, la regla de reabrir lo devuelve. Para mover al ponerle una etiqueta, crea la regla en los ajustes del proyecto, en Automatizaciones.</p>
+					<p class="mut">Un campo de selección cambia solo cuando el issue cambia. Un issue cerrado por un «fixes #N» del tronco también cuenta; si ese cambio se revierte y el issue se reabre, la regla de reabrir lo devuelve. Una propuesta con «fixes #N» cuenta al abrirla (no en borrador) solo si quien la abre podría cerrar ese issue. Para mover al ponerle una etiqueta, crea la regla en los ajustes del proyecto, en Automatizaciones.</p>
 					if len(vm.SelectFields) == 0 {
 						<p class="mut">Crea un campo de selección para poder automatizarlo.</p>
 					} else {
@@ -1576,6 +1623,8 @@ templ fieldEditor(vm BoardSettingsVM, f boards.Field) {
 							<input class="entrada tb-color" id={ "oc-" + o.ID.String() } name="color" type="color" value={ "#" + o.Color }/>
 							<label class="sr" for={ "od-" + o.ID.String() }>Descripción</label>
 							<input class="entrada" id={ "od-" + o.ID.String() } name="descripcion" type="text" maxlength="200" value={ o.Description } placeholder="Descripción (opcional)"/>
+							<input type="hidden" name="cierra_antes" value="1"/>
+							<label><input type="checkbox" name="cierra" value="1" checked?={ o.ClosesIssue }/> Al llegar aquí, cerrar el issue</label>
 							<button class="btn btn-secundario btn-pequeno" type="submit">Guardar</button>
 						</form>
 						<form method="post" action={ templ.SafeURL(vm.Base + "/opciones/" + o.ID.String() + "/borrar") }>
@@ -1612,6 +1661,12 @@ templ fieldEditor(vm BoardSettingsVM, f boards.Field) {
 							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
 							<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar «" + it.Title + "»? Los ítems quedan sin iteración." }>@ui.Icon("trash-2")<span>Borrar</span></button>
 						</form>
+						if tbHasLater(f, it) {
+							<form method="post" action={ templ.SafeURL(vm.Base + "/iteraciones/" + it.ID.String() + "/pasar") }>
+								<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+								<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Pasar lo abierto de «" + it.Title + "» a la iteración siguiente?" }>@ui.Icon("arrow-right")<span>Pasar lo abierto a la siguiente</span></button>
+							</form>
+						}
 					</li>
 				}
 			</ul>
@@ -1625,6 +1680,16 @@ templ fieldEditor(vm BoardSettingsVM, f boards.Field) {
 		}
 		@tbLimits(vm, f)
 	</div>
+}
+
+// tbHasLater dice si el campo tiene una iteración que empiece después de esa.
+func tbHasLater(f boards.Field, it boards.Iteration) bool {
+	for _, x := range f.Iterations {
+		if x.Start.After(it.Start) {
+			return true
+		}
+	}
+	return false
 }
 
 templ fieldNew(vm BoardSettingsVM) {

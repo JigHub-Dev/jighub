@@ -18,6 +18,8 @@ type collectionJSON struct {
 	Projects    int                  `json:"projects"`
 	URL         string               `json:"url"`
 	Items       []exploreProjectJSON `json:"items,omitempty"`
+	// AllProjects es todo lo guardado, se muestre o no: solo para quien la cura.
+	AllProjects []string `json:"all_projects,omitempty"`
 }
 
 func (a *API) registerCollections() {
@@ -58,7 +60,7 @@ func (a *API) collectionList(w http.ResponseWriter, r *http.Request, c caller) {
 			a.failCommunity(w, err)
 			return
 		}
-		if shown {
+		if shown || a.curates(r.Context(), c, col) {
 			out = append(out, a.collectionBody(col))
 		}
 	}
@@ -73,9 +75,13 @@ func (a *API) collectionGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	col, err := com.CollectionBySlug(r.Context(), r.PathValue("slug"))
-	shown := false
+	shown, curates := false, false
 	if err == nil {
-		shown, err = a.collectionPublic(r.Context(), com, c, col)
+		if curates = a.curates(r.Context(), c, col); curates {
+			shown = true
+		} else {
+			shown, err = a.collectionPublic(r.Context(), com, c, col)
+		}
 	}
 	if errors.Is(err, community.ErrNotFound) || err == nil && !shown {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa colección.")
@@ -101,5 +107,11 @@ func (a *API) collectionGet(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := a.collectionBody(col)
 	out.Items = a.exploreItems(cards)
+	if curates {
+		if out.AllProjects, err = com.CollectionRefs(r.Context(), col.ID); err != nil {
+			a.failCommunity(w, err)
+			return
+		}
+	}
 	ok(w, out)
 }

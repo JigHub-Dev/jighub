@@ -126,7 +126,11 @@ func TestProgramaDeTerminal(t *testing.T) {
 	}
 
 	// Vencido el de acceso, refresca solo y guarda el par nuevo.
-	file := filepath.Join(dir, "sesion.json")
+	archivos, _ := filepath.Glob(filepath.Join(dir, "servidores", "*", "sesion.json"))
+	if len(archivos) != 1 {
+		t.Fatalf("la sesión se guarda en la carpeta de su servidor: %v", archivos)
+	}
+	file := archivos[0]
 	read := func() map[string]any {
 		raw, err := os.ReadFile(file)
 		if err != nil {

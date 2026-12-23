@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"time"
 
@@ -137,15 +136,15 @@ func queueView(q jigd.Queue) QueueView {
 		recent = recent[:queueRecentMax]
 	}
 	for _, b := range recent {
-		bv := QueueBatchVM{QueueBatch: b, Anchor: batchAnchor(b.BatchID), Took: fmtMs(b.TookMs), At: time.UnixMilli(b.StartedMs), Clean: batchClean(b)}
+		bv := QueueBatchVM{QueueBatch: b, Anchor: batchAnchor(b.BatchID), Took: fmtMs(b.TookMs), At: time.UnixMilli(b.StartedMs), Clean: b.Clean()}
 		for _, m := range b.Members {
 			if m.Outcome == "entered" {
 				continue
 			}
-			bv.Problems = append(bv.Problems, QueueProblem{Agent: m.Agent, Task: m.Task, Outcome: m.Outcome, Why: loteMotivo(m.Outcome)})
+			bv.Problems = append(bv.Problems, QueueProblem{Agent: m.Agent, Task: m.Task, Outcome: m.Outcome, Why: jigd.LandOutcomeWhy(m.Outcome)})
 		}
 		if len(bv.Problems) == 0 && !bv.Clean { // un lote rechazado entero sin miembros: que no quede mudo
-			bv.Problems = append(bv.Problems, QueueProblem{Outcome: b.Outcome, Why: loteMotivo(b.Outcome)})
+			bv.Problems = append(bv.Problems, QueueProblem{Outcome: b.Outcome, Why: jigd.LandOutcomeWhy(b.Outcome)})
 		}
 		v.Batches = append(v.Batches, bv)
 	}
@@ -155,73 +154,23 @@ func queueView(q jigd.Queue) QueueView {
 
 func batchAnchor(id int64) string { return "lote-" + strconv.FormatInt(id, 10) }
 
-// batchClean dice si el lote entró sin que ningún miembro chocara, no compilara o fuera rechazado. «Ya estaba» cuenta como limpio:
-// no hubo nada que unir.
-func batchClean(b jigd.QueueBatch) bool {
-	if b.Outcome != "entered" && b.Outcome != "empty" {
-		return false
-	}
-	for _, m := range b.Members {
-		if m.Outcome != "entered" && m.Outcome != "empty" {
-			return false
-		}
-	}
-	return true
-}
-
-// batchClashed dice si algún miembro chocó (o el lote entero lo hizo).
-func batchClashed(b jigd.QueueBatch) bool {
-	if b.Outcome == "conflict" {
-		return true
-	}
-	for _, m := range b.Members {
-		if m.Outcome == "conflict" {
-			return true
-		}
-	}
-	return false
-}
-
 // queueStats cuenta los lotes que entraron limpios, el porcentaje que tuvo un choque y la duración mediana.
 func queueStats(batches []jigd.QueueBatch) QueueStats {
 	st := QueueStats{N: len(batches)}
 	if st.N == 0 {
 		return st
 	}
-	took := make([]int64, 0, st.N)
 	for _, b := range batches {
-		if batchClean(b) {
+		if b.Clean() {
 			st.Clean++
 		}
-		if batchClashed(b) {
+		if b.Clashed() {
 			st.WithClash++
 		}
-		took = append(took, b.TookMs)
 	}
 	st.ClashPct = int(float64(st.WithClash)/float64(st.N)*100 + 0.5)
-	sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
-	mid := len(took) / 2
-	med := took[mid]
-	if len(took)%2 == 0 {
-		med = (took[mid-1] + took[mid]) / 2
-	}
-	st.Median = fmtMs(med)
+	st.Median = fmtMs(jigd.MedianTookMs(batches))
 	return st
-}
-
-// loteMotivo dice en una frase por qué un miembro no entró, y qué hacer.
-func loteMotivo(o string) string {
-	switch o {
-	case "conflict":
-		return "Tocó lo mismo que otro cambio y el servidor no pudo unirlos. Que el agente haga jig sync, resuelva y vuelva a entrar."
-	case "check_failed":
-		return "No compiló al unirlo con el resto del lote, así que no entró."
-	case "refused":
-		return "El servidor lo rechazó."
-	case "empty":
-		return "Su cambio ya estaba en el tronco: no había nada que sumar."
-	}
-	return ""
 }
 
 // fmtMs es fmtDur para lapsos cortos: los lotes duran milisegundos o pocos segundos.

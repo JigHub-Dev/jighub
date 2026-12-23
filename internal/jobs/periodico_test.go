@@ -2,6 +2,10 @@ package jobs
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,8 +19,9 @@ import (
 func TestLasColasCabenEnElPool(t *testing.T) {
 	const webReserve = 3
 	sum := CopyQueueLimit().MaxWorkers + ExportQueueLimit().MaxWorkers + AutoMergeQueueLimit().MaxWorkers +
+		RestackQueueLimit().MaxWorkers +
 		TaskQueueLimit().MaxWorkers + 1 // y migraciones
-	for _, l := range QueueLimits(1, 1) {
+	for _, l := range QueueLimits(true, 1) {
 		if l.Name != QueueWebhooks && l.Name != QueueAudit {
 			sum += l.MaxWorkers
 		}
@@ -32,10 +37,11 @@ func TestLosDelRelojNoSeAcumulan(t *testing.T) {
 		river.JobArgsWithInsertOpts
 	}
 	for _, a := range []args{RefreshAllArgs{}, FlushMailArgs{}, SecurityNoticesArgs{}, PurgeWebhooksArgs{},
-		SweepImportsArgs{}, SweepMigrationsArgs{}, MirrorTickArgs{}, SweepSpaceArgs{}, ProjectOrgsArgs{}, ExpireCIArgs{},
+		SweepImportsArgs{}, SweepMigrationsArgs{}, SweepSpaceArgs{}, ProjectOrgsArgs{}, ExpireCIArgs{},
 		PurgeTrashArgs{}, SweepOrphansArgs{}, SendPushArgs{}, RunAutomationsArgs{}, SweepExportsArgs{}, SweepLoadsArgs{},
-		TickTasksArgs{}, CleanTasksArgs{}, AuditTickArgs{}, AuditSendArgs{}, ExpiryNoticesArgs{}, RetireAccessArgs{},
-		UpdateCheckArgs{}, FreezeSyncArgs{}} {
+		TickTasksArgs{}, CleanTasksArgs{}, AuditTickArgs{}, AuditSendArgs{}, ExpiryNoticesArgs{}, RetireAccessArgs{}, RetireInactiveArgs{},
+		UpdateCheckArgs{}, FreezeSyncArgs{}, RestackSweepArgs{}, ReviewRemindersArgs{}, DeploymentTickArgs{}, PublishReleasesArgs{},
+		MeterUsageArgs{}, StallAlertArgs{}} {
 		o := a.InsertOpts()
 		if o.MaxAttempts != periodicAttempts || len(o.UniqueOpts.ByState) != 5 || !late(a.Kind()) {
 			t.Errorf("%s: %+v", a.Kind(), o)
@@ -46,6 +52,61 @@ func TestLosDelRelojNoSeAcumulan(t *testing.T) {
 	}
 	if q := (FlushMailArgs{}).InsertOpts().Queue; q != QueueMail {
 		t.Errorf("correo en %q", q)
+	}
+}
+
+// Los periódicos sin latido, cada uno con su porqué. Uno nuevo late (latido.go) o se anota aquí.
+var sinLatido = map[string]string{
+	"rescue_silent":               "es quien rescata: no es único, uno huérfano no impide el siguiente",
+	"watch_paths":                 "pendiente de Código",
+	"watch_markers":               "pendiente de Comunidad",
+	"watch_searches":              "pendiente de Código",
+	"index_notes":                 "pendiente de Código",
+	"access_review_reminders":     "pendiente de Cuentas",
+	"scheduled_project_deletions": "pendiente de Cuentas",
+}
+
+func TestCadaPeriodicoLateOTieneMotivo(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var src strings.Builder
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	kinds := map[string]string{}
+	for _, m := range regexp.MustCompile(`func \((\w+)\) Kind\(\) string \{ return "([a-z_]+)" \}`).FindAllStringSubmatch(src.String(), -1) {
+		kinds[m[1]] = m[2]
+	}
+	found := regexp.MustCompile(`func\(\) \(river\.JobArgs, \*river\.InsertOpts\) \{ return (\w+)\{\},`).FindAllStringSubmatch(src.String(), -1)
+	if n := strings.Count(src.String(), "river.NewPeriodicJob("); n == 0 || n != len(found) {
+		t.Fatalf("hay %d periódicos registrados y esta prueba reconoce %d: escribe el registro como los demás", n, len(found))
+	}
+	periodic := map[string]bool{}
+	for _, m := range found {
+		k := kinds[m[1]]
+		periodic[k] = true
+		if k == "" || late(k) == (sinLatido[k] != "") {
+			t.Errorf("%s (%q): va en latidoKinds o latidoNuevos, o en sinLatido con su porqué, y no en los dos", m[1], k)
+		}
+	}
+	for k := range sinLatido {
+		if !periodic[k] {
+			t.Errorf("sinLatido: %q no es un periódico", k)
+		}
+	}
+	for k := range PlazoPeriodico {
+		if !periodic[k] || !late(k) {
+			t.Errorf("PlazoPeriodico: %q no es un periódico con latido", k)
+		}
 	}
 }
 

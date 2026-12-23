@@ -144,13 +144,13 @@ func replaceLines(ctx context.Context, cur []byte, olds [][]byte, sgs []Suggesti
 		out.WriteString(strings.Join(b[next:pc.at], ""))
 		out.WriteString(pc.text)
 		next = pc.at + pc.n
-		if out.Len() > MaxFileBytes {
+		if out.Len() > CurrentLimits().FileBytes {
 			break
 		}
 	}
 	out.WriteString(strings.Join(b[next:], ""))
-	if out.Len() > MaxFileBytes {
-		return nil, fail("Con la sugerencia, %s pasaría de %d KiB.", sgs[0].Path, MaxFileBytes>>10)
+	if most := CurrentLimits().FileBytes; out.Len() > most {
+		return nil, fail("Con la sugerencia, %s pasaría de %d KiB.", sgs[0].Path, most>>10)
 	}
 	return []byte(out.String()), nil
 }
@@ -332,6 +332,10 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 	if err != nil {
 		return Proposal{}, err
 	}
+	why, err := whyOf(ctx)
+	if err != nil {
+		return Proposal{}, err
+	}
 	ctx, release, err := tryReserve(ctx, len(paths)*unknownInput) // quien llama puede tener puesto el cerrojo de la conversación
 	if err != nil {
 		return Proposal{}, err
@@ -355,6 +359,9 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 	if err != nil {
 		return Proposal{}, err
 	}
+	if ctx, err = s.overBase(ctx, p, pr, pr.BaseTx); err != nil { // lo que no toca ella se lee con lo de abajo (cadena.go)
+		return Proposal{}, err
+	}
 	type file struct {
 		cur         []byte
 		exec, found bool
@@ -368,13 +375,14 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 			}
 			touched[c.Path] = &file{c.content, c.Executable, true}
 		} else {
-			files = append(files, FileInput{Path: c.Path, Content: c.content, Delete: c.Op == "delete", Executable: c.Executable})
+			files = append(files, FileInput{Path: c.Path, Content: c.content, Delete: c.Op == "delete", Executable: c.Executable, SetMode: c.ModeOnly()})
 		}
 		if c.Op == "rename" && c.OldPath != "" {
 			files = append(files, FileInput{Path: c.OldPath, Delete: true})
 		}
 	}
 	total := 0
+	var edits []SecretEdit
 	for _, path := range paths {
 		group := of[path]
 		f := touched[path]
@@ -402,14 +410,21 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 		if err != nil {
 			return Proposal{}, err
 		}
-		if total += len(next); total > MaxTotal {
+		if total += len(next); total > CurrentLimits().Total {
 			return Proposal{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
 		}
 		files = append(files, FileInput{Path: path, Content: next, Executable: f.exec})
+		edits = append(edits, SecretEdit{path, f.cur, next})
+	}
+	if err := brakeSecrets(ctx, edits); err != nil {
+		return Proposal{}, err
 	}
 	note := fmt.Sprintf("Sugerencia de @%s en %s", sgs[0].By, sgs[0].where())
 	if len(sgs) > 1 {
 		note = fmt.Sprintf("%d sugerencias de @%s en %s", len(sgs), strings.Join(suggesters(sgs), ", @"), wherePaths(paths))
+	}
+	if why != "" { // detrás: approvals.SuggestedBy lee el principio
+		note += ": " + why
 	}
 	return s.AddRevision(ctx, p, u, number, Input{
 		BaseTx: pr.BaseTx, Files: files, expectRev: pr.Rev, who: who, keepPayer: true, uncut: true, contributors: contributorsOf(sgs),
@@ -431,6 +446,10 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 			return AppliedChange{}, fail("Las sugerencias elegidas no son del mismo cambio.")
 		}
 	}
+	why, err := whyOf(ctx)
+	if err != nil {
+		return AppliedChange{}, err
+	}
 	ctx, release, err := tryReserve(ctx, len(paths)*unknownInput) // quien llama puede tener puesto el cerrojo de la conversación
 	if err != nil {
 		return AppliedChange{}, err
@@ -443,6 +462,7 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		return AppliedChange{}, err
 	}
 	var files []jigd.LandFile
+	var edits []SecretEdit
 	total := 0
 	for _, path := range paths {
 		group := of[path]
@@ -453,7 +473,7 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		if !exists {
 			return AppliedChange{}, changedLine(group[0])
 		}
-		cur, info, err := s.jig.ReadFile(ctx, p.JigdProject, last.Tip, path, MaxFileBytes)
+		cur, info, err := s.jig.ReadFile(ctx, p.JigdProject, last.Tip, path, int64(CurrentLimits().FileBytes))
 		switch {
 		case jigd.IsNotFound(err) || err == nil && info.Kind != "" && info.Kind != "file":
 			return AppliedChange{}, changedLine(group[0])
@@ -468,11 +488,15 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		if err != nil {
 			return AppliedChange{}, err
 		}
-		if total += len(next); total > MaxTotal {
+		if total += len(next); total > CurrentLimits().Total {
 			return AppliedChange{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
 		}
 		mode, _ := strconv.ParseUint(info.Mode, 8, 32)
 		files = append(files, jigd.LandFile{Path: path, Content: next, Exec: info.Executable || mode&0o111 != 0})
+		edits = append(edits, SecretEdit{path, cur, next})
+	}
+	if err := brakeSecrets(ctx, edits); err != nil {
+		return AppliedChange{}, err
 	}
 	at := "@" + strconv.FormatUint(from, 10)
 	mark, err := issues.Marcar(ctx, s.q, p.ID, u.ID, 0, nil, issues.Entra{}) // el motivo lo escribe jighub (con la ruta): no cierra nada
@@ -498,6 +522,9 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		for _, name := range contributorsOf(sgs) {
 			in.Motive += ", con parte de @" + name
 		}
+	}
+	if why != "" { // nunca en Motive: de él sale quién no puede aprobarlo
+		in.Notes = fmt.Sprintf("Motivo de quien lo aplica (@%s): %s", u.Handle, why)
 	}
 	if len(names) == 1 && names[0] != u.Handle {
 		in.Author = names[0]

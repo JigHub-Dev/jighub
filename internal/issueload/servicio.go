@@ -94,9 +94,13 @@ func (s *Service) max() issuefile.Limits {
 
 func (s *Service) path(id uuid.UUID) string { return filepath.Join(s.Dir, dirName, id.String()+".zip") }
 
-// Allowed es la regla de quién importa: una persona que mantiene el proyecto. La API la pregunta además del permiso del token.
+// Allowed es la regla de quién importa: una persona que mantiene el proyecto, o su agente. La API la pregunta además del permiso
+// del token.
 func (s *Service) Allowed(ctx context.Context, p store.Project, u store.User) bool {
-	return u.Kind != "agent" && s.Authz.Can(ctx, authz.ActorOf(u), authz.ProjectSettings, authz.ProjectRes(p))
+	if u.Kind == "agent" { // con authz.IssuesImport marcado en un token y quien responde por él pudiendo hoy
+		return s.Authz.RecheckBacked(ctx, &u.ID, authz.IssuesImport, authz.ProjectRes(p)) == nil
+	}
+	return s.Authz.Can(ctx, authz.ActorOf(u), authz.ProjectSettings, authz.ProjectRes(p))
 }
 
 func (s *Service) log(ctx context.Context, p store.Project, u store.User, action, result, ip string, detail map[string]any) {
@@ -317,12 +321,13 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 		return nil
 	}
 	recheck := func() (bool, error) {
-		err := s.Authz.Recheck(ctx, &u.ID, authz.ProjectSettings, authz.ProjectRes(p))
+		act := authz.ProjectSettings
+		if u.Kind == "agent" {
+			act = authz.IssuesImport
+		}
+		err := s.Authz.RecheckBacked(ctx, &u.ID, act, authz.ProjectRes(p))
 		if errors.Is(err, authz.ErrRevoked) {
 			return false, deny(err.Error())
-		}
-		if err == nil && u.Kind == "agent" {
-			return false, deny(ErrNotAllowed.Error())
 		}
 		return err == nil, err
 	}
@@ -356,7 +361,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 	// room dice si lo que entraría cabe: el texto en el espacio de la organización y las imágenes en el de quien importa. Si
 	// no, no entra nada.
 	room := func() (bool, error) {
-		err := s.room(ctx, p.OrgID, u.ID, int64(l.stored), l.imageBytes)
+		err := s.room(ctx, p.OrgID, u.ID, int64(l.stored), l.imageBytes+l.fileBytes)
 		var full *quota.Exceeded
 		if errors.As(err, &full) {
 			return false, deny("No cabe en el espacio: " + full.Error())

@@ -260,7 +260,7 @@ func TestPermisosNoSeOfrecenPorAPI(t *testing.T) {
 	owner := m.token(t, m.olga, m.olga, grantable...)
 
 	// No hay forma de pedir un token con esas acciones.
-	for _, act := range []authz.Action{authz.ProjectAccess, authz.ProjectVisibility, authz.ProjectDelete, authz.OrgMembersManage, authz.OrgTeamsManage, authz.OrgSettings} {
+	for _, act := range []authz.Action{authz.ProjectAccess, authz.ProjectDelete, authz.OrgMembersManage, authz.OrgTeamsManage, authz.OrgSettings} {
 		if authz.IsTokenGrantable(act) {
 			t.Errorf("%s no puede ir en un token", act)
 		}
@@ -307,7 +307,6 @@ func TestPermisosNoSeOfrecenPorAPI(t *testing.T) {
 		{"PUT", "/api/v1/projects/acme/cerrado/access/beto", `{"role":"owner"}`},
 		{"POST", "/api/v1/projects/acme/cerrado/access", `{"user":"beto","role":"owner"}`},
 		{"DELETE", "/api/v1/projects/acme/cerrado/access/ana", ``},
-		{"PUT", "/api/v1/projects/acme/cerrado/visibility", `{"visibility":"public"}`},
 		{"POST", "/api/v1/projects/acme/cerrado/visibility", `{"visibility":"public"}`},
 		{"DELETE", "/api/v1/projects/acme/cerrado", ``},
 		{"POST", "/api/v1/orgs/acme/members", `{"user":"fuera","role":"owner"}`},
@@ -318,6 +317,10 @@ func TestPermisosNoSeOfrecenPorAPI(t *testing.T) {
 		if code, _, _ := m.send(c.method, c.path, owner, c.body); code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s con token de dueña: %d (no debe existir)", c.method, c.path, code)
 		}
+	}
+	// La visibilidad sí tiene ruta, para un token que la lleve marcada («jh»); sin la marca, no.
+	if code, _, _ := m.send("PUT", "/api/v1/projects/acme/cerrado/visibility", owner, `{"visibility":"public"}`); code != 403 {
+		t.Errorf("visibilidad sin la marca: %d", code)
 	}
 	// El PATCH del proyecto tampoco deja pasar la visibilidad aunque el token lleve project.settings.
 	if code, _, _ := m.send("PATCH", "/api/v1/projects/acme/cerrado", owner, `{"visibility":"public"}`); code != 400 {

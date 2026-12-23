@@ -574,6 +574,10 @@ func TestOutsideSourceInLaterRevisionNeedsApproval(t *testing.T) {
 	e.tj.seed("app-fuera", map[string]string{"main.go": "package main\n"})
 	e.tj.seed("app-fuera", map[string]string{"main.go": "package main // de fuera\n"})
 	e.tj.diffs["app-fuera"] = jigd.Diff{Files: []jigd.FileDiff{{Path: "main.go", Op: "modify"}}}
+	// Proponer desde un derivado pide poder entrar cambios en él.
+	if err := e.q.SetProjectUserRole(e.ctx, store.SetProjectUserRoleParams{OrgID: other.ID, ProjectID: fork.ID, UserID: &e.ana.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
 
 	pr := e.propose("Propia", proposals.FileInput{Path: "docs/guia.md", Content: []byte("# Guía\n")})
 	lands := len(e.tj.landAuthor)

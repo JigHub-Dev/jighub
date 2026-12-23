@@ -60,10 +60,11 @@ func TestIssueImagenesPorMCP(t *testing.T) {
 
 	off := newWikiEnv(t)
 	apagadas := connect(off, off.as(off.carla).newToken(t, "apagadas", "project.comment"))
-	for _, name := range []string{"upload_issue_image", "get_issue_image"} {
-		if listed(apagadas, name) {
-			t.Errorf("apagadas no hay %s", name)
-		}
+	if listed(apagadas, "upload_issue_image") {
+		t.Error("apagadas no hay upload_issue_image")
+	}
+	if !listed(apagadas, "get_issue_image") {
+		t.Error("apagadas se sigue leyendo lo que ya hay: falta get_issue_image")
 	}
 
 	w := newWikiEnv(t, conImagenes)

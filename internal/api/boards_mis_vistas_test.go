@@ -109,4 +109,29 @@ func TestBoardMyViewsAPI(t *testing.T) {
 	if n := count("board_views"); n != shared {
 		t.Fatalf("las del tablero no cambian: %d de %d", n, shared)
 	}
+
+	// Un agente guarda las suyas si su responsable lee el tablero; las de él no existen para nadie más.
+	bot := f.token(t, f.bot, f.ana, authz.OrgRead)
+	if code, _, _ := f.send("POST", mine, bot, `{"name":"x","layout":"table"}`); code < 400 {
+		t.Fatalf("agente fuera de la organización: %d", code)
+	}
+	if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.bot.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	code, obj, _ = f.send("POST", mine, bot, `{"name":"Del agente","layout":"table"}`)
+	if code != 201 || obj["mine"] != true {
+		t.Fatalf("el agente guarda la suya: %d %v", code, obj)
+	}
+	suya := mine + "/" + obj["id"].(string)
+	for _, tok := range []string{maint, reader} {
+		if code, _, _ := f.send("PATCH", suya, tok, `{"name":"robada"}`); code != 404 {
+			t.Fatalf("la del agente es suya: %d", code)
+		}
+	}
+	if code, _, _ := f.send("DELETE", suya, f.otroAgente(t), ""); code < 400 {
+		t.Fatalf("agente de otro dueño: %d", code)
+	}
+	if code, _, _ := f.send("DELETE", suya, bot, ""); code != 204 {
+		t.Fatalf("el agente borra la suya: %d", code)
+	}
 }

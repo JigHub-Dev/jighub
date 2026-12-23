@@ -34,7 +34,6 @@ var (
 	errBitbucketRepo     = newErr(ErrRepoName, "escribe el repositorio de Bitbucket como workspace/repositorio o con su dirección de bitbucket.org")
 	errBitbucketNotFound = newErr(ErrNotFound, "Bitbucket no encontró ese repositorio. Si es privado, hace falta un token con permiso de lectura")
 	errBitbucketAuth     = newErr(ErrAuth, "Bitbucket rechazó el token: usa un API token de Atlassian o un token de acceso que pueda leer repositorios y pull requests (las app passwords ya no sirven)")
-	errBitbucketAccount  = newErr(ErrRepoName, "Escribe el workspace de Bitbucket, por ejemplo bitbucket.org/mi-equipo.")
 
 	bbWorkspaceRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 )
@@ -104,25 +103,13 @@ func ParseBitbucket(s string) (BitbucketRepo, error) {
 	return r, nil
 }
 
-// ParseBitbucketWorkspace entiende `workspace`, `bitbucket.org/workspace` y su dirección https.
-func ParseBitbucketWorkspace(s string) (string, error) {
-	segs, ok := bitbucketPath(s)
-	if ok && len(segs) > 1 && segs[1] == "workspace" { // bitbucket.org/equipo/workspace/repositories
-		segs = segs[:1]
-	}
-	if !ok || len(segs) != 1 || !bbWorkspaceRE.MatchString(segs[0]) {
-		return "", errBitbucketAccount
-	}
-	return segs[0], nil
-}
-
 // Bitbucket lee la API 2.0 de Bitbucket Cloud.
 type Bitbucket struct {
 	*Core
 	repo BitbucketRepo
 }
 
-// NewBitbucket crea el cliente de una migración o de la lista de un workspace. El token puede ir vacío.
+// NewBitbucket crea el cliente de una migración. El token puede ir vacío.
 func NewBitbucket(token string, repo BitbucketRepo) *Bitbucket {
 	return &Bitbucket{repo: repo, Core: newCore("Bitbucket", DefaultBitbucketBase, token, spec{
 		headers: func(h http.Header, token string) {
@@ -241,12 +228,13 @@ func (b *Bitbucket) Items(ctx context.Context, rest string, q url.Values, pages 
 	return b.walk(ctx, b.repoURL(rest, q), pages, fn)
 }
 
-// ---- el repositorio y el workspace ----
+// ---- el repositorio ----
 
 // BitbucketInfo es lo que se lee de un repositorio.
 type BitbucketInfo struct {
 	FullName    string    `json:"full_name"`
 	Description string    `json:"description"`
+	Website     string    `json:"website"`
 	IsPrivate   *bool     `json:"is_private"`
 	Size        *int64    `json:"size"` // bytes
 	Parent      *struct{} `json:"parent"`
@@ -266,48 +254,4 @@ func (b *Bitbucket) Repository(ctx context.Context) (BitbucketInfo, error) {
 	var r BitbucketInfo
 	_, err := b.get(ctx, b.repoURL("", nil), &r)
 	return r, err
-}
-
-// Visibility lee la visibilidad que tiene ahora el repositorio.
-func (b *Bitbucket) Visibility(ctx context.Context) (string, error) {
-	r, err := b.Repository(ctx)
-	if err != nil {
-		return "private", err
-	}
-	return r.Visibility(), nil
-}
-
-// AccountRepos lista los repositorios del workspace del cliente. Con token salen también los privados a los que alcanza.
-func (b *Bitbucket) AccountRepos(ctx context.Context) (out []AccountRepo, truncated bool, err error) {
-	workspace := b.repo.Workspace
-	add := func(raw json.RawMessage) error {
-		var r BitbucketInfo
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return b.unreadable(err)
-		}
-		owner, name, ok := strings.Cut(r.FullName, "/")
-		if !ok || !strings.EqualFold(owner, workspace) || !nameRE.MatchString(name) || name == "." || name == ".." {
-			return nil
-		}
-		if len(out) >= MaxAccountRepos {
-			truncated = true
-			return errEnough
-		}
-		a := AccountRepo{Path: r.FullName, Description: Clip(r.Description, 300), Size: -1, Visibility: r.Visibility(),
-			Fork: r.Parent != nil, Empty: r.MainBranch == nil}
-		if r.Size != nil && *r.Size >= 0 && *r.Size < 1<<60 {
-			a.Size = *r.Size
-		}
-		out = append(out, a)
-		return nil
-	}
-	first := b.Base + "/repositories/" + url.PathEscape(workspace) + "?pagelen=" + strconv.Itoa(bitbucketPage)
-	err = b.walk(ctx, first, b.listPages(), add)
-	switch {
-	case errors.Is(err, errEnough):
-		err = nil
-	case errors.Is(err, ErrNotFound):
-		err = errNoAccount
-	}
-	return out, truncated, err
 }

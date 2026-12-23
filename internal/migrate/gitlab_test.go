@@ -46,6 +46,10 @@ func newGLFake(t *testing.T) *glFake {
 		h := f.routes[strings.TrimPrefix(r.URL.EscapedPath(), glTestRoot)]
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if h == nil && strings.HasSuffix(r.URL.Path, "/links") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
 		if !strings.HasPrefix(r.URL.EscapedPath(), glTestRoot) || h == nil {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"404 Not Found"}`))
@@ -409,13 +413,15 @@ func TestGitLabServerQualifier(t *testing.T) {
 		"git.empresa.com":          "https://git.empresa.com/acme/app",
 		"https://git.empresa.com/": "https://git.empresa.com/acme/app",
 		"https://gitlab.com":       "acme/app",
+		// Bajo una subruta: «//» dice dónde acaba el servidor.
+		"https://git.empresa.com/gl/": "https://git.empresa.com/gl//acme/app",
 	} {
 		got, err := q(server, "acme/app")
 		if err != nil || got != want {
 			t.Errorf("servidor «%s»: %q, %v (quería %q)", server, got, err, want)
 		}
 	}
-	for _, bad := range []string{"http://git.empresa.com", "ftp://git.empresa.com", "https://u:p@git.empresa.com", "https://git.empresa.com/?x=1", "https://git.empresa.com/gl/"} {
+	for _, bad := range []string{"http://git.empresa.com", "ftp://git.empresa.com", "https://u:p@git.empresa.com", "https://git.empresa.com/?x=1", "https://git.empresa.com/a/../b"} {
 		if _, err := q(bad, "acme/app"); err == nil {
 			t.Errorf("«%s» no debería aceptarse como servidor", bad)
 		}
@@ -457,8 +463,10 @@ func TestCheckServerAppliesTheAddressPolicy(t *testing.T) {
 	}
 	for _, ip := range []string{"10.0.0.5", "127.0.0.1", "169.254.169.254", "192.168.1.9", "::1"} {
 		s = &Service{Policy: onboarding.Policy{Lookup: lookup(ip)}}
-		if err := s.checkServer(ctx, open("https://git.empresa.com/acme/app")); err == nil {
-			t.Errorf("un servidor que resuelve a %s no debería aceptarse", ip)
+		for _, repo := range []string{"https://git.empresa.com/acme/app", "https://git.empresa.com/gl//acme/app"} {
+			if err := s.checkServer(ctx, open(repo)); err == nil {
+				t.Errorf("un servidor que resuelve a %s no debería aceptarse (%s)", ip, repo)
+			}
 		}
 	}
 	// Una dirección interna escrita tal cual tampoco.
@@ -533,5 +541,24 @@ func TestCustomGitLabServerIsCheckedAtConnect(t *testing.T) {
 		if errors.Is(err, netguard.ErrBlocked) != blocked {
 			t.Errorf("AllowPrivate=%v: %v", allow, err)
 		}
+	}
+}
+
+func TestGitLabApprovalsComeFromSystemNotes(t *testing.T) {
+	f := newGLFake(t)
+	note := func(id int, who, body, at string) map[string]any {
+		return map[string]any{"id": id, "body": body, "author": map[string]any{"username": who}, "created_at": at, "system": true}
+	}
+	f.routes["/merge_requests/7/notes"] = glPaged(10, []map[string]any{
+		note(1, "ana", "approved this merge request", "2024-02-01T11:00:00Z"),
+		note(2, "luis", "approved this merge request", "2024-02-01T11:01:00Z"),
+		note(3, "luis", "unapproved this merge request", "2024-02-01T11:02:00Z"),
+	})
+	cs, err := f.provider(t, glTestToken).Conversation(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 1 || cs[0].Kind != CommentReview || cs[0].Author != "ana" || cs[0].Verdict != "approved" || cs[0].Body == "" {
+		t.Fatalf("aprobaciones: %+v", cs)
 	}
 }

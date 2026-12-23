@@ -43,7 +43,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
 	vm := PortadaVM{
 		Meta: ui.Meta{Title: "jighub: muchos programan a la vez, el código sigue siendo uno", Description: desc, URL: s.abs("/"), Type: "website",
 			Image: s.abs("/tarjeta.png"), ImageAlt: "jighub"},
-		Signup: s.cfg.Signup, CanCreate: s.cfg.ProjectCreation != "admin", Terms: s.terms(), Abuse: s.cfg.AbuseContact != "",
+		Signup: s.signupPolicy(r.Context()), CanCreate: s.cfg.ProjectCreation != "admin", Terms: s.terms(), Abuse: s.cfg.AbuseContact != "",
 	}
 	if vm.Signup != auth.SignupOpen && vm.Signup != auth.SignupClosed {
 		vm.Signup = auth.SignupInvite

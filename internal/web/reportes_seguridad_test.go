@@ -171,8 +171,8 @@ func TestReporteDeSeguridadTopeYBloqueo(t *testing.T) {
 	for range 3 {
 		e.secSend(t, "Uno")
 	}
-	if w := e.post(t, secBase, url.Values{"titulo": {"Cuatro"}, "texto": {"x"}}, nil); w.Code != http.StatusTooManyRequests {
-		t.Errorf("el cuarto del día: %d", w.Code)
+	if w := e.post(t, secBase, url.Values{"titulo": {"Cuatro"}, "texto": {"x"}}, nil); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Errorf("el cuarto del día: %d, Retry-After %q", w.Code, w.Header().Get("Retry-After"))
 	}
 	dani()
 	e.sql(t, `INSERT INTO project_blocks (project_id, user_id) SELECT p.id, u.id FROM projects p, users u WHERE p.slug = 'jig' AND u.handle = 'dani'`)

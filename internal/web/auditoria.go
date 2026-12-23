@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -36,7 +35,8 @@ func init() {
 }
 
 var auditLabels = map[string]string{
-	"incident.note": "Escribió una nota de incidente", "incident.note.delete": "Borró una nota de incidente",
+	"incident.claim": "Tomó un incidente", "incident.release": "Soltó un incidente", "incident.note": "Escribió una nota de incidente", "incident.note.delete": "Borró una nota de incidente",
+	"incident.queue": "Mandó un incidente a la cola", "incident.queue_auto": "Cambió que los incidentes vayan solos a la cola",
 	"auth.login.passkey": "Entró con passkey", "auth.login.github": "Entró con GitHub", "auth.login.google": "Entró con Google",
 	"auth.login.recovery": "Entró con enlace de recuperación", "auth.login.failed": "Entrada fallida", "auth.logout": "Salió",
 	"auth.login.new_device": "Entró desde un dispositivo nuevo", "auth.session.revoked": "Cerró una sesión", "auth.session.revoked_others": "Cerró las demás sesiones",
@@ -46,6 +46,10 @@ var auditLabels = map[string]string{
 	"project.restore.kept":      "Se salvó un proyecto borrado al restaurar un respaldo",
 	"instance.restore.purged":   "Volvió a eliminar lo que un respaldo había traído de vuelta",
 	"instance.notice.set":       "Puso un aviso en la instalación", "instance.notice.cleared": "Quitó el aviso de la instalación",
+	"instance.alerts.changed": "Cambió los avisos de la instalación",
+	"instance.limits.changed": "Cambió un límite de peticiones", "instance.usage.read": "Sacó el informe de uso de la instalación",
+	"instance.signin_notice.updated": "Cambió el aviso de la pantalla de entrada",
+	"instance.inactive.policy":       "Cambió la desactivación de cuentas inactivas", "instance.inactive.disabled": "Desactivó cuentas inactivas",
 	"instance.maintenance.on": "Puso la instalación en solo lectura", "instance.maintenance.off": "Quitó el modo de solo lectura",
 	"auth.signup": "Creó su cuenta", "auth.passkey.added": "Añadió una passkey", "auth.passkey.removed": "Quitó una passkey",
 	"auth.identity.linked": "Vinculó una forma de entrada", "auth.identity.unlinked": "Desvinculó una forma de entrada",
@@ -54,21 +58,24 @@ var auditLabels = map[string]string{
 	"org.created": "Creó la organización", "org.member.added": "Añadió un miembro", "org.member.role": "Cambió el rol de un miembro",
 	"org.member.removed": "Quitó a un miembro", "account.access.cut": "Cortó lo guardado de una cuenta que salió", "org.invitation.created": "Creó una invitación", "org.invitation.used": "Se usó una invitación", "org.invitation.claimed": "Creó su cuenta con una invitación",
 	"org.invitation.revoked": "Anuló una invitación", "org.invitation.rejected": "Rechazó una invitación", "team.created": "Creó un equipo", "team.deleted": "Borró un equipo",
-	"team.member.added": "Añadió a un equipo", "team.member.removed": "Quitó de un equipo", "team.parent.set": "Cambió el equipo padre", "team.provider.allow": "Permitió que el proveedor de identidad llene un equipo",
+	"team.member.added": "Añadió a un equipo", "team.member.removed": "Quitó de un equipo", "team.parent.set": "Cambió el equipo padre", "team.updated": "Cambió un equipo (nombre, descripción o reparto de revisiones)", "team.provider.allow": "Permitió que el proveedor de identidad llene un equipo",
 	audit.TeamJoined: "Entró en un equipo", "team.join.requested": "Pidió entrar a un equipo", "team.join.cancelled": "Anuló su petición de entrar a un equipo", "team.join.rejected": "Rechazó una petición de entrar a un equipo",
 	"team.maintainer.added": "Nombró un mantenedor de equipo", "team.maintainer.removed": "Quitó un mantenedor de equipo", "project.created": "Registró un proyecto",
 	"project.role.set": "Dio acceso a un proyecto", "project.role.removed": "Quitó un acceso", audit.ProjectRoleExpiry: "Cambió la caducidad de un acceso", audit.ProjectRoleExpired: "Retiró un acceso que caducó", "project.visibility": "Cambió la visibilidad",
 	"project.jig.doubt": "El proyecto de jig se volvió a crear por fuera: quedó en duda", "project.jig.relinked": "Volvió a enlazar el proyecto de jig", "project.jig.unlinked": "Desligó el proyecto de jig: era otro",
-	"project.updated": "Cambió el proyecto", audit.ProjectSections: "Encendió o apagó secciones del proyecto", "project.dependency.dismissed": "Descartó un aviso de dependencia", "project.dependency.reopened": "Reabrió un aviso de dependencia", "project.deleted": "Borró un proyecto", audit.ProjectTransferred: "Traspasó un proyecto", "proposal.merged": "Unió una propuesta", audit.ProposalLandedUnmarked: "Entró en el tronco una propuesta que no quedó marcada como unida", audit.ProposalAutoMergeOn: "Dejó pedido unir una propuesta cuando pase", audit.ProposalAutoMergeOff: "Se quitó la unión automática de una propuesta", "code.revert": "Revirtió un cambio", audit.ProjectRenamed: "Cambió la dirección de un proyecto", audit.OrgRenamed: "Cambió el nombre de la organización", audit.AccountRenamed: "Cambió su nombre de usuario", "code.graft": "Llevó un cambio a una versión", "agent.created": "Creó un agente", "agent.updated": "Cambió el perfil de un agente",
+	"project.updated": "Cambió el proyecto", audit.ProjectSections: "Encendió o apagó secciones del proyecto", "project.dependency.dismissed": "Descartó un aviso de dependencia", "project.dependency.reopened": "Reabrió un aviso de dependencia", "project.deleted": "Borró un proyecto", audit.ProjectTransferred: "Traspasó un proyecto", "proposal.merged": "Unió una propuesta", audit.ProposalLandedUnmarked: "Entró en el tronco una propuesta que no quedó marcada como unida", audit.ProposalAutoMergeOn: "Dejó pedido unir una propuesta cuando pase", audit.ProposalAutoMergeOff: "Se quitó la unión automática de una propuesta", audit.ProposalVerdict: "Revisó una propuesta", audit.ProposalVerdictWithdrawn: "Retiró su veredicto de una propuesta", audit.ReviewWithdrawn: "Retiró su visto bueno de un cambio", audit.ProposalVerdictDismissed: "Descartó un veredicto de una propuesta", audit.ProposalReviewSettings: "Cambió los ajustes de revisión de un proyecto", "code.revert": "Revirtió un cambio", audit.ProjectRenamed: "Cambió la dirección de un proyecto", audit.OrgRenamed: "Cambió el nombre de la organización", audit.AccountRenamed: "Cambió su nombre de usuario", "code.graft": "Llevó un cambio a una versión", "agent.created": "Creó un agente", "agent.updated": "Cambió el perfil de un agente",
 	"agent.disabled": "Cambió el estado de un agente", "access.denied": "Acceso denegado",
-	"project.visibility.sync": "Sincronizó la visibilidad con jig", "project.derive": "Derivó un proyecto", "project.pull_upstream": "Trajo lo nuevo del original", "project.presentation": "Cambió la presentación del proyecto", "project.cover.set": "Subió la imagen del proyecto", "project.cover.remove": "Quitó la imagen del proyecto", "project.discussion.category": "Cambió las categorías de discusiones",
+	"project.visibility.sync": "Sincronizó la visibilidad con jig", "project.derive": "Derivó un proyecto", "project.pull_upstream": "Trajo lo nuevo del original", "project.presentation": "Cambió la presentación del proyecto", "project.cover.set": "Subió la imagen del proyecto", "project.cover.remove": "Quitó la imagen del proyecto", "project.discussion.category": "Cambió las categorías de discusiones", "project.discussion.inactivity": "Cambió el cierre de discusiones sin actividad",
 	"approval.approve": "Aprobó un cambio", "approval.reject": "Rechazó un cambio", "approval.withdraw": "Retiró un cambio retenido", "tropiezo.resolve": "Marcó un tropiezo como resuelto", "moderation.resolve": "Resolvió un reporte", "moderation.block": "Bloqueó una cuenta",
 	"moderation.appeal.resolve": "Resolvió una apelación", "moderation.org.block": "Bloqueó una cuenta en la organización", "moderation.org.unblock": "Quitó un bloqueo de la organización",
+	"moderation.account.hide": "Ocultó en bloque lo de una cuenta", "moderation.account.show": "Restauró en bloque lo de una cuenta",
+	"moderation.org.held.setting": "Cambió la retención de primeras contribuciones en la organización",
+	"moderation.org.limit.set":    "Limitó la interacción en la organización", "moderation.org.limit.lift": "Quitó el límite de interacción de la organización",
 	"org.list.create": "Creó una lista de la organización", "org.list.update": "Cambió una lista de la organización", "org.list.delete": "Borró una lista de la organización",
 	"audit.exported": "Exportó la auditoría", "user.disabled": "Desactivó una cuenta", "user.enabled": "Reactivó una cuenta",
 	"instance.admin.granted": "Dio el rol de administración", "instance.admin.revoked": "Quitó el rol de administración",
 	"storage.limit.set": "Cambió el tope de espacio de una persona", "storage.limit.cleared": "Devolvió una persona al tope de espacio de la instalación",
-	"automation.created": "Creó una automatización", "automation.paused": "Pausó una automatización", "automation.enabled": "Encendió una automatización",
+	"automation.created": "Creó una automatización", "automation.paused": "Pausó una automatización", "automation.enabled": "Encendió una automatización", "automation.updated": "Cambió una automatización",
 	"automation.deleted": "Borró una automatización", "automation.disabled": "jighub apagó una automatización",
 	"agent.limit.set": "Cambió el tope de agentes de una persona", "agent.limit.cleared": "Devolvió una persona al tope de agentes de la instalación",
 }
@@ -368,8 +375,13 @@ func auditHref(org, action, kind, id string, raw []byte) string {
 	}
 	base := "/" + url.PathEscape(org) + "/" + url.PathEscape(d.Proyecto)
 	switch {
-	case (action == audit.ProposalMerged || action == audit.ProposalLandedUnmarked || action == audit.ProposalAutoMergeOn || action == audit.ProposalAutoMergeOff) && d.Propuesta > 0:
+	case (action == audit.ProposalMerged || action == audit.ProposalLandedUnmarked || action == audit.ProposalAutoMergeOn || action == audit.ProposalAutoMergeOff ||
+		action == audit.ProposalVerdict || action == audit.ProposalVerdictWithdrawn || action == audit.ProposalVerdictDismissed) && d.Propuesta > 0:
 		return base + "/propuestas/" + strconv.Itoa(d.Propuesta)
+	case action == audit.ReviewWithdrawn && d.Tx > 0:
+		return base + "/cambio/" + strconv.FormatUint(d.Tx, 10)
+	case action == "code.revert" && d.Tx > 0 && d.Tronco != "": // la numeración es la del tronco de versión
+		return ui.TrunkChangeHref(base, d.Tronco, d.Tx)
 	case action == "code.revert" && d.Tx > 0:
 		return base + "/cambio/" + strconv.FormatUint(d.Tx, 10)
 	case action == "code.revert": // retenido por una zona protegida
@@ -413,51 +425,13 @@ func (s *Server) auditExport(format string, instance bool) acctFn {
 			return
 		}
 		h := w.Header()
-		ctype := "text/csv; charset=utf-8"
-		if format == "jsonl" {
-			ctype = "application/x-ndjson; charset=utf-8"
-		}
-		h.Set("Content-Type", ctype)
+		h.Set("Content-Type", accounts.AuditContentType(format))
 		h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="auditoria-%s-%s.%s"`, scope, time.Now().UTC().Format("20060102"), format))
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Jighub-Filas", strconv.Itoa(x.Total))
 		h.Set("X-Jighub-Truncado", strconv.FormatBool(x.Truncated))
 		rc := http.NewResponseController(w)
-		var emit func(store.SearchAuditRow) error
-		var finish func() error
-		switch format {
-		case "csv":
-			_, _ = w.Write([]byte("\xEF\xBB\xBF")) // para que Excel lea bien las tildes
-			cw := csv.NewWriter(w)
-			_ = cw.Write([]string{"id", "fecha_utc", "organizacion", "actor", "tipo_de_actor", "accion", "recurso_tipo", "recurso_id", "resultado", "ip", "detalle"})
-			emit = func(a store.SearchAuditRow) error {
-				return cw.Write([]string{strconv.FormatInt(a.ID, 10), a.At.Time.UTC().Format(time.RFC3339), csvCell(a.OrgSlug), csvCell(a.ActorHandle), a.ActorKind, a.Action,
-					csvCell(a.ResourceKind), csvCell(a.ResourceID), a.Result, csvCell(a.Ip), csvCell(string(a.Detail))})
-			}
-			finish = func() error { cw.Flush(); return cw.Error() }
-		default:
-			enc := json.NewEncoder(w)
-			emit = func(a store.SearchAuditRow) error {
-				return enc.Encode(accounts.AuditLine{ID: a.ID, At: a.At.Time, Org: a.OrgSlug, Actor: a.ActorHandle, ActorKind: a.ActorKind, Action: a.Action,
-					ResourceKind: a.ResourceKind, ResourceID: a.ResourceID, Result: a.Result, IP: a.Ip, Detail: a.Detail, OnBehalfOf: a.OnBehalfOf, TokenID: a.TokenID}.Record())
-			}
-			finish = func() error { return nil }
-		}
-		n := 0
-		err = x.Each(r.Context(), func(a store.SearchAuditRow) error {
-			if err := emit(a); err != nil {
-				return err
-			}
-			if n++; n%500 == 0 {
-				_ = finish()
-				_ = rc.Flush()
-			}
-			return nil
-		})
-		if err == nil {
-			err = finish()
-		}
-		if err != nil {
+		if n, err := x.Write(r.Context(), w, format, func() { _ = rc.Flush() }); err != nil {
 			slog.Error("exportación de la auditoría interrumpida", "ruta", r.URL.Path, "filas", n, "error", err)
 		}
 	}

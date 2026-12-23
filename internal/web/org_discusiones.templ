@@ -9,7 +9,20 @@ templ orgDiscussionsLink(vm *OrgDiscussionsVM) {
 	}
 }
 
-templ orgDiscussionsSection(vm *OrgDiscussionsVM) {
+// orgAnnouncementsToggle pide o quita el aviso de sus anuncios; solo a quien la sigue (seguir, por sí solo, no avisa).
+templ orgAnnouncementsToggle(vm OrgProfileVM) {
+	<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguir") }>
+		if vm.Announcements {
+			<input type="hidden" name="accion" value="sin-anuncios"/>
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Te aviso de sus anuncios", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Te aviso de sus anuncios, dejar de avisar"}})
+		} else {
+			<input type="hidden" name="accion" value="anuncios"/>
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Avisarme de sus anuncios", Icon: "bell", Type: "submit"})
+		}
+	</form>
+}
+
+templ orgDiscussionsSection(vm *OrgDiscussionsVM, all string) {
 	if vm != nil {
 		<section class="seccion" aria-labelledby="od-t">
 			<h2 id="od-t">Discusiones</h2>
@@ -37,6 +50,9 @@ templ orgDiscussionsSection(vm *OrgDiscussionsVM) {
 				</ul>
 			}
 			<p><a href={ templ.SafeURL(vm.Href) }>Ver todas las discusiones</a></p>
+			if all != "" {
+				<p><a href={ templ.SafeURL(all) }>Ver las de todos sus proyectos</a></p>
+			}
 		</section>
 	}
 }

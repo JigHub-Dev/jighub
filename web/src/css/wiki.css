@@ -1,6 +1,8 @@
 /* Wiki del proyecto (internal/web/wiki.templ). */
 .wiki-buscar { display: flex; flex-wrap: wrap; gap: var(--e2); margin-bottom: var(--e4) }
 .wiki-buscar .entrada { flex: 1 1 14rem; min-width: 0 }
+.wiki-comparar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin-bottom: var(--e4) }
+.wiki-comparar .entrada { flex: 1 1 12rem; min-width: 0 }
 .wiki-firma { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3) }
 .wiki-pie { margin-top: var(--e8); color: var(--texto-2); font-size: var(--t-pequeno) }
 .wiki-casilla { display: flex; align-items: flex-start; gap: var(--e2) }
@@ -8,7 +10,14 @@
 .wiki-borrar { margin-top: var(--e8) }
 .wiki-borrar summary { cursor: pointer; color: var(--texto-2) }
 .wiki-borrar > p, .wiki-borrar > form { margin-top: var(--e3) }
+.wiki-restaurar summary { cursor: pointer; color: var(--texto-2) }
+.wiki-restaurar > form { margin-top: var(--e2) }
 .wiki-imagen img { flex: none; width: 96px; height: 72px; object-fit: contain; border: 1px solid var(--borde); border-radius: var(--r-fila) }
 .wiki-linea { display: block; overflow-wrap: anywhere; font: 400 var(--t-codigo)/1.5 var(--f-codigo); user-select: all }
+.wiki-indice { margin-bottom: var(--e4) }
+.wiki-indice summary { cursor: pointer; color: var(--texto-2); min-height: 32px }
+.wiki-indice ul { list-style: none; display: grid; gap: var(--e1); padding: 0; margin-top: var(--e2) }
+.wiki-indice a { color: var(--accion-texto); text-underline-offset: 3px }
+.wiki-indice-sub { padding-left: var(--e4) }
 /* Un enlace a una página que nadie ha escrito. */
 .prosa a.wiki-falta { color: var(--peligro-texto); text-decoration-style: dashed }

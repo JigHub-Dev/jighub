@@ -431,6 +431,9 @@ func scrubTitle(ctx context.Context, q *store.Queries, project uuid.UUID, number
 	if err := q.ScrubDiscussionIssueTitle(ctx, store.ScrubDiscussionIssueTitleParams{ProjectID: project, Issue: int32(number), Title: title, Placeholder: purgados.TitlePlaceholder}); err != nil {
 		return err
 	}
+	if err := q.ScrubTransferredDiscussionIssueTitle(ctx, store.ScrubTransferredDiscussionIssueTitleParams{ProjectID: project, Issue: int32(number), Title: title, Placeholder: purgados.TitlePlaceholder}); err != nil {
+		return err
+	}
 	n := strconv.Itoa(number)
 	events, err := q.LockRenamedEvents(ctx, store.LockRenamedEventsParams{ProjectID: project, SubjectKind: "issue", SubjectKey: n})
 	if err != nil {

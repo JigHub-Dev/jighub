@@ -4,12 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/store"
 )
 
-// Ataque: lo que alguien está importando en su organización no aparece mientras tanto en la de la instalación, que lo leería.
+// Ataque: lo que quedó de una importación a medias en una organización no aparece en la de la instalación, que lo leería.
 func TestSincronizarNoRegistraLoQueSeImporta(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -18,10 +16,9 @@ func TestSincronizarNoRegistraLoQueSeImporta(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sql(t, `DELETE FROM projects WHERE jigd_project = 'jig'`)
-	if _, err := e.q.CreateImport(ctx, store.CreateImportParams{ID: uuid.New(), OrgID: org.ID, SourceUrl: "https://git.example.com/a/b.git",
-		History: true, Slug: "jig", Name: "jig", Visibility: "private", JigdProject: "jig"}); err != nil {
-		t.Fatal(err)
-	}
+	// La fila como la dejó una versión anterior: nada la escribe ya, pero el nombre sigue apartado.
+	e.sql(t, `INSERT INTO project_imports (org_id, source_url, history, slug, name, visibility, jigd_project)
+		VALUES ($1, 'https://git.example.com/a/b.git', true, 'jig', 'jig', 'private', 'jig')`, org.ID)
 	registrados := func() int {
 		e.srv.Resync(ctx)
 		return e.cuenta(t, `SELECT count(*) FROM projects WHERE jigd_project = 'jig'`)

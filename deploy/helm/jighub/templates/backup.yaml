@@ -36,16 +36,23 @@ spec:
   {{- end }}
   resources: { requests: { storage: {{ .Values.backup.persistence.status.size | quote }} } }
 ---
+# El segundo CronJob atiende «pedir un respaldo» de la web: sale sin hacer nada si nadie lo pidió.
+{{- range $i, $pedido := list false true }}
+{{- with $ }}
+{{- if $i }}
+---
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ .Release.Name }}-backup
+  name: {{ .Release.Name }}-backup{{ if $pedido }}-pedido{{ end }}
   labels: { app: {{ .Release.Name }}-backup }
 spec:
-  schedule: {{ .Values.backup.schedule | quote }}
+  schedule: {{ if $pedido }}"*/5 * * * *"{{ else }}{{ .Values.backup.schedule | quote }}{{ end }}
   {{- if .Values.backup.timeZone }}
   timeZone: {{ .Values.backup.timeZone | quote }}
   {{- end }}
+  suspend: {{ .Values.restore.enabled }}   # mientras se restaura no se respalda
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3
@@ -75,7 +82,7 @@ spec:
           containers:
             - name: backup
               image: "{{ .Values.image.backup }}:{{ .Values.image.tag }}"
-              args: ["once"]
+              args: [{{ if $pedido }}"pedido"{{ else }}"diario"{{ end }}]
               env:
                 - { name: PGHOST, value: {{ required "backup.database.host es obligatorio con backup.enabled" $db.host | quote }} }
                 - { name: PGPORT, value: {{ $db.port | int64 | quote }} }
@@ -92,6 +99,7 @@ spec:
                 - { name: BACKUP_KEEP, value: {{ .Values.backup.keep | int64 | quote }} }
                 - { name: BACKUP_MIN_FREE_PCT, value: {{ .Values.backup.minFreePct | int64 | quote }} }
                 - { name: BACKUP_MAX_PCT, value: {{ .Values.backup.maxPct | int64 | quote }} }
+                - { name: BACKUP_ENSAYO_DIAS, value: {{ .Values.backup.restoreTestDays | int64 | quote }} }
                 - { name: HOME, value: /tmp }
               {{- if .Values.backup.extraSecret }}
               envFrom: [{ secretRef: { name: {{ .Values.backup.extraSecret | quote }}, optional: true } }]
@@ -119,4 +127,6 @@ spec:
             - name: backup-status
               persistentVolumeClaim: { claimName: {{ .Release.Name }}-backup-status }
             - { name: tmp, emptyDir: {} }
+{{- end }}
+{{- end }}
 {{- end }}

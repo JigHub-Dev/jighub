@@ -1,0 +1,232 @@
+package web
+
+import (
+	"strconv"
+
+	"jighub/internal/web/ui"
+	"jighub/internal/wiki"
+)
+
+// Las pantallas de las sugerencias a la wiki (wiki_sugerencias.go).
+
+func wikiSuggestionHref(base string, n int32) string { return base + "/-/sugerencias/" + revStr(n) }
+
+func wikiSuggestionsLabel(open int) string {
+	if open == 0 {
+		return "Sugerencias"
+	}
+	return "Sugerencias (" + strconv.Itoa(open) + ")"
+}
+
+// wikiSuggestionName es el título que se enseña de una sugerencia.
+func wikiSuggestionName(v wiki.Suggestion) string {
+	switch {
+	case v.Withheld:
+		return "Sugerencia sobre una página que ya no está a la vista"
+	case v.New:
+		return "Página nueva: " + v.Title
+	}
+	return "Cambio en " + v.Title
+}
+
+templ wikiSuggestionPill(state string) {
+	switch state {
+		case wiki.SuggestionAccepted:
+			@ui.PillIcon("ok", "check", "Aceptada")
+		case wiki.SuggestionRejected:
+			@ui.PillIcon("aviso", "circle-x", "Rechazada")
+		case wiki.SuggestionWithdrawn:
+			@ui.PillIcon("neutro", "circle-x", "Retirada")
+		default:
+			@ui.PillIcon("info", "clock", "Abierta")
+	}
+}
+
+templ wikiSuggestionsView(vm wikiSuggestionsVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					<h1>Sugerencias a la wiki</h1>
+					if vm.Maintains {
+						<p>Cambios y páginas que propone quien no edita la wiki. Cada una se acepta o se rechaza con motivo.</p>
+					} else {
+						<p>Las tuyas y en qué quedaron.</p>
+					}
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Wiki", Href: vm.Base, Icon: "arrow-left"})
+					if vm.Suggest {
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Sugerir una página", Href: vm.Base + "/-/sugerir", Icon: "plus"})
+					}
+				</div>
+			</header>
+			if len(vm.Rows) == 0 {
+				@ui.EmptyState("No hay sugerencias", "Aquí salen los cambios que alguien propone a la wiki.", nil)
+			} else {
+				<ul class="filas" role="list">
+					for _, v := range vm.Rows {
+						<li class="fila">
+							<div class="fila-id">
+								<div>
+									<a href={ templ.SafeURL(wikiSuggestionHref(vm.Base, v.Number)) }>{ wikiSuggestionName(v) }</a>
+									<div class="fila-datos">
+										<span>n.º { revStr(v.Number) }</span>
+										@ui.CuentaFirmada(v.By, v.ByKind == "agent", v.AuthorID)
+										@ui.TimeEl(v.At)
+										@wikiSuggestionPill(v.State)
+										if v.State == wiki.SuggestionOpen && v.Stale {
+											<span class="mut">la página cambió después</span>
+										}
+									</div>
+								</div>
+							</div>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ wikiSuggestView(vm wikiSuggestVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div>
+					if vm.Slug == "" {
+						<h1>Sugerir una página</h1>
+					} else {
+						<h1>Sugerir un cambio en { vm.PageTitle }</h1>
+					}
+					<p>No se publica al enviarlo: quien mantiene el proyecto lo mira y lo acepta o lo rechaza.</p>
+				</div>
+			</header>
+			if vm.Problem != "" {
+				@ui.Flash("peligro", vm.Problem)
+			}
+			if vm.Preview != "" {
+				<section class="caja" aria-labelledby="wiki-vista">
+					<header class="caja-cab"><h2 id="wiki-vista">Vista previa</h2></header>
+					<div class="caja-cuerpo">
+						@ui.Prose(vm.Preview)
+					</div>
+				</section>
+			}
+			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/sugerir") } hx-boost="false" novalidate>
+				<input type="hidden" name="pagina" value={ vm.Slug }/>
+				<input type="hidden" name="base" value={ revStr(vm.Rev) }/>
+				@ui.TextInput(ui.FieldProps{ID: "titulo", Label: "Título", Value: vm.Title, Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "texto", Label: "Texto", Value: vm.Body, Rows: 22, Required: true, Hint: "Markdown. Otra página se enlaza con [[Título]]."})
+				@ui.TextInput(ui.FieldProps{ID: "motivo", Label: "Por qué este cambio (opcional)", Value: vm.Note})
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Enviar sugerencia", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Vista previa", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": "vista"}})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Base})
+				</div>
+			</form>
+		</div>
+	}
+}
+
+templ wikiSuggestionView(vm wikiSuggestionVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ wikiSuggestionName(vm.S) }</h1>
+					<p class="wiki-firma">
+						@ui.CuentaFirmada(vm.S.By, vm.S.ByKind == "agent", vm.S.AuthorID)
+						@ui.TimeEl(vm.S.At)
+						@wikiSuggestionPill(vm.S.State)
+						if vm.S.Note != "" {
+							<span>{ vm.S.Note }</span>
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Sugerencias", Href: vm.Base + "/-/sugerencias", Icon: "arrow-left"})
+					if vm.S.Slug != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la página", Href: wikiPageHref(vm.Base, vm.S.Slug)})
+					}
+				</div>
+			</header>
+			if vm.S.State == wiki.SuggestionRejected {
+				if vm.S.Reason != "" {
+					@ui.Flash("aviso", "La rechazó @"+vm.S.DecidedBy+": "+vm.S.Reason)
+				}
+			}
+			if vm.S.State == wiki.SuggestionAccepted {
+				<p>
+					{ "La aceptó @" + vm.S.DecidedBy + "." }
+					{ " " }
+					if vm.S.Slug != "" {
+						<a href={ templ.SafeURL(wikiPageHref(vm.Base, vm.S.Slug) + "/version/" + revStr(vm.S.AcceptedRev)) }>Ver la versión que salió de ella</a>
+					}
+				</p>
+			}
+			if vm.S.Gone {
+				<p class="mut">La página se borró después de la sugerencia.</p>
+			}
+			if vm.S.Body != "" {
+				if vm.S.State == wiki.SuggestionOpen && vm.S.Stale {
+					@ui.Flash("aviso", "La página cambió después de la sugerencia. La diferencia es contra lo que hay ahora: aceptar reemplaza esos cambios.")
+				}
+				if !vm.S.New && vm.S.Title != vm.S.BaseTitle {
+					<p>Propone el título «{ vm.S.Title }».</p>
+				}
+				<p class="ed-cuenta"><span class="ed-mas">+{ strconv.Itoa(vm.Added) }</span> <span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span></p>
+				@diffView(vm.Lines, "De la página de ahora al texto sugerido")
+				<details class="wiki-indice">
+					<summary>Cómo quedaría</summary>
+					@ui.Prose(vm.HTML)
+				</details>
+			}
+			if vm.Maintains && vm.S.State == wiki.SuggestionOpen {
+				<section class="caja">
+					<header class="caja-cab"><h2>Resolver</h2></header>
+					<div class="caja-cuerpo">
+						if !vm.S.Withheld && !vm.S.Gone {
+							<form class="form" method="post" action={ templ.SafeURL(wikiSuggestionHref(vm.Base, vm.S.Number) + "/aceptar") } hx-boost="false">
+								<input type="hidden" name="base" value={ revStr(vm.S.Rev) }/>
+								if vm.S.Stale {
+									<label class="wiki-casilla">
+										<input type="checkbox" name="reemplazar" value="1" required/>
+										<span>Revisé la diferencia: reemplazar los cambios posteriores.</span>
+									</label>
+								}
+								<div class="form-acciones">
+									@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar", Type: "submit", Icon: "check"})
+									<span class="mut">Queda como versión nueva, firmada por quien la sugirió.</span>
+								</div>
+							</form>
+						}
+						<form class="form" method="post" action={ templ.SafeURL(wikiSuggestionHref(vm.Base, vm.S.Number) + "/rechazar") } hx-boost="false">
+							@ui.TextInput(ui.FieldProps{ID: "motivo", Label: "Motivo del rechazo", Required: true})
+							<div class="form-acciones">
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit"})
+							</div>
+						</form>
+					</div>
+				</section>
+			}
+			if wikiSuggestionErasable(vm) {
+				<form class="form" method="post" action={ templ.SafeURL(wikiSuggestionHref(vm.Base, vm.S.Number) + "/retirar") } hx-boost="false">
+					<div class="form-acciones">
+						if vm.S.State == wiki.SuggestionOpen {
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar mi sugerencia", Type: "submit"})
+						} else {
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Borrar el texto", Type: "submit", Icon: "trash-2"})
+						}
+						<span class="mut">El texto sugerido se borra y no vuelve.</span>
+					</div>
+				</form>
+			}
+			if !vm.S.Mine {
+				<p class="wiki-pie">
+					<a href={ templ.SafeURL(reportHref(wikiSuggestionHref(vm.Base, vm.S.Number))) }>Reportar esta sugerencia</a>
+				</p>
+			}
+		</div>
+	}
+}

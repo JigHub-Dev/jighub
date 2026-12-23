@@ -27,8 +27,8 @@ var fullDiskOpen = []string{
 // fullDiskExact son rutas sueltas de lo mismo: quitar acceso, esconder o cortar.
 var fullDiskExact = []string{
 	"/oauth/authorize", "/u/{handle}/bloquear", "/orgs/{org}/visibilidad", "/{org}/{proj}/ajustes/visibilidad", "/{org}/{proj}/dejar",
-	"/{org}/{proj}/comentarios/{id}/ocultar", "/{org}/{proj}/comentarios/{id}/quitar-imagenes", "/{org}/{proj}/conversacion/bloqueo",
-	"/ajustes/agentes/{handle}/estado", "/orgs/{org}/agentes/{handle}/estado", "/orgs/{org}/miembros/{uid}/rol",
+	"/{org}/{proj}/comentarios/{id}/ocultar", "/{org}/{proj}/comentarios/{id}/quitar-imagenes", "/{org}/{proj}/wiki/-/imagen/{id}/ocultar", "/{org}/{proj}/conversacion/bloqueo",
+	"/ajustes/agentes/{handle}/estado", "/orgs/{org}/agentes/{handle}/estado", "/orgs/{org}/miembros/{uid}/rol", "/agentes/{handle}/contener",
 }
 
 // fullDiskVerbs son las últimas palabras de las rutas que borran, cortan o cambian un secreto.
@@ -62,14 +62,7 @@ func (s *Server) runsOnFullDisk(r *http.Request) bool {
 		return true
 	}
 	// Por el patrón de la ruta y no por la dirección: un proyecto llamado «borrar» no abre nada.
-	mux := s.projects
-	switch seg := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 2)[0]; {
-	case reserved[seg]:
-		mux = s.global
-	case s.boards.owns(r):
-		mux = s.boards.mux
-	}
-	_, pattern := mux.Handler(r)
+	_, pattern := s.muxFor(r).Handler(r)
 	if _, path, ok := strings.Cut(pattern, " "); ok {
 		pattern = path
 	}

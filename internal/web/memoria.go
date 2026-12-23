@@ -15,6 +15,8 @@ import (
 	"jighub/internal/geojson"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
+	"jighub/internal/openapi"
+	"jighub/internal/stl"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -50,6 +52,9 @@ func fileViewMemory(rel string, info jigd.CatInfo, source bool) int64 {
 	if source || info.Target != "" || info.Kind == "symlink" || info.Kind == "link" {
 		return 0
 	}
+	if openapi.Name(rel) && info.Size <= openapi.MaxBytes {
+		return capped(16<<20 + 32*max(info.Size, 0)) // el árbol del YAML o del JSON entero
+	}
 	switch strings.ToLower(path.Ext(rel)) {
 	case ".csv", ".tsv":
 		return tableMemory(info.Size)
@@ -57,10 +62,17 @@ func fileViewMemory(rel string, info jigd.CatInfo, source bool) int64 {
 		if info.Size <= maxNotebookBytes {
 			return notebookMemory(info.Size)
 		}
-	case ".geojson":
+	case ".stl":
+		if info.Size <= stl.MaxBytes {
+			return geoMemory(info.Size)
+		}
+	case ".geojson", ".topojson":
 		if info.Size <= geojson.MaxBytes {
 			return geoMemory(info.Size)
 		}
+	}
+	if archiveFormat(rel) != "" && info.Size <= maxArchiveBytes {
+		return capped(16<<20 + 8*max(info.Size, 0))
 	}
 	return 0
 }
@@ -82,6 +94,7 @@ func memoryWeights() []tope.Weight {
 	return []tope.Weight{
 		{Name: "comparar", Min: capped(compareMemory), Max: capped(compareMemory)},
 		{Name: "comparar por celdas", Min: capped(cellsMemory), Max: capped(cellsMemory)},
+		{Name: "resumen de revisión", Min: capped(reviewSummaryMemory), Max: capped(reviewSummaryMemory)},
 		{Name: "historia de líneas", Min: capped(lineHistoryMemory), Max: capped(lineHistoryMemory)},
 		{Name: "texto en la historia", Min: capped(textHistoryMemory), Max: capped(textHistoryMemory)},
 		{Name: "símbolos", Min: capped(symbolsMemory), Max: capped(symbolsMemory)},
@@ -276,6 +289,18 @@ func (s *Server) searchGate(next http.Handler) http.HandlerFunc {
 			return
 		}
 		accountSearch(w, r, next, heavy)
+	}
+}
+
+// textGate es searchGate para las páginas que filtran por texto recorriendo conversaciones y wikis (la búsqueda global, las
+// discusiones y la wiki de un proyecto): sin sesión y con ?q= hacen la misma cola; con cuenta, o sin texto, pasan como estaban.
+func (s *Server) textGate(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, _, anon := tope.Who(r.Context()); !anon || strings.TrimSpace(r.URL.Query().Get("q")) == "" {
+			next(w, r)
+			return
+		}
+		s.visitorSearch(w, r, next)
 	}
 }
 

@@ -63,15 +63,16 @@ func (s *Service) TeamWithinReach(ctx context.Context, c Caller, team uuid.UUID)
 // equipo, y dentro de la transacción hay que volver a mirarlo (stillMaintains).
 func (s *Service) teamMembersPermit(ctx context.Context, c Caller, org store.Organization, teamID uuid.UUID) (p permit, byMaintainer bool, err error) {
 	res := authz.OrgRes(org.ID)
-	if s.az.Can(ctx, c.Actor, authz.OrgTeamsManage, res) {
-		return s.allowed(c, authz.OrgTeamsManage, res, org.ID, "org", org.Slug), false, nil
+	act := teamPerm(c)
+	if s.az.Can(ctx, c.Actor, act, res) {
+		return s.allowed(c, act, res, org.ID, "org", org.Slug), false, nil
 	}
 	maintains, err := s.q.IsTeamMaintainer(ctx, store.IsTeamMaintainerParams{TeamID: teamID, OrgID: org.ID, UserID: c.Actor.ID})
 	if err != nil {
 		return permit{}, false, err
 	}
 	if !maintains || !s.az.Can(ctx, c.Actor, authz.OrgTeamParticipate, res) {
-		return permit{}, false, s.denied(ctx, c, &org.ID, authz.OrgTeamsManage, "org", org.Slug)
+		return permit{}, false, s.denied(ctx, c, &org.ID, act, "org", org.Slug)
 	}
 	return s.allowed(c, authz.OrgTeamParticipate, res, org.ID, "org", org.Slug), true, nil
 }
@@ -89,7 +90,7 @@ func stillMaintains(ctx context.Context, q *store.Queries, c Caller, org, team u
 // mantenedor del equipo, que solo suma personas y no toca lo que llena el proveedor.
 func addToTeam(ctx context.Context, q *store.Queries, c Caller, org store.Organization, t store.Team, u store.User, byMaintainer bool) error {
 	if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err != nil {
-		return invalid("@%s no es de la organización: súmalo primero como miembro.", u.Handle)
+		return atField(invalid("@%s no es de la organización: súmalo primero como miembro.", u.Handle), badTeamMember)
 	}
 	if err := stillEnabled(ctx, q, u.ID); err != nil {
 		return err
@@ -181,7 +182,11 @@ func (s *Service) RequestTeamJoin(ctx context.Context, c Caller, org store.Organ
 			return invalid("Tienes %d peticiones de equipo sin contestar, que es el tope: anula alguna o espera la respuesta.", n.Pending)
 		}
 		if n.Today >= MaxTeamRequestsPerDay {
-			return invalid("Hoy ya pediste entrar a %d equipos, que es el tope: vuelve a intentarlo mañana.", n.Today)
+			oldest, err := q.OldestTeamJoinRequestSince(ctx, store.OldestTeamJoinRequestSinceParams{OrgID: org.ID, UserID: c.Actor.ID})
+			if err != nil {
+				return err
+			}
+			return dayLimit(oldest.Time, s.now(), "Llegaste al máximo de %d peticiones para entrar a equipos en 24 horas (cuentan las anuladas y las contestadas).", MaxTeamRequestsPerDay)
 		}
 		if _, err := q.CreateTeamJoinRequest(ctx, store.CreateTeamJoinRequestParams{OrgID: org.ID, TeamID: teamID, UserID: c.Actor.ID}); err != nil {
 			return err
@@ -217,9 +222,24 @@ func (s *Service) CancelTeamJoin(ctx context.Context, c Caller, org store.Organi
 	})
 }
 
+// TeamAnswer es una petición de equipo recién contestada, con quién la contestó y quién la hizo.
+type TeamAnswer struct {
+	By      authz.Actor
+	To      store.User
+	Org     store.Organization
+	Team    store.Team
+	Request uuid.UUID
+	Accept  bool
+	// AskedForThem: la pidió otra cuenta para To, no To.
+	AskedForThem bool
+}
+
 // DecideTeamJoin acepta o rechaza una petición pendiente. Aceptar es sumar al equipo. Rechazar no da nada: quien administra
 // los equipos puede siempre, aunque no llegue a los proyectos del equipo. Devuelve a quien la hizo, para avisarle.
 func (s *Service) DecideTeamJoin(ctx context.Context, c Caller, org store.Organization, teamID, requestID uuid.UUID, accept bool) (store.User, error) {
+	if accept && !c.Actor.IsHuman() { // aceptar es dar acceso
+		return store.User{}, errAgentNoAccept
+	}
 	can, byMaintainer, err := s.teamMembersPermit(ctx, c, org, teamID)
 	if err != nil {
 		return store.User{}, err
@@ -234,6 +254,11 @@ func (s *Service) DecideTeamJoin(ctx context.Context, c Caller, org store.Organi
 	if err != nil {
 		return store.User{}, err
 	}
+	// Un agente solo retira lo que pidió él.
+	if !c.Actor.IsHuman() && !askedBy(req, c.Actor.ID) {
+		return u, errAgentNotMine
+	}
+	var team store.Team
 	err = s.locked(ctx, org.ID, can, receivers(u), func(ctx context.Context, q *store.Queries) error {
 		if byMaintainer {
 			if err := stillMaintains(ctx, q, c, org.ID, teamID); err != nil {
@@ -244,6 +269,7 @@ func (s *Service) DecideTeamJoin(ctx context.Context, c Caller, org store.Organi
 		if err != nil {
 			return err
 		}
+		team = t
 		// Con el cerrojo: pudo anularla o contestarla otro mientras tanto.
 		now, err := q.GetTeamJoinRequest(ctx, store.GetTeamJoinRequestParams{ID: requestID, TeamID: teamID})
 		if err != nil || now.Status != "pendiente" {
@@ -264,7 +290,21 @@ func (s *Service) DecideTeamJoin(ctx context.Context, c Caller, org store.Organi
 	if errors.Is(err, errTeamAbove) {
 		_ = s.denied(ctx, c, &org.ID, authz.ProjectAccess, "org", org.Slug) // solo el rastro: el motivo es el de errTeamAbove
 	}
+	if err == nil && s.OnTeamAnswered != nil {
+		s.OnTeamAnswered(ctx, TeamAnswer{By: c.Actor, To: u, Org: org, Team: team, Request: requestID, Accept: accept, AskedForThem: req.RequestedBy != nil})
+	}
 	return u, err
+}
+
+// TeamJoinRequests son las peticiones que esperan en un equipo, para quien puede contestarlas.
+func (s *Service) TeamJoinRequests(ctx context.Context, c Caller, org store.Organization, teamID uuid.UUID) ([]store.ListPendingTeamJoinRequestsRow, error) {
+	if _, _, err := s.teamMembersPermit(ctx, c, org, teamID); err != nil {
+		return nil, err
+	}
+	if _, err := teamOf(ctx, s.q, org.ID, teamID); err != nil {
+		return nil, err
+	}
+	return s.q.ListPendingTeamJoinRequests(ctx, teamID)
 }
 
 // SetTeamMaintainer nombra o quita como mantenedor del equipo a uno de sus miembros. Lo hace quien administra equipos, y para

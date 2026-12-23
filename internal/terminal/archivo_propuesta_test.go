@@ -1,0 +1,46 @@
+package terminal
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// «propuesta archivo» imprime el archivo como queda, o su tramo; con --a lo guarda tal cual.
+func TestPropuestaArchivo(t *testing.T) {
+	var pedido string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/projects/o/p/proposals/3/file" {
+			http.NotFound(w, r)
+			return
+		}
+		pedido = r.URL.RawQuery
+		if r.URL.Query().Get("format") == "raw" {
+			_, _ = io.WriteString(w, "uno\r\ndos\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"number":3,"version":2,"base_tx":7,"path":"src/a.txt","op":"modify","size":8,"encoding":"utf-8","content":"uno\ndos\n"}`)
+	}))
+	defer srv.Close()
+	dir := conSesion(t, srv.URL)
+
+	code, out, errs := correr(dir, "propuesta", "archivo", "o/p", "#3", "src/a.txt")
+	if code != salidaBien || out != "uno\ndos\n" || pedido != "path=src%2Fa.txt" || !strings.Contains(errs, "versión 2") {
+		t.Fatalf("entero: %d %q %q %s", code, out, pedido, errs)
+	}
+	if code, out, errs := correr(dir, "propuesta", "archivo", "o/p", "3", "src/a.txt", "--lineas", "2"); code != salidaBien || out != "dos\n" {
+		t.Fatalf("tramo: %d %q %s", code, out, errs)
+	}
+	destino := filepath.Join(t.TempDir(), "a.txt")
+	if code, _, errs := correr(dir, "propuesta", "archivo", "o/p", "3", "src/a.txt", "--a", destino); code != salidaBien {
+		t.Fatalf("guardar: %d %s", code, errs)
+	}
+	if got, err := os.ReadFile(destino); err != nil || string(got) != "uno\r\ndos\n" {
+		t.Fatalf("guardado: %q %v", got, err)
+	}
+}

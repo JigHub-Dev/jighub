@@ -8,9 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -437,31 +434,4 @@ func TestRealLandDemasiadoGrande(t *testing.T) {
 	if msg := refusal(t, err); !strings.Contains(msg, "el máximo por cambio es 1 MB") {
 		t.Error(msg)
 	}
-}
-
-// Lo que git_import deja fuera llega a la nota de la importación.
-func TestRealImportacionConExcluidos(t *testing.T) {
-	r := newReal(t, 512)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("sin git")
-	}
-	dir := filepath.Join(r.s.Home, "origen")
-	jigdtest.Write(t, dir, map[string]string{"main.go": "package main\n", "node_modules/a.js": "x\n"})
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-f", "."}, {"-c", "user.name=a", "-c", "user.email=a@example.test", "commit", "-qm", "uno"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.s.Home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	res, err := r.jd.GitImport(context.Background(), "importado", dir, "main", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	note := filtro.Excluded(res.Excluded, res.ExcludedCount)
-	if res.ExcludedCount != 1 || !strings.Contains(note, "node_modules/a.js") {
-		t.Errorf("excluidos: %d %q", res.ExcludedCount, note)
-	}
-	t.Log(note)
 }

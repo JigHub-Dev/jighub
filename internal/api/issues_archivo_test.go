@@ -242,7 +242,7 @@ func TestArchivoDeIssuesPideSuPermisoPropio(t *testing.T) {
 }
 
 func TestArchivoDeIssuesNingunAlcanceLoTraeDeRegalo(t *testing.T) {
-	for _, act := range authz.PersonalOnly {
+	for _, act := range append(slices.Clone(authz.PersonalOnly), authz.IssuesExport, authz.IssuesImport) {
 		if slices.Contains(authz.TokenGrantable, act) {
 			t.Errorf("%s está en TokenGrantable: lo podría pedir una aplicación OAuth", act)
 		}
@@ -270,24 +270,52 @@ func TestArchivoDeIssuesSoloElTokenPersonalDeSuTitular(t *testing.T) {
 			t.Errorf("la administración emitió %s para otra persona", act)
 		}
 	}
-	// Al usar: aunque el permiso llegara a la fila de un token de agente.
-	raw, row, err := f.tok.Create(ctx, f.caller(f.ana), tokens.CreateInput{Owner: f.bot, Name: "t", Permissions: []authz.Action{authz.ProjectRead}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.pool.Exec(ctx, "UPDATE api_tokens SET permissions = $2 WHERE id = $1", row.ID,
-		[]string{"project.read", "project.settings", "issues.export", "issues.import"}); err != nil {
-		t.Fatal(err)
-	}
-	f.refused(t, raw, exportRoutes(origen, id), 403, "forbidden")
-	f.refused(t, raw, importRoutes(destino, id), 403, "")
-	// Ni rotándolo se lo lleva.
-	if _, _, err := f.tok.Rotate(ctx, f.caller(f.ana), row.ID, 0); err == nil {
-		t.Error("rotar dejó el permiso en el token de un agente")
+	// Los marcados tampoco los pone la administración en nombre de otro.
+	admin := f.caller(f.beto)
+	admin.Actor.Admin = true
+	if _, _, err := f.tok.Create(ctx, admin, tokens.CreateInput{Owner: f.ana, Name: "t", Permissions: []authz.Action{authz.IssuesExport}}); err == nil {
+		t.Error("la administración emitió issues.export para otra persona")
 	}
 	// Un token de CI o de runner es un JWT para jigd, o cualquier cosa que no sea jh_…: la API no lo acepta.
 	f.refused(t, "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJjaSJ9.firma", exportRoutes(origen, id), 401, "invalid_token")
 	f.refused(t, "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJjaSJ9.firma", importRoutes(destino, id), 401, "invalid_token")
+}
+
+// Un agente exporta e importa solo con el permiso marcado y mientras quien responde por él pueda.
+func TestArchivoDeIssuesConTokenDeAgente(t *testing.T) {
+	f := conMudanza(t)
+	f.role(t, f.priv, f.bot, "contributor")
+	f.role(t, f.dest, f.bot, "contributor")
+	sin := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectSettings)
+	f.refused(t, sin, exportRoutes(origen, uuid.NewString()), 403, "forbidden")
+	f.refused(t, sin, importRoutes(destino, uuid.NewString()), 403, "forbidden")
+
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.IssuesExport, authz.IssuesImport)
+	up := f.uploaded(t, bot, f.zip(t, bot))
+	if w := f.do("POST", destino+"/issue-imports/"+up+"/confirm", bot, "", nil); w.Code != http.StatusOK {
+		t.Fatalf("confirmar: %d %s", w.Code, w.Body.String())
+	}
+	if err := f.load.Run(context.Background(), uuid.MustParse(up)); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.rows(t, "SELECT count(*) FROM issues WHERE project_id = $1", f.dest.ID); n != 1 {
+		t.Errorf("issues importados por el agente: %d", n)
+	}
+
+	// Quien responde por él deja de mantener el origen: ni pide ni baja, y lo ya encolado falla.
+	w := f.do("POST", origen+"/issue-exports", bot, "", nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("pedir: %d %s", w.Code, w.Body.String())
+	}
+	id := object(w)["id"].(string)
+	f.role(t, f.priv, f.ana, "contributor")
+	if err := f.exp.Run(context.Background(), uuid.MustParse(id)); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.rows(t, "SELECT count(*) FROM issue_exports WHERE id = $1 AND state = 'failed'", uuid.MustParse(id)); n != 1 {
+		t.Error("se preparó sin que el responsable pudiera")
+	}
+	f.refused(t, bot, exportRoutes(origen, id), 403, "forbidden")
 }
 
 // appOAuth autentica como lo haría el servidor OAuth si una aplicación lograra el alcance.

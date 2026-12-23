@@ -18,12 +18,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"jighub/internal/netguard"
+	"jighub/internal/secretbox"
 	"jighub/internal/tope"
 )
 
@@ -51,6 +53,7 @@ var errNotImage = errors.New("no es una imagen admitida")
 // Proxy descarga, comprueba y guarda imágenes.
 type Proxy struct {
 	key    []byte
+	old    [][]byte // de la clave anterior mientras se rota: solo verifican
 	client *http.Client
 	now    func() time.Time
 	origin *url.URL // el de este jighub; nil, sin saberlo
@@ -79,9 +82,16 @@ type entry struct {
 // New arma el proxy. secret es la clave maestra de la instalación (de ella se deriva la de firma, para no reutilizarla).
 // allowPrivate abre las redes privadas: solo para pruebas.
 func New(secret []byte, allowPrivate bool) *Proxy {
-	m := hmac.New(sha256.New, secret)
-	m.Write([]byte("jighub image proxy v1"))
-	p := &Proxy{key: m.Sum(nil), now: time.Now, items: map[string]*entry{}, hosts: map[string]*hostUse{}, clients: map[string]int{}, freed: make(chan struct{})}
+	derive := func(master []byte) []byte {
+		m := hmac.New(sha256.New, master)
+		m.Write([]byte("jighub image proxy v1"))
+		return m.Sum(nil)
+	}
+	var old [][]byte
+	for _, master := range secretbox.Claves(secret)[1:] {
+		old = append(old, derive(master))
+	}
+	p := &Proxy{key: derive(secret), old: old, now: time.Now, items: map[string]*entry{}, hosts: map[string]*hostUse{}, clients: map[string]int{}, freed: make(chan struct{})}
 	p.client = &http.Client{
 		Transport: netguard.Transport(allowPrivate),
 		Timeout:   10 * time.Second,
@@ -102,8 +112,10 @@ func New(secret []byte, allowPrivate bool) *Proxy {
 	return p
 }
 
-func (p *Proxy) sign(raw string, expires int64) string {
-	m := hmac.New(sha256.New, p.key)
+func (p *Proxy) sign(raw string, expires int64) string { return signWith(p.key, raw, expires) }
+
+func signWith(key []byte, raw string, expires int64) string {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte(strconv.FormatInt(expires, 10) + "\n" + raw))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:16])
 }
@@ -113,7 +125,9 @@ func (p *Proxy) today() int64 { return p.now().Unix() / 86400 }
 // signed dice si la firma es de esa dirección y aún no caducó.
 func (p *Proxy) signed(raw, expires, sig string) bool {
 	e, err := strconv.ParseInt(expires, 10, 64)
-	if err != nil || !hmac.Equal([]byte(sig), []byte(p.sign(raw, e))) {
+	if err != nil || !slices.ContainsFunc(append([][]byte{p.key}, p.old...), func(key []byte) bool {
+		return hmac.Equal([]byte(sig), []byte(signWith(key, raw, e)))
+	}) {
 		return false
 	}
 	return p.today() <= e

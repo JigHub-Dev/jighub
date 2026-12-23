@@ -7,16 +7,18 @@ import (
 	"strings"
 )
 
-// revert_changes: revertir varios @N de principal. Es POST …/reverts, con sus permisos, zonas y topes; aquí se pide siempre el
+// revert_changes: revertir varios @N de principal o de un tronco de versión. Es POST …/reverts, con sus permisos, zonas y topes; aquí se pide siempre el
 // ensayo antes (confirmar exige su «seen») y se pasa a texto. Motivos, rutas y agentes son texto ajeno.
 
 type revertChangesInput struct {
-	Project string `json:"project" jsonschema:"organización/proyecto"`
+	Project string `json:"project" jsonschema:"org/proyecto"`
 	Changes string `json:"changes" jsonschema:"los @N y rangos a revertir: «@12 @15 @20..@23», hasta 20"`
 	Confirm bool   `json:"confirm,omitempty" jsonschema:"false (por defecto): solo dice qué pasaría; true: revierte"`
 	Reason  string `json:"reason,omitempty" jsonschema:"con confirm: por qué se revierten, en una línea; queda para siempre en la historia"`
 	Seen    string `json:"seen,omitempty" jsonschema:"con confirm: el «seen» que dio la vista previa"`
+	Trunk   string `json:"trunk,omitempty" jsonschema:"tronco de versión de esos @N; sin él, principal"`
 	textInput
+	idemInput
 }
 
 type revertChangesStep struct {
@@ -40,6 +42,7 @@ type revertChangesStep struct {
 	} `json:"conflicts"`
 	Unknown  []string `json:"unknown"`
 	Zones    []string `json:"zones"`
+	Next     string   `json:"next"`
 	WaitsFor uint64   `json:"waits_for"`
 	By       uint64   `json:"by"`
 	Reason   string   `json:"reason"`
@@ -62,6 +65,9 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 	body := map[string]any{"changes": in.Changes, "dry_run": !in.Confirm}
 	if in.Confirm {
 		body["motive"], body["seen"] = in.Reason, strings.TrimSpace(in.Seen)
+	}
+	if trunk := strings.TrimSpace(in.Trunk); trunk != "" {
+		body["trunk"] = trunk
 	}
 	var d struct {
 		Changes     []revertChangesStep `json:"changes"`
@@ -118,6 +124,9 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 		if len(c.Zones) > 0 {
 			t.line("  zona protegida: %s", t.path(strings.Join(c.Zones, ", ")))
 		}
+		if c.Next != "" {
+			t.line("  %s", t.inline(c.Next, 800))
+		}
 		if c.State == "revert" {
 			for _, l := range c.Later {
 				t.line("  posterior sin elegir: @%d %s (%s)", l.Tx, clip(t.path(l.Motive), changeLine), clip(t.path(strings.Join(l.Paths, ", ")), 300))
@@ -133,6 +142,9 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 		t.line("No se puede confirmar: %s", t.path(d.Blocker))
 	default:
 		t.line("Para revertir: repite con confirm=true, reason y seen=%q.", d.Seen)
+	}
+	if in.Confirm && d.NotReverted > 0 && d.Reverted+d.Pending == 0 {
+		return "", errors.New(t.finish())
 	}
 	return t.finish(), nil
 }

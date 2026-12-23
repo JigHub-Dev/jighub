@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
@@ -106,9 +107,16 @@ func (s *Service) Build(ctx context.Context, p store.Project, rel Release, mtime
 	if err != nil {
 		return err
 	}
+	// El árbol se lee del tronco de la versión, y su fecha también: quien llama solo sabe las de principal.
+	ctx = jigd.WithTrunk(ctx, rel.Trunk)
+	if !rel.OnPrincipal() {
+		if mtime, err = s.trunkTime(ctx, p, rel); err != nil {
+			return s.failAll(ctx, assets, fmt.Errorf("no pude leer %s en jig: %w", rel.Ref(), err))
+		}
+	}
 	entries, err := s.collect(ctx, p.JigdProject, rel.Tx)
 	if err != nil {
-		return s.failAll(ctx, assets, fmt.Errorf("no pude leer el árbol de @%d en jig: %w", rel.Tx, err))
+		return s.failAll(ctx, assets, fmt.Errorf("no pude leer el árbol de %s en jig: %w", rel.Ref(), err))
 	}
 	// Antes de escribir nada se aparta lo más que pueden ocupar los que faltan: publicar versión tras versión no llena el disco.
 	var missing int64
@@ -393,8 +401,11 @@ func (s *Service) OpenAsset(ctx context.Context, p store.Project, rel Release, n
 	return f, asset, nil
 }
 
-// Rebuild vuelve a construir los archivos fallidos o perdidos de una versión.
+// Rebuild vuelve a construir los archivos fallidos o perdidos de una versión publicada.
 func (s *Service) Rebuild(ctx context.Context, p store.Project, rel Release, mtime time.Time) error {
+	if rel.Draft {
+		return fail("Los archivos se preparan al publicar la versión.")
+	}
 	assets, err := s.q.ListReleaseAssets(ctx, rel.ID)
 	if err != nil {
 		return err

@@ -45,7 +45,7 @@ func TestIdentidadDeCIPantallas(t *testing.T) {
 
 	form := func(mut func(url.Values)) url.Values {
 		v := url.Values{"nombre": {"Checks desde main"}, "emisor": {"github"}, "audiencia": {"http://localhost:8080"}, "sub": {"repo:acme/app:ref:refs/heads/main"},
-			"agente": {"ci-bot"}, "permiso": {"project.read", "project.checks"}, "segundos": {"300"}}
+			"agente": {"ci-bot"}, "permiso": {"project.read", "project.land"}, "segundos": {"300"}}
 		if mut != nil {
 			mut(v)
 		}
@@ -61,10 +61,20 @@ func TestIdentidadDeCIPantallas(t *testing.T) {
 	// Permisos que una política no puede dar.
 	expect(t, e.cpost(t, "/equipo/jig/ajustes/ci", form(func(v url.Values) { v.Set("permiso", "project.approve") })), 400, "no puede darlo")
 	expect(t, e.cpost(t, "/equipo/jig/ajustes/ci", form(func(v url.Values) { v.Set("segundos", "900") })), 400, "segundos")
+	// Lo que el token de CI no sirve para hacer ni se ofrece ni se admite, en el proyecto y en la organización.
+	for _, path := range []string{"/equipo/jig/ajustes/ci", "/orgs/equipo/identidad-ci"} {
+		page := expect(t, e.get(t, path), 200, `value="project.read"`)
+		for _, none := range []string{"project.comment", "project.checks", "project.deploy"} {
+			if strings.Contains(page, `value="`+none+`"`) {
+				t.Errorf("%s ofrece %s", path, none)
+			}
+			expect(t, e.cpost(t, path, form(func(v url.Values) { v.Set("permiso", none) })), 400, "no se puede pedir en una política de CI")
+		}
+	}
 
 	// Alta buena: redirige y la lista la muestra con su agente, sus condiciones y lo que puede.
 	expect(t, e.cpost(t, "/equipo/jig/ajustes/ci", form(nil)), 303)
-	b = expect(t, e.get(t, "/equipo/jig/ajustes/ci"), 200, "Checks desde main", "GitHub Actions", "@ci-bot", "repo:acme/app:ref:refs/heads/main", "project.checks", "Sin usar", "Pausar", "Borrar")
+	b = expect(t, e.get(t, "/equipo/jig/ajustes/ci"), 200, "Checks desde main", "GitHub Actions", "@ci-bot", "repo:acme/app:ref:refs/heads/main", "project.land", "Sin usar", "Pausar", "Borrar")
 	if strings.Contains(b, "Todavía no hay ninguna política") {
 		t.Error("la lista ya no está vacía")
 	}

@@ -80,6 +80,14 @@ templ contribPage(vm ContribVM) {
 					</div>
 				</div>
 			</section>
+			if vm.AsksHelp {
+				<section class="seccion contrib-sec" aria-labelledby="ayuda-t">
+					<h2 id="ayuda-t">Este proyecto busca ayuda</h2>
+					<p><a href={ templ.SafeURL(vm.Base + "/ofrecimientos") }>Dile a quien mantiene en qué quieres ayudar</a>. No da acceso ni permisos.</p>
+				</section>
+			} else if vm.ManagesHelp {
+				<p class="mut">Puedes <a href={ templ.SafeURL(vm.Base + "/ofrecimientos") }>marcar que este proyecto busca ayuda</a> para que la gente se ofrezca.</p>
+			}
 			<section class="seccion contrib-sec" aria-labelledby="guia-t">
 				<h2 id="guia-t">Lo que pide este proyecto</h2>
 				if vm.Info.Guide != nil {
@@ -106,13 +114,20 @@ templ contribPage(vm ContribVM) {
 								} else {
 									{ t.Name }
 								}
-								(<a class="mono" href={ templ.SafeURL(vm.Base + "/archivo/" + t.Path) }>{ t.Path }</a>)
+								if t.From != "" {
+									(<a class="mono" href={ templ.SafeURL("/" + t.From + "/archivo/" + t.Path) }>{ t.Path }</a>, de { t.From })
+								} else {
+									(<a class="mono" href={ templ.SafeURL(vm.Base + "/archivo/" + t.Path) }>{ t.Path }</a>)
+								}
 								if t.About != "" {
 									<span class="mut">{ t.About }</span>
 								}
 							</li>
 						}
 					</ul>
+				}
+				if vm.Info.Support != "" {
+					<p>¿Es una duda? Mira <a href={ templ.SafeURL(vm.Info.Support) }>dónde pedir ayuda</a>.</p>
 				}
 				if vm.Info.Conduct != "" || vm.Info.Security != "" {
 					<p>
@@ -249,8 +264,11 @@ templ contribPage(vm ContribVM) {
 				<h2 id="primeras-t">Primeras contribuciones</h2>
 				if issuesOn(vm.Page) {
 					<h3 class="contrib-sub">Issues para empezar</h3>
+					if publicProject(vm.Page) {
+						<p class="mut">Para enterarte de las nuevas con un lector de feeds: <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom") } hx-boost="false">para personas</a> o <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom?para=agentes") } hx-boost="false">para agentes</a>.</p>
+					}
 					if len(vm.Starters) == 0 {
-						<p class="mut">Ahora no hay issues abiertos con la etiqueta «buen primer cambio». <a href={ templ.SafeURL(vm.Base + "/issues") }>Mira todos los issues</a> o abre uno con tu idea.</p>
+						<p class="mut">Ahora no hay issues abiertos con la etiqueta «{ vm.StartersTag }». <a href={ templ.SafeURL(vm.Base + "/issues") }>Mira todos los issues</a> o abre uno con tu idea.</p>
 					} else {
 						<ul class="contrib-filas" role="list">
 							for _, it := range vm.Starters {
@@ -258,8 +276,11 @@ templ contribPage(vm ContribVM) {
 							}
 						</ul>
 						if vm.StartersN > len(vm.Starters) {
-							<p><a href={ templ.SafeURL(vm.StartersAll) }>Ver los { contribN(vm.StartersN) } issues con «buen primer cambio»</a></p>
+							<p><a href={ templ.SafeURL(vm.StartersAll) }>Ver los { contribN(vm.StartersN) } issues con «{ vm.StartersTag }»</a></p>
 						}
+					}
+					if vm.AgentReadyN > 0 {
+						<p class="mut">Para un agente: <a href={ templ.SafeURL(vm.AgentReady) }>issues «apto para agentes» ({ contribN(vm.AgentReadyN) })</a>.</p>
 					}
 				}
 				<h3 class="contrib-sub">Propuestas abiertas de otras personas</h3>
@@ -304,6 +325,9 @@ templ contribRow(it ContribItem) {
 
 // propGuideBox es la guía del proyecto en el formulario de una propuesta nueva: cerrada, con su título como resumen.
 templ propGuideBox(vm PropFormVM) {
+	if vm.Update == nil {
+		@welcomeNote(vm.Welcome)
+	}
 	if vm.Update == nil && vm.Guide != nil {
 		<details class="contrib-guia">
 			<summary>@ui.Icon("book-open")<span>Antes de proponer, lee la guía de contribución</span></summary>
@@ -314,6 +338,47 @@ templ propGuideBox(vm PropFormVM) {
 		</details>
 	} else if vm.Update == nil && vm.ContribHref != "" {
 		<p class="contrib-pista">@ui.Icon("book-open")<span>¿Primera vez aquí? <a href={ templ.SafeURL(vm.ContribHref) }>Así se contribuye a este proyecto</a>.</span></p>
+	}
+	if vm.Update == nil && vm.Conduct != "" {
+		<p class="contrib-pista">@ui.Icon("users")<span>Al proponer aceptas el <a href={ templ.SafeURL(vm.Conduct) }>código de conducta</a> de este proyecto.</span></p>
+	}
+}
+
+// welcomeNote es el saludo del proyecto a quien llega; nada si no le toca (saludo.go).
+templ welcomeNote(w *Welcome) {
+	if w != nil {
+		<section class="caja contrib-saludo" aria-labelledby="saludo-t">
+			<div class="caja-cuerpo">
+				if w.Sent {
+					<h2 id="saludo-t">Gracias por tu primera contribución</h2>
+				} else {
+					<h2 id="saludo-t">Es la primera vez que escribes aquí</h2>
+				}
+				@ui.Readme(w.HTML)
+				if w.From != "" {
+					<p class="mut">El saludo es de <a class="mono" href={ templ.SafeURL(w.FromHref) }>{ w.From }</a>. Solo lo ves tú.</p>
+				} else {
+					<p class="mut">Solo lo ves tú.</p>
+				}
+			</div>
+		</section>
+	}
+}
+
+// contribBeforeIssue es lo que se enlaza donde se abre un issue: la guía, la conducta y el aviso privado de seguridad.
+templ contribBeforeIssue(l ContribLinks) {
+	if l.Guide != "" && l.Conduct != "" {
+		<p class="contrib-pista">@ui.Icon("book-open")<span>Antes de abrirlo, lee la <a href={ templ.SafeURL(l.Guide) }>guía para contribuir</a> y el <a href={ templ.SafeURL(l.Conduct) }>código de conducta</a>.</span></p>
+	} else if l.Guide != "" {
+		<p class="contrib-pista">@ui.Icon("book-open")<span>Antes de abrirlo, lee la <a href={ templ.SafeURL(l.Guide) }>guía para contribuir</a>.</span></p>
+	} else if l.Conduct != "" {
+		<p class="contrib-pista">@ui.Icon("book-open")<span>Este proyecto tiene un <a href={ templ.SafeURL(l.Conduct) }>código de conducta</a>.</span></p>
+	}
+	if l.Support != "" {
+		<p class="contrib-pista">@ui.Icon("users")<span>¿Es una duda de uso? Mira <a href={ templ.SafeURL(l.Support) }>dónde pedir ayuda</a>.</span></p>
+	}
+	if l.Report != "" {
+		<p class="contrib-pista">@ui.Icon("shield-check")<span>¿Es un fallo de seguridad? No lo cuentes en un issue: <a href={ templ.SafeURL(l.Report) }>avísalo en privado</a>.</span></p>
 	}
 }
 

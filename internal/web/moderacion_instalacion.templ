@@ -32,7 +32,10 @@ templ instanceAppealsPage(vm InstanceAppealsVM) {
 templ orgModerationPage(vm OrgModerationVM) {
 	@ui.Shell(shellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@orgHeader(vm.OrgVM, "Moderación", "Bloquea a una cuenta en todos los proyectos de la organización. Los reportes y las sanciones de un proyecto los atiende quien lo mantiene.")
+			@orgHeader(vm.OrgVM, "Moderación", "Bloquea a una cuenta o limita quién participa en todos los proyectos de la organización. Los reportes y las sanciones de un proyecto los atiende quien lo mantiene.")
+			@orgLimitPanel(vm)
+			@orgHeldPanel(vm)
+			@orgOpenCapsPanel(vm)
 			<section class="seccion" aria-labelledby="ob-t">
 				<h2 id="ob-t">Bloqueadas en la organización <span class="mut">{ itoaC(len(vm.Blocks)) }</span></h2>
 				<p class="mut">No pueden comentar, proponer cambios, abrir discusiones ni destacar los proyectos de { vm.Org.Name }, ni entrar en la organización por invitación, enlace, directorio o entrada única. El bloqueo recae en la persona responsable y en todos sus agentes. Tampoco reciben rol en ninguno de sus proyectos, y si tenían alguno como persona de fuera lo pierden. A un miembro se le veta desde su equipo, o quítalo antes de los miembros.</p>
@@ -78,4 +81,9 @@ templ orgModerationPage(vm OrgModerationVM) {
 			</section>
 		</div>
 	}
+}
+
+// orgLimitPanel es el límite de interacción de todos los proyectos de la organización: el mismo formulario que el de un proyecto.
+templ orgLimitPanel(vm OrgModerationVM) {
+	@limitPanel(&AdvVM{Action: "/orgs/" + vm.Org.Slug + "/moderacion", Limit: vm.Limit, LimitHistory: vm.LimitHistory, LimitKinds: vm.LimitKinds, LimitDurations: vm.LimitDurations, DefaultNewDays: vm.DefaultNewDays, ForOrg: true})
 }

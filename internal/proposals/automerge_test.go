@@ -171,7 +171,7 @@ func TestUnirCuandoPaseConToken(t *testing.T) {
 	if err := e.ask(e.diego, 1, soloLeer); err == nil || e.asked() {
 		t.Fatalf("un token sin project.land no la deja pedida: %v", err)
 	}
-	// Una aplicación conectada o una credencial de CI no están entre los tokens: no habría qué volver a comprobar.
+	// Lo que no es un token ni sale de la autorización de una aplicación (una credencial de CI) no deja qué volver a comprobar.
 	ajeno := authz.ActorOf(e.diego).WithToken(authz.TokenScope{ID: uuid.New(), Permissions: map[authz.Action]bool{authz.ProjectRead: true, authz.ProjectLand: true}})
 	if err := e.ask(e.diego, 1, ajeno); err == nil || e.asked() {
 		t.Fatalf("un token que no es personal ni de agente no la deja pedida: %v", err)

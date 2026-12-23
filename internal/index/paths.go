@@ -18,6 +18,9 @@ import (
 // pathBatch es cuántos archivos de un @N van en cada INSERT (un @N importado puede tocar decenas de miles).
 const pathBatch = 2000
 
+// pageBatch es lo más que pide quien tiene a alguien esperando la respuesta (la web y la API piden 80).
+const pageBatch = 100
+
 // showCap es cuántas rutas lista como mucho `show` de jig; `files` dice cuántas tocó el cambio.
 const showCap = 1000
 
@@ -34,10 +37,34 @@ type pathRow struct {
 //
 // Procesa hasta max @N por llamada (0 es sin tope) y devuelve cuántos hizo y hasta dónde llegó. Cada @N es idempotente:
 // borra sus filas antes de insertarlas, así que repetir tras un corte no duplica nada.
+//
+// Solo una llamada a la vez por proyecto. Si otra ya está en ello, esta la espera y sigue desde donde quedó; salvo la de una
+// página (max de hasta pageBatch) cuando queda más de lo que haría, que vuelve enseguida sin hacer nada.
 func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project, max int) (done int, upTo uint64, err error) {
-	state, err := q.GetIndexState(ctx, project.ID)
+	read := func() (store.TrunkIndexState, error) {
+		state, err := q.GetIndexState(ctx, project.ID)
+		if err != nil {
+			err = fmt.Errorf("índice de rutas de %s: el índice del tronco aún no existe: %w", project.Slug, err)
+		}
+		return state, err
+	}
+	turn := turnOf(turnPaths, project.ID)
+	if !tryTurn(turn) {
+		state, err := read()
+		if err != nil {
+			return 0, 0, err
+		}
+		if max > 0 && max <= pageBatch && state.IndexedTip-state.TouchTip > int64(max) {
+			return 0, uint64(state.TouchTip), nil
+		}
+		if err := waitTurn(ctx, turn); err != nil {
+			return 0, uint64(state.TouchTip), err
+		}
+	}
+	defer func() { <-turn }()
+	state, err := read()
 	if err != nil {
-		return 0, 0, fmt.Errorf("índice de rutas de %s: el índice del tronco aún no existe: %w", project.Slug, err)
+		return 0, 0, err
 	}
 	upTo = uint64(state.TouchTip)
 	for tx := uint64(state.TouchTip) + 1; tx <= uint64(state.IndexedTip); tx++ {

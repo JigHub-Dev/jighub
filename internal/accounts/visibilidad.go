@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/hechos"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -282,5 +283,15 @@ func (s *Service) auditCopies(ctx context.Context, public []store.ListPublicCopi
 	for _, c := range public {
 		s.au.Log(rls.WithOrg(ctx, c.OrgID), audit.Event{OrgID: &c.OrgID, ActorKind: "system", Action: audit.ProjectVisibility, ResourceKind: "project", ResourceID: c.Slug,
 			Detail: map[string]any{"antes": authz.VisPublic, "después": visibility, "porque": "su original dejó de ser público"}})
+		// Sin actor: quien cambió el original puede no tener nada que ver con la organización de la copia.
+		now, err := s.q.GetProjectByID(rls.WithOrg(ctx, c.OrgID), c.ID)
+		if err != nil {
+			slog.WarnContext(ctx, "visibilidad: no se pudo leer la copia para apuntar su cambio", "proyecto", c.Slug, "error", err)
+			continue
+		}
+		if now.Visibility != authz.VisPublic {
+			hechos.Anotar(ctx, s.q, now, hechos.Visibility, authz.Anonymous(), map[string]any{"from": authz.VisPublic, "to": now.Visibility})
+			hechos.AvisarVisibilidad(ctx, s.q, now, authz.Anonymous(), authz.VisPublic)
+		}
 	}
 }

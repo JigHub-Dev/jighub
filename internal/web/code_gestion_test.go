@@ -385,3 +385,53 @@ func TestGestionBotonesEnLaVistaDeCodigo(t *testing.T) {
 		t.Error("la raíz no lleva mover ni eliminar")
 	}
 }
+
+func TestGestionVerQueCambiaNoEscribe(t *testing.T) {
+	e, toy := newEdEnv(t)
+	base := toy.poner(map[string]string{"doc/a.md": "uno\n", "doc/sub/b.md": "dos\n"})
+	h := gesAbrir(t, e, "/equipo/jig/mover/doc", "Ver qué cambia")
+	f := gesForm(base, h, "doc", "guias", "") // sin motivo: mirar no lo pide
+	f.Set("accion", "ver")
+	expect(t, e.postForm(t, "/equipo/jig/mover", f), 200, "Así quedaría", "doc/sub/b.md", "guias/sub/b.md", "guias/a.md")
+	f.Set("ruta", "a.go") // los mismos topes y choques que al hacerlo
+	expect(t, e.postForm(t, "/equipo/jig/mover", f), 409, "a.go")
+	if toy.lands() != 0 {
+		t.Fatalf("mirar no llega a jig: %d", toy.lands())
+	}
+}
+
+func TestGestionDuplicaUnaCarpetaSinTocarElOriginal(t *testing.T) {
+	e, toy := newEdEnv(t)
+	base := toy.poner(map[string]string{"doc/a.md": "uno\n", "doc/sub/b.md": "dos\n"})
+	h := gesAbrir(t, e, "/equipo/jig/duplicar/doc", "Duplicar la carpeta doc", `value="doc-copia"`)
+	f := gesForm(base, h, "doc", "guias", "una copia para la versión nueva")
+	edRedirect(t, e.postForm(t, "/equipo/jig/duplicar", f), "/equipo/jig/cambio/"+strconv.Itoa(base+1))
+	gesQuedan(t, toy, base+1, []string{"doc/a.md", "doc/sub/b.md", "guias/a.md", "guias/sub/b.md"}, nil)
+	if got := toy.landArg(0, "task"); got != "Duplicar la carpeta doc en guias desde la web" {
+		t.Errorf("tarea: %q", got)
+	}
+	// Ni encima de lo que hay ni con un nombre de claves.
+	h = gesAbrir(t, e, "/equipo/jig/duplicar/a.go", `value="a-copia.go"`)
+	f = gesForm(base+1, h, "a.go", "guias/a.md", "m")
+	expect(t, e.postForm(t, "/equipo/jig/duplicar", f), 409, "Ya existe")
+	f.Set("ruta", ".env")
+	expect(t, e.postForm(t, "/equipo/jig/duplicar", f), 422, "no puede quedar en")
+	if toy.lands() != 1 {
+		t.Fatalf("lo rechazado no llega a jig: %d", toy.lands())
+	}
+}
+
+func TestGestionCambiaElPermisoDeEjecucion(t *testing.T) {
+	e, toy := newEdEnv(t)
+	toy.marcar("a.go", "")
+	h := gesAbrir(t, e, "/equipo/jig/permiso/a.go", "Permiso de ejecución de a.go", "Quitar el permiso")
+	edRedirect(t, e.postForm(t, "/equipo/jig/permiso", gesForm(2, h, "a.go", "", "ya no se ejecuta")), "/equipo/jig/cambio/3")
+	f := toy.landFile("a.go")
+	if f == nil || f["executable"] != false {
+		t.Errorf("manda el permiso quitado: %v", f)
+	}
+	if got := toy.landArg(0, "task"); got != "Quitar el permiso de ejecución a a.go desde la web" {
+		t.Errorf("tarea: %q", got)
+	}
+	expect(t, e.get(t, "/equipo/jig/archivo/a.go"), 200, `href="/equipo/jig/permiso/a.go"`, `href="/equipo/jig/duplicar/a.go"`)
+}

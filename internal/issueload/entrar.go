@@ -98,6 +98,10 @@ type loading struct {
 	pics       map[uuid.UUID]uuid.UUID
 	owned      map[string][]issuefile.ImageRef
 	imageBytes int64
+	// docs, attached y fileBytes son lo mismo para los archivos adjuntos, que entran con o sin imágenes.
+	docs      map[uuid.UUID]uuid.UUID
+	attached  map[string][]issuefile.FileRef
+	fileBytes int64
 }
 
 func (l *loading) has(n int64) bool { return n > 0 && n <= maxNumber && l.infos[int(n)] != nil }
@@ -139,7 +143,11 @@ func (l *loading) fit(ctx context.Context, src string, room int) (string, error)
 		here, ok := l.pics[id]
 		return here, ok
 	})
-	l.sum.imagesLost += lost
+	src, gone := conv.RewriteFileRefs(src, func(id uuid.UUID) (uuid.UUID, bool) {
+		here, ok := l.docs[id]
+		return here, ok
+	})
+	l.sum.imagesLost += lost + gone
 	for budget := room; budget > 0; {
 		out, n, err := l.refs.rewrite(ctx, cut(src, budget))
 		if err != nil {
@@ -174,6 +182,12 @@ func (l *loading) run(ctx context.Context) error {
 			l.pics[img.ID] = uuid.New()
 			l.owned[img.Comment] = append(l.owned[img.Comment], img)
 		}
+	}
+
+	l.docs, l.attached = map[uuid.UUID]uuid.UUID{}, map[string][]issuefile.FileRef{}
+	for _, f := range l.a.Files() {
+		l.docs[f.ID] = uuid.New()
+		l.attached[f.Comment] = append(l.attached[f.Comment], f)
 	}
 
 	if err := l.marks(ctx); err != nil {
@@ -431,6 +445,14 @@ func (l *loading) issues(ctx context.Context) error {
 		if i.Locked {
 			p.LockReason = oneOf(i.LockReason, issues.LockReasons...)
 		}
+		// Fuera de rango entra sin estimar. La escala del destino no se toca: la enciende quien administra el proyecto.
+		if i.Estimate != nil && *i.Estimate >= 0 && *i.Estimate <= issues.MaxEstimate {
+			p.Estimate = i.Estimate
+		}
+		// Una fecha que no se entiende entra como sin fecha.
+		if due, err := issues.ParseDue(i.DueOn); err == nil {
+			p.DueOn, p.DueQuiet = due, issues.QuietDue(due, l.now)
+		}
 		if p.State == "closed" {
 			reason := oneOf(i.CloseReason, issues.Resolved, "not_planned", "duplicate")
 			p.CloseReason = &reason
@@ -505,6 +527,11 @@ func (l *loading) relations(ctx context.Context) error {
 		info := l.infos[i.Number]
 		if i.Parent != 0 {
 			if err := l.q.SetIssueParent(ctx, store.SetIssueParentParams{ChildID: info.id, ParentID: l.infos[i.Parent].id, CreatedBy: Prefix + "desconocido"}); err != nil {
+				return err
+			}
+			// El puesto entre sus hermanos es el de allí, no el orden en que entran.
+			if err := l.q.SetIssueChildPosition(ctx, store.SetIssueChildPositionParams{ParentID: l.infos[i.Parent].id, ChildID: info.id,
+				Position: int32(min(max(i.Position, 0), maxNumber))}); err != nil {
 				return err
 			}
 		}
@@ -599,7 +626,13 @@ func (l *loading) comments(ctx context.Context) error {
 		l.sum.comments++
 		l.stored += len(body)
 		var named []issuefile.ImageRef
+		var files []issuefile.FileRef
 		if !c.Deleted {
+			for _, f := range l.attached[c.ID] {
+				if strings.Contains(body, conv.IssueFilePath(l.docs[f.ID])) {
+					files = append(files, f)
+				}
+			}
 			for _, img := range l.owned[c.ID] {
 				if strings.Contains(body, conv.IssueImagePath(l.pics[img.ID])) {
 					named = append(named, img)
@@ -607,6 +640,9 @@ func (l *loading) comments(ctx context.Context) error {
 			}
 		}
 		if l.dry {
+			if err := l.files(ctx, id, files); err != nil {
+				return err
+			}
 			return l.pictures(ctx, id, named)
 		}
 		p := store.InsertLoadedCommentParams{ID: id, ProjectID: l.p.ID, SubjectKey: strconv.Itoa(c.Issue), Role: role, ThreadID: thread,
@@ -618,6 +654,9 @@ func (l *loading) comments(ctx context.Context) error {
 			return err
 		}
 		if err := l.pictures(ctx, id, named); err != nil {
+			return err
+		}
+		if err := l.files(ctx, id, files); err != nil {
 			return err
 		}
 		if c.Hidden != nil && !c.Deleted {
@@ -651,6 +690,31 @@ func (l *loading) pictures(ctx context.Context, comment uuid.UUID, list []issuef
 		}
 		if err := l.q.InsertLoadedImage(ctx, store.InsertLoadedImageParams{ID: l.pics[img.ID], ProjectID: l.p.ID, CommentID: comment,
 			UploaderID: l.importer, Mime: pic.MIME, Data: pic.Data}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// files guarda publicados por comment sus archivos adjuntos, tal cual: solo se sirven como descarga.
+func (l *loading) files(ctx context.Context, comment uuid.UUID, list []issuefile.FileRef) error {
+	for _, f := range list {
+		data, err := l.a.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		if l.fileBytes += int64(len(data)); l.fileBytes > l.max.FilesBytes {
+			return issuefile.Invalid("los archivos adjuntos pasan de %d MiB", l.max.FilesBytes>>20)
+		}
+		if l.dry {
+			continue
+		}
+		name := conv.FileName(f.Name)
+		if name == "" {
+			name = "adjunto"
+		}
+		if err := l.q.InsertImportedFile(ctx, store.InsertImportedFileParams{ID: l.docs[f.ID], ProjectID: l.p.ID, CommentID: comment,
+			UploaderID: l.importer, Data: data, FileName: name}); err != nil {
 			return err
 		}
 	}

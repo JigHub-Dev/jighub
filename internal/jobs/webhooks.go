@@ -100,13 +100,45 @@ func (w *purgeWebhooksWorker) Work(ctx context.Context, _ *river.Job[PurgeWebhoo
 	return err
 }
 
+// DailyReportArgs encola los partes diarios al chat a los que les llegó su hora (webhooks/diario.go).
+type DailyReportArgs struct{}
+
+// Kind identifica el trabajo en la cola.
+func (DailyReportArgs) Kind() string { return "chat_daily_report" }
+
+// InsertOpts implementa river.JobArgsWithInsertOpts.
+func (DailyReportArgs) InsertOpts() river.InsertOpts { return periodicOpts("") }
+
+type dailyReportWorker struct {
+	periodicDefaults[DailyReportArgs]
+	svc *webhooks.Service
+}
+
+// Timeout da tiempo a contar lo de muchos proyectos; lo que no quepa sale en la pasada siguiente.
+func (w *dailyReportWorker) Timeout(*river.Job[DailyReportArgs]) time.Duration {
+	return 10 * time.Minute
+}
+
+func (w *dailyReportWorker) Work(ctx context.Context, _ *river.Job[DailyReportArgs]) error {
+	n, err := w.svc.SendDaily(ctx, time.Now())
+	if n > 0 {
+		slog.Info("partes diarios encolados", "partes", n)
+	}
+	return err
+}
+
 func registerWebhooks(workers *river.Workers, svc *webhooks.Service) []*river.PeriodicJob {
 	river.AddWorker(workers, &deliverWebhookWorker{svc: svc, turns: newTurns()})
 	river.AddWorker(workers, &purgeWebhooksWorker{svc: svc})
 	river.AddWorker(workers, &registerWebhookWorker{svc: svc})
+	river.AddWorker(workers, &dailyReportWorker{svc: svc})
 	return []*river.PeriodicJob{river.NewPeriodicJob(
 		river.PeriodicInterval(time.Hour),
 		func() (river.JobArgs, *river.InsertOpts) { return PurgeWebhooksArgs{}, nil },
+		&river.PeriodicJobOpts{RunOnStart: false},
+	), river.NewPeriodicJob(
+		river.PeriodicInterval(10*time.Minute),
+		func() (river.JobArgs, *river.InsertOpts) { return DailyReportArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: false},
 	)}
 }

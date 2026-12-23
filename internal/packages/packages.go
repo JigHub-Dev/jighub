@@ -29,6 +29,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/papelera"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -101,7 +102,7 @@ func conflict(msg string, a ...any) error { return fail(http.StatusConflict, "co
 var ErrNotFound = &Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No existe ese paquete."}
 
 // ErrTaken dice que el nombre no se puede usar. No dice de quién es: puede ser de un proyecto privado.
-var ErrTaken = &Error{Status: http.StatusConflict, Code: "name_taken", Msg: "Ese nombre no está disponible en esta organización."}
+var ErrTaken = &Error{Status: http.StatusConflict, Code: "name_taken", Msg: "Ese nombre no está disponible en esta organización. Elige otro."}
 
 // ErrStale dice que el paquete cambió desde que se leyó.
 var ErrStale = &Error{Status: http.StatusConflict, Code: "conflict", Msg: "El paquete cambió entretanto: vuelve a intentarlo."}
@@ -124,7 +125,8 @@ func (unlimited) Reserve(context.Context, uuid.UUID, int64) (func(), error) { re
 type Package struct {
 	ID, ProjectID, OrgID uuid.UUID
 	Format, Name         string
-	Keep                 int // 0: no se retira nada solo
+	Keep                 int  // 0: no se retira nada solo
+	KeepByAgent          bool // ese número lo bajó un agente: lo que sobre por él va a la papelera
 	Rev                  int64
 	Created, Updated     time.Time
 	// Solo en las listas: la última versión y la suma de descargas.
@@ -152,6 +154,7 @@ type Version struct {
 	Published   time.Time
 	Retracted   time.Time // cero: vigente
 	RetractedBy string
+	Trashed     time.Time // en la papelera desde: se sigue bajando, pero no se ofrece
 	Downloads   int64
 	File        *File
 	Tags        []string
@@ -188,11 +191,11 @@ func (s *Service) lock(org uuid.UUID, f, name string) func() {
 }
 
 // Sin el README: es contenido y se pide aparte (Readme).
-const pkgColumns = `id, project_id, org_id, format, name, coalesce(keep_versions, 0), rev, created_at, updated_at`
+const pkgColumns = `id, project_id, org_id, format, name, coalesce(keep_versions, 0), rev, created_at, updated_at, keep_by_agent`
 
 func scanPackage(row pgx.Row) (Package, error) {
 	var p Package
-	err := row.Scan(&p.ID, &p.ProjectID, &p.OrgID, &p.Format, &p.Name, &p.Keep, &p.Rev, &p.Created, &p.Updated)
+	err := row.Scan(&p.ID, &p.ProjectID, &p.OrgID, &p.Format, &p.Name, &p.Keep, &p.Rev, &p.Created, &p.Updated, &p.KeepByAgent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -278,7 +281,7 @@ func (s *Service) VersionsWithManifest(ctx context.Context, pkg uuid.UUID) ([]Ve
 
 func (s *Service) versions(ctx context.Context, pkg uuid.UUID, manifests bool) ([]Version, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT v.id, v.version, v.tx, v.tx_declared, CASE WHEN $2 THEN v.manifest - '{name,version,_id,dist,jighub}'::text[] END, v.published_by, v.published_at, v.retracted_at, v.retracted_by, v.downloads,
+		SELECT v.id, v.version, v.tx, v.tx_declared, CASE WHEN $2 THEN v.manifest - '{name,version,_id,dist,jighub}'::text[] END, v.published_by, v.published_at, v.retracted_at, v.retracted_by, v.trashed_at, v.downloads,
 		       f.id, f.name, f.size, f.sha1, f.sha256, f.sha512, f.storage_key,
 		       coalesce((SELECT array_agg(t.tag ORDER BY t.tag) FROM package_tags t WHERE t.version_id = v.id), '{}')
 		FROM package_versions v LEFT JOIN package_files f ON f.version_id = v.id
@@ -291,17 +294,20 @@ func (s *Service) versions(ctx context.Context, pkg uuid.UUID, manifests bool) (
 	for rows.Next() {
 		var v Version
 		var tx int64
-		var retracted *time.Time
+		var retracted, inTrash *time.Time
 		var fid *uuid.UUID
 		var name, sha1, sha256, sha512, key *string
 		var size *int64
-		if err := rows.Scan(&v.ID, &v.Version, &tx, &v.TxDeclared, &v.Manifest, &v.PublishedBy, &v.Published, &retracted, &v.RetractedBy, &v.Downloads,
+		if err := rows.Scan(&v.ID, &v.Version, &tx, &v.TxDeclared, &v.Manifest, &v.PublishedBy, &v.Published, &retracted, &v.RetractedBy, &inTrash, &v.Downloads,
 			&fid, &name, &size, &sha1, &sha256, &sha512, &key, &v.Tags); err != nil {
 			return nil, err
 		}
 		v.Tx = uint64(tx)
 		if retracted != nil {
 			v.Retracted = *retracted
+		}
+		if inTrash != nil {
+			v.Trashed = *inTrash
 		}
 		if fid != nil {
 			v.File = &File{ID: *fid, Name: *name, Size: *size, SHA1: *sha1, SHA256: *sha256, SHA512: *sha512, key: *key}
@@ -352,6 +358,7 @@ type Publication struct {
 	Tags       []string // vacío en npm: latest; en genéricos siempre latest
 	By         string
 	ByID       uuid.UUID
+	ByAgent    bool // un agente: no puede mover una etiqueta si con eso se borra una versión
 	File       *Staged
 }
 
@@ -369,9 +376,9 @@ func (s *Service) Publish(ctx context.Context, in Publication) (Package, Version
 	case in.File == nil || in.File.Size == 0:
 		return zero, Version{}, invalid("El archivo está vacío.")
 	case in.File.Size > spec.maxFile:
-		return zero, Version{}, tooBig("El archivo pasa el tope de %s.", human(spec.maxFile))
+		return zero, Version{}, tooBig("El archivo pasa el tope de %s. %s", human(spec.maxFile), shrink)
 	case len(in.Manifest) > MaxManifest:
-		return zero, Version{}, tooBig("Los metadatos pasan de %s.", human(MaxManifest))
+		return zero, Version{}, tooBig("Los metadatos pasan de %s: acorta el package.json.", human(MaxManifest))
 	case len(in.Tags) > MaxTags:
 		return zero, Version{}, invalid("Como mucho %d etiquetas.", MaxTags)
 	}
@@ -392,6 +399,11 @@ func (s *Service) Publish(ctx context.Context, in Publication) (Package, Version
 		manifest = json.RawMessage(`{}`)
 	}
 	defer s.lock(in.Project.OrgID, in.Format, in.Name)()
+	if in.ByAgent {
+		if err := s.agentPublish(ctx, in); err != nil {
+			return zero, Version{}, err
+		}
+	}
 
 	id := uuid.New()
 	key := filepath.Join("packages", in.Project.ID.String(), id.String())
@@ -450,7 +462,7 @@ func (s *Service) insert(ctx context.Context, tx pgx.Tx, in Publication, fileID 
 			return pkg, err
 		}
 		if n >= MaxPerProject {
-			return pkg, invalid("Un proyecto admite hasta %d paquetes.", MaxPerProject)
+			return pkg, invalid("Un proyecto admite hasta %d paquetes: publica una versión de uno que ya tenga, o en otro proyecto.", MaxPerProject)
 		}
 		// Un nombre que ya publicó algo no pasa a otro proyecto, tampoco si el suyo se borró: quien lo instala confía en él.
 		var used bool
@@ -490,11 +502,11 @@ func (s *Service) insert(ctx context.Context, tx pgx.Tx, in Publication, fileID 
 	case err != nil:
 		return pkg, err
 	case versions >= MaxVersions:
-		return pkg, invalid("Un paquete admite hasta %d versiones, contando las retiradas.", MaxVersions)
+		return pkg, invalid("Un paquete admite hasta %d versiones, contando las retiradas: publica con otro nombre.", MaxVersions)
 	case bytes+in.File.Size > MaxPackageBytes:
-		return pkg, tooBig("Este paquete llegaría a más de %s: retira versiones viejas o pon cuántas conservar.", human(MaxPackageBytes))
+		return pkg, tooBig("Este paquete llegaría a más de %s. Pide a quien mantiene el proyecto que retire versiones viejas o ponga cuántas conservar, o publica con otro nombre.", human(MaxPackageBytes))
 	case meta+stored > MaxManifestTotal:
-		return pkg, tooBig("Los metadatos de todas las versiones pasarían de %s: retira versiones viejas.", human(MaxManifestTotal))
+		return pkg, tooBig("Los metadatos de todas las versiones pasarían de %s. Acorta el package.json, pide a quien mantiene que retire versiones viejas o publica con otro nombre.", human(MaxManifestTotal))
 	}
 	// La fila del número es la que impide reutilizarlo: su clave duplicada sale como conflicto.
 	if _, err := tx.Exec(ctx, `INSERT INTO package_numbers (org_id, format, name, version) VALUES ($1, $2, $3, $4)`,
@@ -542,8 +554,87 @@ func setTag(ctx context.Context, q execer, pkg uuid.UUID, tag string, version uu
 	return err
 }
 
+// Borrar un archivo no tiene vuelta, y eso solo lo hace una persona: lo que quita un agente va a la papelera (papelera.go) y
+// lo que sí borraría para siempre se le niega. Lo decide este servicio para todas las rutas (web, API y los registros).
+func errAgentTag(version string) error {
+	return fail(http.StatusForbidden, "forbidden", "Con esa etiqueta quitada de la versión %s, «conservar las últimas» la borraría para siempre: un agente no puede dejarla sin ella. Pídeselo a una persona que mantenga el proyecto. No se cambió nada.", clip(version))
+}
+
+// retag es vs con las etiquetas `tags` quitadas de donde estén y puestas en la versión `to` (vacía: en ninguna).
+func retag(vs []Version, to string, tags ...string) []Version {
+	out := slices.Clone(vs)
+	for i, v := range out {
+		kept := slices.DeleteFunc(slices.Clone(v.Tags), func(t string) bool { return slices.Contains(tags, t) })
+		if v.Version == to {
+			kept = append(kept, tags...)
+		}
+		out[i].Tags = kept
+	}
+	return out
+}
+
+// doomed son las versiones que sobran en after y no sobraban en before: las que ese cambio condena a borrarse.
+func doomed(before, after []Version, keep int) []string {
+	old := Excess(before, keep)
+	return slices.DeleteFunc(Excess(after, keep), func(v string) bool { return slices.Contains(old, v) })
+}
+
+// asLive es vs como si nada estuviera en la papelera: lo de allí puede volver, y sin su etiqueta quedaría para borrar.
+func asLive(vs []Version) []Version {
+	out := slices.Clone(vs)
+	for i := range out {
+		out[i].Trashed = time.Time{}
+	}
+	return out
+}
+
+// agentTags niega a un agente el cambio de etiquetas que deje una versión para borrar.
+func (s *Service) agentTags(ctx context.Context, pkg Package, vs []Version, to, tag string) error {
+	cur, err := s.Get(ctx, pkg.OrgID, pkg.Format, pkg.Name)
+	if err != nil {
+		return err
+	}
+	if cur.KeepByAgent {
+		return nil // lo que sobre va a la papelera
+	}
+	vs = asLive(vs)
+	if lost := doomed(vs, retag(vs, to, tag), cur.Keep); len(lost) > 0 {
+		return errAgentTag(lost[0])
+	}
+	return nil
+}
+
+// agentPublish es lo mismo al publicar con etiquetas, porque la publicación aplica la regla en el acto. Que la versión nueva
+// empuje fuera a las viejas es la regla que eligió una persona; que se lleve una etiquetada, no. `latest` se mueve sola.
+func (s *Service) agentPublish(ctx context.Context, in Publication) error {
+	cur, err := s.Get(ctx, in.Project.OrgID, in.Format, in.Name)
+	if errors.Is(err, ErrNotFound) || (err == nil && cur.ProjectID != in.Project.ID) {
+		return nil // nombre nuevo o ajeno: lo resuelve la inserción
+	}
+	if err != nil || cur.KeepByAgent {
+		return err
+	}
+	vs, err := s.Versions(ctx, cur.ID)
+	if err != nil {
+		return err
+	}
+	vs = asLive(vs)
+	tags := in.Tags
+	if len(tags) == 0 {
+		tags = []string{"latest"}
+	}
+	after := append([]Version{{Version: in.Version, Tags: tags}}, retag(vs, "", tags...)...)
+	for _, lost := range Excess(after, cur.Keep) {
+		v, ok := Find(vs, lost)
+		if ok && slices.ContainsFunc(v.Tags, func(t string) bool { return t != "latest" }) {
+			return errAgentTag(lost)
+		}
+	}
+	return nil
+}
+
 // SetTag apunta la etiqueta a una versión vigente.
-func (s *Service) SetTag(ctx context.Context, pkg Package, tag, version string) error {
+func (s *Service) SetTag(ctx context.Context, pkg Package, tag, version string, actor authz.Actor) error {
 	if !ValidTag(tag) {
 		return invalid("«%s» no sirve de etiqueta: empieza por letra y no parece un número de versión.", clip(tag))
 	}
@@ -553,7 +644,7 @@ func (s *Service) SetTag(ctx context.Context, pkg Package, tag, version string) 
 		return err
 	}
 	v, ok := Find(vs, version)
-	if !ok || !v.Retracted.IsZero() {
+	if !ok || !v.Retracted.IsZero() || !v.Trashed.IsZero() {
 		return fail(http.StatusNotFound, "not_found", "No hay una versión vigente %s.", clip(version))
 	}
 	n, moving := 0, false
@@ -564,6 +655,11 @@ func (s *Service) SetTag(ctx context.Context, pkg Package, tag, version string) 
 	if n >= MaxTags && !moving {
 		return invalid("Como mucho %d etiquetas por paquete.", MaxTags)
 	}
+	if !actor.IsHuman() {
+		if err := s.agentTags(ctx, pkg, vs, v.Version, tag); err != nil {
+			return err
+		}
+	}
 	if err := setTag(ctx, s.db, pkg.ID, tag, v.ID); err != nil {
 		return err
 	}
@@ -571,11 +667,20 @@ func (s *Service) SetTag(ctx context.Context, pkg Package, tag, version string) 
 }
 
 // DeleteTag quita una etiqueta. `latest` no se quita: se mueve.
-func (s *Service) DeleteTag(ctx context.Context, pkg Package, tag string) error {
+func (s *Service) DeleteTag(ctx context.Context, pkg Package, tag string, actor authz.Actor) error {
 	if tag == "latest" {
 		return invalid("«latest» no se quita: apúntala a otra versión.")
 	}
 	defer s.lock(pkg.OrgID, pkg.Format, pkg.Name)()
+	if !actor.IsHuman() {
+		vs, err := s.Versions(ctx, pkg.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.agentTags(ctx, pkg, vs, "", tag); err != nil {
+			return err
+		}
+	}
 	res, err := s.db.Exec(ctx, `DELETE FROM package_tags WHERE package_id = $1 AND tag = $2`, pkg.ID, tag)
 	if err != nil {
 		return err
@@ -591,10 +696,19 @@ func (s *Service) bump(ctx context.Context, pkg uuid.UUID) error {
 	return err
 }
 
-// Retract retira una versión: borra su archivo y sus metadatos y deja la lápida del número.
-func (s *Service) Retract(ctx context.Context, p store.Project, pkg Package, version, by string) error {
+// Retract retira una versión. Una persona borra su archivo y sus metadatos y deja la lápida del número; lo de un agente va a
+// la papelera.
+func (s *Service) Retract(ctx context.Context, p store.Project, pkg Package, version string, actor authz.Actor) error {
 	defer s.lock(pkg.OrgID, pkg.Format, pkg.Name)()
-	return s.retract(ctx, p, pkg, version, by)
+	return s.drop(ctx, p, pkg, version, actor.Handle, actor.IsHuman())
+}
+
+// drop quita una versión: para siempre o a la papelera.
+func (s *Service) drop(ctx context.Context, p store.Project, pkg Package, version, by string, forever bool) error {
+	if forever {
+		return s.retract(ctx, p, pkg, version, by)
+	}
+	return s.trash(ctx, p, pkg, version, by)
 }
 
 func (s *Service) retract(ctx context.Context, p store.Project, pkg Package, version, by string) error {
@@ -627,12 +741,12 @@ func (s *Service) retract(ctx context.Context, p store.Project, pkg Package, ver
 	if _, err := tx.Exec(ctx, `DELETE FROM package_tags WHERE version_id = $1`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM trash_entries WHERE project_id = $1 AND kind = $2 AND data->>'version_id' = $3`,
+		p.ID, string(papelera.PackageVersion), id.String()); err != nil {
+		return err
+	}
 	if res.RowsAffected() > 0 { // latest pasa a la mayor que quede
-		rows, err := tx.Query(ctx, `SELECT id, version FROM package_versions WHERE package_id = $1 AND retracted_at IS NULL ORDER BY published_at DESC`, pkg.ID)
-		if err != nil {
-			return err
-		}
-		left, err := pgx.CollectRows(rows, pgx.RowToStructByPos[idVersion])
+		left, err := liveVersions(ctx, tx, pkg.ID)
 		if err != nil {
 			return err
 		}
@@ -661,7 +775,7 @@ func (s *Service) retract(ctx context.Context, p store.Project, pkg Package, ver
 
 // RetractOthers retira las versiones vigentes que no estén en kept (`npm unpublish paquete@versión`). rev es el índice que
 // vio quien pide: se compara con el cerrojo tomado, porque un índice viejo no nombra lo publicado después.
-func (s *Service) RetractOthers(ctx context.Context, p store.Project, pkg Package, rev string, kept map[string]bool, by string) error {
+func (s *Service) RetractOthers(ctx context.Context, p store.Project, pkg Package, rev string, kept map[string]bool, actor authz.Actor) error {
 	defer s.lock(pkg.OrgID, pkg.Format, pkg.Name)()
 	cur, err := s.Get(ctx, pkg.OrgID, pkg.Format, pkg.Name)
 	if err != nil {
@@ -676,7 +790,7 @@ func (s *Service) RetractOthers(ctx context.Context, p store.Project, pkg Packag
 	}
 	for _, v := range vs {
 		if !kept[v.Version] && v.Retracted.IsZero() {
-			if err := s.retract(ctx, p, pkg, v.Version, by); err != nil {
+			if err := s.drop(ctx, p, pkg, v.Version, actor.Handle, actor.IsHuman()); err != nil {
 				return err
 			}
 		}
@@ -707,13 +821,17 @@ func newest(f string, list []idVersion) (uuid.UUID, bool) {
 	return list[0].ID, true
 }
 
-// SetKeep fija cuántas versiones vigentes conservar (0: todas) y aplica la regla.
-func (s *Service) SetKeep(ctx context.Context, p store.Project, pkg Package, keep int, by string) error {
+// SetKeep fija cuántas versiones vigentes conservar (0: todas) y aplica la regla. Si quien baja el número es un agente, lo que
+// sobre va a la papelera, ahora y en las publicaciones siguientes, hasta que una persona lo vuelva a fijar.
+func (s *Service) SetKeep(ctx context.Context, p store.Project, pkg Package, keep int, actor authz.Actor) error {
 	if keep < 0 || keep > MaxVersions {
 		return invalid("Cuántas conservar va de 1 a %d; 0 las conserva todas.", MaxVersions)
 	}
 	defer s.lock(pkg.OrgID, pkg.Format, pkg.Name)()
-	if _, err := s.db.Exec(ctx, `UPDATE packages SET keep_versions = nullif($2::int, 0), updated_at = now() WHERE id = $1`, pkg.ID, keep); err != nil {
+	// De quién es el número se decide en la misma escritura: a la derecha, keep_versions es el que había.
+	if _, err := s.db.Exec(ctx, `UPDATE packages SET keep_versions = nullif($2::int, 0), updated_at = now(),
+		keep_by_agent = $2::int <> 0 AND NOT $3 AND (keep_by_agent OR keep_versions IS NULL OR $2::int < keep_versions)
+		WHERE id = $1`, pkg.ID, keep, actor.IsHuman()); err != nil {
 		return err
 	}
 	pkg.Keep = keep
@@ -722,7 +840,7 @@ func (s *Service) SetKeep(ctx context.Context, p store.Project, pkg Package, kee
 		return err
 	}
 	for _, v := range Excess(vs, keep) {
-		if err := s.retract(ctx, p, pkg, v, by); err != nil {
+		if err := s.drop(ctx, p, pkg, v, actor.Handle, actor.IsHuman()); err != nil {
 			return err
 		}
 	}
@@ -739,7 +857,7 @@ func Excess(vs []Version, keep int) []string {
 	kept := 0
 	for _, v := range vs {
 		switch {
-		case !v.Retracted.IsZero() || len(v.Tags) > 0:
+		case !v.Retracted.IsZero() || !v.Trashed.IsZero() || len(v.Tags) > 0:
 		case kept < keep:
 			kept++
 		default:
@@ -749,10 +867,11 @@ func Excess(vs []Version, keep int) []string {
 	return out
 }
 
-// prune aplica la regla tras publicar; quien mantiene la eligió, así que se firma como jighub.
+// prune aplica la regla tras publicar; quien mantiene la eligió, así que se firma como jighub. Con un número que bajó un
+// agente, lo que sobra va a la papelera.
 func (s *Service) prune(ctx context.Context, p store.Project, pkg Package, vs []Version) {
 	for _, v := range Excess(vs, pkg.Keep) {
-		if err := s.retract(ctx, p, pkg, v, "jighub (conservar las últimas)"); err != nil {
+		if err := s.drop(ctx, p, pkg, v, "jighub (conservar las últimas)", !pkg.KeepByAgent); err != nil {
 			logWarn(ctx, "no se pudo retirar una versión vieja", err)
 			return
 		}

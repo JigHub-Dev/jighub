@@ -48,12 +48,15 @@ type ChangeFilter struct {
 	Kind              string   // "" | land | revert | import
 	Since, Until      time.Time
 	Before            int64 // antes:@N, sin incluirlo; 0: desde la punta
+	// Under deja solo los que tocaron ese archivo o algo dentro de esa carpeta (ruta:, solo entre proyectos: en el Tronco va
+	// en su campo). Sale del índice de rutas.
+	Under string
 }
 
 // Active dice si hay algo que filtrar.
 func (f ChangeFilter) Active() bool {
 	return len(f.Words)+len(f.Not)+len(f.Tasks)+len(f.Agents)+len(f.NotAgents)+len(f.People)+len(f.NotPeople) > 0 || f.Kind != "" ||
-		!f.Since.IsZero() || !f.Until.IsZero() || f.Before > 0
+		!f.Since.IsZero() || !f.Until.IsZero() || f.Before > 0 || f.Under != ""
 }
 
 var foldAccents = strings.NewReplacer("á", "a", "à", "a", "ä", "a", "é", "e", "è", "e", "ë", "e", "í", "i", "ì", "i", "ï", "i",
@@ -188,6 +191,7 @@ WHERE i.project_id = $1 AND i.tx > $2 AND i.tx < $3
   AND (NOT $12::boolean OR i.tx = ANY($13::bigint[]))
   AND (cardinality($16::text[]) = 0 OR lower(coalesce(human, '')) = ANY($16::text[]))
   AND NOT (lower(coalesce(human, '')) = ANY($17::text[]))
+  AND ($18::text = '' OR EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx AND (t.path = $18 OR starts_with(t.path, $18 || '/'))))
 ORDER BY i.tx DESC
 LIMIT $14`
 
@@ -219,7 +223,7 @@ func ProjectChanges(ctx context.Context, db DB, project uuid.UUID, f ChangeFilte
 	}
 	rows, err := db.Query(ctx, changesSQL, project, after, before, f.Kind, append([]string{}, f.Agents...), append([]string{}, f.NotAgents...),
 		since, until, likeContains(f.Words), likeContains(f.Not), likeContains(f.Tasks), restrict, only, limit, maxMotive,
-		append([]string{}, f.People...), append([]string{}, f.NotPeople...))
+		append([]string{}, f.People...), append([]string{}, f.NotPeople...), f.Under)
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +248,8 @@ type ProjectChangeHits struct {
 	Target
 	Changes []Change
 	Older   int64 // con antes:@Older se sigue hacia atrás; 0: no queda nada
+	// pathsUpTo: buscando con ruta:, el índice de rutas va atrasado y solo se miró hasta este @N.
+	pathsUpTo int64
 }
 
 // ChangesAcross es el resultado de una tanda. Todas sus cifras son de proyectos que quien busca puede leer.
@@ -269,7 +275,12 @@ func ChangesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querie
 	if len(after) <= maxAfter {
 		rng.After = after
 	}
+	rest, under, err := splitPath(rest)
+	if err != nil {
+		return ChangesAcross{}, err
+	}
 	f, err := ParseChanges(rest)
+	f.Under = under
 	switch {
 	case err != nil:
 		return ChangesAcross{}, err
@@ -321,6 +332,9 @@ func ChangesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querie
 			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why})
 			continue
 		}
+		if hits.pathsUpTo > 0 {
+			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: "lo posterior a @" + strconv.FormatInt(hits.pathsUpTo, 10) + " aún no tiene sus rutas leídas"})
+		}
 		res.Searched++
 		res.Matches += len(hits.Changes)
 		if len(hits.Changes) > 0 || hits.Older > 0 {
@@ -342,13 +356,19 @@ func changesIn(ctx context.Context, db DB, t Target, f ChangeFilter, limit int) 
 		return h, "no está enlazado con jig", nil
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
-	var tip int64
-	err := db.QueryRow(ctx, `SELECT indexed_tip FROM trunk_index_state WHERE project_id = $1`, p.ID).Scan(&tip)
+	var tip, touch int64
+	err := db.QueryRow(ctx, `SELECT indexed_tip, touch_tip FROM trunk_index_state WHERE project_id = $1`, p.ID).Scan(&tip, &touch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return h, "su historia todavía no se ha leído", nil
 	}
 	if err != nil {
 		return h, "", err
+	}
+	if f.Under != "" && touch < tip { // más allá, «no tocó esa ruta» sería mentira
+		if touch == 0 {
+			return h, "sus rutas todavía no se han leído", nil
+		}
+		tip, h.pathsUpTo = touch, touch
 	}
 	high := tip + 1
 	if f.Before > 0 && f.Before < high {
@@ -368,4 +388,28 @@ func changesIn(ctx context.Context, db DB, t Target, f ChangeFilter, limit int) 
 	}
 	h.Changes = found
 	return h, "", nil
+}
+
+// splitPath aparta ruta: de la consulta entre proyectos: un archivo o una carpeta, sin comodines.
+func splitPath(raw string) (rest, under string, err error) {
+	var keep []string
+	for left := strings.TrimLeft(raw, " \t"); left != ""; left = strings.TrimLeft(left, " \t") {
+		tok, after := nextToken(left)
+		left = after
+		key, val, found := strings.Cut(tok, ":")
+		if k := strings.ToLower(key); !found || val == "" || (k != "ruta" && k != "path") {
+			keep = append(keep, tok)
+			continue
+		}
+		val = strings.Trim(strings.Trim(val, `"`), "/")
+		val = strings.TrimSuffix(strings.TrimSuffix(val, "/**"), "/*")
+		switch {
+		case under != "":
+			return "", "", &QueryError{Reason: "Solo vale una ruta:.", Hint: "Busca cada carpeta por separado."}
+		case val == "" || strings.ContainsAny(val, "*?"):
+			return "", "", &QueryError{Reason: "ruta: aquí es un archivo o una carpeta, sin comodines.", Hint: "Por ejemplo ruta:internal/auth."}
+		}
+		under = val
+	}
+	return strings.Join(keep, " "), under, nil
 }

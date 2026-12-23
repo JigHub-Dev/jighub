@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/api"
@@ -14,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/deployments"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 func (f *fixture) withDeployments(t *testing.T) *deployments.Service {
@@ -128,17 +130,20 @@ func TestDeploymentsAPI(t *testing.T) {
 	if code, obj, _ := f.send("POST", url+"/status", botDep, `{"state":"en_curso"}`); code != 409 {
 		t.Fatalf("sin visto bueno: %d %v", code, obj)
 	}
-	if code, obj, _ := f.send("POST", url+"/approve", botDep, ""); code != 403 {
-		t.Fatalf("un agente no aprueba: %d %v", code, obj)
+	// Por la API no decide ningún token, ni el personal ni el de un agente: se hace en la web.
+	for name, tok := range map[string]string{"agente": botDep, "quien lo pidió": anaOK, "otra persona": carlaOK} {
+		for _, what := range []string{"/approve", "/reject"} {
+			if code, obj, _ := f.send("POST", url+what, tok, ""); code != 403 || errCode(obj) != "approve_on_web" {
+				t.Fatalf("%s %s: %d %v", name, what, code, obj)
+			}
+		}
 	}
-	if code, obj, _ := f.send("POST", url+"/approve", anaOK, ""); code != 403 || errCode(obj) != "own_change" {
-		t.Fatalf("lo de su agente: %d %v", code, obj)
-	}
-	if code, obj, _ := f.send("POST", url+"/approve", carlaOK, ""); code != 200 || obj["state"] != "autorizado" || obj["decided_by"] != "carla" {
-		t.Fatalf("visto bueno: %d %v", code, obj)
-	}
-	if code, obj, _ := f.send("POST", url+"/reject", carlaOK, `{"note":"no"}`); code != 409 {
-		t.Fatalf("decidir dos veces: %d %v", code, obj)
+	id := uuid.MustParse(obj["id"].(string))
+	_, err := svc.Decide(ctx, f.pub, whoOf(f.ana), id, true, "", 0)
+	wantKind(t, "lo de su agente", err, deployments.KindForbidden, "own_change")
+	// Con su sesión, como en la web, otra persona sí.
+	if d, err := svc.Decide(ctx, f.pub, whoOf(carla), id, true, "", 0); err != nil || d.State != deployments.StateAuthorized || d.DecidedBy != "carla" {
+		t.Fatalf("visto bueno: %+v %v", d, err)
 	}
 
 	// Lo que hay en cada sitio, y el historial.
@@ -284,5 +289,30 @@ func TestDeploymentsRules(t *testing.T) {
 	all, _, err := svc.History(ctx, f.pub, nil, nil, 0)
 	if err != nil || len(all) != 5 {
 		t.Fatalf("historial: %d %v", len(all), err)
+	}
+}
+
+func TestElTopeDeDesplieguesDiceCuandoVuelve(t *testing.T) {
+	f := setup(t)
+	svc := f.withDeployments(t)
+	ctx := context.Background()
+	f.seedTrunk(t, f.pub, 5)
+	f.projectRole(t, f.pub, f.ana, "maintainer")
+	ana := whoOf(f.ana)
+	if _, _, err := svc.SaveEnvironment(ctx, f.pub, ana, deployments.EnvironmentInput{Name: "pruebas"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Request(ctx, f.pub, ana, deployments.Request{Environment: "pruebas", Tx: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO deployments (project_id, environment_id, tx, state, rollback, log_url, note, requested_by_id, requested_by, requested_agent, token_name, responsible_ids, replaces_tx)
+		SELECT project_id, environment_id, tx, state, rollback, log_url, note, requested_by_id, requested_by, requested_agent, token_name, responsible_ids, replaces_tx
+		FROM deployments, generate_series(2, $1::int) WHERE project_id = $2`, deployments.MaxPerDay, f.pub.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.Request(ctx, f.pub, ana, deployments.Request{Environment: "pruebas", Tx: 3})
+	wantKind(t, "tope del día", err, deployments.KindRate, "rate_limited")
+	if d := tope.RetryIn(err); d <= 0 || d > 24*time.Hour {
+		t.Fatalf("falta la espera: %v", d)
 	}
 }

@@ -21,11 +21,14 @@
 package codeowners
 
 import (
+	"context"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/ajeno"
 )
 
 // Rule es una línea útil del archivo.
@@ -93,6 +96,14 @@ const (
 
 // Parse lee el texto de un CODEOWNERS. Nunca falla: lo que no entiende lo anota en Warnings.
 func Parse(src string) *File {
+	f, err := ajeno.Analizar(context.Background(), "codeowners", len(src), ajeno.Tope, ajeno.Plazo, func() (*File, error) { return parseHere(src), nil })
+	if err != nil {
+		return Unread(0, "no se pudo analizar")
+	}
+	return f
+}
+
+func parseHere(src string) *File {
 	f := &File{}
 	patternBytes := 0
 	for i, raw := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
@@ -216,6 +227,15 @@ func (r *Rule) compile() bool {
 			b.WriteString("/")
 		}
 	}
+	// Alcanzar una carpeta es alcanzar lo de dentro (salvo `docs/*`), y con `/` al final solo cuenta como carpeta. Va en la
+	// propia expresión: probar cada carpeta de una ruta muy honda, regla a regla, cuesta el cuadrado de su largo.
+	switch {
+	case r.onlyFile:
+	case r.dirOnly:
+		b.WriteString("/(?s:.*)")
+	default:
+		b.WriteString("(?:/(?s:.*))?")
+	}
 	b.WriteString("$")
 	re, err := regexp.Compile(b.String())
 	if err != nil {
@@ -239,10 +259,11 @@ func segRegex(s string) string {
 		case '\\':
 			if i+1 < len(s) {
 				i++
-				b.WriteString(regexp.QuoteMeta(string(s[i])))
+				b.WriteString(regexp.QuoteMeta(s[i : i+1]))
 			}
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			// Byte a byte: string(c) lo leería como un carácter y rompería «diseño/».
+			b.WriteString(regexp.QuoteMeta(s[i : i+1]))
 		}
 	}
 	return b.String()
@@ -250,38 +271,32 @@ func segRegex(s string) string {
 
 // matches dice si la regla alcanza a la ruta de un archivo.
 func (r Rule) matches(path string) bool {
-	if r.re == nil {
+	// `docs/*/` pide una carpeta y no baja a las subcarpetas: no alcanza ningún archivo.
+	if r.re == nil || r.onlyFile && r.dirOnly {
 		return false
 	}
-	if r.re.MatchString(path) && !r.dirOnly {
-		return true
-	}
-	if r.onlyFile {
-		return false
-	}
-	// ¿Alcanza a alguna carpeta que contiene el archivo? Entonces alcanza al archivo.
-	for i := 0; i < len(path); i++ {
-		if path[i] == '/' && r.re.MatchString(path[:i]) {
-			return true
-		}
-	}
-	return false
+	return r.re.MatchString(path)
 }
 
 // Owners devuelve los responsables de una ruta y la línea de la regla que decidió; ok es falso si ninguna regla la
 // alcanza o si la última que la alcanza no nombra a nadie.
 func (f *File) Owners(path string) (owners []string, line int, ok bool) {
+	r, found := f.Match(path)
+	return r.Owners, r.Line, found && len(r.Owners) > 0
+}
+
+// Match es la regla que decide una ruta: la última que la alcanza, nombre o no a alguien.
+func (f *File) Match(path string) (Rule, bool) {
 	if f == nil {
-		return nil, 0, false
+		return Rule{}, false
 	}
 	path = strings.TrimPrefix(path, "/")
 	for i := len(f.Rules) - 1; i >= 0; i-- {
 		if f.Rules[i].matches(path) {
-			r := f.Rules[i]
-			return r.Owners, r.Line, len(r.Owners) > 0
+			return f.Rules[i], true
 		}
 	}
-	return nil, 0, false
+	return Rule{}, false
 }
 
 // Group son las rutas de un cambio que tocan a un mismo responsable.

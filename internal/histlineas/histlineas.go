@@ -1,14 +1,17 @@
 // Package histlineas sigue un tramo de líneas de un archivo hacia atrás por el tronco: qué @N las tocó, con qué trozo de diff,
 // hasta el que las escribió (docs/diseno/HISTORIA-DE-LINEAS.md). La autoría dice quién escribió cada línea por última vez; esto
-// dice por cuántas manos pasó el tramo, también las que solo borraron algo dentro. Solo lee: `log` por ruta y `diff` de cada @N.
+// dice por cuántas manos pasó el tramo, también las que solo borraron algo dentro. El código que un cambio movió tal cual (de otro
+// archivo o de otro sitio del mismo) se sigue hasta donde estaba. Solo lee: `log` por ruta y `diff` de cada @N.
 package histlineas
 
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"jighub/internal/claves"
@@ -32,6 +35,11 @@ const (
 	maxRunes = 400     // una línea más larga se corta
 	pageSize = 50
 	maxTime  = 8 * time.Second
+
+	// minMoved son las letras y números que debe tener un tramo para darlo por movido: menos coincide por azar (una llave, un
+	// `return nil`). maxMoveSources es cuántos archivos del mismo @N se miran buscando de dónde salió.
+	minMoved       = 40
+	maxMoveSources = 20
 )
 
 // Gate reparte los recorridos a la vez: cada uno son muchas peticiones seguidas a jig. Uno por dos huecos por persona.
@@ -41,6 +49,13 @@ var Gate = tope.New(6, 2, 5*time.Second)
 type Source interface {
 	LogQuery(ctx context.Context, project string, q jigd.LogQuery) (jigd.LogPage, error)
 	DiffPath(ctx context.Context, project string, tx any, path string) (jigd.Diff, error)
+	DiffStat(ctx context.Context, project string, tx uint64) (jigd.Diff, error)
+}
+
+// Moved es de dónde venían las líneas que un cambio movió: la ruta y el tramo tal como estaban justo antes de él.
+type Moved struct {
+	Path     string
+	From, To int
 }
 
 // Point es desde dónde se mira: las líneas From..To (desde 1, incluidas) de Path tal como están en @Tx.
@@ -69,8 +84,10 @@ type Step struct {
 	Added, Removed int
 	// Born: antes de este cambio el tramo no existía.
 	Born bool
-	Rows []Row
-	More int // filas que no caben en MaxRows
+	// Moved: el cambio no escribió estas líneas, las trajo tal cual de aquí; el recorrido sigue allí.
+	Moved *Moved
+	Rows  []Row
+	More  int // filas que no caben en MaxRows
 }
 
 // Stop dice por qué se dejó de mirar.
@@ -199,9 +216,19 @@ func Walk(ctx context.Context, src Source, project string, at Point) (Result, er
 				return stop(StopUnreadable, rec.Tx)
 			}
 			oldFrom, oldTo, touched := back(blocks, from, to)
-			born := f.Op == "add" || oldTo < oldFrom
+			var moved *Moved
+			if text, ok := arrived(lines, from, to); ok {
+				own := path
+				if f.Op == "rename" && f.OldPath != "" {
+					own = f.OldPath
+				}
+				if moved, err = movedFrom(ctx, src, project, rec.Tx, path, own, lines, text, &res.Looked, began); err != nil {
+					return res, err
+				}
+			}
+			born := moved == nil && (f.Op == "add" || oldTo < oldFrom)
 			if touched || born {
-				step := Step{Record: rec, Path: path, From: from, To: to, Born: born}
+				step := Step{Record: rec, Path: path, From: from, To: to, Born: born, Moved: moved}
 				if f.Op == "rename" {
 					step.OldPath = f.OldPath
 				}
@@ -210,6 +237,10 @@ func Walk(ctx context.Context, src Source, project string, at Point) (Result, er
 			}
 			if born {
 				return stop(StopBorn, rec.Tx)
+			}
+			if moved != nil {
+				path, from, to, upTo, renamed = moved.Path, moved.From, moved.To, rec.Tx-1, true
+				break
 			}
 			from, to = oldFrom, oldTo
 			if to-from+1 > MaxLines {
@@ -244,6 +275,113 @@ func fileOf(d jigd.Diff, path string) (jigd.FileDiff, bool) {
 		}
 	}
 	return jigd.FileDiff{}, false
+}
+
+// words cuenta las letras y números de una línea.
+func words(s string) (n int) {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// arrived es el texto del tramo a..b del lado nuevo cuando este diff lo puso entero: están todas sus líneas y son nuevas las que
+// dicen algo (una llave o una línea en blanco pueden quedar como contexto). ok solo si hay bastante como para buscarlo.
+func arrived(lines []line, a, b int) (text []string, ok bool) {
+	next, n := a, 0
+	for _, l := range lines {
+		if l.kind == '-' || l.new < a || l.new > b {
+			continue
+		}
+		w := words(l.text)
+		if l.new != next || (w > 0 && l.kind != '+') {
+			return nil, false
+		}
+		next, n, text = next+1, n+w, append(text, l.text)
+	}
+	return text, next == b+1 && n >= minMoved
+}
+
+// taken busca text, seguido y tal cual, en lo que este diff tenía antes: las líneas que dicen algo tienen que haberse quitado.
+func taken(lines []line, text []string) (from int, ok bool) {
+	old := make([]line, 0, len(lines))
+	for _, l := range lines {
+		if l.kind != '+' {
+			old = append(old, l)
+		}
+	}
+next:
+	for i := 0; i+len(text) <= len(old); i++ {
+		for j, t := range text {
+			if l := old[i+j]; l.text != t || l.old != old[i].old+j || (l.kind != '-' && words(t) > 0) {
+				continue next
+			}
+		}
+		return old[i].old, true
+	}
+	return 0, false
+}
+
+// movedFrom busca en el mismo @N de dónde salieron las líneas: primero en el propio archivo (own, con el nombre que tenía antes) y
+// después en los que perdieron al menos tantas, los borrados delante. Cada diff mirado cuenta en looked. nil: no vienen de otro sitio.
+func movedFrom(ctx context.Context, src Source, project string, tx uint64, path, own string, lines []line, text []string, looked *int, began time.Time) (*Moved, error) {
+	at := func(p string, from int) *Moved { return &Moved{Path: p, From: from, To: from + len(text) - 1} }
+	if from, ok := taken(lines, text); ok {
+		return at(own, from), nil
+	}
+	said := 0
+	for _, t := range text {
+		if words(t) > 0 {
+			said++
+		}
+	}
+	all, err := src.DiffStat(ctx, project, tx)
+	if err != nil {
+		return nil, err
+	}
+	files := slices.Clone(all.Files)
+	slices.SortStableFunc(files, func(a, b jigd.FileDiff) int {
+		switch {
+		case (a.Op == "delete") == (b.Op == "delete"):
+			return 0
+		case a.Op == "delete":
+			return -1
+		}
+		return 1
+	})
+	tried := 0
+	for _, f := range files {
+		if f.Path == path || f.Binary || f.Removed < said {
+			continue
+		}
+		if tried >= maxMoveSources || *looked >= MaxLooked || time.Since(began) > maxTime {
+			break
+		}
+		tried++
+		*looked++
+		d, err := src.DiffPath(ctx, project, tx, f.Path)
+		if err != nil {
+			return nil, err
+		}
+		g, found := fileOf(d, f.Path)
+		if !found || g.Diff == "" || len(g.Diff) > maxDiff || g.Binary {
+			continue
+		}
+		other, _, ok := parse(g.Diff)
+		if !ok {
+			continue
+		}
+		if from, ok := taken(other, text); ok {
+			prior := g.Path
+			if g.Op == "rename" && g.OldPath != "" {
+				prior = g.OldPath
+			}
+			return at(prior, from), nil
+		}
+	}
+	return nil, nil
 }
 
 // line es una línea de un tramo del diff; block, el índice de su bloque de cambios (-1 en contexto); hunk, el de su `@@`.

@@ -25,10 +25,19 @@ type sortKey struct {
 // por la columna col (desde 1; 0 o fuera de la tabla, en el orden del archivo). En una columna numérica van primero los
 // números y después lo que no lo es; las celdas vacías quedan al final en los dos sentidos. La tabla no se toca.
 func (t *Table) Select(filter string, col int, desc bool) []int {
+	return t.SelectIn(filter, 0, col, desc)
+}
+
+// SelectIn es Select mirando el filtro solo en la columna in (desde 1; 0 o fuera de la tabla, en todas).
+func (t *Table) SelectIn(filter string, in, col int, desc bool) []int {
 	want := fold(strings.TrimSpace(filter))
 	rows := make([]int, 0, len(t.Rows))
 	for i, row := range t.Rows {
-		if want == "" || slices.ContainsFunc(row, func(c string) bool { return strings.Contains(fold(c), want) }) {
+		cells := row
+		if in > 0 && in <= t.Cols {
+			cells = row[min(in-1, len(row)):min(in, len(row))] // una fila corta no tiene esa celda
+		}
+		if want == "" || slices.ContainsFunc(cells, func(c string) bool { return strings.Contains(fold(c), want) }) {
 			rows = append(rows, i)
 		}
 	}

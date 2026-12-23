@@ -57,7 +57,7 @@ func (s *Service) SSOConfig(conn store.SsoConnection) (sso.Config, error) {
 	if err != nil {
 		return sso.Config{}, errors.New("no pude abrir el secreto de la conexión: ¿cambió la clave maestra de la instalación? Guárdalo de nuevo en Seguridad")
 	}
-	return sso.Config{Issuer: conn.Issuer, ClientID: conn.ClientID, ClientSecret: string(secret)}, nil
+	return sso.Config{Issuer: conn.Issuer, ClientID: conn.ClientID, ClientSecret: string(secret), GroupsClaim: conn.GroupsAttr}, nil
 }
 
 // SSOClient devuelve el cliente OIDC (para las rutas de entrada).
@@ -79,6 +79,13 @@ type SSOState struct {
 	CallerHasSession bool
 	// CallerIsMember: quien mira es miembro (un administrador de la instalación que no lo es no queda fuera al exigir SSO).
 	CallerIsMember bool
+	// Expiries: lo que caduca de la conexión (sso_vencimientos.go).
+	Expiries []SSOExpiry
+	// Failures: las últimas entradas rechazadas (sso_diagnostico.go).
+	Failures []SSOFailure
+	// GroupRules y Teams: las reglas de grupos (sso_grupos.go) y los equipos que pueden dar.
+	GroupRules []SSOGroupRule
+	Teams      []store.ListTeamsRow
 }
 
 // SSOState lee el estado del SSO de la organización. Es de dueños.
@@ -98,11 +105,26 @@ func (s *Service) SSOState(ctx context.Context, c Caller, org store.Organization
 	switch {
 	case err == nil:
 		st.Connection = &conn
+		st.Expiries = SSOExpiries(conn, s.now())
 		if st.People, err = s.q.ListSSOMembers(ctx, store.ListSSOMembersParams{Provider: "sso:" + conn.ID.String(), OrgID: org.ID}); err != nil {
 			return st, err
 		}
 	case !errors.Is(err, pgx.ErrNoRows):
 		return st, err
+	}
+	if st.Failures, err = s.ssoFailures(ctx, org.ID); err != nil {
+		return st, err
+	}
+	if st.Connection != nil {
+		if err := s.tx(ctx, &org.ID, func(q *store.Queries) (err error) {
+			if st.GroupRules, err = ssoGroupsState(ctx, q, org.ID); err != nil {
+				return err
+			}
+			st.Teams, err = q.ListTeams(ctx, org.ID)
+			return err
+		}); err != nil {
+			return st, err
+		}
 	}
 	if st.Domains, err = s.q.ListOrgDomains(ctx, org.ID); err != nil {
 		return st, err
@@ -130,6 +152,8 @@ type SSOInput struct {
 	JIT            bool
 	AcceptedAMR    string // valores separados por comas o espacios
 	SessionHours   int
+	// SecretExpires: cuándo caduca el secreto (AAAA-MM-DD), si la dueña lo sabe. Vacío lo borra.
+	SecretExpires string
 }
 
 var amrRe = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
@@ -196,6 +220,10 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 	if err != nil {
 		return store.SsoConnection{}, err
 	}
+	secretExpires, err := ParseSecretExpiry(in.SecretExpires, s.now())
+	if err != nil {
+		return store.SsoConnection{}, err
+	}
 	var conn store.SsoConnection
 	err = s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		verified, err := q.ListVerifiedOrgDomains(ctx, org.ID)
@@ -229,6 +257,9 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 			if conn, err = q.CreateSSOConnection(ctx, store.CreateSSOConnectionParams{ID: id, OrgID: org.ID, Name: in.Name, Issuer: in.Issuer, ClientID: in.ClientID,
 				ClientSecretSealed: sealed, AllowedDomains: domains, DefaultRole: string(in.DefaultRole), JitEnabled: in.JIT, AcceptedAmr: nonNil(amr),
 				SessionHours: int32(in.SessionHours), CreatedBy: &c.Actor.ID}); err != nil {
+				return err
+			}
+			if err := q.SetSSOSecretExpiry(ctx, store.SetSSOSecretExpiryParams{ID: conn.ID, Expires: secretExpires}); err != nil {
 				return err
 			}
 			return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSOConnectionCreated, ResourceKind: "sso_connection", ResourceID: conn.ID.String(), IP: c.IP,
@@ -270,6 +301,9 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 		}
 		if conn, err = q.UpdateSSOConnection(ctx, store.UpdateSSOConnectionParams{ID: cur.ID, Name: in.Name, Issuer: cur.Issuer, ClientID: in.ClientID, ClientSecretSealed: sealed,
 			AllowedDomains: domains, DefaultRole: string(in.DefaultRole), JitEnabled: in.JIT, AcceptedAmr: nonNil(amr), SessionHours: int32(in.SessionHours), TestedAt: tested}); err != nil {
+			return err
+		}
+		if err := q.SetSSOSecretExpiry(ctx, store.SetSSOSecretExpiryParams{ID: cur.ID, Expires: secretExpires}); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSOConnectionUpdated, ResourceKind: "sso_connection", ResourceID: conn.ID.String(), IP: c.IP,
@@ -615,6 +649,28 @@ func (s *Service) RemoveOrgDomain(ctx context.Context, c Caller, org store.Organ
 			}
 			if err := q.RemoveDomainFromSSOConnection(ctx, store.RemoveDomainFromSSOConnectionParams{OrgID: org.ID, Column2: d.Domain}); err != nil {
 				return err
+			}
+		}
+		if d.VerifiedAt.Valid { // sin ningún dominio, la regla de miembros no dejaría entrar a nadie
+			on, err := q.GetOrgMemberDomainOnly(ctx, org.ID)
+			if err != nil {
+				return err
+			}
+			cur, err := q.GetOrgBySlug(ctx, org.Slug)
+			if err != nil {
+				return err
+			}
+			if on || cur.MailVerifiedDomainsOnly {
+				left, err := q.ListVerifiedOrgDomains(ctx, org.ID)
+				if err != nil {
+					return err
+				}
+				if len(left) <= 1 && on {
+					return invalid("Es el último dominio verificado y los miembros están limitados a tus dominios: apaga antes esa regla.")
+				}
+				if len(left) <= 1 { // sin ninguno, no saldría ningún aviso por correo
+					return invalid("Es el último dominio verificado y los avisos por correo solo salen a tus dominios: apaga antes esa regla.")
+				}
 			}
 		}
 		if _, err := q.DeleteOrgDomain(ctx, store.DeleteOrgDomainParams{ID: id, OrgID: org.ID}); err != nil {

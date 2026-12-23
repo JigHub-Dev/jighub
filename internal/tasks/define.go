@@ -42,8 +42,13 @@ var ErrNoSupport = errors.New("este jig todavía no sabe de tareas")
 var (
 	taskName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	paramName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
-	weekdays  = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"} // en el orden de time.Weekday
+	// El mismo nombre que admite un entorno (internal/deployments).
+	environmentName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+	weekdays        = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"} // en el orden de time.Weekday
 )
+
+// ValidName dice si name puede ser el nombre de una tarea.
+func ValidName(name string) bool { return taskName.MatchString(name) }
 
 // Param es un parámetro de una tarea: llega a la orden como PARAM_<NOMBRE>, nunca escrito dentro de ella.
 type Param struct {
@@ -68,7 +73,38 @@ type Definition struct {
 	At       string   // "HH:MM" en UTC, o vacío
 	Days     []string // "mon" … "sun"; vacío: todos
 	Params   []Param  // ordenados por nombre
-	Problem  string
+	Paths    []string // lo que se vigila para la aprobación; vacío: todo el árbol
+	// Environment es el entorno en el que la tarea despliega (`environment`); vacío: no declara ninguno.
+	Environment string
+	// Concurrency es el grupo declarado (`concurrency`); vacío: el del entorno, si despliega (Group).
+	Concurrency string
+	// ReplaceWaiting: al pedirse una, sustituye a las que esperaban turno en su grupo (`replace_waiting`).
+	ReplaceWaiting bool
+	// Needs son las tareas que tienen que haber salido bien en el mismo @N antes de que esta salga (`needs`).
+	Needs   []string
+	Problem string
+}
+
+// Group es el grupo de concurrencia: en él solo una ejecución tiene el turno. El declarado o, si no, el nombre del entorno en el
+// que despliega. Vacío: ninguno.
+func (d Definition) Group() string {
+	if d.Concurrency != "" {
+		return d.Concurrency
+	}
+	return d.Environment
+}
+
+// deployWords: «deploy», «despliegue», «despliega», «desplegar»… (y con eso, `avisar-despliegue.sh`).
+var deployWords = regexp.MustCompile(`(?i)deploy|desplieg|despleg`)
+
+// DeployWarning avisa, sin frenar nada, de una tarea que parece desplegar y no declara `environment`, así que no la para
+// ninguna regla de entornos. La heurística solo mira si su nombre o su orden hablan de desplegar: puede sobrar (una prueba
+// de un guion de despliegue) o faltar (un despliegue con otro nombre). Vacío: nada que avisar.
+func (d Definition) DeployWarning() string {
+	if d.Environment != "" || !deployWords.MatchString(d.Name) && !deployWords.MatchString(d.Run) {
+		return ""
+	}
+	return "Parece que despliega (su nombre o su orden hablan de deploy o despliegue) y no declara environment: ninguna regla de entornos la frena. Si despliega, decláralo en jig.toml."
 }
 
 // Runnable devuelve nil si la definición se puede lanzar.
@@ -82,7 +118,7 @@ func (d Definition) Runnable() error {
 // HasSecrets dice si la tarea nombra secretos: entonces solo la lanza y la acepta quien administra.
 func (d Definition) HasSecrets() bool { return len(d.Secrets) > 0 }
 
-// Fingerprint es la huella de lo que un administrador acepta: orden, secretos, disparadores, máquinas y parámetros. El orden
+// Fingerprint es la huella de lo que un administrador acepta: orden, secretos, disparadores, máquinas, parámetros y rutas. El orden
 // en que se escriben las listas no cuenta.
 func (d Definition) Fingerprint() string {
 	sorted := func(l []string) []string {
@@ -105,7 +141,13 @@ func (d Definition) Fingerprint() string {
 		At      string   `json:"at"`
 		Days    []string `json:"days"`
 		Params  []Param  `json:"params"`
-	}{d.Run, sorted(d.RunsOn), sorted(d.Secrets), sorted(d.On), d.At, sorted(d.Days), params})
+		Paths   []string `json:"paths,omitempty"`
+		Env     string   `json:"environment,omitempty"`
+		Group   string   `json:"concurrency,omitempty"`
+		Replace bool     `json:"replace_waiting,omitempty"`
+		Needs   []string `json:"needs,omitempty"`
+	}{d.Run, sorted(d.RunsOn), sorted(d.Secrets), sorted(d.On), d.At, sorted(d.Days), params, slices.Sorted(slices.Values(d.Paths)), d.Environment,
+		d.Concurrency, d.ReplaceWaiting, slices.Sorted(slices.Values(d.Needs))})
 	if err != nil { // solo hay textos: no puede pasar
 		return ""
 	}
@@ -198,12 +240,79 @@ func Load(ctx context.Context, jig Jig, jigdProject string, tx uint64) (Defs, er
 		d.Tasks = append(d.Tasks, parse(t.Name, t.Table))
 	}
 	sort.Slice(d.Tasks, func(i, j int) bool { return d.Tasks[i].Name < d.Tasks[j].Name })
+	checkNeeds(d.Tasks)
 	for i := MaxTasks; i < len(d.Tasks); i++ {
 		if d.Tasks[i].Problem == "" {
 			d.Tasks[i].Problem = fmt.Sprintf("el proyecto declara más de %d tareas", MaxTasks)
 		}
 	}
 	return d, nil
+}
+
+// checkNeeds marca las tareas que piden una que no existe o que, siguiendo `needs`, acaban pidiéndose a sí mismas.
+func checkNeeds(list []Definition) {
+	index := map[string]int{}
+	for i, t := range list {
+		index[t.Name] = i
+	}
+	for i := range list {
+		t := &list[i]
+		seen := map[string]bool{}
+		var loops func(needs []string) bool
+		loops = func(needs []string) bool {
+			for _, n := range needs {
+				if n == t.Name {
+					return true
+				}
+				j, ok := index[n]
+				if !ok || seen[n] {
+					continue
+				}
+				seen[n] = true
+				if loops(list[j].Needs) {
+					return true
+				}
+			}
+			return false
+		}
+		if t.Problem != "" {
+			continue
+		}
+		for _, n := range t.Needs {
+			if _, ok := index[n]; !ok {
+				t.Problem = fmt.Sprintf("`needs` nombra «%s», que no es una tarea de este jig.toml", n)
+			}
+		}
+		if loops(t.Needs) {
+			t.Problem = fmt.Sprintf("`needs` forma un ciclo: «%s» acaba pidiéndose a sí misma", t.Name)
+		}
+	}
+}
+
+// ordered pone cada tarea detrás de las que pide: lo que sale solo en la misma vuelta se crea en ese orden.
+func ordered(list []Definition) []Definition {
+	index := map[string]int{}
+	for i, t := range list {
+		index[t.Name] = i
+	}
+	out, seen := make([]Definition, 0, len(list)), map[string]bool{}
+	var add func(t Definition)
+	add = func(t Definition) {
+		if seen[t.Name] {
+			return
+		}
+		seen[t.Name] = true
+		for _, n := range t.Needs {
+			if i, ok := index[n]; ok {
+				add(list[i])
+			}
+		}
+		out = append(out, t)
+	}
+	for _, t := range list {
+		add(t)
+	}
+	return out
 }
 
 // parse lee una tabla. El primer fallo queda en Problem; lo demás se sigue leyendo para que la pantalla lo enseñe.
@@ -234,6 +343,52 @@ func parse(name string, table map[string]any) Definition {
 		return out
 	}
 	d.RunsOn, d.Files, d.Secrets, d.On, d.Days = list("runs_on"), list("files"), list("secrets"), list("on"), list("days")
+	d.Needs = list("needs")
+	for i, n := range d.Needs {
+		if !taskName.MatchString(n) || slices.Contains(d.Needs[:i], n) {
+			bad("`needs` son nombres de otras tareas, sin repetir")
+		}
+	}
+	if _, ok := table["paths"]; ok {
+		given := list("paths")
+		if len(given) == 0 || len(given) > MaxPaths {
+			bad("`paths` son de 1 a %d rutas", MaxPaths)
+		}
+		for _, w := range given {
+			c, ok := cleanWatch(w)
+			if !ok {
+				bad("`paths` son rutas relativas del proyecto, sin comodines: «%s» no vale", w)
+				continue
+			}
+			d.Paths = append(d.Paths, c)
+		}
+	}
+	if v, ok := table["environment"]; ok {
+		s, _ := v.(string)
+		if !environmentName.MatchString(s) {
+			bad("`environment` es el nombre de un entorno: minúsculas, números y guiones, hasta 40")
+		} else {
+			d.Environment = s
+		}
+	}
+	if v, ok := table["concurrency"]; ok {
+		s, _ := v.(string)
+		if !taskName.MatchString(s) {
+			bad("`concurrency` es el nombre de un grupo: letras, números, guion y guion bajo, hasta 64")
+		} else {
+			d.Concurrency = s
+		}
+	}
+	if v, ok := table["replace_waiting"]; ok {
+		b, isBool := v.(bool)
+		if !isBool {
+			bad("`replace_waiting` es true o false")
+		}
+		d.ReplaceWaiting = b
+		if b && d.Group() == "" {
+			bad("`replace_waiting` sustituye a la que espera en un grupo: declara `concurrency` o `environment`")
+		}
+	}
 	if v, ok := table["timeout_s"]; ok {
 		n, ok := whole(v)
 		if !ok || n < 1 || n > MaxTimeout {

@@ -1,0 +1,94 @@
+package web
+
+import (
+	"path"
+	"strconv"
+
+	"jighub/internal/web/ui"
+)
+
+// Confirmar una restauración (code_restaurar.go): lo que cambia, el motivo y el botón. No hay cuadro de texto del archivo.
+templ restorePage(vm RestoreVM) {
+	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+		<div class="pagina pagina-edicion" hx-boost="false">
+			<header class="pagina-cab">
+				<div>
+					<h1 class="mono-titulo">{ "Restaurar " + path.Base(vm.Path) }</h1>
+					<p>
+						if vm.Direct {
+							Al confirmar, <span class="mono">{ vm.Path }</span> queda en principal tal cual estaba en { vm.Source() }, en un cambio nuevo a nombre de tu cuenta.
+						} else {
+							Aquí no entras directo al tronco: al confirmar se crea una propuesta que deja <span class="mono">{ vm.Path }</span> como estaba en { vm.Source() }.
+						}
+					</p>
+				</div>
+			</header>
+			@zoneNoteView(vm.Zone)
+			@zoneUnsureView(vm.ZoneUnsure)
+			if vm.Alert != "" {
+				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
+			}
+			<section class="caja ed-cambios" aria-labelledby="ed-cambios-t">
+				<header class="caja-cab">
+					<h2 id="ed-cambios-t">
+						if vm.Recreates && vm.Elsewhere() {
+							El archivo no está en principal: se crea
+						} else if vm.Recreates {
+							El archivo se vuelve a crear
+						} else {
+							Cambios contra { at(vm.Tip) }
+						}
+					</h2>
+					if vm.NoDiff == "" {
+						<span class="ed-cuenta">
+							<span class="ed-mas">+{ strconv.Itoa(vm.Added) }</span>
+							<span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span>
+						</span>
+					}
+				</header>
+				if vm.NoDiff != "" {
+					<p class="ed-vacio">{ vm.NoDiff }</p>
+				} else if len(vm.Diff) == 0 {
+					<p class="ed-vacio">El texto es el mismo: solo cambian los saltos de línea o el permiso de ejecución.</p>
+				} else {
+					@diffView(vm.Diff, "Cambios del archivo")
+				}
+				if vm.Hidden > 0 {
+					<p class="ed-vacio">Y { plural(vm.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+				}
+			</section>
+			<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) }>
+				<input type="hidden" name="de" value={ vm.Source() }/>
+				<input type="hidden" name="visto" value={ vm.Seen }/>
+				<fieldset class="ed-guardar">
+					<legend>Confirmar la restauración</legend>
+					<div class="campo">
+						<label for="ed-motivo">{ vm.MotiveLabel() }</label>
+						<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off"/>
+					</div>
+					<div class="campo">
+						<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+						<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
+					</div>
+					if vm.Secret {
+						<label class="opcion">
+							<input type="checkbox" name="secreto" value={ vm.Path }/>
+							<span>No es una clave: restaurarlo igual.</span>
+						</label>
+					}
+					if vm.SoleApprover {
+						<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>Todavía no se ha restaurado. En este proyecto solo puede aprobar una persona: si proteges esta zona, lo que esa persona o sus agentes escriban en ella no lo podrá aprobar nadie, solo retirarlo. Conviene invitar antes a alguien como mantenedor (Ajustes → Acceso del proyecto). Para protegerla igual, vuelve a pulsar «{ vm.SaveLabel() }».</span></p>
+						<input type="hidden" name="zona_sola" value="1"/>
+					}
+					<div class="form-acciones">
+						<button class="btn btn-primario" type="submit">{ vm.SaveLabel() }</button>
+						if vm.Direct {
+							<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+						}
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+					</div>
+				</fieldset>
+			</form>
+		</div>
+	}
+}

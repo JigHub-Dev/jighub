@@ -24,6 +24,6 @@ Solo lo de los proyectos que marques al registrarla o le añadas después desde 
 
 En un proyecto que marcaste corre lo que entra en su tronco, lo hayas escrito tú o cualquiera con permiso para entrar cambios ahí. Marca solo proyectos en cuya gente confíes.
 
-Lo que propone alguien sin ese permiso no llega a tu máquina hasta que tú lo apruebas en la propuesta («Aprobar correr las pruebas»). Nadie más puede aprobarlo por ti, y mientras tanto la propuesta se ve «sin probar». Si al proyecto lo prueban máquinas de dos personas, esas propuestas quedan sin probar. Unir una propuesta mete su código en el tronco, y el tronco sí se prueba.
+Lo que propone alguien sin ese permiso no llega a tu máquina hasta que tú lo apruebas en la propuesta («Aprobar correr las pruebas», o `jh propuesta aprobar-pruebas org/proyecto 7 --version 2`). Nadie más puede aprobarlo por ti, y mientras tanto la propuesta se ve «sin probar». La aprobación vale para esa versión: si suben otra, hay que darla de nuevo y te llega un aviso. Si al proyecto lo prueban máquinas de dos personas, esas propuestas quedan sin probar. Unir una propuesta mete su código en el tronco, y el tronco sí se prueba.
 
 Un proyecto sin ninguna máquina asignada no usa la de nadie: queda «sin probar».

@@ -22,8 +22,9 @@ templ globalCodePage(vm GlobalCodeVM) {
 					<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
 					<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>Distinguir mayúsculas</span></label>
 					<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>Palabra completa</span></label>
+					<label class="marca-fila"><input type="checkbox" name="nombres" value="1" checked?={ vm.Names }/> <span>Solo nombres de archivo</span></label>
 				</div>
-				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>ruta:src</code> <code>-ruta:vendor</code> <code>lenguaje:go</code> <code>agente:ana</code>. <a href="/ayuda/buscar-codigo">Cómo funciona</a></p>
+				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>ruta:src</code> <code>-ruta:vendor</code> <code>archivo:server.go</code> <code>lenguaje:go</code> <code>-lenguaje:markdown</code> <code>agente:ana</code> <code>contiene:ctx</code> <code>-contiene:"nolint"</code>. <a href="/ayuda/buscar-codigo">Cómo funciona</a></p>
 			</form>
 			if vm.ErrReason != "" {
 				<div class="busq-error" role="alert">
@@ -39,6 +40,9 @@ templ globalCodePage(vm GlobalCodeVM) {
 			if vm.Done {
 				<div class="busq-resumen" role="status">
 					<p><strong>{ vm.Headline }</strong> <span class="mut">{ vm.Summary }</span></p>
+					if !vm.Names {
+						@globalCodeSave(vm)
+					}
 					if vm.Stopped != "" {
 						<p class="busq-nota busq-parcial">{ vm.Stopped }</p>
 					}
@@ -55,11 +59,16 @@ templ globalCodePage(vm GlobalCodeVM) {
 							}
 							<a href={ templ.SafeURL(p.SearchURL) }>Ver todo en este proyecto</a>
 						</p>
-						<ul class="res-codigo busq-lista">
-							for _, f := range p.Files {
-								@textFile(f)
-							}
-						</ul>
+						for _, f := range p.Named {
+							<p class="busq-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a></p>
+						}
+						if len(p.Files) > 0 {
+							<ul class="res-codigo busq-lista">
+								for _, f := range p.Files {
+									@textFile(f)
+								}
+							</ul>
+						}
 					</section>
 				}
 				if len(vm.Unsearched) > 0 {
@@ -85,4 +94,21 @@ templ globalCodePage(vm GlobalCodeVM) {
 			}
 		</div>
 	}
+}
+
+templ globalCodeSave(vm GlobalCodeVM) {
+	<form method="post" action="/ajustes/busquedas">
+		<input type="hidden" name="q" value={ vm.Q }/>
+		if vm.Regex {
+			<input type="hidden" name="re" value="1"/>
+		}
+		if vm.Case {
+			<input type="hidden" name="may" value="1"/>
+		}
+		if vm.Word {
+			<input type="hidden" name="pal" value="1"/>
+		}
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si aparece algo nuevo", Icon: "bell", Type: "submit"})
+		<a href="/ajustes/busquedas">Búsquedas guardadas</a>
+	</form>
 }

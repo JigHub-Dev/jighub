@@ -16,6 +16,16 @@ import (
 	"jighub/internal/store"
 )
 
+// openProject es que el proyecto (alias p) no esté cerrado a todos (authz.Resource.Closed). publicProject es lo que cumple para
+// enseñarse a cualquiera: público y sin apartar (authz.Hidden). La cuarentena no toca la visibilidad: filtrar solo por
+// «public» lo enseña. listedProject además pidió aparecer en Explorar. publicFork es publicProject con el alias f.
+const (
+	openProject   = `p.quarantined_at IS NULL AND p.restore_closed_at IS NULL`
+	publicProject = `p.visibility = 'public' AND p.jigd_doubt_ms IS NULL AND ` + openProject
+	listedProject = publicProject + ` AND p.listed`
+	publicFork    = `f.visibility = 'public' AND f.jigd_doubt_ms IS NULL AND f.quarantined_at IS NULL AND f.restore_closed_at IS NULL`
+)
+
 // ErrNotSeen es la respuesta común a «no existe» y «no lo puedes ver»: quien llama contesta lo mismo en los dos casos.
 var ErrNotSeen = errors.New("no existe o no tienes acceso")
 
@@ -57,6 +67,10 @@ func (s *Service) readsInOrg(ctx context.Context, actor authz.Actor, orgID uuid.
 // responsable lo activó (o quien mira es su responsable, un miembro de su organización o quien administra). actor es
 // authz.Anonymous() sin cuenta. Con un token, ser miembro cuenta solo si el token llega a esa organización.
 func (s *Service) CanSeeProfile(ctx context.Context, actor authz.Actor, who store.User) bool {
+	// Una cuenta dada de baja que volvió con un respaldo no existe para nadie, tampoco para quien administra.
+	if who.QuarantinedAt.Valid {
+		return false
+	}
 	if !actor.IsAnonymous() && (actor.ID == who.ID || actor.Admin && !bounded(actor, uuid.Nil)) {
 		return true
 	}

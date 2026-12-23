@@ -3,6 +3,8 @@ package web
 // Discusiones de la organización (docs/COMUNIDAD-WEB.md). No hay otras discusiones: salen de un proyecto de la organización
 // que elige un dueño, con sus permisos y su moderación. Quien no puede leer ese proyecto, o si las tiene apagadas, no ve
 // enlace ni contenido, y /orgs/{org}/discusiones le responde como lo que no existe.
+// Aparte, /orgs/{org}/todas-las-discusiones junta las de todos sus proyectos que quien mira puede leer
+// (org_discusiones_todas.go).
 
 import (
 	"context"
@@ -26,6 +28,7 @@ func init() {
 
 func (s *Server) registerOrgDiscusiones(g *http.ServeMux) {
 	g.HandleFunc("GET /orgs/{org}/discusiones", s.orgDiscussionsGo)
+	g.HandleFunc("GET /orgs/{org}/todas-las-discusiones", s.textGate(s.orgAllDiscussions))
 	g.HandleFunc("POST /orgs/{org}/presentacion/discusiones", s.acct(s.orgDiscussionsSave))
 }
 
@@ -60,6 +63,11 @@ func (s *Server) orgWalled(ctx context.Context, org store.Organization, actor au
 	}
 	if org.RequireSso {
 		if blocked, err := s.authz.SSOBlocked(ctx, actor, org.ID); err != nil || blocked {
+			return true
+		}
+	}
+	if org.SessionMaxHours > 0 {
+		if blocked, err := s.authz.SessionTooOld(ctx, actor, org.ID); err != nil || blocked {
 			return true
 		}
 	}

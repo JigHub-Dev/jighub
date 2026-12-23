@@ -63,12 +63,20 @@ templ projectCards(cards []CardVM, empty string) {
 						if c.Private != "" {
 							@ui.PillIcon("neutro", "lock", closingOr(ctx, "", c.Jig, c.Private))
 						}
+						if c.HelpWanted > 0 {
+							<a href={ templ.SafeURL(c.Href + "/contribuir") } title={ helpWantedTitle(c.HelpWanted) }>
+								@ui.PillIcon("accion", "users", "Busca ayuda")
+							</a>
+						}
 					</div>
 					if c.Description != "" {
 						<p class="tarjeta-desc">{ c.Description }</p>
 					}
 					@topicChips(c.Topics)
 					<ul class="tarjeta-datos" role="list">
+						if c.Upstream != "" {
+							<li>@ui.Icon("git-fork")<span>{ c.Upstream }</span></li>
+						}
 						<li class={ "dato-verde", "verde-" + c.GreenKind }>
 							if c.GreenKind == "ok" {
 								@ui.Icon("circle-check")
@@ -167,7 +175,14 @@ templ orgActions(vm OrgProfileVM, report bool) {
 		if vm.DesignSee != "" {
 			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver el diseño propio", Href: vm.DesignSee})
 		}
+		if vm.Follows && vm.Discussions != nil {
+			@orgAnnouncementsToggle(vm)
+		}
 		@orgDiscussionsLink(vm.Discussions)
+		if vm.Discussions == nil && vm.AllDiscussions != "" {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Discusiones de sus proyectos", Href: vm.AllDiscussions, Icon: "messages-square"})
+		}
+		@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Hoja de ruta", Href: "/orgs/" + vm.Org.Slug + "/hoja-de-ruta", Icon: "clock"})
 		if vm.Sponsor != nil {
 			@sponsorButton(vm.Sponsor.Href, vm.Sponsor.Label)
 		}
@@ -175,6 +190,7 @@ templ orgActions(vm OrgProfileVM, report bool) {
 			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Patrocinio", Href: vm.SponsorManage, Icon: "heart"})
 		}
 		if vm.IsMember {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Avisos de dependencias", Href: "/orgs/" + vm.Org.Slug + "/dependencias", Icon: "triangle-alert"})
 			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Administrar", Href: "/orgs/" + vm.Org.Slug, Icon: "ajustes"})
 		} else if report {
 			@reportLink("/" + vm.Org.Slug)
@@ -183,19 +199,20 @@ templ orgActions(vm OrgProfileVM, report bool) {
 }
 
 templ orgProfilePage(vm OrgProfileVM) {
-	@ui.Shell(shellProps(ctx, vm.Page, "")) {
+	@ui.Shell(withFeed(shellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Org.Name)) {
 		<div class="pagina pagina-perfil">
 			<div class="perfil">
 				<header class="perfil-quien">
-					<span class="avatar-org-xl">
-						@ui.AvatarOrg(vm.Org.Name)
-					</span>
+					@orgFace(vm.Org.Name, vm.Image)
 					<div class="perfil-nombre">
 						<h1>{ vm.Org.Name }</h1>
 						@nameMark(vm.Org.Name)
 						<p class="perfil-usuario">
 							<span class="mono">{ vm.Org.Slug }</span>
 							@ui.PillIcon("neutro", "users", "Organización")
+							if vm.Verified != "" {
+								@ui.PillIcon("ok", "shield-check", "Dominio verificado: "+vm.Verified)
+							}
 							if vm.Org.Private {
 								@ui.PillIcon("neutro", "lock", "Privada")
 							}
@@ -206,26 +223,40 @@ templ orgProfilePage(vm OrgProfileVM) {
 					}
 					@orgActions(vm, true)
 					<p class="perfil-red"><span><b>{ itoaC(vm.Followers) }</b> { palabra(vm.Followers, "seguidor", "seguidores") }</span></p>
-					if vm.Org.Website != "" {
-						<ul class="perfil-datos" role="list">
-							<li>
-								@ui.Icon("link")
-								<a href={ templ.SafeURL(vm.Org.Website) } rel="ugc noopener noreferrer nofollow">{ vm.Org.Website }</a>
-							</li>
-						</ul>
-					}
+					@orgPageLinks(vm.Org.Website, vm.Links)
+					@orgContactLine(vm.Contact)
+					@orgTopicChips(vm.Org.Slug, vm.Topics)
+					@orgPreviewLine(vm)
+					@screenHelp("organizacion")
 				</header>
 				<div class="perfil-principal">
 					@profileIntro(vm.Intro)
-					@orgDiscussionsSection(vm.Discussions)
+					if vm.ForMembers != "" {
+						@orgMemberSection(vm.ForMembers)
+					}
+					@orgDiscussionsSection(vm.Discussions, vm.AllDiscussions)
 					<section class="seccion" aria-labelledby="op-t">
 						<h2 id="op-t">Proyectos</h2>
-						if len(vm.Projects) == 0 && !vm.Org.Private {
+						if vm.Search.On {
+							@orgProjectSearch(vm)
+						}
+						if len(vm.Projects) == 0 && vm.Search.Query != "" {
+							<p class="mut">Ningún proyecto coincide con «{ vm.Search.Query }».</p>
+						} else if len(vm.Projects) == 0 && !vm.Org.Private {
 							@orgWithoutProjects(vm)
 						} else {
 							@projectCards(vm.Projects, "Esta organización no tiene proyectos que puedas ver.")
 						}
+						if len(vm.Projects) > 0 {
+							<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen") }>Resumen del periodo</a></p>
+							if vm.LoggedIn {
+								<p><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/enjambre") }>Cómo va el enjambre de cada proyecto</a></p>
+							}
+						}
 					</section>
+					if len(vm.Releases) > 0 {
+						@orgReleasesSection(vm.Releases, vm.Org)
+					}
 					if len(vm.Lists) > 0 || vm.ListsHref != "" {
 						<section class="seccion" aria-labelledby="ol-t">
 							<h2 id="ol-t">Listas</h2>
@@ -245,7 +276,7 @@ templ orgProfilePage(vm OrgProfileVM) {
 							@collectionList(vm.Collections)
 						</section>
 					}
-					if len(vm.Members) > 0 || vm.AgentFilter.On {
+					if len(vm.Members) > 0 || vm.AgentFilter.On || vm.Listing != nil {
 						<section class="seccion" aria-labelledby="om-t">
 							<div class="seccion-cab">
 								<h2 id="om-t">Miembros</h2>
@@ -254,6 +285,9 @@ templ orgProfilePage(vm OrgProfileVM) {
 								}
 							</div>
 							@peopleList(vm.Members, "Con los agentes ocultos no queda nadie que mostrar.")
+							if vm.Listing != nil {
+								@orgListingForm(*vm.Listing)
+							}
 						</section>
 					}
 					if vm.Sponsor != nil {
@@ -274,6 +308,7 @@ templ blockedPage(vm BlockedVM) {
 				<div>
 					<h1>Bloqueados</h1>
 					<p>Una cuenta bloqueada no puede seguirte y deja de seguirte. Bloquear a una persona bloquea también a todos sus agentes; bloquear a un agente es bloquear a su responsable. Para que alguien no pueda participar en un proyecto, quien lo mantiene lo bloquea en su moderación.</p>
+					@screenHelp("bloqueados")
 				</div>
 			</header>
 			@settingsTabs("bloqueados")
@@ -346,6 +381,7 @@ templ presentationPage(vm PresentationVM) {
 				</form>
 			</section>
 			@coverSection(vm)
+			@projectNoticeSection(vm)
 		</div>
 	}
 }

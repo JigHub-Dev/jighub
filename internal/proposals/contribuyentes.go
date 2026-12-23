@@ -5,6 +5,7 @@ package proposals
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
+	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -26,7 +28,7 @@ func (s *Service) sourceAuthors(ctx context.Context, src SourceInput) ([]string,
 	ran := map[string][2]int64{} // cada agente del rango, del primer al último momento
 	to := src.To
 	for range pages {
-		lr, err := s.jig.Log(ctx, src.Project.JigdProject, src.From+1, to, 500)
+		lr, err := s.jig.Log(jigd.WithTrunk(ctx, src.Trunk), src.Project.JigdProject, src.From+1, to, 500)
 		if err != nil {
 			return nil, err
 		}
@@ -52,7 +54,13 @@ func (s *Service) sourceAuthors(ctx context.Context, src SourceInput) ([]string,
 		if oldest <= src.From+1 {
 			// El origen puede ser de otra organización: se lee como ella.
 			sctx := rls.WithOrg(ctx, src.Project.OrgID)
-			rows, err := s.q.ListMergedProposalContributors(sctx, store.ListMergedProposalContributorsParams{ProjectID: src.Project.ID, After: int64(src.From), Upto: int64(src.To)})
+			// Las propuestas entran en `principal`, con sus @N: de otro tronco no se sabe cuáles lleva, así que cuentan todas las
+			// unidas de ese proyecto. De más solo impide aprobar a alguien; de menos, dejaría aprobar lo propio.
+			after, upto := int64(src.From), int64(src.To)
+			if src.Trunk != "" {
+				after, upto = 0, math.MaxInt64
+			}
+			rows, err := s.q.ListMergedProposalContributors(sctx, store.ListMergedProposalContributorsParams{ProjectID: src.Project.ID, After: after, Upto: upto})
 			if err != nil {
 				return nil, err
 			}

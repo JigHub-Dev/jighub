@@ -24,6 +24,7 @@ import (
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
+		s.accounts.OnInviteClosed = s.closeInviteNotice // retirar por la web o por la API
 		g.HandleFunc("POST /orgs/{org}/responder-invitacion", s.acct(s.orgAnswerInvite))
 		g.HandleFunc("POST /orgs/{org}/invitados/{id}/retirar", s.acct(s.orgInviteWithdraw))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/invitacion/{id}/retirar", s.project(s.projInviteWithdraw))
@@ -220,7 +221,8 @@ func (s *Server) orgAnswerInvite(w http.ResponseWriter, r *http.Request, _ store
 		msg = "Ya tienes acceso al proyecto de " + org.Name + "."
 		// Quien no es de la organización no la tiene en su alcance de esta petición: se lee solo el proyecto recién aceptado.
 		if p, perr := s.q.GetProjectByID(rls.Maintenance(r.Context(), "invitaciones: el proyecto que se acaba de aceptar"), *inv.ProjectID); perr == nil {
-			to, msg = "/"+org.Slug+"/"+p.Slug, "Ya tienes acceso al proyecto "+ui.FullName(org.Slug, p.Slug)+"."
+			to = "/" + org.Slug + "/" + p.Slug
+			msg = accessMsg("al proyecto "+ui.FullName(org.Slug, p.Slug), to, authz.Role(inv.Role))
 		}
 	default:
 		to, msg = "/proyectos", "Ya eres de "+org.Name+"."
@@ -239,9 +241,6 @@ func (s *Server) orgInviteWithdraw(w http.ResponseWriter, r *http.Request, _ sto
 		return
 	}
 	err = s.accounts.RevokeMemberInvite(r.Context(), c, org, id)
-	if err == nil {
-		s.closeInviteNotice(r.Context(), id)
-	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "Invitación retirada.")
 }
 
@@ -256,8 +255,5 @@ func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	err = s.accounts.RevokeProjectInvite(r.Context(), c, ref.Project, id)
-	if err == nil {
-		s.closeInviteNotice(r.Context(), id)
-	}
 	s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "Invitación retirada.")
 }

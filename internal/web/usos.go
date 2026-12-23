@@ -66,9 +66,7 @@ type SymUsesFileVM struct {
 
 // symUsesURL es la dirección de los usos de una definición en otros proyectos ("" si su lenguaje no se analiza).
 func symUsesURL(ref ProjectRef, name, file string, line int) string {
-	switch symbols.LangOf(file) {
-	case symbols.Go, symbols.JavaScript, symbols.TypeScript, symbols.Python, symbols.Rust:
-	default:
+	if !usos.Analyzes(file) {
 		return ""
 	}
 	return "/buscar/usos?" + url.Values{"proyecto": {ref.Org.Slug + "/" + ref.Project.Slug}, "nombre": {name}, "ruta": {file},

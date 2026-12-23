@@ -52,7 +52,13 @@ var MachinePermissions = []authz.Action{authz.ProjectRead, authz.ProjectLand}
 
 // TerminalPermissions son los permisos de proyecto que se pueden dar al programa de terminal, en el orden en que se ofrecen.
 // Leer el proyecto y la cuenta propia (avisos) van siempre.
-var TerminalPermissions = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove, authz.ProjectCreate}
+var TerminalPermissions = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove, authz.ProjectCreate, authz.ProjectSettings,
+	authz.ProjectChecks, authz.ProjectRename, authz.ProjectArchive, authz.ProjectExport, authz.ProjectVisibility,
+	authz.ProjectTasksRun, authz.ProjectDeploy, authz.OrgRead, authz.OrgProjectCreate,
+	authz.IssuesExport, authz.IssuesImport, authz.UserNotifications, authz.UserCommunity, authz.UserSnippets,
+	authz.OrgCollections, authz.UserProfile,
+	authz.OrgInvites, authz.ProjectInvites, authz.OrgProperties, authz.AccountSessions, authz.OrgExport, authz.OrgTeams, authz.OrgAnnounce, authz.UserBlocks,
+	authz.UserNotifySettings}
 
 func marshalJWK(k tokens.JWK) ([]byte, error) { return json.Marshal(k) }
 
@@ -309,6 +315,9 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		}
 		return nil
 	})
+	if err == nil {
+		accounts.MailPendingApproval(ctx, s.q, out.Grant)
+	}
 	return out, err
 }
 

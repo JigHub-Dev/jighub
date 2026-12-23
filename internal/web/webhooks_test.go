@@ -121,3 +121,32 @@ func createUser(handle string) store.CreateUserParams {
 func addMember(org, user uuid.UUID, role string) store.AddOrgMemberParams {
 	return store.AddOrgMemberParams{OrgID: org, UserID: user, Role: role}
 }
+
+// El parte diario se enciende y se apaga en la página de un webhook de chat; en los demás no está.
+func TestWebhooksParteDiarioDesdeLaWeb(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	base := "/equipo/jig/ajustes/webhooks"
+	create := func(format string) string {
+		t.Helper()
+		b := expect(t, e.cpost(t, base, url.Values{"nombre": {format}, "url": {"https://ci.example.com/hook"}, "formato": {format}, "alcance": {"excepciones"}}), 200, "whsec_")
+		return base + "/" + hookIDRe.FindStringSubmatch(b)[1]
+	}
+	chat, own := create("slack"), create("json")
+	if b := expect(t, e.get(t, own), 200); strings.Contains(b, "hk-parte-t") {
+		t.Fatal("un webhook json no ofrece el parte")
+	}
+	if b := expect(t, e.get(t, chat), 200, "Enviar el parte diario"); strings.Contains(b, `name="parte" value="si" checked`) {
+		t.Fatal("empieza apagado")
+	}
+	if w := e.cpost(t, chat+"/parte", url.Values{"parte": {"si"}, "hora": {"7"}, "zona": {"America/Bogota"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("encender: %d", w.Code)
+	}
+	expect(t, e.get(t, chat), 200, `name="parte" value="si" checked`, `value="America/Bogota"`)
+	if w := e.cpost(t, chat+"/parte", url.Values{"hora": {"7"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("apagar: %d", w.Code)
+	}
+	if b := expect(t, e.get(t, chat), 200); strings.Contains(b, `name="parte" value="si" checked`) {
+		t.Fatal("sigue encendido")
+	}
+}

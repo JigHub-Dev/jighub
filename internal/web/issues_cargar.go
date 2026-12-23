@@ -191,9 +191,6 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref Proje
 		s.deny(w, r, ref)
 		return
 	}
-	if vm.Admin && !s.confirmedFor(w, r, *u, ref.Base()+issueLoadPath) {
-		return
-	}
 	noStore(w)
 	pg, err := s.issuePage0(ctx, ref, u, "Importar de otra instalación", Crumb{Label: "Importar de otra instalación"})
 	if err != nil {
@@ -268,9 +265,6 @@ func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref Pro
 		return
 	}
 	body, _ := ctx.Value(uploadBodyKey{}).(io.Reader)
-	if !s.confirmedFor(w, r, u, ref.Base()+issueLoadPath) {
-		return
-	}
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if body == nil || err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
 		s.loadSaid(w, r, ref, issuefile.Invalid("el formulario no trae un archivo"), "")
@@ -319,7 +313,7 @@ func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref Pro
 }
 
 func (s *Server) issueLoadConfirm(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
-	if !s.confirmedFor(w, r, u, ref.Base()+issueLoadPath) || s.refuseFull(w, r, &u) {
+	if s.refuseFull(w, r, &u) {
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))

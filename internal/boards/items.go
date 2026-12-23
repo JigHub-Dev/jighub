@@ -11,9 +11,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -39,6 +41,7 @@ type Item struct {
 	Type        string // tipo de issue de la organización; vacío sin él
 	TypeColor   string
 	Status      string // todo | doing | review (abierto)
+	Accepted    bool   // quien mantiene lo aceptó para contribuir
 	Author      string
 	AuthorKind  string // user | agent
 	Milestone   string
@@ -51,6 +54,12 @@ type Item struct {
 	ClosedAt     *time.Time
 	Assignees    []issues.Assignee
 	Labels       []labels.Label
+	// Estimate son los puntos del issue y EstimateLabel cómo se escriben en la escala de su proyecto (internal/issues,
+	// estimaciones.go); nil y vacío si está sin estimar o el proyecto no estima.
+	Estimate      *int
+	EstimateLabel string
+	// Due es la fecha límite del issue, AAAA-MM-DD; vacía sin ella.
+	Due string
 
 	Values map[uuid.UUID]Value
 }
@@ -123,6 +132,11 @@ func (s *Service) Load(ctx context.Context, b Board, readable func(projectID uui
 	if !b.Closed() {
 		_ = s.Reconcile(ctx, b)
 	}
+	return s.loadAsIs(ctx, b, readable)
+}
+
+// loadAsIs es Load sin ponerse antes al día (reglas y archivado pendientes): no escribe nada.
+func (s *Service) loadAsIs(ctx context.Context, b Board, readable func(projectID uuid.UUID) bool) (*Data, error) {
 	d := &Data{Board: b}
 	var err error
 	if d.Fields, err = s.Fields(ctx, b); err != nil {
@@ -201,12 +215,19 @@ func (s *Service) Load(ctx context.Context, b Board, readable func(projectID uui
 		it.ProjectSlug, it.ProjectName = deref(r.ProjectSlug), deref(r.ProjectName)
 		it.Title, it.State, it.CloseReason = deref(r.IssueTitle), deref(r.IssueState), deref(r.CloseReason)
 		it.Kind, it.Status, it.Author, it.Milestone = deref(r.IssueKind), deref(r.IssueStatus), deref(r.IssueAuthor), deref(r.MilestoneTitle)
-		it.AuthorKind = deref(r.IssueAuthorKind)
+		it.AuthorKind, it.Accepted = deref(r.IssueAuthorKind), r.IssueAccepted
 		it.Type, it.TypeColor = deref(r.TypeName), deref(r.TypeColor)
 		it.CreatedAt, it.UpdatedAt = r.IssueCreatedAt.Time, r.IssueUpdatedAt.Time
 		if r.IssueClosedAt.Valid {
 			t := r.IssueClosedAt.Time
 			it.ClosedAt = &t
+		}
+		if r.IssueDue.Valid {
+			it.Due = r.IssueDue.Time.Format(time.DateOnly)
+		}
+		if r.EstimateScale != nil && r.IssueEstimate != nil {
+			v := int(*r.IssueEstimate)
+			it.Estimate, it.EstimateLabel = &v, issues.EstimateLabel(*r.EstimateScale, v)
 		}
 		it.Assignees = byItem[r.ID]
 		it.Blockers = blockers[r.ID]
@@ -396,8 +417,9 @@ func (s *Service) ConvertDraft(ctx context.Context, b Board, itemID uuid.UUID, p
 	return iss, nil
 }
 
-// Remove quita un ítem del tablero. El issue sigue donde estaba; un borrador se pierde.
-func (s *Service) Remove(ctx context.Context, b Board, itemID uuid.UUID) error {
+// Remove quita un ítem del tablero. El issue sigue donde estaba. Si quita una persona, el borrador y los valores de la
+// tarjeta se pierden; lo que quita un agente queda en la papelera del tablero.
+func (s *Service) Remove(ctx context.Context, b Board, by authz.Actor, itemID uuid.UUID) error {
 	if err := s.open(b); err != nil {
 		return err
 	}
@@ -405,7 +427,9 @@ func (s *Service) Remove(ctx context.Context, b Board, itemID uuid.UUID) error {
 		return ErrItem
 	}
 	s.touch(ctx, b)
-	return s.q.DeleteBoardItem(ctx, store.DeleteBoardItemParams{BoardID: b.ID, ID: itemID})
+	return s.discard(ctx, b, by, papelera.BoardItem, itemID, func(ctx context.Context, q *store.Queries) error {
+		return q.DeleteBoardItem(ctx, store.DeleteBoardItemParams{BoardID: b.ID, ID: itemID})
+	})
 }
 
 // ItemRow devuelve el ítem tal como está guardado (para saber de qué proyecto es antes de decidir un permiso).
@@ -436,6 +460,7 @@ func (m Match) Ref() string { return m.ProjectSlug + "#" + strconv.Itoa(m.Number
 var (
 	refURL  = regexp.MustCompile(`/([^/\s]+)/([^/\s]+)/issues/(\d+)`)
 	refFull = regexp.MustCompile(`^([\w.-]+)#(\d+)$`)
+	refOrg  = regexp.MustCompile(`^([\w.-]+)/([\w.-]+)#(\d+)$`) // como se cita desde fuera del proyecto
 	refBare = regexp.MustCompile(`^#?(\d+)$`)
 )
 
@@ -454,13 +479,16 @@ func (s *Service) SearchIssues(ctx context.Context, projects []store.Project, te
 	}
 	arg := store.SearchIssuesInProjectsParams{ProjectIds: ids, MaxRows: int32(limit)}
 	switch {
-	case refURL.MatchString(text):
+	case refURL.MatchString(text), refOrg.MatchString(text):
 		m := refURL.FindStringSubmatch(text)
+		if m == nil {
+			m = refOrg.FindStringSubmatch(text)
+		}
 		p, ok := bySlug[strings.ToLower(m[2])]
 		if !ok {
 			return nil, nil
 		}
-		// La dirección dice su organización: la de otra no nombra el proyecto del mismo nombre de esta.
+		// La dirección (u «organización/proyecto#12») dice su organización: la de otra no nombra el proyecto del mismo nombre de esta.
 		org, err := s.q.GetOrg(ctx, p.OrgID)
 		if err != nil {
 			return nil, err
@@ -495,12 +523,25 @@ func (s *Service) SearchIssues(ctx context.Context, projects []store.Project, te
 	return out, nil
 }
 
+// LocalRef quita a «organización/proyecto#12» la organización del tablero, que es como se nombran sus ítems. La de otra se
+// queda puesta y no encaja con ninguno.
+func (s *Service) LocalRef(ctx context.Context, b Board, ref string) string {
+	m := refOrg.FindStringSubmatch(ref)
+	if m == nil {
+		return ref
+	}
+	if org, err := s.q.GetOrg(ctx, b.OrgID); err != nil || !strings.EqualFold(org.Slug, m[1]) {
+		return ref
+	}
+	return m[2] + "#" + m[3]
+}
+
 // ResolveRefs lee una lista de referencias separadas por espacios o comas («acuario#12, #3, /equipo/jig/issues/7») y devuelve
 // los issues que existen y los problemas de las que no: un «#3» suelto que existe en varios proyectos es ambiguo.
 func (s *Service) ResolveRefs(ctx context.Context, projects []store.Project, text string) (found []Match, problems []string, err error) {
 	seen := map[string]bool{}
 	for _, tok := range strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == ',' || r == ';' || r == '\n' || r == '\t' }) {
-		if !refURL.MatchString(tok) && !refFull.MatchString(tok) && !refBare.MatchString(tok) {
+		if !refURL.MatchString(tok) && !refOrg.MatchString(tok) && !refFull.MatchString(tok) && !refBare.MatchString(tok) {
 			problems = append(problems, tok+" no es una referencia: escribe #12, proyecto#12 o la dirección del issue")
 			continue
 		}

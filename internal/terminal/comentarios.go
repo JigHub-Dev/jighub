@@ -57,6 +57,12 @@ func (p *peticion) issueClasificar() error {
 	if v, hay := p.valores["tipo"]; hay {
 		in["type"] = strings.TrimSpace(v)
 	}
+	if v, hay := p.valores["estimacion"]; hay {
+		in["estimate"] = strings.TrimSpace(v)
+	}
+	if v, hay := p.valores["vence"]; hay {
+		in["due_on"] = strings.TrimSpace(v)
+	}
 	if v, hay := p.valores["estado"]; hay {
 		if v != "todo" && v != "doing" && v != "review" {
 			return uso("--estado es todo, doing o review.")
@@ -64,7 +70,7 @@ func (p *peticion) issueClasificar() error {
 		in["status"] = v
 	}
 	if len(in) == 0 {
-		return uso("Di qué poner: --hito, --tipo o --estado.")
+		return uso("Di qué poner: --hito, --tipo, --estimacion, --vence o --estado.")
 	}
 	return hecho(p, http.MethodPatch, ruta, nil, in, func(i issue) {
 		p.di("Guardado el issue #%d.", i.Number)
@@ -80,7 +86,17 @@ func (p *peticion) clasificacion(i issue) {
 	if i.Type != "" {
 		p.di("Tipo: %s", linea(i.Type))
 	}
+	if i.Estimate != "" {
+		p.di("Estimación: %s", linea(i.Estimate))
+	}
+	if i.DueOn != "" {
+		vencido := ""
+		if i.Overdue {
+			vencido = " (vencido)"
+		}
+		p.di("Fecha límite: %s%s", linea(i.DueOn), vencido)
+	}
 	if i.Status != "" {
-		p.di("Estado: %s", linea(i.Status))
+		p.di("Estado: %s", enClaro(i.Status))
 	}
 }

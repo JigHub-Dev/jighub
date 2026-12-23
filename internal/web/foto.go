@@ -83,6 +83,9 @@ func isPhotoUpload(path string) bool {
 	if path == "/ajustes/perfil/foto" {
 		return true
 	}
+	if strings.HasPrefix(path, "/orgs/") && strings.HasSuffix(path, "/imagen") && strings.Count(path, "/") == 3 { // org_imagen.go
+		return true
+	}
 	return (strings.HasPrefix(path, "/ajustes/agentes/") || strings.HasPrefix(path, "/orgs/")) && strings.Contains(path, "/agentes/") && strings.HasSuffix(path, "/foto")
 }
 

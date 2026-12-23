@@ -217,6 +217,11 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 	if err := s.subjectOK(sub); err != nil {
 		return Conversation{}, err
 	}
+	// Lo que citan proyectos que quien mira no lee no cuenta: ni hueco, ni puesto, ni «hay más».
+	wide, sources, err := s.readableSources(ctx, sub)
+	if err != nil {
+		return Conversation{}, err
+	}
 	skip, span := position(req.After), int64(0)
 	if skip > 0 {
 		span = pageSpan
@@ -247,8 +252,8 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 				replies.focus, replies.skip, replies.span = root.ID, position(req.Replies), replySpan
 			}
 			if skip == 0 { // su hilo, aunque quede en medio
-				before, err := s.q.PageEntriesBefore(ctx, store.PageEntriesBeforeParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key,
-					Moderator: v.Moderator, Viewer: v.UserID, At: root.CreatedAt, ID: root.ID})
+				before, err := s.q.PageEntriesBefore(wide, store.PageEntriesBeforeParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key,
+					Moderator: v.Moderator, Viewer: v.UserID, At: root.CreatedAt, ID: root.ID, Sources: sources})
 				if err != nil {
 					return Conversation{}, err
 				}
@@ -260,8 +265,8 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 	if keep == nil {
 		keep = []uuid.UUID{}
 	}
-	line, err := s.q.PageTimeline(ctx, store.PageTimelineParams{Keep: keep, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key,
-		Moderator: v.Moderator, Viewer: v.UserID, Head: pageHead, Tail: pageTail, Skip: skip, Span: span})
+	line, err := s.q.PageTimeline(wide, store.PageTimelineParams{Keep: keep, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key,
+		Moderator: v.Moderator, Viewer: v.UserID, Head: pageHead, Tail: pageTail, Skip: skip, Span: span, Sources: sources})
 	if err != nil {
 		return Conversation{}, err
 	}
@@ -285,7 +290,7 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 	for _, r := range reps {
 		p.comments = append(p.comments, r.ID)
 	}
-	cv, err := s.readPicked(ctx, sub, v, p)
+	cv, err := s.readPicked(wide, sub, v, p)
 	if err != nil {
 		return Conversation{}, err
 	}

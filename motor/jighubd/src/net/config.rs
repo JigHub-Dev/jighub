@@ -1,6 +1,7 @@
-// Copiado de jig @294, crates/jig-server/src/net/config.rs (Apache-2.0).
-// Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni lo que solo lee `health`; el
-// archivo se acepta entero, como en `jigd`, aunque aquí esas claves no hagan nada.
+// Copiado de jig 303, crates/jig-server/src/net/config.rs (Apache-2.0).
+// Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni `load_memory` (se usa el del motor); los
+// tipos de los topes son los del motor. El archivo se acepta entero, como en `jigd`, aunque aquí esas claves no
+// hagan nada.
 
 //! The network section of the server's configuration: `<home>/jigd.toml` (or `--net-config <file>`).
 //!
@@ -76,10 +77,24 @@ struct FileConfig {
     #[serde(default)]
     #[allow(dead_code)]
     intake: crate::usage::Intake,
+    /// Read by `load_intake`.
+    #[serde(default)]
+    #[allow(dead_code)]
+    quota: Option<toml::Value>,
     #[serde(default)]
     resolver: ResolverSection,
     #[serde(default)]
     projects: BTreeMap<String, ProjectSection>,
+    #[serde(default)]
+    memory: MemorySection,
+}
+
+/// `[memory]`: the ceilings of what the server keeps parsed, for all projects together.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemorySection {
+    manifest_cache_mb: Option<u64>,
+    index_cache_mb: Option<u64>,
 }
 
 /// `[projects.<name>]`: what only the administrator may open for one project.
@@ -172,6 +187,10 @@ pub struct PublicLimits {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetSection {
+    /// Read by `load_intake`.
+    #[serde(default)]
+    #[allow(dead_code)]
+    import_allow_private: bool,
     /// `host:port` of the HTTPS listener (HTTP/2 and HTTP/1.1 over rustls).
     listen: Option<String>,
     tls_cert: Option<PathBuf>,
@@ -270,66 +289,28 @@ struct IdentitySection {
     projects_quota_gb: Option<u64>,
 }
 
-/// The validated `[net.limits]`.
-#[derive(Debug, Clone)]
-pub(crate) struct Limits {
-    /// Places shared by every identity that is not in `exempt`.
-    pub requests: usize,
-    pub streams: usize,
-    pub per_identity_requests: usize,
-    pub per_identity_streams: usize,
-    pub per_ip_public: usize,
-    pub per_ip_requests: usize,
-    pub per_ip_streams: usize,
-    pub copies: CopyCaps,
-    pub per_ip_connections: usize,
-    pub per_org_requests: usize,
-    pub per_org_streams: usize,
-    pub read_units_per_min: u32,
-    pub projects_per_identity: u64,
-    pub projects_quota_gb: u64,
-    pub projects_per_org: u64,
-    pub projects_per_org_quota_gb: u64,
-    pub projects_total: u64,
-    pub projects_total_quota_gb: u64,
-    pub exempt: Vec<Exempt>,
-}
+pub(crate) use jig_server::{NetExempt as Exempt, NetLimits as Limits};
 
-/// An identity with its own places: it takes none of the shared ones, and no other takes its own.
-#[derive(Debug, Clone)]
-pub(crate) struct Exempt {
-    /// The `[auth.issuers.<name>]` that carry the `iss` of the exception.
-    pub issuers: Vec<String>,
-    pub client_id: String,
-    pub sub: String,
-    pub requests: usize,
-    pub streams: usize,
-    pub copies: usize,
-    /// Read budget and organization places of its own; `None`: it has no such limit.
-    pub read_units_per_min: Option<u32>,
-    pub per_org_requests: Option<usize>,
-    pub per_org_streams: Option<usize>,
-    /// Without one of its own, that of `[net.limits]`.
-    pub projects_per_identity: u64,
-    pub projects_quota_gb: u64,
-}
-
-impl Limits {
+/// Lo que la red pregunta a los topes. En jig son métodos suyos y privados: los tipos son los de jig, que el motor
+/// necesita para `[net.limits]` (`Server::set_net_limits`).
+pub(crate) trait Topes {
     /// Whether a token's client is that of some exception, whatever its subject: a service such as a
     /// web app also carries the tokens of the people who use it.
-    pub(crate) fn lists_client(&self, issuer: &str, client_id: Option<&str>) -> bool {
+    fn lists_client(&self, issuer: &str, client_id: Option<&str>) -> bool;
+    /// The exception a validated token falls under: issuer, `client_id` and `sub`, all three.
+    fn exempt_of(&self, issuer: &str, client_id: Option<&str>, sub: &str) -> Option<&Exempt>;
+    /// Every place there is, shared and reserved: `(requests, streams)`.
+    fn totals(&self) -> (usize, usize);
+}
+
+impl Topes for Limits {
+    fn lists_client(&self, issuer: &str, client_id: Option<&str>) -> bool {
         self.exempt.iter().any(|e| {
             client_id == Some(e.client_id.as_str()) && e.issuers.iter().any(|i| i == issuer)
         })
     }
 
-    /// The exception a validated token falls under: issuer, `client_id` and `sub`, all three.
-    pub(crate) fn exempt_of(
-        &self,
-        issuer: &str,
-        client_id: Option<&str>,
-        sub: &str,
-    ) -> Option<&Exempt> {
+    fn exempt_of(&self, issuer: &str, client_id: Option<&str>, sub: &str) -> Option<&Exempt> {
         self.exempt.iter().find(|e| {
             e.sub == sub
                 && client_id == Some(e.client_id.as_str())
@@ -337,8 +318,7 @@ impl Limits {
         })
     }
 
-    /// Every place there is, shared and reserved: `(requests, streams)`.
-    pub(crate) fn totals(&self) -> (usize, usize) {
+    fn totals(&self) -> (usize, usize) {
         self.exempt
             .iter()
             .fold((self.requests, self.streams), |(r, s), e| {

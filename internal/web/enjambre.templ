@@ -2,11 +2,15 @@ package web
 
 import (
 	"cmp"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"jighub/internal/autoria"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
+	"jighub/internal/parte"
 	"jighub/internal/web/ui"
 )
 
@@ -42,12 +46,20 @@ templ swarmPage(vm SwarmVM) {
 				</div>
 				if !vm.Outsider {
 					<div class="pagina-acciones">
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "¿Listo para esta noche?", Icon: "clipboard-check", Href: vm.Proj.Base() + "/enjambre/listo"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Recados a agentes", Href: vm.Proj.Base() + "/enjambre/recados"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Mientras no mirabas", Icon: "clock", Href: vm.Proj.Base() + "/enjambre/parte"})
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Tropiezos de los agentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/enjambre/tropiezos"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Toda la organización", Href: "/orgs/" + vm.Proj.Org.Slug + "/enjambre"})
 					</div>
 				}
 			</header>
+			@swarmHaltSection(vm.Proj.Base(), vm.Halt, !vm.Outsider, vm.CanHalt)
 			@livePoller(vm.Proj.Base()+"/enjambre/vivo", "#enjambre-vivo", vm.Proj.Base()+"/eventos")
 			@swarmLive(vm)
+			if len(vm.Facts) > 0 {
+				@swarmFacts(vm.Facts)
+			}
 		</div>
 	}
 }
@@ -70,6 +82,8 @@ templ swarmLive(vm SwarmVM) {
 				</div>
 			</section>
 		} else {
+			@swarmVistazo(vm.Vista)
+			@swarmForecastPanel(vm.Forecast)
 			@swarmQueue(vm)
 			@swarmLandQueue(vm)
 			if len(vm.Hot) > 0 {
@@ -85,6 +99,12 @@ templ swarmLive(vm SwarmVM) {
 						<li>@swarmCard(c, vm)</li>
 					}
 				</ul>
+			}
+			if len(vm.Intents) > 0 || vm.IntentsUnread {
+				@swarmIntentsPanel(vm)
+			}
+			if len(vm.SaidElsewhere) > 0 {
+				@swarmSaidElsewhere(vm.SaidElsewhere)
 			}
 			if len(vm.Done) > 0 {
 				@swarmDone(vm)
@@ -107,7 +127,7 @@ func stalledFirst(cards []SwarmCard) []SwarmCard {
 }
 
 func rank(c SwarmCard) int {
-	if c.Stalled || c.SubsStalled > 0 {
+	if c.saysStuck() || c.Stalled || c.SubsStalled > 0 {
 		return 0
 	}
 	return 1
@@ -128,6 +148,9 @@ templ swarmRows(vm SwarmVM) {
 							}
 						</span>
 						@swarmState(c, "parada")
+						if c.saysStuck() {
+							@ui.PillIcon("aviso", "octagon-alert", "dice que está atascado")
+						}
 						if c.SubsStalled > 0 {
 							@ui.PillIcon("aviso", "clock", plural(c.SubsStalled, "subagente parado", "subagentes parados"))
 						}
@@ -340,6 +363,9 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 				<span class="mut">sin tarea declarada</span>
 			}
 		</p>
+		if c.Said != nil {
+			@swarmSaid(*c.Said)
+		}
 		if c.ParentGone {
 			<p class="mut tarjeta-linaje">
 				if c.ParentAgent != "" {
@@ -403,6 +429,9 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 				}
 			</ul>
 		}
+		if c.Agent != "" && c.Parent == "" && !strings.Contains(c.Agent, "/") {
+			<p><a href={ templ.SafeURL(vm.Proj.Base() + "/enjambre/recados?agente=" + url.QueryEscape(c.Agent)) }>Mandarle un recado</a></p>
+		}
 		if len(c.Children) > 0 {
 			<section class="subagentes" aria-label={ "Subagentes de " + ui.NombreVisible(c.Agent) }>
 				<h3 class="subtitulo">{ plural(c.Subs, "subagente", "subagentes") }</h3>
@@ -435,6 +464,9 @@ templ swarmKids(kids []SwarmCard, vm SwarmVM) {
 						<span class="mut">sin subtarea declarada</span>
 					}
 				</p>
+				if k.Said != nil {
+					@swarmSaid(*k.Said)
+				}
 				<p class="hijo-datos mut">
 					if !k.NoFolder {
 						<span class="mono">{ k.Folder }</span>
@@ -476,6 +508,69 @@ templ swarmKids(kids []SwarmCard, vm SwarmVM) {
 			</li>
 		}
 	</ul>
+}
+
+// swarmIntentsPanel son los avisos de «voy a tocar» de todo el proyecto. Ruta y nota son texto ajeno: solo como texto.
+templ swarmIntentsPanel(vm SwarmVM) {
+	@ui.Panel(ui.PanelProps{Title: "Avisaron que van a tocar"}) {
+		if vm.IntentsUnread {
+			<p class="mut panel-nota">No pudimos leer los avisos. Que aquí no salgan no quiere decir que no haya.</p>
+		} else {
+			<p class="mut panel-nota">No bloquea a nadie: dice quién avisó, sobre qué y hasta cuándo vale.</p>
+			<ul class="lista-agentes" role="list">
+				for _, i := range vm.Intents {
+					<li>
+						@swarmIntent(i)
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+templ swarmIntent(i autoria.Intent) {
+	<div class="agente-fila">
+		@ui.Agent(i.Agent)
+		if !strings.EqualFold(i.Account, i.Agent) {
+			<span class="mut">con la cuenta { ui.NombreVisible(i.Account) }</span>
+		}
+		<span class="mut">vence el { parte.Stamp(i.ExpiresAt) }</span>
+	</div>
+	<p class="sub-hecho">
+		<code>{ ui.NombreVisible(i.Path) }</code>
+		if i.Note != "" {
+			<span>«{ ui.NombreVisible(i.Note) }»</span>
+		}
+	</p>
+}
+
+// swarmSaid es lo que un agente dice de sí: entre comillas y con su hora, para que se lea como su palabra.
+templ swarmSaid(p issues.AgentLine) {
+	<p class="sub-hecho">
+		if p.Stuck {
+			@ui.PillIcon("aviso", "octagon-alert", "dice que está atascado")
+		}
+		if p.Line != "" {
+			<span>{ p.Says() }</span>
+		}
+		<span class="mut">@ui.TimeEl(p.At)</span>
+	</p>
+}
+
+// swarmSaidElsewhere son los que dicen en qué van sin tener carpeta ocupada.
+templ swarmSaidElsewhere(list []issues.AgentLine) {
+	@ui.Panel(ui.PanelProps{Title: "Agentes sin carpeta que dicen en qué van"}) {
+		<ul class="lista-agentes" role="list">
+			for _, p := range list {
+				<li>
+					<div class="agente-fila">
+						@ui.Agent(p.Agent)
+					</div>
+					@swarmSaid(p)
+				</li>
+			}
+		</ul>
+	}
 }
 
 templ swarmDone(vm SwarmVM) {

@@ -68,7 +68,7 @@ templ presentationEditPage(vm ProfileEditVM) {
 					if vm.Account {
 						<p>Lo que se ve arriba del perfil público: un estado, un README, hasta 5 enlaces y hasta 6 proyectos fijados.</p>
 					} else {
-						<p>Lo que se ve arriba del perfil público: un README y hasta 6 proyectos fijados.</p>
+						<p>Lo que se ve en la página de la organización: qué hace, sus enlaces, un README y hasta 6 proyectos fijados.</p>
 					}
 				</div>
 				<div class="pagina-acciones">
@@ -82,8 +82,14 @@ templ presentationEditPage(vm ProfileEditVM) {
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar presentación", Type: "submit"})
 				</div>
 			</form>
+			if vm.Image != nil {
+				@orgImageSection(*vm.Image)
+			}
 			if vm.Discussions != nil {
 				@orgDiscussionsChoice(*vm.Discussions)
+			}
+			if vm.Notice != nil {
+				@orgNoticeSection(*vm.Notice)
 			}
 			if vm.Visibility != nil {
 				@orgVisibilitySection(*vm.Visibility)
@@ -94,6 +100,9 @@ templ presentationEditPage(vm ProfileEditVM) {
 
 // presentationFields son el estado, los enlaces, el README y lo fijado de un perfil.
 templ presentationFields(vm ProfileEditVM) {
+	if vm.About != nil {
+		@orgAboutFields(*vm.About)
+	}
 	if vm.Account {
 		<section class="seccion" aria-labelledby="es-t">
 			<h2 id="es-t">Estado</h2>
@@ -124,6 +133,10 @@ templ presentationFields(vm ProfileEditVM) {
 					<option value={ community.ExpiryToday }>Hoy, hasta las 00:00 UTC</option>
 					<option value={ community.ExpiryWeek }>Esta semana, hasta el lunes a las 00:00 UTC</option>
 				</select>
+			</div>
+			<div class="campo">
+				<label for="vence_dia">O hasta un día <span class="opcional">(opcional)</span></label>
+				<input class="entrada" id="vence_dia" name="vence_dia" type="date"/>
 			</div>
 		</section>
 		<section class="seccion" aria-labelledby="en-t">

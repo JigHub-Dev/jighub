@@ -66,10 +66,31 @@ func (s *Server) analysisDiffHref(ctx context.Context, ref ProjectRef, u *store.
 
 // analysisDiffJSON son las líneas marcadas de un archivo tal como queda en ese @N.
 func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	tx, ok := parseTx(r)
+	if !ok {
+		tx = 0
+	}
+	s.analysisDiffAt(w, r, ref, u, tx)
+}
+
+// analysisRangeJSON son las del diff de un rango de principal: su lado nuevo es el archivo tal como queda en el @N de arriba.
+func (s *Server) analysisRangeJSON(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
+	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
+	if ok && trunk == "" && a < b {
+		// Sin mirar el tronco, un @N que aún no existe dejaría en memoria el contenido de la punta con ese número.
+		if st, err := s.loadStatus(r.Context(), ref.Project); err == nil && b <= st.Tip {
+			s.analysisDiffAt(w, r, ref, u, b)
+			return
+		}
+	}
+	s.analysisDiffAt(w, r, ref, u, 0)
+}
+
+// analysisDiffAt contesta las marcas del archivo pedido tal como está en tx; con tx 0 no hay nada que marcar.
+func (s *Server) analysisDiffAt(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User, tx uint64) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "private, no-store")
-	tx, ok := parseTx(r)
-	if !ok || ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
+	if tx == 0 || ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "No hay marcas de análisis que puedas ver aquí."})
 		return
 	}
@@ -78,10 +99,9 @@ func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref Pr
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
 		return
 	}
-	out := diffAnalysisJSON{Lines: map[string]diffMark{}}
 	info, err := s.catMemo(ctx, ref.Project, tx, rel)
 	if jigd.IsNotFound(err) { // borrado en este cambio: no queda línea que marcar
-		s.writeJSON(w, http.StatusOK, out)
+		s.writeJSON(w, http.StatusOK, analysisDiffMarks(nil))
 		return
 	}
 	if err != nil {
@@ -94,11 +114,17 @@ func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref Pr
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No pudimos leer los resultados."})
 		return
 	}
+	s.writeJSON(w, http.StatusOK, analysisDiffMarks(a))
+}
+
+// analysisDiffMarks es lo que la isla pinta de a; con nil, ninguna marca.
+func analysisDiffMarks(a *FileAnalysis) diffAnalysisJSON {
+	out := diffAnalysisJSON{Lines: map[string]diffMark{}}
 	if a != nil {
 		for n := range a.marks {
 			out.Lines[strconv.Itoa(n)] = diffMark{Class: a.Class(n), Label: shortLabel(a.Label(n))}
 		}
-		// a.Findings ya son solo los de informes hechos sobre este mismo contenido (loadFileAnalysis).
+		// a.Findings son los de este contenido y los seguidos desde otro, ya en sus líneas de aquí (loadFileAnalysis).
 		for _, f := range a.Findings {
 			used := false
 			for n := f.Line; n > 0 && n <= f.EndLine && n <= analysisDiffLines && n < f.Line+analysisMarkSpan; n++ {
@@ -116,7 +142,7 @@ func (s *Server) analysisDiffJSON(w http.ResponseWriter, r *http.Request, ref Pr
 			}
 		}
 	}
-	s.writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 // shortLabel recorta lo que se dice de una línea sin partir una letra.

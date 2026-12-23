@@ -1,15 +1,23 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"jighub/internal/autoria"
 	"jighub/internal/blame"
+	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
+	"jighub/internal/store"
 )
 
 // maxFileBytes es lo más grande que la API entrega de un archivo (jigd rechaza más de 2 MiB en línea).
@@ -24,16 +32,29 @@ type entryJSON struct {
 	Hash   *string `json:"hash"`
 	LastTx uint64  `json:"last_tx"`
 	Files  int     `json:"files,omitempty"`
+	// LastChange va solo con ?changes=true (arbol_cambios.go).
+	LastChange *entryChangeJSON `json:"last_change,omitempty"`
 }
 
 type treeJSON struct {
 	Tx      uint64      `json:"tx"`
 	Path    string      `json:"path"`
 	Entries []entryJSON `json:"entries"`
+	// Total y Next solo con limit: cuántas entradas tiene la carpeta y, si quedan, el nombre que va en after para seguir.
+	Total *int    `json:"total,omitempty"`
+	Next  *string `json:"next,omitempty"`
 }
+
+// maxTreePage es lo más que se pide a jig en un tramo de carpeta.
+const maxTreePage = 10000
 
 func (a *API) tree(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	r = readTrunk(r)                       // los tres leen el tronco que diga ?trunk=
+	r, good = a.markerRefs(w, r, p, "ref") // marcadores_ref.go
 	if !good {
 		return
 	}
@@ -43,20 +64,51 @@ func (a *API) tree(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	path, good2 := cleanPath(r.URL.Query().Get("path"))
 	if !good2 {
-		fail(w, http.StatusBadRequest, "invalid_request", "path no es una ruta válida.")
+		fail(w, http.StatusBadRequest, "invalid_request", msgBadPath)
+		return
+	}
+	changes := r.URL.Query().Get("changes") == "true"
+	if changes && jigd.TrunkOf(r.Context()) != "" {
+		fail(w, http.StatusUnprocessableEntity, "invalid", "changes solo vale en principal.")
+		return
+	}
+	limit, after := 0, r.URL.Query().Get("after")
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxTreePage {
+			fail(w, http.StatusBadRequest, "invalid_request", "limit va de 1 a 10000 entradas; sigue con after.")
+			return
+		}
+		limit = n
+	}
+	if len(after) > 1024 || strings.Contains(after, "/") {
+		fail(w, http.StatusBadRequest, "invalid_request", "after es el nombre de una entrada de la carpeta: el next de la respuesta anterior.")
 		return
 	}
 	if r, good = a.heavy(w, r, readMemory); !good {
 		return
 	}
-	t, err := a.t.JD.Tree(r.Context(), p.JigdProject, tx, path)
+	t, err := a.t.JD.TreePage(r.Context(), p.JigdProject, tx, path, limit, after)
 	if err != nil {
-		a.failJD(w, err)
+		var refused *jigd.Error
+		if path != "" && errors.As(err, &refused) && refused.Code == "InvalidArgument" {
+			if info, e := a.t.JD.Cat(r.Context(), p.JigdProject, tx, path); e == nil && info.Kind != "dir" {
+				fail(w, http.StatusUnprocessableEntity, "invalid", "«"+path+"» es un archivo, no una carpeta. Léelo con GET …/file?path="+path+" (en MCP, read_file; en jh, «jh archivo ver <org/proyecto> "+path+"»).")
+				return
+			}
+		}
+		a.failLostPath(w, r, p, tx, path, err) // ruta_perdida.go
 		return
 	}
-	out := treeJSON{Tx: t.Tx, Path: t.Path, Entries: make([]entryJSON, 0, len(t.Entries))}
+	out := treeJSON{Tx: t.Tx, Path: t.Path, Entries: make([]entryJSON, 0, len(t.Entries)), Total: t.Total, Next: t.Next}
 	for _, e := range t.Entries {
 		out.Entries = append(out.Entries, entryJSON{Name: e.Name, Path: e.Path, Kind: e.Kind, Size: e.Size, Mode: e.Mode, Hash: e.Hash, LastTx: e.LastTx, Files: e.Files})
+	}
+	if changes {
+		if err := a.addLastChanges(r.Context(), p, out.Entries); err != nil {
+			fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los cambios de la carpeta.")
+			return
+		}
 	}
 	if fixed {
 		immutable(w, p)
@@ -75,10 +127,19 @@ type fileJSON struct {
 	Encoding   string `json:"encoding"`         // utf-8 | base64
 	Content    string `json:"content"`
 	HiddenText bool   `json:"hidden_text,omitempty"` // lleva algo que la web no enseña
+	// Solo con lines: content trae de la línea from_line a to_line (ambas incluidas) de total_lines (archivo_tramo.go).
+	FromLine   int `json:"from_line,omitempty"`
+	ToLine     int `json:"to_line,omitempty"`
+	TotalLines int `json:"total_lines,omitempty"`
 }
 
 func (a *API) file(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	r = readTrunk(r)                       // los tres leen el tronco que diga ?trunk=
+	r, good = a.markerRefs(w, r, p, "ref") // marcadores_ref.go
 	if !good {
 		return
 	}
@@ -91,27 +152,53 @@ func (a *API) file(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid_request", "Falta path (la ruta de un archivo).")
 		return
 	}
+	from, to, good := spanParam(w, r)
+	if !good {
+		return
+	}
+	unheld := r // para lo que no cabe: la web aparta lo suyo
 	if r, good = a.heavy(w, r, readMemory); !good {
 		return
 	}
 	data, info, err := a.t.JD.ReadFile(r.Context(), p.JigdProject, tx, path, maxFileBytes+1)
-	if err != nil {
-		a.failJD(w, err)
+	var big *jigd.ContentTooLarge
+	var link *jigd.NotAFile
+	switch {
+	case errors.As(err, &link) && link.Info.Kind == "symlink":
+		a.linkFile(w, r, p, fixed, path, link.Info)
 		return
-	}
-	if len(data) > maxFileBytes {
-		fail(w, http.StatusUnprocessableEntity, "too_large", "El archivo pasa de 2 MiB; la API no lo entrega.")
+	case errors.As(err, &big) && from > 0:
+		a.largeSpan(w, r, p, fixed, path, info, from, to)
+		return
+	case errors.As(err, &big):
+		a.largeFile(w, unheld, p, tx, path, big.Size)
+		return
+	case err != nil:
+		a.failNotFile(w, r, p, tx, path, err)
+		return
+	case len(data) > maxFileBytes:
+		a.largeFile(w, unheld, p, tx, path, int64(len(data)))
 		return
 	}
 	// De un README se pinta el markdown para mirar si esconde texto (hiddenReadme).
 	name := strings.ToLower(info.Path[strings.LastIndex(info.Path, "/")+1:])
-	if r.URL.Query().Get("format") != "raw" && strings.HasPrefix(name, "readme") && !a.more(w, readMemory+renderMemory+60*int64(len(data)), readMemory) {
+	format := r.URL.Query().Get("format")
+	if format != "raw" && format != "sha256" && strings.HasPrefix(name, "readme") && !a.more(w, readMemory+renderMemory+60*int64(len(data)), readMemory) {
 		return
 	}
 	if fixed {
 		immutable(w, p)
 	}
-	if r.URL.Query().Get("format") == "raw" {
+	if format == "sha256" {
+		sum := sha256.Sum256(data)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Jig-Tx", strconv.FormatUint(info.Tx, 10))
+		_, _ = io.WriteString(w, SumLine(sum[:], info.Path[strings.LastIndex(info.Path, "/")+1:]))
+		return
+	}
+	if format == "raw" {
+		sum := sha256.Sum256(data)
+		w.Header().Set("X-Checksum-Sha256", hex.EncodeToString(sum[:]))
 		ct := "application/octet-stream"
 		if utf8.Valid(data) {
 			ct = "text/plain; charset=utf-8"
@@ -123,13 +210,64 @@ func (a *API) file(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	out := fileJSON{Path: info.Path, Tx: info.Tx, Kind: info.Kind, Size: info.Size, Hash: info.Hash, Executable: info.Executable, Target: info.Target}
-	if utf8.Valid(data) {
+	// Con un byte 0 no es texto aunque pase por UTF-8 (un binario pequeño, UTF-16): quien lo lee recibiría basura.
+	if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
 		out.Encoding, out.Content = "utf-8", string(data)
 		out.HiddenText = hiddenReadme(r.Context(), info.Path, data)
 	} else {
 		out.Encoding, out.Content = "base64", base64Std(data)
 	}
+	if from > 0 {
+		span := &spanWriter{from: from, to: to, max: maxFileBytes}
+		_, _ = span.Write(data)
+		answerSpan(w, out, span)
+		return
+	}
 	ok(w, out)
+}
+
+// linkFile contesta un enlace simbólico: no tiene contenido propio, se dice adónde apunta.
+func (a *API) linkFile(w http.ResponseWriter, r *http.Request, p store.Project, fixed bool, path string, info jigd.CatInfo) {
+	if format := r.URL.Query().Get("format"); format == "raw" || format == "sha256" {
+		fail(w, http.StatusUnprocessableEntity, "unsupported", "«"+path+"» es un enlace simbólico a «"+info.Target+"»: no tiene bytes propios. Pide la ruta a la que apunta.")
+		return
+	}
+	if fixed {
+		immutable(w, p)
+	}
+	ok(w, fileJSON{Path: info.Path, Tx: info.Tx, Kind: info.Kind, Size: info.Size, Hash: info.Hash, Target: info.Target, Encoding: "utf-8"})
+}
+
+// failNotFile es failLostPath para quien pidió un archivo: si la ruta es una carpeta, lo dice y con qué se lista.
+func (a *API) failNotFile(w http.ResponseWriter, r *http.Request, p store.Project, tx uint64, path string, err error) {
+	var other *jigd.NotAFile
+	if errors.As(err, &other) && other.Info.Kind == "symlink" {
+		fail(w, http.StatusUnprocessableEntity, "unsupported", "«"+path+"» es un enlace simbólico a «"+other.Info.Target+"»: pide la ruta a la que apunta.")
+		return
+	}
+	if jigd.IsUnsupportedFile(err) || errors.As(err, &other) {
+		if _, listed := a.t.JD.TreePage(r.Context(), p.JigdProject, tx, path, 1, ""); listed == nil {
+			fail(w, http.StatusUnprocessableEntity, "unsupported", "«"+path+"» es una carpeta, no un archivo. Lista lo que hay: GET …/tree?path="+path+" (en MCP, list_files con path; en jh, «jh archivos <org/proyecto> --ruta "+path+"»).")
+			return
+		}
+	}
+	a.failLostPath(w, r, p, tx, path, err)
+}
+
+// largeFile es un archivo que pasa de maxFileBytes: con format=raw sale por trozos hasta jigd.MaxServe (y con format=sha256, su
+// suma); si no, se dice cómo conseguirlo.
+func (a *API) largeFile(w http.ResponseWriter, r *http.Request, p store.Project, tx uint64, path string, size int64) {
+	format := r.URL.Query().Get("format")
+	raw := format == "raw" || format == "sha256"
+	switch {
+	case size > jigd.MaxServe:
+		fail(w, http.StatusUnprocessableEntity, "too_large", "El archivo pasa de 64 MiB y no se entrega suelto: baja su carpeta con GET …/archive/punta.tar.gz?path=CARPETA.")
+	case !raw || a.archive.Raw == nil:
+		failDetails(w, http.StatusUnprocessableEntity, "too_large", "El archivo pasa de 2 MiB: léelo por tramos con lines=1-500 (en MCP, read_file con offset y limit; en jh, «archivo ver org/proyecto ruta:1-500») o entero con format=raw (hasta 64 MiB; en jh, «archivo ver … --a ARCHIVO»).", map[string]any{"size": size})
+	default:
+		w.(*bufWriter).release() // lo apartado para la respuesta en memoria
+		a.archive.Raw(w, r, p, tx, path, a.archiveReply(w))
+	}
 }
 
 type blameRangeJSON struct {
@@ -144,6 +282,9 @@ type blameRangeJSON struct {
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 	// Skipped: el cambio de solo formato que se saltó para llegar a tx (skip_formatting).
 	Skipped *uint64 `json:"skipped,omitempty"`
+	// MovedIn: el cambio que trajo estas líneas tal cual de moved_from; tx es quien las escribió (follow_moves).
+	MovedIn   *uint64 `json:"moved_in,omitempty"`
+	MovedFrom string  `json:"moved_from,omitempty"`
 }
 
 type blameJSON struct {
@@ -154,11 +295,18 @@ type blameJSON struct {
 	Ranges    []blameRangeJSON `json:"ranges"`
 	// SkippedChanges: los cambios de la lista que se saltaron en alguna línea (skip_formatting).
 	SkippedChanges []uint64 `json:"skipped_changes,omitempty"`
+	// Authors: las líneas que tiene cada agente, hasta 10, primero quien más.
+	Authors []autoria.LineShare `json:"authors,omitempty"`
 }
 
 // blame da la autoría línea a línea: cada tramo dice qué cambio lo escribió, quién (agente, modelo, persona) y por qué (motivo).
 func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
+	if !good {
+		return
+	}
+	r = readTrunk(r)                       // los tres leen el tronco que diga ?trunk=
+	r, good = a.markerRefs(w, r, p, "ref") // marcadores_ref.go
 	if !good {
 		return
 	}
@@ -172,16 +320,24 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	skip := r.URL.Query().Get("skip_formatting") == "true"
+	if skip && jigd.TrunkOf(r.Context()) != "" { // la lista de solo formato habla de los @N de principal
+		fail(w, http.StatusBadRequest, "invalid_request", "skip_formatting solo vale en principal: su lista nombra cambios de ese tronco.")
+		return
+	}
+	moves := r.URL.Query().Get("follow_moves") == "true"
 	memory := int64(readMemory)
 	if skip {
 		memory = blame.SkipMemory
+	}
+	if moves {
+		memory = max(memory, histlineas.MoveMemory)
 	}
 	if r, good = a.heavy(w, r, memory); !good {
 		return
 	}
 	res, err := a.t.JD.Blame(r.Context(), p.JigdProject, path, tx)
 	if err != nil {
-		a.failJD(w, err)
+		a.failNotFile(w, r, p, tx, path, err)
 		return
 	}
 	out := blameJSON{Path: res.Path, Tx: res.Tx, Lines: res.Lines, Truncated: res.Truncated, Ranges: make([]blameRangeJSON, 0, len(res.Ranges))}
@@ -191,6 +347,14 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 	if skip && !a.skipFormatting(w, r, p, res, &out) {
 		return
 	}
+	if moves && !a.followMovedLines(w, r, p, res, &out) {
+		return
+	}
+	byAgent := map[string]int{}
+	for _, rg := range out.Ranges {
+		byAgent[rg.Agent] += rg.To - rg.From + 1
+	}
+	out.Authors = autoria.LineShares(byAgent)
 	if fixed && !skip { // la lista se lee de la punta: con ella la respuesta puede cambiar
 		immutable(w, p)
 	}

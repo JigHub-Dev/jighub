@@ -95,8 +95,9 @@ const filtra = (campo) => {
 const filasVisibles = (c) => $$('[data-sim-lista] > li:not([hidden]) > .sim-fila', c)
 
 // ---------- definiciones y referencias de un nombre ----------
-// `cerca` es el archivo de la línea pulsada en un diff: solo ordena las candidatas (la página no es ese archivo).
-const muestraNombre = async (nombre, cerca) => {
+// `cerca` es el archivo de la línea pulsada en un diff: ordena las candidatas y dice qué se importa (la página no es ese
+// archivo). `linea` es la línea pulsada del archivo que se mira.
+const muestraNombre = async (nombre, cerca, linea) => {
   const p = panel()
   if (!p) return
   abre(p)
@@ -106,11 +107,14 @@ const muestraNombre = async (nombre, cerca) => {
   espera(p, 'Buscando definiciones…')
   const q = new URLSearchParams({ nombre, en: p.dataset.en, desde: p.dataset.ruta })
   if (cerca) q.set('cerca', cerca)
+  if (linea) q.set('linea', linea)
   try {
     const html = await carga(`${p.dataset.base}/simbolos/definiciones?${q}`)
     if (n !== pedido) return
     const c = ponCuerpo(p, html)
     $('#panel-sim-t', p).focus({ preventScroll: true })
+    const fuera = $('[data-sim-fuera]', c)
+    if (fuera) cargaFuera(fuera, n)
     const hueco = $('[data-sim-refs]', c)
     if (hueco) {
       try {
@@ -121,7 +125,20 @@ const muestraNombre = async (nombre, cerca) => {
       }
     }
   } catch {
-    if (n === pedido) fallo(p, () => muestraNombre(nombre, cerca))
+    if (n === pedido) fallo(p, () => muestraNombre(nombre, cerca, linea))
+  }
+}
+
+// La definición en otro proyecto, cuando el archivo importa el nombre de fuera: gasta lo que una búsqueda. Si falla queda el
+// enlace a la página, que dice lo mismo.
+const cargaFuera = async (hueco, n) => {
+  const enlace = hueco.innerHTML
+  hueco.innerHTML = '<p class="sim-nota" role="status">Buscando su definición en otros proyectos…</p>'
+  try {
+    const html = await carga(`${hueco.dataset.simFuera}&parcial=1`)
+    if (n === pedido && hueco.isConnected) hueco.innerHTML = html
+  } catch {
+    if (n === pedido && hueco.isConnected) hueco.innerHTML = enlace
   }
 }
 
@@ -151,12 +168,13 @@ const filaElegida = () => {
   return f || $('.f.sel') || $('.f.cur') // .cur: la línea del cursor del diff
 }
 const nombresDe = (fila) => [...new Set($$('a.sim', fila).map((a) => a.textContent.trim()))]
+const numeroDe = (fila) => (fila ? fila.dataset.linea || (fila.id || '').slice(1) : '')
 const muestraLinea = (fila) => {
   const nombres = nombresDe(fila)
-  const num = fila.dataset.linea || fila.id.slice(1)
+  const num = numeroDe(fila)
   const cerca = $('a.sim', fila)?.dataset.simRuta
   if (!nombres.length) return toast(`La línea ${num} no tiene nombres con definición en el proyecto.`, 'info')
-  if (nombres.length === 1) return muestraNombre(nombres[0], cerca)
+  if (nombres.length === 1) return muestraNombre(nombres[0], cerca, num)
   const p = panel()
   abre(p)
   modo = 'linea'
@@ -173,6 +191,7 @@ const muestraLinea = (fila) => {
     b.className = 'sim-fila'
     b.dataset.simNombre = nom
     if (cerca) b.dataset.simRuta = cerca
+    b.dataset.simLinea = num
     const s = document.createElement('span')
     s.className = 'sim-nombre mono'
     s.textContent = nom
@@ -223,12 +242,12 @@ const alClic = (e) => {
     return muestraUsos(otros.getAttribute('href'))
   }
   const nom = t.closest('[data-sim-nombre]')
-  if (nom && nom.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre, nom.dataset.simRuta)
+  if (nom && nom.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre, nom.dataset.simRuta, nom.dataset.simLinea)
   const sim = t.closest('a.sim')
   if (sim && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) {
     e.preventDefault()
     e.stopPropagation()
-    return muestraNombre(sim.textContent.trim(), sim.dataset.simRuta)
+    return muestraNombre(sim.textContent.trim(), sim.dataset.simRuta, numeroDe(sim.closest('.f')))
   }
   // enlaces a una línea del mismo archivo dentro del panel: sin recargar, y en móvil el panel deja ver el código
   const p = panel()

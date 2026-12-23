@@ -342,9 +342,13 @@ func groupChanges(cur []ScimMember, in ScimGroupInput) (add, remove []uuid.UUID)
 // a la vez) los ordena el cerrojo de PostgreSQL.
 var scimTurns sync.Map // organización → chan struct{} de un hueco
 
-// scimTurnSlots deja un solo cambio de grupo con cerrojo a la vez en todo el proceso: puede durar minutos y los cerrojos a la
-// vez son pocos (package candado), que también los piden unir y subir propuestas.
-var scimTurnSlots = make(chan struct{}, 1)
+// scimTurnSlots limita cuántos cambios de grupo (cada uno de una organización) tienen cerrojo a la vez en el proceso: pueden
+// durar minutos y los cerrojos a la vez son pocos (package candado), que también los piden unir y subir propuestas.
+var scimTurnSlots sync.Map // *pgxpool.Pool → chan struct{}
+
+// scimSlots es un tercio de los cerrojos de turno que admite el proceso (un cuarto del pool), y uno como poco: con el pool por
+// omisión caben dos organizaciones a la vez y un cambio largo de una no frena los de las demás.
+func scimSlots(maxConns int32) int { return max(1, int(maxConns)/12) }
 
 const (
 	// scimBudget es cuánto puede seguir un alta o un cambio de grupo aunque el proveedor deje de esperar. Cuenta desde que tiene el
@@ -371,9 +375,14 @@ func (s *Service) inGroupTurn(ctx context.Context, org uuid.UUID, fn func() erro
 		return ctx.Err()
 	}
 	// Después del de la organización: quien espera a la suya no ocupa hueco.
+	w, ok := scimTurnSlots.Load(s.pool)
+	if !ok {
+		w, _ = scimTurnSlots.LoadOrStore(s.pool, make(chan struct{}, scimSlots(s.pool.Config().MaxConns)))
+	}
+	slots := w.(chan struct{})
 	select {
-	case scimTurnSlots <- struct{}{}:
-		defer func() { <-scimTurnSlots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -413,7 +422,7 @@ func addMembers(ctx context.Context, q *store.Queries, org, team uuid.UUID, ids 
 
 // addRest mete las tandas que no fueron en la primera transacción del cambio, cada una en la suya, y deja en out el grupo como
 // quedó. Devuelve a quién dejó fuera. Si una tanda falla, repetir un cambio completa el resto (meter a quien ya está no hace
-// nada); un alta a medias se deshace (undoGroup).
+// nada); un alta a medias se deshace (undoGroup) o la completa el alta repetida (ScimUnfinishedGroup).
 func (s *Service) addRest(ctx context.Context, p ScimPrincipal, team uuid.UUID, rest [][]uuid.UUID, out *ScimGroup) (gone []string, err error) {
 	for i, batch := range rest {
 		err := s.scimLocked(ctx, p, false, batch, func(ctx context.Context, q *store.Queries) error {
@@ -435,6 +444,9 @@ func (s *Service) addRest(ctx context.Context, p ScimPrincipal, team uuid.UUID, 
 				}
 			}
 			if i == len(rest)-1 {
+				if err := q.ScimSetGroupComplete(ctx, store.ScimSetGroupCompleteParams{Complete: true, OrgID: p.Org.ID, TeamID: team}); err != nil {
+					return err
+				}
 				*out, err = scimLoadGroup(ctx, q, p.Org.ID, team)
 			}
 			return err
@@ -505,35 +517,35 @@ func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroup
 	}
 	parts := batches(joins)
 	var out ScimGroup
+	var resumed bool // completa un alta que se cortó a medias
 	// El cerrojo de cada cuenta que entra, antes que el de la organización. Sin él, guardar a alguien que se está borrando y su
 	// borrado se esperan el uno al otro.
 	err = s.scimLocked(ctx, p, false, parts[0], func(ctx context.Context, q *store.Queries) error {
-		if err := checkGroupName(ctx, q, p.Org.ID, name, uuid.Nil); err != nil {
-			return err
-		}
-		if external != "" {
-			rows, err := q.ScimListGroups(ctx, store.ScimListGroupsParams{OrgID: p.Org.ID, ExternalID: &external, Lim: 1})
-			if err != nil {
+		// Si el proceso murió entre dos tandas, el grupo quedó marcado como sin terminar y el proveedor, sin su id: repetir el
+		// alta lo completa. Con el turno de la organización, nadie más lo está creando.
+		team, err := q.ScimUnfinishedGroup(ctx, store.ScimUnfinishedGroupParams{OrgID: p.Org.ID, Name: name, ExternalID: external})
+		resumed = err == nil
+		switch {
+		case resumed: // quien el alta repetida ya no nombra, fuera
+			if _, _, err := dropMembers(ctx, q, p, team, ScimGroupInput{SetMembers: &members}); err != nil {
 				return err
 			}
-			if len(rows) > 0 {
-				return conflict("Ya existe un grupo con externalId «%s».", external)
+		case errors.Is(err, pgx.ErrNoRows):
+			if team, err = newGroupTeam(ctx, q, p.Org.ID, name, slug, external); err != nil {
+				return err
 			}
-		}
-		if _, err := q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: p.Org.ID, Slug: slug}); err == nil {
-			return conflict("Ya hay un equipo «%s».", slug)
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		default:
 			return err
 		}
-		t, err := q.CreateTeam(ctx, store.CreateTeamParams{OrgID: p.Org.ID, Slug: slug, Name: name})
+		added, left, err := addMembers(ctx, q, p.Org.ID, team, parts[0])
 		if err != nil {
 			return err
 		}
-		added, left, err := addMembers(ctx, q, p.Org.ID, t.ID, parts[0])
-		if err != nil {
+		if err := q.ScimUpsertTeamLink(ctx, store.ScimUpsertTeamLinkParams{OrgID: p.Org.ID, TeamID: &team, ExternalID: optText(external), ScimCreated: true}); err != nil {
 			return err
 		}
-		if err := q.ScimUpsertTeamLink(ctx, store.ScimUpsertTeamLinkParams{OrgID: p.Org.ID, TeamID: &t.ID, ExternalID: optText(external), ScimCreated: true}); err != nil {
+		// Con más tandas, el grupo queda sin terminar hasta que entre la última (addRest).
+		if err := q.ScimSetGroupComplete(ctx, store.ScimSetGroupCompleteParams{Complete: len(parts) == 1, OrgID: p.Org.ID, TeamID: team}); err != nil {
 			return err
 		}
 		if err := audit.Write(ctx, q, p.event(audit.ScimGroupCreate, "team", slug, map[string]any{"nombre": name, "external_id": external, "miembros": added})); err != nil {
@@ -543,7 +555,7 @@ func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroup
 		if err := auditRejected(ctx, q, p, slug, slices.Concat(clipValues(in.Rejected), unknown, left)); err != nil {
 			return err
 		}
-		out, err = scimLoadGroup(ctx, q, p.Org.ID, t.ID)
+		out, err = scimLoadGroup(ctx, q, p.Org.ID, team)
 		return err
 	})
 	if isUnique(err) {
@@ -558,9 +570,36 @@ func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroup
 	rest, cancel := scimGoesOn(ctx)
 	defer cancel()
 	if _, err := s.addRest(rest, p, team, parts[1:], &out); err != nil {
-		return ScimGroup{}, errors.Join(err, s.undoGroup(ctx, p, team, made))
+		// El que ya estaba de un alta cortada no se borra (pudo recibir accesos entretanto): sigue sin terminar.
+		if !resumed {
+			err = errors.Join(err, s.undoGroup(ctx, p, team, made))
+		}
+		return ScimGroup{}, err
 	}
 	return out, nil
+}
+
+// newGroupTeam crea el equipo de un alta, si no choca con ningún otro.
+func newGroupTeam(ctx context.Context, q *store.Queries, org uuid.UUID, name, slug, external string) (uuid.UUID, error) {
+	if err := checkGroupName(ctx, q, org, name, uuid.Nil); err != nil {
+		return uuid.Nil, err
+	}
+	if external != "" {
+		rows, err := q.ScimListGroups(ctx, store.ScimListGroupsParams{OrgID: org, ExternalID: &external, Lim: 1})
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if len(rows) > 0 {
+			return uuid.Nil, conflict("Ya existe un grupo con externalId «%s».", external)
+		}
+	}
+	if _, err := q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: org, Slug: slug}); err == nil {
+		return uuid.Nil, conflict("Ya hay un equipo «%s».", slug)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, err
+	}
+	t, err := q.CreateTeam(ctx, store.CreateTeamParams{OrgID: org, Slug: slug, Name: name})
+	return t.ID, err
 }
 
 // ScimUpdateGroup aplica un PUT o un PATCH ya interpretado: nombre, externalId y miembros. Lo que no se menciona no cambia.
@@ -616,6 +655,10 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 	err := s.scimLocked(first, p, false, nil, func(ctx context.Context, q *store.Queries) error {
 		cur, add, err := dropMembers(ctx, q, p, id, in)
 		if err != nil {
+			return err
+		}
+		// Quien cambia el grupo ya tiene su id: un alta cortada deja de esperar que la repitan.
+		if err := q.ScimSetGroupComplete(ctx, store.ScimSetGroupCompleteParams{Complete: true, OrgID: p.Org.ID, TeamID: id}); err != nil {
 			return err
 		}
 		// Lo que el directorio nombra es suyo aunque ya estuviera puesto a mano: desde aquí la web no lo quita.

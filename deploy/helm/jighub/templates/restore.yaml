@@ -1,0 +1,55 @@
+{{- if .Values.restore.enabled }}
+{{- if not .Values.backup.enabled }}{{ fail "restore.enabled necesita backup.enabled: restaura desde su PVC y con sus datos de PostgreSQL" }}{{ end }}
+# Pod ocioso para restaurar (como el servicio «restaurar» del compose): los volúmenes en escritura, jighub y jigd parados
+# (el StatefulSet baja a 0 réplicas) y los CronJob de respaldo suspendidos. No restaura nada solo: se entra con terminal y se
+# corre restore.sh, que dice qué se pierde y pide escribirlo (docs/DESPLIEGUE.md, «Restaurar con Helm»).
+{{- $db := .Values.backup.database }}
+{{- $pass := $db.passwordSecret }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ .Release.Name }}-restaurar
+  labels: { app: {{ .Release.Name }}-backup }   # la misma NetworkPolicy que el respaldo (PostgreSQL y la copia externa)
+spec:
+  restartPolicy: Never
+  {{- if .Values.image.pullSecret }}
+  imagePullSecrets: [{ name: {{ .Values.image.pullSecret }} }]
+  {{- end }}
+  securityContext: { seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: restaurar
+      image: "{{ .Values.image.backup }}:{{ .Values.image.tag }}"
+      command: ["tini", "--", "sleep", "infinity"]
+      env:
+        - { name: PGHOST, value: {{ required "backup.database.host es obligatorio con restore.enabled" $db.host | quote }} }
+        - { name: PGPORT, value: {{ $db.port | int64 | quote }} }
+        - { name: PGUSER, value: {{ $db.user | quote }} }
+        - { name: PGDATABASE, value: {{ $db.name | quote }} }
+        - { name: PGSSLMODE, value: {{ $db.sslmode | quote }} }
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef: { name: {{ $pass.name | default .Values.existingSecret | quote }}, key: {{ $pass.key | quote }} }
+        - { name: JIG_HOME, value: /jigd/home }
+        - { name: JIGHUB_DATA, value: /jighub-data }
+        - { name: BACKUP_DIR, value: /backups }
+        - { name: HOME, value: /tmp }
+      {{- if .Values.backup.extraSecret }}
+      envFrom: [{ secretRef: { name: {{ .Values.backup.extraSecret | quote }}, optional: true } }]
+      {{- end }}
+      resources: {{ toYaml .Values.backup.resources | nindent 8 }}
+      # Como root: devuelve a jigd y a jighub (uid 10001) la propiedad de lo restaurado.
+      securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsUser: 0 }
+      volumeMounts:
+        - { name: jigd-data, mountPath: /jigd }
+        - { name: jighub-data, mountPath: /jighub-data }
+        - { name: backups, mountPath: /backups }
+        - { name: tmp, mountPath: /tmp }
+  volumes:
+    - name: jigd-data
+      persistentVolumeClaim: { claimName: jigd-data-{{ .Release.Name }}-0 }
+    - name: jighub-data
+      persistentVolumeClaim: { claimName: jighub-data-{{ .Release.Name }}-0 }
+    - name: backups
+      persistentVolumeClaim: { claimName: {{ .Values.backup.persistence.backups.existingClaim | default (printf "%s-backups" .Release.Name) }} }
+    - { name: tmp, emptyDir: {} }
+{{- end }}

@@ -10,7 +10,9 @@ import (
 
 	"jighub/internal/auth"
 	"jighub/internal/obs"
+	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 // ErrVM es el dato de la página de error: qué pasó, qué hacer y por dónde salir.
@@ -25,6 +27,8 @@ type ErrVM struct {
 	RequestID string // en un 5xx: el identificador con que el fallo sale en el registro del servidor
 	Tech      string // detalle técnico, solo para quien administra la instalación
 	Retry     bool   // la página se vuelve a pedir sola (shell.js, data-recargar)
+	// Links son los sitios a los que seguir desde un «no está» (ruta_perdida.go).
+	Links []ErrLink
 }
 
 // unreadSessionError es la página de un rechazo que sale sin leer la sesión: sus salidas valen con y sin ella.
@@ -124,6 +128,11 @@ func (s *Server) writeThread(w http.ResponseWriter, status int, v any) {
 
 // fail pinta la página de error. En un 500 o un 502 el detalle de quien llama es técnico: va al registro y a quien administra.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, head, detail string) {
+	if code >= http.StatusInternalServerError && sobrecarga.TimedOut(r.Context()) { // el plazo del freno, no un fallo nuestro
+		code, head, detail = http.StatusServiceUnavailable, "Tardó demasiado", sobrecarga.Code.TimeoutMessage()
+		tope.SetRetryAfter(w.Header(), sobrecarga.RetryAfter)
+		r = afterTimeout(r)
+	}
 	tech := ""
 	if code == http.StatusInternalServerError || code == http.StatusBadGateway {
 		slog.ErrorContext(r.Context(), "página de error", "código", code, "titular", head, "detalle", detail)

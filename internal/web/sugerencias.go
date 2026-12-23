@@ -5,7 +5,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -16,8 +15,6 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
-	"jighub/internal/jigd"
-	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
@@ -51,7 +48,7 @@ func (s *Server) suggestionBlocked(ctx context.Context, ref ProjectRef, u *store
 			return "", ""
 		}
 		n := s.actAsNotice(ctx, u)
-		msg := "Aquí no se puede aplicar la sugerencia de otra persona: a esta instalación le falta un permiso para anotar quién la escribió."
+		msg := proposals.SuggestionOfAnother
 		switch {
 		case n.Admin:
 			msg += " En " + n.File + ", bajo [delegates], pon " + n.Allow + " y reinicia jigd."
@@ -65,7 +62,7 @@ func (s *Server) suggestionBlocked(ctx context.Context, ref ProjectRef, u *store
 	held := sync.OnceValue(func() bool { return s.reviewHeld(ctx, ref) })
 	return func(own bool) string {
 		if held() {
-			return "Este proyecto exige revisión: la sugerencia no entra sola al tronco. Ponla con una propuesta."
+			return proposals.SuggestionReviewHeld
 		}
 		others, mine := why()
 		if own {
@@ -80,55 +77,39 @@ func (s *Server) suggestionOf(r *http.Request, sub conv.Subject, u store.User) (
 	return s.suggestionFor(r, sub, u, r.PathValue("id"), r.FormValue("bloque"), r.FormValue("rev"))
 }
 
-// suggestionFor busca el bloque que se quiere aplicar: el comentario tiene que abrir un hilo por línea de este sujeto, visible,
-// enviado y sin resolver, y su revisión ser la que se vio.
+// suggestionFor busca el bloque que se quiere aplicar tal como se vio; las reglas, en proposals.SuggestionFrom.
 func (s *Server) suggestionFor(r *http.Request, sub conv.Subject, u store.User, comment, blockText, revText string) (proposals.Suggestion, error) {
-	gone := &proposals.Error{Msg: "Esa sugerencia ya no está disponible: el hilo se resolvió, se borró o se ocultó."}
+	id, block := suggestionRef(comment, blockText)
+	rev, err := strconv.Atoi(revText)
+	if err != nil {
+		rev = -1
+	}
+	return s.props.SuggestionFrom(r.Context(), sub, u.ID, id, block, rev)
+}
+
+// pickedOne es la del botón, escrita como la casilla de la lista, donde se confirma lo que parece una clave.
+func pickedOne(r *http.Request) []string {
+	id, block := suggestionRef(r.PathValue("id"), r.FormValue("bloque"))
+	rev, _ := strconv.Atoi(r.FormValue("rev"))
+	return []string{SuggestionItem{ID: id.String(), Rev: rev, Block: block}.Value()}
+}
+
+// suggestionRef lee lo que manda el formulario; lo que no se entiende queda como algo que no existe.
+func suggestionRef(comment, blockText string) (uuid.UUID, int) {
 	id, err := uuid.Parse(comment)
 	if err != nil {
-		return proposals.Suggestion{}, gone
+		id = uuid.Nil
 	}
 	block, err := strconv.Atoi(blockText)
 	if err != nil {
-		return proposals.Suggestion{}, gone
+		block = -1
 	}
-	t, err := s.conv.LoadThread(r.Context(), sub, conv.Viewer{UserID: &u.ID}, id)
-	if err != nil {
-		return proposals.Suggestion{}, err
-	}
-	if t != nil && t.Root.Anchor != nil {
-		root := t.Root
-		// Lo que se aplica es el texto que se vio: si el comentario se editó después, no.
-		if rev, err := strconv.Atoi(revText); err != nil || rev != root.Rev {
-			return proposals.Suggestion{}, &proposals.Error{Msg: "La sugerencia cambió desde que la viste: léela otra vez y, si te sigue pareciendo bien, aplícala."}
-		}
-		original, ok := conv.SuggestedText(root.Anchor)
-		blocks, err := md.SuggestionBlocks(r.Context(), []byte(root.Raw))
-		if err != nil {
-			return proposals.Suggestion{}, err
-		}
-		if !ok || t.Resolved || root.Pending || block < 0 || block >= len(blocks) {
-			return proposals.Suggestion{}, gone
-		}
-		editors, err := s.conv.Editors(r.Context(), id)
-		if err != nil {
-			return proposals.Suggestion{}, err
-		}
-		return proposals.Suggestion{ID: id, Path: root.Anchor.Path, At: root.Anchor.Tx, Start: root.Anchor.Start, Line: root.Anchor.Line, Original: original,
-			Lines: blocks[block], By: root.Author.Name, Editors: editors}, nil
-	}
-	return proposals.Suggestion{}, gone
+	return id, block
 }
 
-// suggestionDone deja en el hilo en qué quedó y lo da por resuelto; si quien la aplicó es un agente y el hilo es ajeno, queda
-// abierto con la respuesta. La sugerencia ya se aplicó: un fallo aquí solo se anota.
+// suggestionDone deja en el hilo en qué quedó (proposals.SuggestionDone); un fallo aquí solo se anota.
 func (s *Server) suggestionDone(r *http.Request, sub conv.Subject, u store.User, id uuid.UUID, body string) {
-	ctx, cancel := jigd.Uncut(r.Context())
-	defer cancel()
-	if _, err := s.conv.AddComment(ctx, sub, convActor(u), conv.CommentInput{Body: body, ThreadID: &id}); err != nil {
-		s.logErr(r, err)
-	}
-	if err := s.conv.SetResolved(ctx, id, true, convActor(u)); err != nil && !errors.Is(err, conv.ErrNotYourThread) {
+	for _, err := range s.props.SuggestionDone(r.Context(), sub, convActor(u), id, body) {
 		s.logErr(r, err)
 	}
 }
@@ -157,6 +138,10 @@ func (s *Server) propSuggestion(w http.ResponseWriter, r *http.Request, ref Proj
 	if err == nil {
 		version, _ := strconv.Atoi(r.FormValue("version"))
 		next, err = s.props.ApplySuggestion(r.Context(), ref.Project, u, pr.Number, version, sg)
+	}
+	if isSecretRefusal(err) {
+		s.suggestionsFailed(w, r, ref, u, sub, s.propSuggestionsVM(ref, pr), pickedOne(r), err)
+		return
 	}
 	if err != nil {
 		if proposals.IsUserError(err) {
@@ -196,6 +181,10 @@ func (s *Server) changeSuggestion(w http.ResponseWriter, r *http.Request, ref Pr
 	if err == nil {
 		sg.At = tx
 		out, err = s.props.ApplySuggestionToChange(r.Context(), ref.Project, u, sg)
+	}
+	if isSecretRefusal(err) {
+		s.suggestionsFailed(w, r, ref, u, sub, SuggestionsVM{Back: change}, pickedOne(r), err)
+		return
 	}
 	if err != nil {
 		if s.overLimit(w, r, err) {

@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -146,12 +147,57 @@ func TestCopiarAjustesPermisos(t *testing.T) {
 	if code, obj, _ := f.send("POST", url, beto, body("abierto", `["destino"]`, `["autolinks"]`, false)); code != 403 {
 		t.Fatalf("referencias sin administrar el origen: %d %v", code, obj)
 	}
-	// Un agente no copia ajustes, aunque administre.
+	// Un agente con el permiso en su token: en un destino donde no puede, nada; sin project.settings, nada.
 	if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.bot.ID, Role: "contributor"}); err != nil {
 		t.Fatal(err)
 	}
-	if code, obj, _ := f.send("POST", url, f.token(t, f.bot, f.ana, perms...), body("abierto", `["destino"]`, `["sections"]`, false)); code != 403 {
-		t.Fatalf("agente: %d %v", code, obj)
+	for _, p := range []store.Project{f.priv, dest, hidden} {
+		if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: p.ID, UserID: &f.bot.ID, Role: "maintainer"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bot := f.token(t, f.bot, f.ana, perms...)
+	if code, obj, _ := f.send("POST", url, f.token(t, f.bot, f.ana, authz.ProjectRead), body("cerrado", `["destino"]`, `["labels"]`, false)); code != 403 {
+		t.Fatalf("agente sin permiso: %d %v", code, obj)
+	}
+	// «ajeno»: el agente es mantenedor, pero quien responde por él no puede.
+	if code, obj, _ := f.send("POST", url, bot, body("cerrado", `["destino","ajeno"]`, `["labels"]`, false)); code != 403 {
+		t.Fatalf("responsable sin permiso: %d %v", code, obj)
+	}
+	if touched(dest) != 0 || touched(hidden) != 0 {
+		t.Fatal("una petición negada a un agente cambió algo")
+	}
+	code, obj, _ = f.send("POST", url, bot, body("cerrado", `["destino"]`, `["sections"]`, false))
+	if code != 200 || len(results(obj)["destino"]["changes"].([]any)) != 0 || !strings.Contains(fmt.Sprint(obj["notes"]), "no se copian para un agente") {
+		t.Fatalf("sección excluida: %d %v", code, obj)
+	}
+	if touched(dest) != 0 {
+		t.Fatal("se copió una sección para un agente sin la marca")
+	}
+	// Con la marca se copian: se apaga y se enciende lo vacío; la apagada que guarda un issue la enciende una persona.
+	sec := mkProject("secciones", "private", "maintainer")
+	if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: sec.ID, UserID: &f.bot.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{"UPDATE projects SET issues_off = true, discussions_on = false WHERE id = $1",
+		"INSERT INTO issues (project_id, number, title, author_name, author_kind) VALUES ($1, 1, 'guardado', 'ana', 'user')"} {
+		if _, err := f.pool.Exec(ctx, sql, sec.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marked := f.token(t, f.bot, f.ana, append(slices.Clone(perms), authz.ProjectSections)...)
+	code, obj, _ = f.send("POST", url, marked, body("cerrado", `["secciones"]`, `["sections"]`, true))
+	if got := fmt.Sprint(results(obj)["secciones"]); code != 200 || !strings.Contains(got, "Wiki: se apaga") || !strings.Contains(got, "Discusiones: se enciende") ||
+		!strings.Contains(got, "pide una persona") || strings.Contains(got, "Issues: se enciende") {
+		t.Fatalf("secciones con la marca: %d %v", code, obj)
+	}
+	code, obj, _ = f.send("POST", url, marked, body("cerrado", `["secciones"]`, `["sections"]`, false))
+	if code != 200 || count(`SELECT count(*) FROM projects WHERE id = $1 AND wiki_off AND issues_off`, sec.ID) != 1 {
+		t.Fatalf("aplicar secciones: %d %v", code, obj)
+	}
+	code, obj, _ = f.send("POST", url, bot, body("cerrado", `["destino"]`, `["labels"]`, true))
+	if code != 200 || len(results(obj)["destino"]["changes"].([]any)) != 1 {
+		t.Fatalf("agente con permiso, ensayo: %d %v", code, obj)
 	}
 	// Quien no es de la organización no llega.
 	fuera, err := f.q.CreateUser(ctx, store.CreateUserParams{Handle: "fuera", DisplayName: "fuera"})
@@ -194,6 +240,18 @@ func TestCopiarAjustesPermisos(t *testing.T) {
 	if count(`SELECT count(*) FROM audit_events WHERE action = $1 AND resource_id = 'destino'`, audit.ProjectSettingsCopied) != 1 ||
 		count(`SELECT count(*) FROM audit_events WHERE action = $1 AND resource_id = 'destino'`, audit.ProjectAutolinkAdded) != 1 {
 		t.Fatal("falta la auditoría del destino")
+	}
+	// Copiado por un agente queda anotado con él y con quien responde.
+	if _, err := lbl.Create(ctx, at(f.priv), false, labels.Input{Name: "del-agente", Color: "16a34a"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, obj, _ := f.send("POST", url, bot, body("cerrado", `["destino"]`, `["labels"]`, false)); code != 200 || len(results(obj)["destino"]["changes"].([]any)) != 1 {
+		t.Fatalf("agente, aplicar: %d %v", code, obj)
+	}
+	if count(`SELECT count(*) FROM audit_events WHERE action = $1 AND resource_id = 'destino' AND actor_id = $2 AND on_behalf_of = $3`, audit.ProjectSettingsCopied, f.bot.ID, f.ana.ID) != 1 {
+		var diag string
+		_ = f.pool.QueryRow(ctx, `SELECT coalesce(string_agg(action || ' ' || coalesce(actor_id::text, '-') || ' ' || coalesce(on_behalf_of::text, '-') || ' ' || resource_id, '; '), '') FROM audit_events WHERE action = $1`, audit.ProjectSettingsCopied).Scan(&diag)
+		t.Fatalf("la auditoría no dice el agente y su responsable: bot=%s ana=%s: %s", f.bot.ID, f.ana.ID, diag)
 	}
 	// Repetido no cambia nada.
 	if code, obj, _ := f.send("POST", url, tok, body("cerrado", `["destino"]`, all, false)); code != 200 || len(results(obj)["destino"]["changes"].([]any)) != 0 {

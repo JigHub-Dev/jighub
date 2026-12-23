@@ -1,8 +1,9 @@
 package projectexport
 
 // La historia del código va en `historia.bundle`, el `git bundle` que jig entrega por `git_bundle`. Cuando no puede ir, la
-// página, `LEEME.md` e `indice.json` dicen por qué y dan la orden del espejo git de jig (`jig help git`), que solo sirve en la
-// máquina de jigd: por red, jigd escribiría en su propio disco (o la rechaza, si solo aloja) y `jig clone` no baja historia.
+// página, `LEEME.md` e `indice.json` dicen por qué y dan la orden del espejo git de jig (`jig help git`). Con jigd abierto por
+// red se ejecuta desde el equipo de la persona (jig arma el repositorio allí con el mismo `git_bundle`); si no, solo en la
+// máquina de jigd.
 
 import (
 	"archive/zip"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"jighub/internal/quota"
@@ -60,9 +62,26 @@ func History(p store.Project) CodeHistory {
 	}
 }
 
+// HistoryFrom es History para quien lee desde otra máquina: con remote, la dirección de jigd para `jig login`, la orden se
+// ejecuta en su propio equipo. Sin ella es History.
+func HistoryFrom(p store.Project, remote string) CodeHistory {
+	h := History(p)
+	if remote == "" {
+		return h
+	}
+	folder := p.Slug + "-git"
+	h.Where = "En tu equipo, con jig y git instalados. `jig login` se hace una vez por máquina; `jig clone` no sirve para esto: trae solo la punta."
+	h.Command = "jig login " + remote + "\njig --server " + remote + " --project " + p.JigdProject + " git export " + folder
+	h.Result = "Un repositorio git en " + folder + " (carpeta nueva o vacía), rama main, con una confirmación por cada @N del tronco " +
+		"principal. Repetirlo solo añade lo nuevo. Hazlo antes de darte de baja: después ya no podrás entrar."
+	h.Private = "Si la orden se niega (rutas [export] private en jig.toml u otra regla), pídeselo a quien administra el servidor de " +
+		"jig: en su máquina es `jig git export --project " + p.JigdProject + " " + folder + "`."
+	return h
+}
+
 // history mete la historia en el zip si se pidió, jig la da y cabe. Va la última: así nunca deja sin sitio a lo demás.
 func (w *writing) history(ctx context.Context) error {
-	w.idx.History = History(w.p)
+	w.idx.History = HistoryFrom(w.p, w.s.Remote)
 	if !w.wantHistory {
 		// No es un recorte: no va a las notas.
 		w.idx.History.Why = "No se pidió al preparar este archivo: la casilla de la historia iba sin marcar."
@@ -70,7 +89,11 @@ func (w *writing) history(ctx context.Context) error {
 	}
 	skip := func(why string) error {
 		w.idx.History.Why = why
-		w.note("La historia del código no va: %s Cómo llevártela, en la máquina del servidor de jig: %s", why, w.idx.History.Command)
+		where := "en la máquina del servidor de jig"
+		if w.s.Remote != "" {
+			where = "desde tu equipo"
+		}
+		w.note("La historia del código no va: %s Cómo llevártela, %s: %s", why, where, strings.ReplaceAll(w.idx.History.Command, "\n", " && "))
 		return nil
 	}
 	if w.s.History == nil {

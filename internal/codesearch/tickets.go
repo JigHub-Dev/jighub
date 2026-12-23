@@ -37,7 +37,10 @@ type TicketFilter struct {
 	Issues, Proposals      bool
 	State                  string // "" | open | closed | merged (solo propuestas)
 	Draft                  string // "" | borrador | lista (solo propuestas)
+	Review                 string // "" | sin-revisar | cambios-pedidos | aprobada (solo propuestas)
+	Stale, Waiting         bool   // no entran limpias; se unen solas al pasar (solo propuestas)
 	Kind, TypeName, Reason string // solo issues
+	Accepted               bool   // solo issues: los aceptados para contribuir
 	Author, AuthorKind     string
 	Assignee, AssigneeKind string // solo issues
 	Labels                 []string
@@ -56,7 +59,8 @@ var ticketDates = map[string]string{
 }
 
 // ParseTickets lee la consulta: la sintaxis de la lista de issues más `is:issue`, `is:propuesta`, `is:unida`, `is:borrador`,
-// `is:lista` y las fechas. me es quien busca, para `yo`. La issues.Query que devuelve sirve para estrechar los proyectos con
+// `is:lista`, los de revisión de las propuestas (`is:cambios-pedidos`, `is:aprobada`, `is:sin-revisar`, `is:desactualizada`,
+// `is:esperando`), `is:aceptado` y las fechas. me es quien busca, para `yo`. La issues.Query que devuelve sirve para estrechar los proyectos con
 // `org:` y `proyecto:` (issues.Scope). Los errores son *QueryError.
 func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 	f := TicketFilter{Issues: true, Proposals: true}
@@ -68,6 +72,7 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		return f, issues.Query{}, &QueryError{Reason: "La consulta es demasiado larga.", Hint: "Como mucho 300 caracteres."}
 	}
 	onlyIssues, onlyProposals := false, false
+	openOnly := "" // el filtro que solo tiene sentido en una propuesta abierta
 	var rest []string
 	terms := 0
 	for left := strings.TrimLeft(raw, " \t\r\n"); left != ""; left = strings.TrimLeft(left, " \t\r\n") {
@@ -97,6 +102,16 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 				f.Draft, onlyProposals = "borrador", true
 			case "lista", "listas", "ready":
 				f.Draft, onlyProposals = "lista", true
+			case "cambios-pedidos", "changes-requested":
+				f.Review, openOnly, onlyProposals = "cambios-pedidos", "is:"+low, true
+			case "aprobada", "aprobadas", "approved":
+				f.Review, openOnly, onlyProposals = "aprobada", "is:"+low, true
+			case "sin-revisar", "sinrevisar", "unreviewed":
+				f.Review, onlyProposals = "sin-revisar", true
+			case "desactualizada", "desactualizadas", "atrasada", "atrasadas", "stale":
+				f.Stale, openOnly, onlyProposals = true, "is:"+low, true
+			case "esperando", "waiting", "auto-merge", "unir-cuando-pase":
+				f.Waiting, openOnly, onlyProposals = true, "is:"+low, true
 			case "abierta", "abiertas":
 				rest = append(rest, "is:open")
 			case "cerrada", "cerradas":
@@ -131,7 +146,11 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		name string
 	}{
 		{q.Status != "", "columna:"}, {q.Milestone != "", "hito:"}, {q.Mentions != "", "menciona:"}, {q.Parent > 0 || q.NoParent, "padre:"},
-		{q.Children != "", "hijos:"}, {q.Blocked != "", "bloqueado:"}, {q.Pinned, "is:fijado"},
+		{q.Children != "", "hijos:"}, {q.Blocked != "", "bloqueado:"}, {q.Blocks != "", "bloquea:"}, {q.Pinned, "is:fijado"},
+		{q.Queued != "", "cola:"},
+		{q.Response != "", "respuesta:"},
+		{len(q.Estimate) > 0 || q.Estimated != "", "estimacion:"},
+		{q.UsesDue(), "vence:"},
 		// Lo que ticketsSQL no filtra se rechaza: pasarlo por alto daría de más.
 		{q.Commenter != "", "comenta:"}, {q.Involves != "", "participa:"}, {!q.Closed.IsZero(), "cerrado:"},
 		{len(q.NotLabels)+len(q.NotAuthors)+len(q.NotAssignees)+len(q.NotMilestones) > 0, "Excluir con -"},
@@ -158,19 +177,25 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		}
 		f.State = q.State
 	}
+	if openOnly != "" {
+		if f.State != "" && f.State != "open" {
+			return f, q, &QueryError{Reason: openOnly + " es de propuestas abiertas: no se junta con is:closed ni con is:unida."}
+		}
+		f.State = "open"
+	}
 	f.Kind, f.TypeName, f.Reason = q.Kind, q.TypeName, q.Reason
 	f.Author, f.AuthorKind = q.Author, q.AuthorKind
-	f.Assignee, f.AssigneeKind = q.Assignee, q.AssigneeKind
+	f.Assignee, f.AssigneeKind, f.Accepted = q.Assignee, q.AssigneeKind, q.Accepted
 	for _, l := range q.Labels {
 		f.Labels = append(f.Labels, strings.ToLower(l))
 	}
 	f.NoLabel, f.Sort = q.NoLabel, q.Sort
 	f.Text = strings.ToLower(Unquote(strings.TrimSpace(q.Text)))
-	if f.Kind != "" || f.TypeName != "" || f.Reason != "" || f.Assignee != "" || f.AssigneeKind != "" {
+	if f.Kind != "" || f.TypeName != "" || f.Reason != "" || f.Assignee != "" || f.AssigneeKind != "" || f.Accepted {
 		onlyIssues = true
 	}
 	if onlyIssues && onlyProposals {
-		return f, q, &QueryError{Reason: "Esos filtros se excluyen.", Hint: "asignado:, tipo: y motivo: son de issues; is:unida e is:borrador, de propuestas."}
+		return f, q, &QueryError{Reason: "Esos filtros se excluyen.", Hint: "asignado:, tipo:, motivo: e is:aceptado son de issues; is:unida, is:borrador y los de revisión, de propuestas."}
 	}
 	f.Issues, f.Proposals = !onlyProposals, !onlyIssues
 	return f, q, nil
@@ -206,6 +231,7 @@ WHERE $2::boolean AND i.project_id = ANY($1::uuid[])
        OR ($18::text = '*' AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
        OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower($18::text)))
   AND ($19::text = '' OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = $19::text))
+  AND (NOT $26::boolean OR i.accepted)
   AND (NOT $8::boolean OR NOT EXISTS (SELECT 1 FROM label_applications la
         WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)))
   AND (cardinality($7::text[]) = 0 OR NOT EXISTS (
@@ -228,6 +254,26 @@ WHERE $3::boolean AND p.project_id = ANY($1::uuid[])
   AND ($12::timestamptz IS NULL OR p.updated_at >= $12::timestamptz)
   AND ($13::timestamptz IS NULL OR p.updated_at < $13::timestamptz)
   AND ($14::text = '' OR (p.state = 'open' AND p.draft = ($14::text = 'borrador')))
+  -- Los de revisión, con las mismas condiciones que SearchProposals. De cada persona manda su último veredicto que no sea solo
+  -- comentario; uno cerrado (retirado o descartado) no pesa.
+  AND ($23::text = ''
+       OR ($23::text = 'sin-revisar' AND NOT EXISTS (
+            SELECT 1 FROM conv_comments c WHERE c.project_id = p.project_id AND c.subject_kind = 'proposal' AND c.subject_key = (SELECT p.number::text)
+              AND c.role = 'comment' AND c.deleted_at IS NULL AND c.pending_by IS NULL AND lower(c.author_name) <> lower(p.author_name)))
+       OR ($23::text = 'cambios-pedidos' AND EXISTS (
+            SELECT 1 FROM proposal_verdicts v WHERE v.proposal_id = p.id AND v.verdict = 'request_changes' AND v.closed_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM proposal_verdicts n WHERE n.proposal_id = v.proposal_id AND n.reviewer_id = v.reviewer_id
+                    AND n.verdict <> 'comment' AND (n.created_at, n.id) > (v.created_at, v.id))))
+       OR ($23::text = 'aprobada' AND EXISTS (
+            SELECT 1 FROM proposal_verdicts v WHERE v.proposal_id = p.id AND v.verdict = 'approve' AND v.closed_at IS NULL AND v.rev = p.rev
+              AND NOT EXISTS (SELECT 1 FROM proposal_verdicts n WHERE n.proposal_id = v.proposal_id AND n.reviewer_id = v.reviewer_id
+                    AND n.verdict <> 'comment' AND (n.created_at, n.id) > (v.created_at, v.id)))
+            AND NOT EXISTS (
+            SELECT 1 FROM proposal_verdicts v WHERE v.proposal_id = p.id AND v.verdict = 'request_changes' AND v.closed_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM proposal_verdicts n WHERE n.proposal_id = v.proposal_id AND n.reviewer_id = v.reviewer_id
+                    AND n.verdict <> 'comment' AND (n.created_at, n.id) > (v.created_at, v.id)))))
+  AND (NOT $24::boolean OR EXISTS (SELECT 1 FROM proposal_checks k WHERE k.proposal_id = p.id AND k.rev = p.rev AND k.name = 'aplica' AND k.state = 'fail'))
+  AND (NOT $25::boolean OR EXISTS (SELECT 1 FROM proposal_auto_merges am WHERE am.project_id = p.project_id AND am.proposal_id = p.id))
   AND (NOT $8::boolean OR NOT EXISTS (SELECT 1 FROM label_applications la
         WHERE la.project_id = p.project_id AND la.subject_kind = 'proposal' AND la.subject_key = (SELECT p.number::text)))
   AND (cardinality($7::text[]) = 0 OR NOT EXISTS (
@@ -236,7 +282,7 @@ WHERE $3::boolean AND p.project_id = ANY($1::uuid[])
               WHERE la.project_id = p.project_id AND la.subject_kind = 'proposal' AND la.subject_key = (SELECT p.number::text) AND lower(l.name) = want.name)))
   AND ($9::text = '' OR strpos(lower(p.title), $9::text) > 0 OR p.number::text = ltrim($9::text, '#')
        OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = p.project_id AND c.subject_kind = 'proposal' AND c.subject_key = (SELECT p.number::text)
-             AND c.role = 'description' AND c.deleted_at IS NULL AND c.pending_by IS NULL AND strpos(lower(c.body), $9::text) > 0
+             AND c.deleted_at IS NULL AND c.pending_by IS NULL AND strpos(lower(c.body), $9::text) > 0
              AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden')))
 )
 SELECT f.kind, f.project_id, f.number, count(*) OVER ()::bigint
@@ -276,7 +322,7 @@ func Tickets(ctx context.Context, db DB, projects []uuid.UUID, f TicketFilter, s
 	}
 	rows, err := db.Query(wall, ticketsSQL, projects, f.Issues, f.Proposals, f.State, f.Author, f.AuthorKind, append([]string{}, f.Labels...),
 		f.NoLabel, f.Text, when(f.Since), when(f.Until), when(f.UpdatedSince), when(f.UpdatedUntil), f.Draft, f.Kind, f.TypeName, f.Reason,
-		f.Assignee, f.AssigneeKind, f.Sort, limit, skip)
+		f.Assignee, f.AssigneeKind, f.Sort, limit, skip, f.Review, f.Stale, f.Waiting, f.Accepted)
 	if err != nil {
 		return failed(err)
 	}

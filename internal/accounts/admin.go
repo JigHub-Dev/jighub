@@ -25,6 +25,16 @@ func (s *Service) mustAdmin(ctx context.Context, c Caller, what string) error {
 	return s.must(ctx, c, authz.InstanceRead, authz.Resource{Kind: authz.KindInstance}, nil, "instance", what)
 }
 
+// mustAdminWithToken es mustAdmin para lo que también se cambia por la API, MCP y jh. Administrar la instalación no es un
+// permiso de token: con uno se pregunta por la persona, y solo si lleva instance.manage y no está recortado a unos
+// proyectos u organizaciones.
+func (s *Service) mustAdminWithToken(ctx context.Context, c Caller, what string) error {
+	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.InstanceManage] && !t.ListsProjects() {
+		c.Actor.Token = nil // c es una copia: la auditoría sigue apuntando el token
+	}
+	return s.mustAdmin(ctx, c, what)
+}
+
 // InstanceOverview son las cifras del panel.
 type InstanceOverview struct {
 	Persons, Agents, Disabled, Admins int
@@ -137,25 +147,33 @@ func (s *Service) AdminOrg(ctx context.Context, c Caller, slug string) (store.Or
 // (RevokeAccess); reactivarla no lo devuelve. El administrador no puede desactivarse a sí mismo y la instalación no se queda
 // sin administradores.
 func (s *Service) AdminSetDisabled(ctx context.Context, c Caller, handle string, disabled bool) (store.User, error) {
-	if err := s.mustAdmin(ctx, c, "cuentas"); err != nil {
+	if err := s.mustAdminWithToken(ctx, c, "cuentas"); err != nil {
 		return store.User{}, err
 	}
-	if !disabled { // una suspendida (o un agente suyo) no se reactiva desde Cuentas
-		u, err := s.userByHandle(ctx, handle)
-		if err != nil {
+	if !disabled {
+		if u, err := s.notSuspended(ctx, handle); err != nil {
 			return u, err
-		}
-		owner := u.ID
-		if u.ResponsibleUserID != nil {
-			owner = *u.ResponsibleUserID
-		}
-		if _, _, found, err := s.suspension(ctx, owner); err != nil {
-			return u, err
-		} else if found {
-			return u, conflict("Hay una suspensión: levántala desde Moderación.")
 		}
 	}
 	return s.setDisabled(ctx, c, handle, disabled)
+}
+
+// notSuspended: una suspendida (o un agente suyo) no se reactiva desde Cuentas.
+func (s *Service) notSuspended(ctx context.Context, handle string) (store.User, error) {
+	u, err := s.userByHandle(ctx, handle)
+	if err != nil {
+		return u, err
+	}
+	owner := u.ID
+	if u.ResponsibleUserID != nil {
+		owner = *u.ResponsibleUserID
+	}
+	if _, _, found, err := s.suspension(ctx, owner); err != nil {
+		return u, err
+	} else if found {
+		return u, conflict("Hay una suspensión: levántala desde Moderación.")
+	}
+	return u, nil
 }
 
 // setDisabled es AdminSetDisabled sin la comprobación de suspensiones; quien la llama ya decidió con mustAdmin.
@@ -202,8 +220,12 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 			return err
 		}
 		if disabled {
-			by := c.Actor.ID
-			if cut, err = RevokeAccess(ctx, q, Cut{User: cur.ID, By: &by, Reason: reason}); err != nil {
+			var by *uuid.UUID // nil: la desactiva el sistema, por inactiva (inactivas.go)
+			if c.Actor.ID != uuid.Nil {
+				id := c.Actor.ID
+				by = &id
+			}
+			if cut, err = RevokeAccess(ctx, q, Cut{User: cur.ID, By: by, Reason: reason}); err != nil {
 				return err
 			}
 			if cur.Kind == "person" { // con un enlace sin usar volvería con otra cuenta
@@ -217,7 +239,11 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 		}
 		target = cur
 		target.DisabledAt = at
-		return audit.Write(ctx, q, audit.Event{Action: action, ResourceKind: "user", ResourceID: cur.Handle, IP: c.IP, Detail: detail}.By(c.Actor))
+		ev := audit.Event{Action: action, ResourceKind: "user", ResourceID: cur.Handle, IP: c.IP, Detail: detail}.By(c.Actor)
+		if c.Actor.ID == uuid.Nil {
+			ev.ActorKind = "system"
+		}
+		return audit.Write(ctx, q, ev)
 	})
 	if err == nil {
 		s.NotifyRevokedRunners(ctx, cut.Runners, reason)

@@ -12,10 +12,28 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/community"
+	"jighub/internal/store"
 )
 
-// proposalTemplates lee las plantillas de la punta del tronco. Lo que no se puede leer no sale.
-func (s *Server) proposalTemplates(ctx context.Context, ref ProjectRef, tip uint64) []community.ProposalTemplate {
+// proposalTemplates son las plantillas que valen en ref para quien mira: las suyas o, si no trae ninguna, las del proyecto
+// `perfil` de su organización, siempre que lo pueda ver.
+func (s *Server) proposalTemplates(ctx context.Context, ref ProjectRef, u *store.User, tip uint64) []community.ProposalTemplate {
+	own := s.projectTemplates(ctx, ref, tip)
+	if len(own) > 0 {
+		return own
+	}
+	if info, err := s.rootInfoOf(ctx, ref.Project); err != nil || community.HasProposalTemplates(info.Root) {
+		return own
+	}
+	profile, ok := s.profileSource(ctx, ref, u)
+	if !ok {
+		return own
+	}
+	return community.InheritedTemplates(s.projectTemplates(ctx, profile, 0), profile.Org.Slug+"/"+profile.Project.Slug)
+}
+
+// projectTemplates lee las plantillas de la punta del tronco de ref (tip 0: la que haya). Lo que no se puede leer no sale.
+func (s *Server) projectTemplates(ctx context.Context, ref ProjectRef, tip uint64) []community.ProposalTemplate {
 	p := ref.Project
 	ix, _ := s.q.GetIndexState(ctx, p.ID)
 	key := "proptpl:" + jigKey(p) + ":" + strconv.FormatUint(tip, 10) + ":" + strconv.FormatInt(ix.TouchTip, 10)
@@ -66,7 +84,7 @@ func (vm *PropFormVM) preloadTemplate(asked string) {
 		t, ok = vm.template(community.DefaultProposalTemplate)
 	}
 	if ok && vm.Body == "" {
-		vm.Body, vm.TemplatePath, vm.TemplateSlug = t.Body, t.Path, t.Slug
+		vm.Body, vm.TemplatePath, vm.TemplateFrom, vm.TemplateSlug = t.Body, t.Path, t.From, t.Slug
 	}
 }
 
@@ -85,7 +103,7 @@ func (vm *PropFormVM) useTemplate(asked string) {
 	norm := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
 	body := norm(vm.Body)
 	if body == "" || slices.ContainsFunc(vm.Templates, func(x community.ProposalTemplate) bool { return norm(x.Body) == body }) {
-		vm.Body, vm.TemplatePath = t.Body, t.Path
+		vm.Body, vm.TemplatePath, vm.TemplateFrom = t.Body, t.Path, t.From
 		return
 	}
 	if asked == community.NoProposalTemplate {

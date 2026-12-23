@@ -274,7 +274,7 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 	for n := 0; ; n++ {
 		h, err := tr.Next()
 		if limited.N <= 0 {
-			return out, tooBig("El paquete descomprimido pasa de %s.", human(maxBytes))
+			return out, tooBig("El paquete descomprimido pasa de %s. %s", human(maxBytes), shrink)
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -283,7 +283,7 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 			return out, bad
 		}
 		if n >= maxEntries {
-			return out, tooBig("El paquete trae más de %d archivos.", maxEntries)
+			return out, tooBig("El paquete trae más de %d archivos. %s", maxEntries, shrink)
 		}
 		switch h.Typeflag {
 		case tar.TypeDir, tar.TypeXGlobalHeader:
@@ -340,7 +340,7 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 		return out, bad
 	}
 	if limited.N <= 0 {
-		return out, tooBig("El paquete descomprimido pasa de %s.", human(maxBytes))
+		return out, tooBig("El paquete descomprimido pasa de %s. %s", human(maxBytes), shrink)
 	}
 	if out.Manifest == nil {
 		return out, invalid("El paquete no trae package.json.")

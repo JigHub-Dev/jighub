@@ -15,36 +15,35 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/copiarajustes"
 	"jighub/internal/espacio"
 	"jighub/internal/filtro"
+	"jighub/internal/hechos"
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
+	"jighub/internal/secretbox"
 	"jighub/internal/store"
 )
 
 // Acciones de auditoría de este paquete.
 const (
-	ActImportStarted  = "project.import.started"
-	ActImportLaunched = "project.import.launched" // por ssh: ya se pegó la clave y entra en la cola
-	ActImportFinished = "project.import.finished"
-	ActImportFailed   = "project.import.failed"
-	ActImportCanceled = "project.import.canceled"
-	ActImportUndone   = "project.import.undone" // se borró de jig lo que una importación que no terminó había escrito
 	ActProjectArchive = "project.archived"
 	ActProjectRestore = "project.unarchived"
 	ActProjectDeleted = "project.deleted"
-	ActProjectImport  = "project.imported"
 )
+
+// CreationClosedMessage es lo que se anota en lo que se para porque su cuenta todavía no puede hacer llegar código a jig
+// (JIGHUB_PROJECT_CREATION).
+const CreationClosedMessage = "Crear proyectos y traerles código se abrirá pronto."
 
 // Jigd es lo que este paquete necesita de jigd. *jigd.Client lo cumple; las pruebas pueden poner uno falso.
 type Jigd interface {
@@ -54,39 +53,32 @@ type Jigd interface {
 	Trunks(ctx context.Context, project string) (jigd.TrunksResult, error)
 	ExpectDelete(ctx context.Context, projectID string, heads map[string]uint64) (context.Context, error)
 	ExpectProject(ctx context.Context, projectID string) (context.Context, error)
-	GitImport(ctx context.Context, project, repo, branch string, history bool) (jigd.GitImported, error)
-	ImportStatus(ctx context.Context, project string) (jigd.ImportStatus, error)
 	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
 	// ProjectIDs: los proyectos de jig y sus identificadores (restaurado.go).
 	ProjectIDs(ctx context.Context) ([]string, map[string]string, error)
 	Log(ctx context.Context, project string, from, to uint64, limit int) (jigd.LogResult, error)
-	// Espejo entrante (docs/ESPEJO-ENTRANTE.md).
-	GitMirror(ctx context.Context, project string, sync bool) (jigd.GitMirrorInfo, error)
-	GitPush(ctx context.Context, project, gitdir, sha, base string) (jigd.GitPushed, error)
 	// Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): la historia git del tronco, también por la red.
+	GitMirror(ctx context.Context, project string, sync bool) (jigd.GitMirrorInfo, error)
 	AcceptsGitBundle(ctx context.Context) (bool, error)
 	GitBundle(ctx context.Context, project string, base uint64, path string, max int64) (jigd.GitBundle, error)
 }
 
-// Service reúne crear, importar, archivar y borrar proyectos.
+// Service reúne crear, archivar y borrar proyectos, y el envío a un repositorio externo.
 type Service struct {
 	Pool   *pgxpool.Pool
 	Q      *store.Queries
 	Authz  *authz.Authorizer
 	JD     Jigd
 	Policy Policy
-	// WorkDir es donde se clonan los repositorios. jigd tiene que poder leerlo con la misma ruta (mismo equipo, o un volumen
-	// compartido): `git_import` recibe una ruta absoluta del disco de jigd.
+	// WorkDir es la carpeta de trabajo: ahí se arma el repositorio temporal de cada envío.
 	WorkDir string
 	// OpenOwnSpace deja publicar en el espacio propio (accounts.OpenOwnSpace); nil: no se abre nada.
 	OpenOwnSpace func(context.Context, accounts.Caller, store.Organization, string) (store.Organization, error)
-	MasterKey    []byte // 32 bytes: con ella se cifra el token de un repositorio privado mientras la importación lo necesita
+	MasterKey    []byte // 32 bytes: con ella se cifran el token y la llave de un envío
 	Cloud        bool   // en la nube el nombre en jigd lleva la organización delante
-	MaxRepoBytes int64  // tope de un repositorio clonado; 0 sin tope
+	MaxRepoBytes int64  // tope de la historia que se envía; 0: el del envío
 	SSHDir       string // known_hosts de ssh, persistente; vacío: WorkDir/ssh
 	KeyDir       string // dónde se escribe una llave mientras git la usa; vacío: la carpeta temporal del sistema
-	// Enqueue pone en la cola River el trabajo de una importación, dentro de la misma transacción que la fila.
-	Enqueue func(ctx context.Context, tx pgx.Tx, importID uuid.UUID) error
 	// Quota aplica el límite de proyectos del plan (modo cloud). nil: nada se limita.
 	Quota *quota.Service
 	// Copier pone las referencias automáticas y las propiedades de una plantilla en el proyecto creado desde ella. nil: no se
@@ -94,8 +86,6 @@ type Service struct {
 	Copier *copiarajustes.Service
 	// Space aplica el tope de espacio del dueño a lo que escribe un proyecto nuevo. nil: nada se limita.
 	Space         Space
-	GitImportOff  bool // JIGHUB_GIT_IMPORT=off: no se importa desde una dirección ajena (importacion_git.go)
-	GitMirrorOff  bool // JIGHUB_GIT_MIRROR=off: ningún espejo entrante trae nada (importacion_git.go)
 	PushMirrorOff bool // JIGHUB_GIT_PUSH_MIRROR=off: nada se envía a repositorios externos (espejo_saliente.go)
 	// PushAllowPrivate deja enviar a la red interna y por http, con la misma regla que los webhooks.
 	PushAllowPrivate bool
@@ -113,8 +103,6 @@ type Service struct {
 	ConfirmClosed func(ctx context.Context, jigdProject string)
 	// AfterRegister se llama cuando un proyecto quedó registrado (por ejemplo, para poner al día su índice). Opcional.
 	AfterRegister func(ctx context.Context, p store.Project)
-	// EnqueueMirror pone en la cola una sincronización del espejo, dentro de la transacción de quien la pide. `manual`: la pidió una persona.
-	EnqueueMirror func(ctx context.Context, tx pgx.Tx, mirrorID uuid.UUID, manual bool) error
 	// EnqueuePushMirror pone en la cola un envío al repositorio externo, dentro de la transacción de quien lo pide.
 	EnqueuePushMirror func(ctx context.Context, tx pgx.Tx, pushID uuid.UUID) error
 	Now               func() time.Time
@@ -169,7 +157,7 @@ func (s *Service) checkFree(ctx context.Context, org store.Organization, raw str
 	if taken, err := s.Q.SlugTaken(ctx, store.SlugTakenParams{OrgID: org.ID, Slug: slug}); err != nil {
 		return "", "", err
 	} else if taken {
-		return "", "", conflict("Ya hay un proyecto llamado «%s» en %s (o se está importando uno con ese nombre).", slug, org.Name)
+		return "", "", conflict("Ya hay un proyecto llamado «%s» en %s (o se está creando uno con ese nombre).", slug, org.Name)
 	}
 	// En toda la instalación: la seguridad por filas escondería la fila que otra organización conserva de ese nombre.
 	if taken, err := s.Q.ProjectNameTaken(rls.Maintenance(ctx, "nombre de jig: lo que ya registró cualquier organización"), jigdName); err != nil {
@@ -189,6 +177,9 @@ func (s *Service) mayCreate(ctx context.Context, c accounts.Caller, org store.Or
 	}
 	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
 		Detail: map[string]any{"acción": string(authz.OrgProjectCreate)}}.By(c.Actor))
+	if d, err := s.Authz.Decide(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)); err == nil && d.Reason == authz.OwnersCreateProjectsReason {
+		return forbidden("En " + org.Name + " solo sus dueños crean proyectos.")
+	}
 	return forbidden("Crear proyectos en " + org.Name + " pide ser mantenedor de la organización.")
 }
 
@@ -212,11 +203,6 @@ func cleanText(s string, max int) string {
 type Space interface {
 	CheckRoom(ctx context.Context, org uuid.UUID, add int64) error
 	ProjectAdded(ctx context.Context, p store.Project)
-	Hold(ctx context.Context, org, id uuid.UUID, bytes int64) error
-	Unhold(ctx context.Context, id uuid.UUID) error
-	HoldFor(ctx context.Context, org, id uuid.UUID, bytes int64, ttl time.Duration) error
-	Free(ctx context.Context, org uuid.UUID) (free int64, limited bool, err error)
-	Rebalance(ctx context.Context, org uuid.UUID)
 	Explain(ctx context.Context, org, viewer uuid.UUID, need int64) string
 	// La copia que jig guarda al borrar la paga quien era dueño (espacio/copias.go).
 	ExpectCopy(ctx context.Context, p store.Project) (note store.DeletedBackup, fresh bool, err error)
@@ -273,12 +259,15 @@ func (s *Service) allowsVisibility(ctx context.Context, c accounts.Caller, org *
 		}
 		*org = out
 	}
-	return accounts.CheckOrgAllows(*org, visibility)
+	if err := accounts.CheckOrgAllows(*org, visibility); err != nil {
+		return err
+	}
+	return accounts.CheckMemberVisibility(rls.WithOrg(ctx, org.ID), s.Q, c.Actor, org.ID, visibility)
 }
 
 // Create crea el proyecto en jigd con los archivos iniciales (un `@1`) y lo registra en jighub con quien lo crea como dueño (si
 // es un agente, la persona que responde por él). Es la única vía: la web, la API y con ella el MCP y `jh`. Con un token pide
-// `project.create`, nace privado si no se dice otra cosa y no se publica.
+// `project.create`, nace privado si no se dice otra cosa y publicar pide además `project.visibility`.
 func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) (store.Project, error) {
 	may := s.mayCreate
 	if c.Actor.Token != nil {
@@ -288,8 +277,13 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		return store.Project{}, err
 	}
 	if c.Actor.Token != nil {
-		if err := privateForTokens(&in.Visibility); err != nil {
-			return store.Project{}, err
+		if in.Visibility == "" { // no vale la que la organización propone en el formulario
+			in.Visibility = authz.VisPrivate
+		}
+		if in.Visibility == authz.VisPublic {
+			if err := s.publishWithToken(ctx, c, in.Org); err != nil {
+				return store.Project{}, err
+			}
 		}
 	}
 	if in.Visibility == "" { // no se dijo: la de la organización, si tiene una
@@ -297,7 +291,10 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		if err != nil {
 			return store.Project{}, err
 		}
-		in.Visibility = def
+		// La que propone la organización se rebaja hasta lo que puede quien crea; la que se pide expresamente, se rechaza.
+		if in.Visibility, err = accounts.ClampMemberVisibility(rls.WithOrg(ctx, in.Org.ID), s.Q, c.Actor, in.Org.ID, def); err != nil {
+			return store.Project{}, err
+		}
 	}
 	if err := checkVisibility(in.Visibility); err != nil {
 		return store.Project{}, err
@@ -340,11 +337,21 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		return store.Project{}, err
 	}
 	files := in.Initial.Files(Names{Slug: slug, Jigd: jigdName, Title: title, Cloud: s.Cloud}, desc)
+	// El título, la descripción y el titular van dentro de esos archivos: una clave no entra en la historia. No hay confirmación:
+	// en un nombre o una descripción no tiene sentido.
+	for name, text := range files {
+		if len(claves.Scan(name, []byte(text))) > 0 {
+			return store.Project{}, invalid("El nombre, la descripción o el titular llevan lo que parece una clave. Quítala: lo que entra en la historia no se borra.")
+		}
+	}
 	if err := s.room(ctx, c, in.Org.ID, 1); err != nil {
 		return store.Project{}, err
 	}
 	// Primero la base y después jig: nombre y plaza quedan apartados antes de que exista nada en jig (internal/reservas).
 	res, err := reservas.Take(ctx, s.Pool, s.Quota, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: jigdName, By: c.Actor.ID})
+	if errors.Is(err, reservas.ErrCooling) {
+		return store.Project{}, conflict("%s", err)
+	}
 	if errors.Is(err, reservas.ErrTaken) {
 		return store.Project{}, conflict("Ya hay un proyecto llamado «%s» en %s (o se está creando uno con ese nombre).", slug, in.Org.Name)
 	}
@@ -371,7 +378,7 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		if p, err = s.register(ctx, q, c, in.Org, slug, title, desc, jigdName, in.Visibility, &by, ActProjectCreatedDetail(in)); err != nil {
 			return err
 		}
-		return grantAgentProject(ctx, q, c.Actor, p)
+		return accounts.GrantAgentProject(ctx, q, c.Actor, p)
 	})
 	if err != nil {
 		reservas.Abandon(ctx, s.Pool, res)
@@ -382,6 +389,10 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		return store.Project{}, err
 	}
 	s.registered(ctx, p)
+	if p.Visibility == authz.VisPublic { // crearlo público es publicar
+		hechos.Anotar(ctx, s.Q, p, hechos.Visibility, c.Actor, map[string]any{"from": "", "to": p.Visibility})
+		hechos.AvisarVisibilidad(ctx, s.Q, p, c.Actor, "")
+	}
 	return p, nil
 }
 
@@ -455,7 +466,7 @@ func ActProjectCreatedDetail(in NewProject) map[string]any {
 }
 
 // register inserta el proyecto en jighub (o completa el que la sincronización de jigd ya había registrado), deja a quien lo crea como
-// dueño y escribe la auditoría, todo en la transacción de q. La plaza de la cuota ya está tomada (reserva o importación en curso).
+// dueño y escribe la auditoría, todo en la transacción de q. La plaza de la cuota ya está tomada (reserva).
 func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Caller, org store.Organization, slug, title, desc, jigdName, vis string, by *uuid.UUID, detail map[string]any) (store.Project, error) {
 	// El cerrojo de acceso: a quien pidió el proyecto pueden haberlo sacado mientras se escribía en jig. Entonces el proyecto
 	// queda privado y sin dueño propio.
@@ -472,7 +483,7 @@ func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Cal
 			vis, by = authz.VisPrivate, nil
 		}
 	}
-	if vis == authz.VisPublic { // por si se hizo privada mientras se importaba
+	if vis == authz.VisPublic { // por si se hizo privada mientras se creaba
 		fresh, err := q.GetOrg(ctx, org.ID)
 		if err != nil {
 			return store.Project{}, err
@@ -481,12 +492,13 @@ func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Cal
 			return store.Project{}, err
 		}
 	}
-	// La regla de la organización pudo cambiar mientras jig escribía o se importaba: lo que ya no admite nace privado.
+	// La regla de la organización pudo cambiar mientras jig escribía: lo que ya no admite nace privado.
 	rules, err := accounts.RulesOfOrg(ctx, q, org.ID)
 	if err != nil {
 		return store.Project{}, err
 	}
-	if !accounts.VisibilityAllowed(rules, vis) {
+	if !accounts.VisibilityAllowed(rules, vis) || accounts.CheckInstanceVisibility(ctx, q, vis) != nil ||
+		vis != authz.VisPrivate && accounts.CheckMemberVisibility(ctx, q, c.Actor, org.ID, vis) != nil {
 		vis = authz.VisPrivate
 	}
 	p, err := q.AdoptOrCreateProject(ctx, store.AdoptOrCreateProjectParams{OrgID: org.ID, Slug: slug, Name: title, Description: desc, JigdProject: jigdName, Visibility: vis, CreatedBy: by})
@@ -554,18 +566,20 @@ func jigdFailure(err error) error {
 
 // ---- token cifrado ----
 
-// TokenKey es la clave con la que se cifran las credenciales de importaciones y espejos, derivada de la maestra
+// TokenKey es la clave con la que se cifran las credenciales de un envío, derivada de la maestra
 // (internal/rotarsecreto la necesita para cambiarla).
 func TokenKey(master []byte) []byte {
 	sum := sha256.Sum256(append([]byte("jighub/importar/token/v1\x00"), master...))
 	return sum[:]
 }
 
-func (s *Service) aead() (cipher.AEAD, error) {
-	if len(s.MasterKey) != 32 {
+func (s *Service) aead() (cipher.AEAD, error) { return tokenAEAD(s.MasterKey) }
+
+func tokenAEAD(master []byte) (cipher.AEAD, error) {
+	if len(master) != 32 {
 		return nil, errors.New("falta la clave maestra (JIGHUB_SECRET_KEY)")
 	}
-	blk, err := aes.NewCipher(TokenKey(s.MasterKey))
+	blk, err := aes.NewCipher(TokenKey(master))
 	if err != nil {
 		return nil, err
 	}
@@ -585,19 +599,22 @@ func (s *Service) seal(id uuid.UUID, token string) ([]byte, error) {
 }
 
 func (s *Service) open(id uuid.UUID, sealed []byte) (string, error) {
-	g, err := s.aead()
-	if err != nil {
-		return "", err
+	var b []byte
+	var err error
+	for _, master := range secretbox.Claves(s.MasterKey) { // la actual y, si se está rotando, la anterior
+		g, e := tokenAEAD(master)
+		if e != nil {
+			return "", e
+		}
+		if len(sealed) < g.NonceSize() {
+			return "", errors.New("token cifrado ilegible")
+		}
+		if b, err = g.Open(nil, sealed[:g.NonceSize()], sealed[g.NonceSize():], id[:]); err == nil {
+			return string(b), nil
+		}
 	}
-	if len(sealed) < g.NonceSize() {
-		return "", errors.New("token cifrado ilegible")
-	}
-	b, err := g.Open(nil, sealed[:g.NonceSize()], sealed[g.NonceSize():], id[:])
-	return string(b), err
+	return "", err
 }
-
-// tokenTTL es cuánto vive el token guardado si la importación no termina antes.
-const tokenTTL = 24 * time.Hour
 
 func cleanToken(t string) (string, error) {
 	t = strings.TrimSpace(t)
@@ -605,137 +622,4 @@ func cleanToken(t string) (string, error) {
 		return "", invalid("El token tiene espacios o saltos de línea: pégalo tal cual lo dio el servidor de git.")
 	}
 	return t, nil
-}
-
-// ---- importar desde git ----
-
-// ImportRequest es lo que pide el formulario «Importar desde git».
-type ImportRequest struct {
-	Org         store.Organization
-	URL         string
-	Name        string // vacío: el último tramo de la dirección
-	Title       string
-	Description string
-	Visibility  string
-	Branch      string
-	History     bool
-	Token       string
-}
-
-// StartImport valida el encargo, deja la importación en la cola y devuelve su ficha. No toca git ni jigd: eso lo hace el trabajo.
-// Por ssh genera la llave y la importación espera (LaunchImport) a que se pegue la clave pública.
-func (s *Service) StartImport(ctx context.Context, c accounts.Caller, in ImportRequest) (store.ProjectImport, error) {
-	if err := s.gitImport(); err != nil {
-		return store.ProjectImport{}, err
-	}
-	if err := s.mayCreate(ctx, c, in.Org); err != nil {
-		return store.ProjectImport{}, err
-	}
-	if err := checkVisibility(in.Visibility); err != nil {
-		return store.ProjectImport{}, err
-	}
-	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil {
-		return store.ProjectImport{}, err
-	}
-	if err := accounts.CheckVisibilityRule(ctx, s.Q, in.Org.ID, in.Visibility); err != nil {
-		return store.ProjectImport{}, err
-	}
-	u, err := s.Policy.CheckGit(ctx, in.URL)
-	if err != nil {
-		return store.ProjectImport{}, err
-	}
-	bySSH := u.Scheme == "ssh"
-	branch := strings.TrimSpace(in.Branch)
-	if !ValidBranch(branch) {
-		return store.ProjectImport{}, invalid("Ese nombre de rama no es válido.")
-	}
-	token, err := cleanToken(in.Token)
-	if err != nil {
-		return store.ProjectImport{}, err
-	}
-	if bySSH && token != "" {
-		return store.ProjectImport{}, invalid("Por ssh no se usa token: jighub genera una llave para este proyecto.")
-	}
-	if bySSH && !SSHAvailable() {
-		return store.ProjectImport{}, invalid("Este servidor no tiene cliente ssh: usa la dirección https o pide a quien administra jighub que lo instale.")
-	}
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		name = NameFromURL(u)
-	}
-	if err := s.Daily.Check(ctx, c.Actor.ID); err != nil {
-		return store.ProjectImport{}, err
-	}
-	u = s.Policy.withGitSuffix(ctx, u, token, "git-upload-pack")
-	ctx = rls.WithOrg(ctx, in.Org.ID) // como en Create: desde aquí, solo la organización elegida
-	slug, jigdName, err := s.CheckName(ctx, in.Org, name)
-	if err != nil {
-		return store.ProjectImport{}, err
-	}
-	title := cleanText(in.Title, 80)
-	if title == "" {
-		title = slug
-	}
-	if err := accounts.CheckVisibleName(ctx, s.Q, title, in.Org.Slug); err != nil {
-		return store.ProjectImport{}, err
-	}
-	id := uuid.New()
-	var sealed []byte
-	var expires pgtype.Timestamptz
-	if token != "" {
-		if sealed, err = s.seal(id, token); err != nil {
-			return store.ProjectImport{}, err
-		}
-		expires = pgtype.Timestamptz{Time: s.now().Add(tokenTTL), Valid: true}
-	}
-	if s.Enqueue == nil {
-		return store.ProjectImport{}, errors.New("la cola de trabajos no está conectada")
-	}
-	var public string
-	var key []byte
-	if bySSH {
-		if public, key, err = s.newDeployKey(id, "jighub:"+in.Org.Slug+"/"+slug); err != nil {
-			return store.ProjectImport{}, err
-		}
-	}
-	if err := s.room(ctx, c, in.Org.ID, 1); err != nil {
-		return store.ProjectImport{}, err
-	}
-	by := c.Actor.ID
-	var imp store.ProjectImport
-	// La fila y el trabajo de la cola entran en la misma transacción: o están los dos o ninguno.
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return imp, err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('jighub.org_id', $1, true)", in.Org.ID.String()); err != nil {
-		return imp, err
-	}
-	q := store.New(tx)
-	// La fila de la importación ocupa su plaza desde ahora: la cuota se mira con la organización bloqueada antes de insertarla.
-	if err := s.Quota.Check(ctx, q, in.Org.ID, quota.Projects, 1); err != nil {
-		_ = tx.Rollback(ctx)
-		return imp, s.quotaRefused(ctx, c, err)
-	}
-	imp, err = q.CreateImport(ctx, store.CreateImportParams{ID: id, OrgID: in.Org.ID, RequestedBy: &by, SourceUrl: Remote(u), Branch: branch, History: in.History,
-		Slug: slug, Name: title, Description: cleanText(in.Description, 500), Visibility: in.Visibility, JigdProject: jigdName, TokenSealed: sealed, TokenExpiresAt: expires})
-	if isUnique(err) {
-		return store.ProjectImport{}, conflict("Ya se está importando un proyecto con ese nombre.")
-	}
-	if err != nil {
-		return imp, err
-	}
-	if err := audit.Write(ctx, q, audit.Event{OrgID: &in.Org.ID, Action: ActImportStarted, ResourceKind: "import", ResourceID: id.String(), IP: c.IP,
-		Detail: map[string]any{"origen": Remote(u), "rama": branch, "historia": in.History, "con_token": token != "", "con_llave": bySSH, "proyecto": in.Org.Slug + "/" + slug}}.By(c.Actor)); err != nil {
-		return imp, err
-	}
-	if bySSH {
-		if imp, err = q.AwaitImportKey(ctx, store.AwaitImportKeyParams{ID: id, SshPublicKey: public, SshKeySealed: key}); err != nil {
-			return imp, err
-		}
-	} else if err := s.Enqueue(ctx, tx, id); err != nil {
-		return imp, fmt.Errorf("no se pudo poner la importación en la cola: %w", err)
-	}
-	return imp, tx.Commit(ctx)
 }

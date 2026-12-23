@@ -15,8 +15,21 @@ import (
 	"jighub/internal/apiusage"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 	"jighub/internal/tokens"
 )
+
+// sesionJh autentica como el servidor OAuth una sesión de `jh`: la aplicación propia del programa de terminal.
+type sesionJh struct {
+	who store.User
+	app uuid.UUID
+}
+
+func (o sesionJh) Authenticate(context.Context, string, string) (tokens.Principal, error) {
+	scope := authz.TokenScope{ID: uuid.New(), Permissions: map[authz.Action]bool{authz.UserRead: true}}
+	return tokens.Principal{Actor: authz.ActorOf(o.who).WithToken(scope), Audience: tokens.AudienceAPI, App: o.app,
+		Token: store.ApiToken{ID: scope.ID, UserID: o.who.ID, Prefix: tokens.PrefixOAuthAccess}}, nil
+}
 
 func TestUsoDeLaAPI(t *testing.T) {
 	ctx := context.Background()
@@ -93,6 +106,16 @@ func TestUsoDeLaAPI(t *testing.T) {
 	f.h.ServeHTTP(w, req)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("token de aplicación: %d %s", w.Code, w.Body)
+	}
+
+	// La sesión de `jh` es de la propia persona: sí las ve.
+	term, err := f.q.GetOAuthAppByClientID(ctx, terminalid.ClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tok.OAuth = sesionJh{f.ana, term.ID}
+	if code, obj, _, _ := f.get("/api/v1/user/usage", tokens.PrefixOAuthAccess+"jh"); code != http.StatusOK {
+		t.Errorf("sesión de jh: %d %v", code, obj)
 	}
 
 	// El total de una aplicación, solo para su dueña.

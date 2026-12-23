@@ -70,7 +70,11 @@ func (s *Service) Cierres(ctx context.Context, p conv.Project, merger store.User
 		if row.State != "open" {
 			continue
 		}
-		out = append(out, Cierre{ProjectID: tp.ID, Project: m.Project, Number: m.Number, Title: row.Title, May: s.MayCloseFrom == nil || s.MayCloseFrom(ctx, merger, tp.ID)})
+		may, err := s.mayCloseAs(ctx, merger, tp.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Cierre{ProjectID: tp.ID, Project: m.Project, Number: m.Number, Title: row.Title, May: may})
 	}
 	return out, nil
 }

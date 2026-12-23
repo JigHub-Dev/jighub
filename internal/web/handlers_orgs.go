@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -105,9 +107,11 @@ func (s *Server) loadOrg(w http.ResponseWriter, r *http.Request, c accounts.Call
 
 func (s *Server) orgBase(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, tab, title string) OrgVM {
 	ctx := r.Context()
+	duties, _ := s.q.ListMemberDuties(ctx, store.ListMemberDutiesParams{OrgID: org.ID, UserID: u.ID})
 	return OrgVM{
-		Page: s.pageFor(w, r, u, title+" · "+org.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, Crumb{Label: title}),
-		Org:  org, Role: role, Tab: tab,
+		HasDuty: len(duties) > 0,
+		Page:    s.pageFor(w, r, u, title+" · "+org.Name, "orgs", Crumb{Label: "Organizaciones", Href: "/orgs"}, Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, Crumb{Label: title}),
+		Org:     org, Role: role, Tab: tab,
 		CanManage:  s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID)),
 		CanTeams:   s.authz.Can(ctx, c.Actor, authz.OrgTeamsManage, authz.OrgRes(org.ID)),
 		CanBilling: s.billing.Enabled() && s.authz.Can(ctx, c.Actor, authz.OrgBillingRead, authz.OrgRes(org.ID)),
@@ -192,9 +196,6 @@ func (s *Server) orgProjectCreate(w http.ResponseWriter, r *http.Request, u stor
 		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindForbidden, Msg: accounts.RegisterOnlyAdmin}, "")
 		return
 	}
-	if !s.confirmedPublic(w, r, u) {
-		return
-	}
 	jigd := formVal(r, "jigd")
 	exists := false
 	if names, err := s.jd.Projects(r.Context()); err == nil {
@@ -236,10 +237,30 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los miembros", err.Error())
 		return
 	}
+	// Un rol o un tipo que no existen en la dirección se ignoran: el formulario solo ofrece los que hay.
+	f := accounts.MemberFilter{Text: r.URL.Query().Get("q"), Role: r.URL.Query().Get("rol"), Kind: r.URL.Query().Get("tipo")}
+	if r.Method != http.MethodGet || f.Valid() != nil {
+		f = accounts.MemberFilter{}
+	}
+	vm.MemberFilter, vm.MemberTotal = f, len(rows)
 	for _, m := range rows {
+		if !f.Matches(m.Handle, m.DisplayName, m.Kind, m.Role) {
+			continue
+		}
 		vm.Members = append(vm.Members, MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending, FromDirectory: m.FromDirectory})
 	}
 	vm.ByInvite = s.invitesAccepted()
+	vm.MarkAll = r.Method == http.MethodGet && r.URL.Query().Get("marcar") == "todos"
+	if vm.CanTeams {
+		teams, err := s.q.ListTeams(ctx, org.ID)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los equipos", err.Error())
+			return
+		}
+		for _, t := range teams {
+			vm.BulkTeams = append(vm.BulkTeams, TeamLink{ID: t.ID, Slug: t.Slug, Name: t.Name})
+		}
+	}
 	vm.CanVeto = c.Actor.IsHuman() && s.authz.Can(ctx, c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) &&
 		s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID))
 	vm.Providers = s.providerLinks("")
@@ -249,7 +270,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 			vm.Pending = append(vm.Pending, sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time))
 		}
 		vm.Invites = s.linkRows(ctx, org.ID, nil)
-		vm.LinkSignup = s.linkSignupNote(u)
+		vm.LinkSignup = s.linkSignupNote(r.Context(), u)
 	}
 	vm.NewInvite = newInvite
 	if newInvite != "" {
@@ -397,7 +418,7 @@ func (s *Server) orgInviteCreate(w http.ResponseWriter, r *http.Request, u store
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	token, _, err := s.accounts.CreateInvitation(r.Context(), c, org, authz.Role(formVal(r, "rol")), formVal(r, "nota"))
+	token, _, err := s.accounts.CreateLink(r.Context(), c, org, nil, linkSpec(r, nil))
 	if err != nil {
 		s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "")
 		return
@@ -418,11 +439,28 @@ func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store
 	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", s.accounts.RevokeInvitation(r.Context(), c, org, id), "Invitación anulada.")
 }
 
+// linkSpec es el enlace que pide el formulario; lo que no sea un número se rechaza en el servicio.
+func linkSpec(r *http.Request, until *time.Time) accounts.LinkSpec {
+	number := func(name string) int {
+		v := strings.TrimSpace(formVal(r, name))
+		if v == "" {
+			return 0
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > 1000 {
+			return -1
+		}
+		return n
+	}
+	return accounts.LinkSpec{Role: authz.Role(formVal(r, "rol")), Note: formVal(r, "nota"), Uses: number("usos"),
+		TTL: time.Duration(number("dias")) * 24 * time.Hour, AccessUntil: until}
+}
+
 // linkSignupNote dice a quien crea enlaces qué pasa con quien no tiene cuenta cuando el registro está cerrado: solo el de la
 // administración de la instalación la crea (auth.invitedAccount). Vacío, el registro no está cerrado.
-func (s *Server) linkSignupNote(creator store.User) string {
-	switch {
-	case s.cfg.Signup == auth.SignupInvite || s.cfg.Signup == auth.SignupOpen:
+func (s *Server) linkSignupNote(ctx context.Context, creator store.User) string {
+	switch policy := s.signupPolicy(ctx); {
+	case policy == auth.SignupInvite || policy == auth.SignupOpen:
 		return ""
 	case creator.IsInstanceAdmin:
 		return "El registro de esta instalación está cerrado, pero tú la administras: tu enlace sí crea la cuenta de quien no la tiene."
@@ -440,6 +478,12 @@ func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID
 	for _, i := range rows {
 		row := InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Expires: i.ExpiresAt.Time, By: i.CreatedHandle, Claimed: i.ClaimedHandle}
 		row.AccessUntil, _ = accessDay(i.AccessExpiresAt)
+		row.Uses, row.Used = int(i.MaxUses), int(i.Uses)
+		if i.Uses > 0 {
+			if row.Joined, err = s.q.ListInvitationJoiners(ctx, i.ID); err != nil {
+				slog.ErrorContext(ctx, "no se pudo leer quién entró con un enlace", "error", err)
+			}
+		}
 		out = append(out, row)
 	}
 	return out
@@ -509,6 +553,14 @@ func (s *Server) orgTeam(w http.ResponseWriter, r *http.Request, u store.User, c
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
 		return
 	}
+	if vm.Team.ReviewRule, err = s.accounts.TeamReviewRule(r.Context(), t.ID); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		return
+	}
+	// Es una ayuda para quien reparte acceso: si falla, la ficha se ve igual.
+	if vm.Team.Manageable, err = s.accounts.ManagedTeamProjects(r.Context(), c, org, t.ID); err != nil {
+		s.logErr(r, err)
+	}
 	s.render(w, r, http.StatusOK, orgTeamPage(vm))
 }
 
@@ -576,7 +628,10 @@ func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request, u store.User,
 		}
 		vm.Agents.Agents = append(vm.Agents.Agents, row)
 	}
+	s.summarizeAgents(r, c, vm.Agents.Agents)
+	vm.Agents.Needs, vm.Agents.OnlyNeeds = s.agentsDay(r, u, vm.Agents.Agents), r.URL.Query().Get("ver") == "atencion"
 	vm.CanTeams = s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(org.ID))
+	vm.Agents.CanCreate = vm.CanTeams
 	s.render(w, r, http.StatusOK, orgAgentsPage(vm))
 }
 

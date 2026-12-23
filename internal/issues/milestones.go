@@ -3,6 +3,7 @@ package issues
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,7 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
@@ -22,8 +26,30 @@ type Milestone struct {
 	Description string
 	Due         *time.Time // día del vencimiento (sin hora)
 	State       string     // open | closed
+	ClosedAt    *time.Time // cuándo se cerró; nil si está abierto o no consta
 	Open        int
 	Closed      int
+	// Estimaciones (estimaciones.go), solo si el proyecto estima: puntos de todas sus issues, los de las cerradas y cuántas
+	// abiertas están sin estimar.
+	Estimates   bool
+	PointsTotal int
+	PointsDone  int
+	Unestimated int
+}
+
+// PointsText es lo hecho en puntos: «12 de 20 puntos · 2 abiertas sin estimar». Vacío si no hay nada que decir.
+func (m Milestone) PointsText() string {
+	if !m.Estimates || m.PointsTotal == 0 && (m.Unestimated == 0 || m.Total() == 0) {
+		return ""
+	}
+	t := strconv.Itoa(m.PointsDone) + " de " + strconv.Itoa(m.PointsTotal) + " puntos"
+	switch {
+	case m.Unestimated == 1:
+		t += " · 1 abierta sin estimar"
+	case m.Unestimated > 1:
+		t += " · " + strconv.Itoa(m.Unestimated) + " abiertas sin estimar"
+	}
+	return t
 }
 
 // Total es cuántos issues tiene el hito.
@@ -72,6 +98,12 @@ func (in MilestoneInput) clean() (title, desc string, due pgtype.Date, err error
 	return title, desc, due, nil
 }
 
+// Validate dice si el título, la descripción y la fecha sirven, antes de escribir en ningún sitio.
+func (in MilestoneInput) Validate() error {
+	_, _, _, err := in.clean()
+	return err
+}
+
 func isUnique(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23505"
@@ -83,6 +115,10 @@ func milestoneOf(m store.Milestone, open, closed int64) Milestone {
 		t := m.DueOn.Time
 		out.Due = &t
 	}
+	if m.State == "closed" && m.ClosedAt.Valid {
+		t := m.ClosedAt.Time
+		out.ClosedAt = &t
+	}
 	return out
 }
 
@@ -92,9 +128,17 @@ func (s *Service) Milestones(ctx context.Context, p conv.Project) ([]Milestone, 
 	if err != nil {
 		return nil, err
 	}
+	scale, err := s.EstimateScale(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Milestone, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, milestoneOf(store.Milestone{ID: r.ID, ProjectID: r.ProjectID, Title: r.Title, Description: r.Description, DueOn: r.DueOn, State: r.State, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, ClosedAt: r.ClosedAt}, r.OpenCount, r.ClosedCount))
+		m := milestoneOf(store.Milestone{ID: r.ID, ProjectID: r.ProjectID, Title: r.Title, Description: r.Description, DueOn: r.DueOn, State: r.State, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, ClosedAt: r.ClosedAt}, r.OpenCount, r.ClosedCount)
+		if scale != "" {
+			m.Estimates, m.PointsTotal, m.PointsDone, m.Unestimated = true, int(r.EstimateTotal), int(r.EstimateDone), int(r.UnestimatedOpen)
+		}
+		out = append(out, m)
 	}
 	return out, nil
 }
@@ -131,6 +175,14 @@ func (s *Service) CreateMilestone(ctx context.Context, p conv.Project, actor con
 	return milestoneOf(m, 0, 0), nil
 }
 
+type seenMilestoneKey struct{}
+
+// WithSeenMilestone ata a UpdateMilestone el título y la descripción que tenía delante quien edita: si ya son otros, devuelve
+// conv.ErrStale y no escribe nada.
+func WithSeenMilestone(ctx context.Context, title, description string) context.Context {
+	return context.WithValue(ctx, seenMilestoneKey{}, [2]string{title, description})
+}
+
 // UpdateMilestone edita título, descripción y fecha.
 func (s *Service) UpdateMilestone(ctx context.Context, p conv.Project, actor conv.Actor, id uuid.UUID, in MilestoneInput) error {
 	title, desc, due, err := in.clean()
@@ -138,6 +190,19 @@ func (s *Service) UpdateMilestone(ctx context.Context, p conv.Project, actor con
 		return err
 	}
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if seen, ok := ctx.Value(seenMilestoneKey{}).([2]string); ok {
+			// Con la fila bloqueada: otra edición no se cuela entre mirar y escribir. La fila antes que el cupo.
+			if _, err := q.LockMilestoneOrder(ctx, store.LockMilestoneOrderParams{ProjectID: p.ID, ID: id}); err != nil {
+				return err
+			}
+			now, err := q.GetMilestone(ctx, store.GetMilestoneParams{ProjectID: p.ID, ID: id})
+			if err != nil {
+				return err
+			}
+			if seen != [2]string{now.Title, now.Description} {
+				return conv.ErrStale
+			}
+		}
 		if err := s.conv.ChargeIn(ctx, q, actor, p.ID, conv.WriteComment, len(title)+len(desc)); err != nil {
 			return err
 		}
@@ -154,25 +219,39 @@ func (s *Service) UpdateMilestone(ctx context.Context, p conv.Project, actor con
 }
 
 // SetMilestoneOpen cierra o reabre un hito.
-func (s *Service) SetMilestoneOpen(ctx context.Context, p conv.Project, id uuid.UUID, open bool) error {
+func (s *Service) SetMilestoneOpen(ctx context.Context, p conv.Project, actor conv.Actor, id uuid.UUID, open bool) error {
 	state := "closed"
 	if open {
 		state = "open"
 	}
-	if _, err := s.q.GetMilestone(ctx, store.GetMilestoneParams{ProjectID: p.ID, ID: id}); err != nil {
+	m, err := s.q.GetMilestone(ctx, store.GetMilestoneParams{ProjectID: p.ID, ID: id})
+	if err != nil {
 		return ErrMilestone
 	}
-	return s.q.SetMilestoneState(ctx, store.SetMilestoneStateParams{ProjectID: p.ID, ID: id, State: state})
+	if err := s.q.SetMilestoneState(ctx, store.SetMilestoneStateParams{ProjectID: p.ID, ID: id, State: state}); err != nil {
+		return err
+	}
+	if s.OnMilestone != nil && m.State != state {
+		s.OnMilestone(ctx, p, actor, id, m.Title, open)
+	}
+	return nil
 }
 
 // DeleteMilestone borra un hito; sus issues quedan sin hito.
-func (s *Service) DeleteMilestone(ctx context.Context, p conv.Project, id uuid.UUID) error {
+func (s *Service) DeleteMilestone(ctx context.Context, p conv.Project, by authz.Actor, id uuid.UUID) error {
 	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		m, err := q.GetMilestone(ctx, store.GetMilestoneParams{ProjectID: p.ID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMilestone
 		} else if err != nil {
 			return err
+		}
+		// Lo de un agente queda en la papelera con su cupo contado: lo libera quien lo elimine para siempre.
+		held := len(m.Title) + len(m.Description)
+		if tx, open := db.TxFrom(ctx); open {
+			if err := papelera.Keep(ctx, tx, by, papelera.What{Kind: papelera.Milestone, ID: id, Org: p.OrgID, Project: p.ID, Held: held}); err != nil {
+				return err
+			}
 		}
 		n, err := q.DeleteMilestone(ctx, store.DeleteMilestoneParams{ProjectID: p.ID, ID: id})
 		if err != nil {
@@ -181,7 +260,10 @@ func (s *Service) DeleteMilestone(ctx context.Context, p conv.Project, id uuid.U
 		if n == 0 {
 			return ErrMilestone
 		}
-		return s.conv.ReleaseIn(ctx, q, p.ID, uuid.Nil, len(m.Title)+len(m.Description))
+		if !by.IsHuman() {
+			return nil
+		}
+		return s.conv.ReleaseIn(ctx, q, p.ID, uuid.Nil, held)
 	})
 }
 

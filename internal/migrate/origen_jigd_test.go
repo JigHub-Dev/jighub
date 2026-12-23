@@ -1,35 +1,26 @@
 package migrate_test
 
 import (
-	"bytes"
-	"context"
-	"net/http/cgi"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
-	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/jigdtest"
 	"jighub/internal/migrate"
-	"jighub/internal/onboarding"
 	"jighub/internal/releases"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
 
-// mergedRepo arma un repositorio con dos fusiones y lo sirve por HTTP. Devuelve la dirección y el SHA de cada confirmación por nombre.
+// mergedRepo arma un repositorio con dos fusiones. Devuelve su carpeta sin copia de trabajo y el SHA de cada confirmación por nombre.
 //
 //	@1 uno ─ @2 dos ─ @3 fusion (trae «rama») ─ @4 tres ─ @5 vacia ─ @6 fusionaldia (trae «aldia»)
 //
 // «rama» sale de uno, así que su árbol no es el de la fusión; «aldia» sale de la punta, así que el suyo sí.
-func mergedRepo(t *testing.T) (url string, shas map[string]string) {
+func mergedRepo(t *testing.T) (bare string, shas map[string]string) {
 	t.Helper()
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
@@ -74,59 +65,33 @@ func mergedRepo(t *testing.T) (url string, shas map[string]string) {
 	git("switch", "-q", "main")
 	git("merge", "-q", "--no-ff", "aldia", "-m", "fusionaldia")
 	keep("fusionaldia")
-	git("clone", "-q", "--bare", src, filepath.Join(root, "srv", "app.git"))
-	h := &cgi.Handler{Path: filepath.Join(git("--exec-path"), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + filepath.Join(root, "srv"), "GIT_HTTP_EXPORT_ALL=1"}}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return srv.URL + "/app.git", shas
+	bare = filepath.Join(root, "app.git")
+	git("clone", "-q", "--bare", src, bare)
+	return bare, shas
 }
 
-// Con fusiones, el espejo de jig cambia los SHA: la importación guarda qué @N es cada confirmación del origen y una migración posterior,
-// ya sin clon, enlaza con eso las versiones y los pull requests.
+// Con fusiones, el espejo de jig cambia los SHA: con lo guardado en source_commits (qué @N es cada confirmación del origen), una
+// migración enlaza las versiones y los pull requests. Las filas de ramas fusionadas (exact) son las que dejó la importación en el
+// servidor de una versión anterior; las de primer padre, las que apunta el índice al subir con `jig git upload`.
 func TestMigraUnRepositorioConFusiones(t *testing.T) {
 	jd := jigdtest.Start(t)
-	url, sha := mergedRepo(t)
+	bare, sha := mergedRepo(t)
 	e := newEnv(t)
 	jc := jigd.New(jd.Socket)
-
-	var queue []uuid.UUID
-	code := &onboarding.Service{Pool: e.pool, Q: e.q, Authz: authz.New(e.q), JD: jc, Policy: onboarding.Policy{AllowHTTP: true, AllowPrivate: true},
-		WorkDir: t.TempDir(), MasterKey: bytes.Repeat([]byte{7}, 32),
-		Enqueue: func(_ context.Context, _ pgx.Tx, id uuid.UUID) error { queue = append(queue, id); return nil }}
-	imp, err := code.StartImport(e.ctx, e.caller(e.admin), onboarding.ImportRequest{Org: e.org, URL: url, Name: "fusiones", Visibility: authz.VisPrivate, History: true})
+	jd.Call("git_import", map[string]any{"project": "equipo-fusiones", "repo": bare, "history": true})
+	proj, err := e.q.CreateProject(e.ctx, store.CreateProjectParams{OrgID: e.org.ID, Slug: "fusiones", Name: "fusiones", JigdProject: "equipo-fusiones", Visibility: "private"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := code.Run(e.ctx, imp.ID, true); err != nil {
-		t.Fatal(err)
+	seed := store.AddSourceCommitsParams{ProjectID: proj.ID}
+	for name, at := range map[string]migrate.Place{"uno": {Tx: 1, Exact: true}, "dos": {Tx: 2, Exact: true}, "fusion": {Tx: 3, Exact: true}, "rama": {Tx: 3},
+		"tres": {Tx: 4, Exact: true}, "vacia": {Tx: 5, Exact: true}, "fusionaldia": {Tx: 6, Exact: true}, "aldia": {Tx: 6, Exact: true}} {
+		seed.Shas, seed.Txs, seed.Exacts = append(seed.Shas, sha[name]), append(seed.Txs, int64(at.Tx)), append(seed.Exacts, at.Exact)
 	}
-	imp, err = e.q.GetImport(e.ctx, imp.ID)
-	if err != nil || imp.State != onboarding.StDone || imp.ProjectID == nil {
-		t.Fatalf("importación: %s %q %v", imp.State, imp.Error, err)
-	}
-	proj, err := e.q.GetProjectByID(e.ctx, *imp.ProjectID)
-	if err != nil {
+	if err := e.q.AddSourceCommits(e.ctx, seed); err != nil {
 		t.Fatal(err)
 	}
 
-	rows, err := e.q.ListSourceCommits(e.ctx, proj.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]migrate.Place{}
-	for _, c := range rows {
-		got[c.Sha] = migrate.Place{Tx: uint64(c.Tx), Exact: c.Exact}
-	}
-	want := map[string]migrate.Place{"uno": {1, true}, "dos": {2, true}, "fusion": {3, true}, "rama": {3, false}, "tres": {4, true}, "vacia": {5, true},
-		"fusionaldia": {6, true}, "aldia": {6, true}}
-	for name, at := range want {
-		if got[sha[name]] != at {
-			t.Errorf("%s = %+v, quería %+v", name, got[sha[name]], at)
-		}
-	}
-	if len(got) != len(want) {
-		t.Errorf("confirmaciones guardadas = %d, quería %d", len(got), len(want))
-	}
 	// El caso que fallaba: el espejo de jig no tiene el SHA de la fusión ni el de lo posterior.
 	ix, err := migrate.BuildIndex(e.ctx, jc, proj.JigdProject)
 	if err != nil {
@@ -136,7 +101,7 @@ func TestMigraUnRepositorioConFusiones(t *testing.T) {
 		t.Errorf("espejo: dos=%+v fusion=%+v tres=%+v", ix.Find(sha["dos"]), ix.Find(sha["fusion"]), ix.Find(sha["tres"]))
 	}
 
-	// Repetir sobre el proyecto ya importado, con las versiones y un pull request que apuntan a esos SHA.
+	// Migrar hacia ese proyecto las versiones y los pull requests que apuntan a esos SHA.
 	e.gh.tags, e.gh.releases = nil, nil
 	for i, tag := range []string{"tres", "fusion", "rama", "aldia"} {
 		e.gh.tags = append(e.gh.tags, map[string]any{"name": "v-" + tag, "commit": map[string]any{"sha": sha[tag]}})

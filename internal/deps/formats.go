@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"jighub/internal/deps/lockfile"
 )
 
 // No todo formato dice qué es directo ni qué es de desarrollo (internal/deps/lockfile deja esos valores en falso). Un «sí» es
@@ -18,11 +20,11 @@ func says(path string, data []byte) (direct, dev bool) {
 			LockfileVersion int `json:"lockfileVersion"`
 		}
 		return json.Unmarshal(data, &v) == nil && v.LockfileVersion >= 2, true // en la 1 los directos se infieren
-	case "pnpm-lock.yaml", "pom.xml":
+	case "pnpm-lock.yaml", "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "packages.config":
 		return true, true
 	case "yarn.lock": // el clásico no lo dice; berry, con el espacio de trabajo dentro
 		return bytes.Contains(data, []byte("@workspace:")), false
-	case "go.mod", "Cargo.lock", "Gemfile.lock":
+	case "go.mod", "Cargo.lock", "Gemfile.lock", "Gemfile", "Directory.Packages.props", "Directory.Build.props":
 		return true, false
 	case "uv.lock": // con el proyecto dentro dice las dos cosas
 		local := bytes.Contains(data, []byte("editable = ")) || bytes.Contains(data, []byte("virtual = "))
@@ -38,6 +40,8 @@ func says(path string, data []byte) (direct, dev bool) {
 		case strings.HasPrefix(base, "requirements"):
 			return true, false // «de desarrollo» sale del nombre del archivo
 		case strings.HasPrefix(base, "packages."): // NuGet
+			return true, false
+		case lockfile.Declared(base): // lo demás que se declara a mano es directo
 			return true, false
 		}
 	}

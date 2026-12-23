@@ -6,24 +6,21 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/escritura"
 	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
-
-// suggestionPages son las tandas de hilos por línea que se miran (de la más nueva hacia atrás).
-const suggestionPages = 4
 
 func init() {
 	for k, v := range map[string][2]string{
@@ -45,10 +42,18 @@ type SuggestionItem struct {
 	Href    string // su comentario
 	Lines   []DiffLine
 	Checked bool
+	Block   int // cuál de los bloques del comentario
+	Blocks  int // cuántos tiene: con más de uno son alternativas para las mismas líneas y entra como mucho una
 }
 
-// Value es lo que manda su casilla: cuál es y qué revisión del comentario se vio.
-func (it SuggestionItem) Value() string { return it.ID + ":" + strconv.Itoa(it.Rev) }
+// Value es lo que manda su casilla: cuál es, qué revisión del comentario se vio y, si no es el primero, qué bloque.
+func (it SuggestionItem) Value() string {
+	v := it.ID + ":" + strconv.Itoa(it.Rev)
+	if it.Block > 0 {
+		v += ":" + strconv.Itoa(it.Block)
+	}
+	return v
+}
 
 // SuggestionsVM es la página de aplicar varias.
 type SuggestionsVM struct {
@@ -58,50 +63,27 @@ type SuggestionsVM struct {
 	Version int    // la versión de la propuesta que se mira; 0 sobre un cambio
 	Items   []SuggestionItem
 	More    bool // hay hilos más antiguos que no se miraron
-	Several int  // comentarios con más de un bloque: se aplican uno a uno
 	Alert   string
 	Blocked string // por qué aquí no se puede aplicar ahora («» si se puede)
 	Zone    *ZoneNote
 	Unsure  string
+	Why     string // el motivo escrito, para no perderlo si no entra
+	// SecretPaths parecen llevar una clave y piden casilla; Confirmed, las ya marcadas en un envío anterior.
+	SecretPaths, Confirmed []string
 }
 
-// openSuggestions son las sugerencias sin resolver de la conversación sub, de la más antigua a la más nueva.
-func (s *Server) openSuggestions(ctx context.Context, sub conv.Subject, u store.User, back string) (items []SuggestionItem, more bool, several int, err error) {
-	var before *uuid.UUID
-	for range suggestionPages {
-		threads, next, _, err := s.conv.LinePage(ctx, sub, conv.Viewer{UserID: &u.ID}, before)
-		if err != nil {
-			return nil, false, 0, err
-		}
-		var page []SuggestionItem
-		for _, t := range threads {
-			root := t.Root
-			if t.Resolved || root.Pending || root.Deleted || root.Hidden != nil || root.Anchor == nil {
-				continue
-			}
-			original, ok := conv.SuggestedText(root.Anchor)
-			if !ok {
-				continue
-			}
-			blocks, err := md.SuggestionBlocks(ctx, []byte(root.Raw))
-			if err != nil {
-				return nil, false, 0, err
-			}
-			if len(blocks) != 1 {
-				if len(blocks) > 1 {
-					several++
-				}
-				continue
-			}
-			page = append(page, suggestionItem(root, original, blocks[0], back))
-		}
-		items = append(page, items...)
-		if next == nil {
-			return items, false, several, nil
-		}
-		before = next
+// openSuggestions son las sugerencias sin resolver de la conversación sub, un elemento por bloque.
+func (s *Server) openSuggestions(ctx context.Context, sub conv.Subject, u store.User, back string) (items []SuggestionItem, more bool, err error) {
+	open, more, err := s.props.OpenSuggestions(ctx, sub, &u.ID)
+	if err != nil {
+		return nil, false, err
 	}
-	return items, true, several, nil
+	for _, o := range open {
+		it := suggestionItem(o.Root, o.Original, o.Lines, back)
+		it.Block, it.Blocks = o.Block, o.Blocks
+		items = append(items, it)
+	}
+	return items, more, nil
 }
 
 func suggestionItem(root conv.Comment, original string, lines []string, back string) SuggestionItem {
@@ -121,7 +103,8 @@ func suggestionItem(root conv.Comment, original string, lines []string, back str
 	return it
 }
 
-// renderSuggestions pinta la lista. picked son las casillas que venían marcadas; nil marca todas las que quepan.
+// renderSuggestions pinta la lista. picked son las casillas que venían marcadas; nil marca todas las que quepan, menos las de
+// comentarios con varios bloques, que se eligen a mano.
 func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User, sub conv.Subject, vm SuggestionsVM, picked []string, status int) {
 	ctx := r.Context()
 	active, title := "tronco", "Aplicar sugerencias de "+sub.Key
@@ -136,7 +119,7 @@ func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref P
 		return
 	}
 	vm.Page, vm.Action = pg, vm.Back+"/sugerencias"
-	if vm.Items, vm.More, vm.Several, err = s.openSuggestions(ctx, sub, u, vm.Back); err != nil {
+	if vm.Items, vm.More, err = s.openSuggestions(ctx, sub, u, vm.Back); err != nil {
 		if s.overLimit(w, r, err) {
 			return
 		}
@@ -145,9 +128,17 @@ func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref P
 		return
 	}
 	var paths []string
+	checked := 0
 	for i := range vm.Items {
 		it := &vm.Items[i]
-		it.Checked = i < proposals.MaxSuggestions && (picked == nil || slices.Contains(picked, it.Value()))
+		if picked == nil {
+			it.Checked = it.Blocks == 1 && checked < proposals.MaxSuggestions
+		} else {
+			it.Checked = slices.Contains(picked, it.Value())
+		}
+		if it.Checked {
+			checked++
+		}
 		paths = append(paths, it.Path)
 	}
 	if len(paths) > 0 {
@@ -192,7 +183,7 @@ func (s *Server) propSuggestions(w http.ResponseWriter, r *http.Request, ref Pro
 		s.deny(w, r, ref)
 		return
 	}
-	s.renderSuggestions(w, r, ref, *u, propSubject(s, r.Context(), ref, pr.Number), s.propSuggestionsVM(ref, pr), nil, http.StatusOK)
+	s.renderSuggestions(w, r, ref, *u, propSubject(s, r.Context(), ref, pr.Number), s.propSuggestionsVM(ref, pr), r.URL.Query()["s"], http.StatusOK)
 }
 
 func (s *Server) changeSuggestions(w http.ResponseWriter, r *http.Request, ref ProjectRef, u *store.User) {
@@ -210,31 +201,32 @@ func (s *Server) changeSuggestions(w http.ResponseWriter, r *http.Request, ref P
 	}
 	// Se marca lo que quien mira puede aplicar; lo que impide la instalación se dice antes de enviar.
 	vm := SuggestionsVM{Back: txHref(ref.Base(), tx), Blocked: s.suggestionBlocked(r.Context(), ref, u)(true)}
-	s.renderSuggestions(w, r, ref, *u, landSubject(ref, tx), vm, nil, http.StatusOK)
+	s.renderSuggestions(w, r, ref, *u, landSubject(ref, tx), vm, r.URL.Query()["s"], http.StatusOK)
 }
 
 // pickedSuggestions lee las casillas del formulario y cada sugerencia tal como se vio.
 func (s *Server) pickedSuggestions(r *http.Request, sub conv.Subject, u store.User, picked []string) ([]proposals.Suggestion, error) {
-	switch {
-	case len(picked) == 0:
-		return nil, &proposals.Error{Msg: "Marca al menos una sugerencia."}
-	case len(picked) > proposals.MaxSuggestions:
-		return nil, &proposals.Error{Msg: fmt.Sprintf("De una vez se aplican hasta %d sugerencias.", proposals.MaxSuggestions)}
-	}
-	var out []proposals.Suggestion
-	seen := map[uuid.UUID]bool{}
+	picks := make([]proposals.SuggestionPick, 0, len(picked))
 	for _, v := range picked {
-		id, rev, _ := strings.Cut(v, ":")
-		sg, err := s.suggestionFor(r, sub, u, id, "0", rev)
+		comment, rest, _ := strings.Cut(v, ":")
+		revText, blockText, more := strings.Cut(rest, ":")
+		if !more {
+			blockText = "0"
+		}
+		id, block := suggestionRef(comment, blockText)
+		rev, err := strconv.Atoi(revText)
 		if err != nil {
-			return nil, err
+			rev = -1
 		}
-		if !seen[sg.ID] {
-			seen[sg.ID] = true
-			out = append(out, sg)
-		}
+		picks = append(picks, proposals.SuggestionPick{ID: id, Block: block, Rev: rev})
 	}
-	return out, nil
+	return s.props.PickSuggestions(r.Context(), sub, u.ID, picks)
+}
+
+// isSecretRefusal dice si aplicar se detuvo por lo que parece una clave.
+func isSecretRefusal(err error) bool {
+	var no *escritura.Refusal
+	return errors.As(err, &no) && no.Code == "possible_secret"
 }
 
 // suggestionsFailed vuelve a la lista con el porqué y lo que estaba marcado.
@@ -242,24 +234,22 @@ func (s *Server) suggestionsFailed(w http.ResponseWriter, r *http.Request, ref P
 	if s.overLimit(w, r, err) {
 		return
 	}
-	if !proposals.IsUserError(err) {
+	if !proposals.IsUserError(err) && !isSecretRefusal(err) {
 		s.logErr(r, err)
 		s.jigdFail(w, r, err)
 		return
 	}
 	vm.Alert = err.Error()
+	var no *escritura.Refusal
+	if errors.As(err, &no) {
+		vm.SecretPaths, vm.Confirmed = no.Paths, r.PostForm["secreto"]
+		vm.Alert = "Todavía no se aplicó nada: parece que hay claves en " + strings.Join(no.Paths, ", ") +
+			". Si son de verdad, no las apliques y cámbialas en su proveedor. Si no lo son, marca las casillas de abajo y vuelve a enviar."
+	}
 	if picked == nil {
 		picked = []string{}
 	}
 	s.renderSuggestions(w, r, ref, u, sub, vm, picked, limitStatus(w, r, err, statusRejected))
-}
-
-// appliedNote es lo que queda escrito en cada hilo.
-func appliedNote(where string, n int) string {
-	if n > 1 {
-		return fmt.Sprintf("Aplicada %s, junto con otras %d.", where, n-1)
-	}
-	return "Aplicada " + where + "."
 }
 
 func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, ref ProjectRef, u store.User) {
@@ -286,6 +276,8 @@ func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	picked := r.PostForm["s"]
+	why := r.PostFormValue("motivo")
+	r = r.WithContext(proposals.WithSecretsAllowed(proposals.WithWhy(r.Context(), why), r.PostForm["secreto"]))
 	sgs, err := s.pickedSuggestions(r, sub, u, picked)
 	var next proposals.Proposal
 	if err == nil {
@@ -293,11 +285,13 @@ func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, re
 		next, err = s.props.ApplySuggestion(r.Context(), ref.Project, u, pr.Number, version, sgs...)
 	}
 	if err != nil {
-		s.suggestionsFailed(w, r, ref, u, sub, s.propSuggestionsVM(ref, pr), picked, err)
+		vm := s.propSuggestionsVM(ref, pr)
+		vm.Why = why
+		s.suggestionsFailed(w, r, ref, u, sub, vm, picked, err)
 		return
 	}
 	for _, sg := range sgs {
-		s.suggestionDone(r, sub, u, sg.ID, appliedNote(fmt.Sprintf("en la versión %d de la propuesta", next.Rev), len(sgs)))
+		s.suggestionDone(r, sub, u, sg.ID, proposals.AppliedNote(fmt.Sprintf("en la versión %d de la propuesta", next.Rev), len(sgs)))
 	}
 	s.setFlash(w, "sugerencias-version")
 	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(pr.Number), http.StatusSeeOther)
@@ -325,7 +319,9 @@ func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, 
 	defer s.props.LockSuggestions(sub.Project.ID, sub.Kind, sub.Key)()
 	change := txHref(ref.Base(), tx)
 	blocked := s.suggestionBlocked(ctx, ref, &u)
-	vm := SuggestionsVM{Back: change, Blocked: blocked(true)}
+	why := r.PostFormValue("motivo")
+	r = r.WithContext(proposals.WithSecretsAllowed(proposals.WithWhy(r.Context(), why), r.PostForm["secreto"]))
+	vm := SuggestionsVM{Back: change, Blocked: blocked(true), Why: why}
 	sgs, err := s.pickedSuggestions(r, sub, u, picked)
 	var out proposals.AppliedChange
 	var by []string
@@ -339,8 +335,8 @@ func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		// Lo mismo que apaga el botón de una sola: sin revisión exigida y, con la de otra persona, pudiendo anotar quién la escribió.
-		if why := blocked(own); why != "" {
-			err = &proposals.Error{Msg: why}
+		if veto := blocked(own); veto != "" {
+			err = &proposals.Error{Msg: veto}
 		} else {
 			out, err = s.props.ApplySuggestionToChange(r.Context(), ref.Project, u, sgs...)
 		}
@@ -362,7 +358,7 @@ func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, 
 		where, flash, to = "al enviarla al tronco, donde espera la aprobación de una zona protegida", "sugerencias-espera", change
 	}
 	for _, sg := range sgs {
-		s.suggestionDone(r, sub, u, sg.ID, appliedNote(where, len(sgs)))
+		s.suggestionDone(r, sub, u, sg.ID, proposals.AppliedNote(where, len(sgs)))
 	}
 	s.setFlash(w, flash)
 	http.Redirect(w, r, to, http.StatusSeeOther)

@@ -19,8 +19,8 @@ import (
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/redes", s.acct(s.orgNetworks))
-		g.HandleFunc("POST /orgs/{org}/redes", s.acct(s.fresh(s.orgNetworksSave)))
-		g.HandleFunc("POST /admin/organizaciones/{org}/redes/quitar", s.adminOnly(s.fresh(s.adminNetworksRemove)))
+		g.HandleFunc("POST /orgs/{org}/redes", s.acct(s.orgNetworksSave))
+		g.HandleFunc("POST /admin/organizaciones/{org}/redes/quitar", s.adminOnly(s.adminNetworksRemove))
 	})
 	auditLabels[audit.OrgNetworksChanged] = "Cambió las redes permitidas de la organización"
 	auditLabels[audit.OrgNetworksRemovedByAdmin] = "Quitó el límite de redes desde la administración"

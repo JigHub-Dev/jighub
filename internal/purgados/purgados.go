@@ -52,6 +52,7 @@ const (
 	Image          Kind = "imagen"               // imagen de un issue (la quitó quien modera o se fue con la baja) o de la wiki
 	Run            Kind = "ejecucion"            // ejecución de una tarea, con su registro y sus archivos
 	Report         Kind = "reporte-seguridad"    // reporte de seguridad, con su conversación
+	Question       Kind = "pregunta"             // pregunta de un agente, con su respuesta y sus avisos
 	// Proyectos borrados del todo: Project es el de jighub. Nunca el nombre ni quién lo borró.
 	ProjectGone Kind = "proyecto"         // [identificador del de jig, si se sabía]
 	ProjectKept Kind = "proyecto-salvado" // hasta qué borrado se deshace (aaaammddhhmmss), usuario de quien restauraba
@@ -80,7 +81,7 @@ type Entry struct {
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Second) }
 
-// NewRow es eliminar lo que dice kind (Comment, Content, Entered, Image, Run o Report) de la fila id.
+// NewRow es eliminar lo que dice kind (Comment, Content, Entered, Image, Run, Report o Question) de la fila id.
 func NewRow(kind Kind, project, id uuid.UUID) Entry {
 	return Entry{At: now(), Kind: kind, Project: project, ID: id}
 }
@@ -130,7 +131,7 @@ func NewProjectGone(project uuid.UUID, id string) Entry {
 func (e Entry) Line() string {
 	id := e.Project.String()
 	switch e.Kind {
-	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Account:
+	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Question, Account:
 		id += ":" + e.ID.String()
 	case SnippetVersion:
 		id += ":" + e.ID.String() + ":" + strconv.FormatInt(e.Number, 10)
@@ -199,7 +200,7 @@ func entryOf(at, kind, id string) (Entry, error) {
 	f := fields{parts: strings.Split(id, ":")}
 	e := Entry{At: t, Kind: Kind(kind), Project: f.uuid()}
 	switch e.Kind {
-	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Account:
+	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Question, Account:
 		e.ID = f.uuid()
 	case SnippetVersion:
 		e.ID, e.Number = f.uuid(), f.num()

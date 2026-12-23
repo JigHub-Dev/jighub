@@ -48,7 +48,7 @@ templ adminRestoredPage(vm AdminRestoredVM) {
 							<div class="fila-acciones">
 								<form method="post" action={ templ.SafeURL(restoredPath + "/salvar") }>
 									<input type="hidden" name="id" value={ p.Gone.Project.String() }/>
-									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Salvar", Small: true, Type: "submit"})
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Salvar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Lo restaurado se queda y vuelve a verse. ¿Salvarlo?"}})
 								</form>
 							</div>
 						</li>

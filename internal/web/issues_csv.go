@@ -33,9 +33,9 @@ func issueListQuery(r *http.Request, u *store.User) (q, lq issues.Query) {
 
 var issueCSVHeader = []string{"numero", "titulo", "estado", "clase", "tipo", "columna", "fijado", "conversacion_bloqueada",
 	"bloqueadores_abiertos", "sub_issue_de", "sub_issues_cerrados", "sub_issues", "autor", "autor_es_agente", "etiquetas",
-	"asignados", "hito", "comentarios", "creado_utc", "cerrado_utc", "direccion"}
+	"asignados", "hito", "comentarios", "creado_utc", "cerrado_utc", "direccion", "estimacion", "vence", "bloqueado_por"}
 
-func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue) []string {
+func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue, blockers []int) []string {
 	yes := func(b bool) string {
 		if b {
 			return "sí"
@@ -63,12 +63,16 @@ func (s *Server) issueCSVRow(ref ProjectRef, i issues.Issue) []string {
 	if i.Parent > 0 {
 		parent = strconv.Itoa(i.Parent)
 	}
+	by := make([]string, len(blockers))
+	for k, b := range blockers {
+		by[k] = strconv.Itoa(b)
+	}
 	n := strconv.Itoa(i.Number)
 	return []string{n, csvText(i.Title), stateText(i), kindLabelEs(i.Kind), csvText(i.Type), column, yes(i.Pinned()), yes(i.Locked),
 		strconv.Itoa(i.OpenBlockers), parent, strconv.Itoa(i.SubClosed), strconv.Itoa(i.SubTotal), csvText(i.Author.Name),
 		yes(i.Author.Kind == "agent"), csvText(strings.Join(labels, "; ")), csvText(strings.Join(people, "; ")),
 		csvText(i.MilestoneTitle), strconv.Itoa(i.Comments), i.CreatedAt.UTC().Format(time.RFC3339), closed,
-		strings.TrimRight(s.cfg.BaseURL, "/") + ref.Base() + "/issues/" + n}
+		strings.TrimRight(s.cfg.BaseURL, "/") + ref.Base() + "/issues/" + n, i.EstimateLabel, i.Due, strings.Join(by, "; ")}
 }
 
 // issueCSV es la descarga. El proyecto ya lo abrió s.project (lo privado, la sección apagada y las políticas de la
@@ -98,10 +102,19 @@ func (s *Server) issueCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Re
 		out := startCSV(w, "issues-"+ref.Org.Slug+"-"+ref.Project.Slug, issueCSVHeader, total)
 		seen := map[uuid.UUID]bool{} // la lista puede moverse entre una tanda y la siguiente
 		for skip := 0; len(items) > 0; {
+			ids := make([]uuid.UUID, len(items))
+			for k, i := range items {
+				ids[k] = i.ID
+			}
+			blockers, err := s.issues.BlockerNumbers(ctx, ids)
+			if err != nil {
+				out.broken(r, err)
+				return
+			}
 			for _, i := range items {
 				if !seen[i.ID] {
 					seen[i.ID] = true
-					out.write(s.issueCSVRow(ref, i))
+					out.write(s.issueCSVRow(ref, i, blockers[i.ID]))
 				}
 			}
 			if skip += issueCSVChunk; skip >= min(total, csvRowCap) {

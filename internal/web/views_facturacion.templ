@@ -316,7 +316,7 @@ templ limitsPage(vm LimitsVM) {
 						if r.Manual {
 							<form method="post" action={ templ.SafeURL(billingPath(vm.Org.Slug, "limites/quitar")) } hx-boost="false">
 								<input type="hidden" name="recurso" value={ r.Key }/>
-								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Volver al plan", Small: true, Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Volver al plan", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Los límites vuelven a ser los del plan. ¿Continuar?"}})
 							</form>
 						}
 					</li>

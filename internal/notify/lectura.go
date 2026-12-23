@@ -21,15 +21,30 @@ import (
 // resultado de su apelación, un bloqueo, su seguridad), que es justo lo que puede haberle quitado el acceso.
 func AboutAccount(kind Kind) bool {
 	switch kind {
-	case KindSanction, KindAppealResult, KindOrgBlock, KindSecurity:
+	case KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindTakedown, KindTakedownResult, KindReportReviewed:
 		return true
 	}
 	return false
 }
 
 // landOnly dice los avisos cuyo contenido es de quien puede entrar cambios y no de cualquiera que lea el proyecto: el de
-// dependencias nombra paquetes con un fallo sin arreglar, y el de análisis cuenta fallos de seguridad del código.
-func landOnly(kind Kind) bool { return kind == KindDependency || kind == KindAnalysis }
+// dependencias nombra paquetes con un fallo sin arreglar, el de análisis cuenta fallos de seguridad del código y el de la cola
+// de agentes dice quién trabaja en qué.
+func landOnly(kind Kind) bool {
+	return kind == KindDependency || kind == KindAnalysis || kind == KindQueue || kind == KindRuleSkipped || kind == KindPassRequest
+}
+
+// alsoNeeds es el permiso que, además de leer el proyecto, pide el contenido de un aviso de esa clase; vacío, ninguno. El de lo
+// que espera aprobación (KindHeld) cuenta textos que solo ve quien modera.
+func alsoNeeds(kind Kind) authz.Action {
+	switch {
+	case landOnly(kind):
+		return authz.ProjectLand
+	case kind == KindHeld:
+		return authz.ProjectSettings
+	}
+	return ""
+}
 
 // Reader responde si alguien puede leer un proyecto, recordando las respuestas mientras dura una pasada o una petición.
 type Reader struct {
@@ -74,10 +89,11 @@ func (r *Reader) User(ctx context.Context, user, project uuid.UUID) (bool, error
 	return r.Reads(authz.WithoutOrigin(authz.WithSession(ctx, nil)), authz.ActorOf(u), project)
 }
 
-// Sees es Reads para el contenido de un aviso de esa clase: algunas piden además poder entrar cambios (landOnly).
+// Sees es Reads para el contenido de un aviso de esa clase: algunas piden además otro permiso (alsoNeeds).
 func (r *Reader) Sees(ctx context.Context, actor authz.Actor, kind string, project uuid.UUID) (bool, error) {
 	ok, err := r.Reads(ctx, actor, project)
-	if !ok || err != nil || !landOnly(Kind(kind)) {
+	need := alsoNeeds(Kind(kind))
+	if !ok || err != nil || need == "" {
 		return ok, err
 	}
 	p, err := r.q.GetProjectByID(ctx, project)
@@ -86,7 +102,7 @@ func (r *Reader) Sees(ctx context.Context, actor authz.Actor, kind string, proje
 	} else if err != nil {
 		return false, err
 	}
-	d, err := r.az.Decide(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
+	d, err := r.az.Decide(ctx, actor, need, authz.ProjectRes(p))
 	return err == nil && d.Allowed, err
 }
 
@@ -109,6 +125,16 @@ func (r *Reader) Shows(ctx context.Context, actor authz.Actor, kind string, proj
 	var needs []uuid.UUID
 	if project != nil {
 		needs = []uuid.UUID{*project}
+		if kind == string(KindPath) { // el de una función puede nombrar en su texto a quién la usa (internal/pathwatch)
+			needs = append(needs, followProjects(detail)...)
+		}
+		if kind == string(KindAffected) { // habla de dos proyectos: sin saber cuál es el otro, no se enseña
+			source := followProjects(detail)
+			if len(source) == 0 {
+				return false
+			}
+			needs = append(needs, source...)
+		}
 	} else if kind == string(KindFollowDigest) || kind == string(KindDayDigest) {
 		if needs = followProjects(detail); len(needs) == 0 {
 			return false
@@ -134,10 +160,11 @@ func (r *Reader) ShowsToToken(ctx context.Context, actor authz.Actor, kind strin
 	if t == nil {
 		return r.Shows(ctx, actor, kind, project, detail)
 	}
-	// Para leer un aviso no se vuelve a pedir `project.read` en la lista de permisos del token; `project.land`, que algunos
-	// avisos piden (landOnly), sí tiene que estar en ella.
+	// Para leer un aviso no se vuelve a pedir `project.read` en la lista de permisos del token; lo que algunos avisos piden
+	// además (alsoNeeds) sí tiene que estar en ella.
 	scope := *t
-	scope.Permissions = map[authz.Action]bool{authz.ProjectRead: true, authz.ProjectLand: t.Permissions[authz.ProjectLand]}
+	scope.Permissions = map[authz.Action]bool{authz.ProjectRead: true, authz.ProjectLand: t.Permissions[authz.ProjectLand],
+		authz.ProjectSettings: t.Permissions[authz.ProjectSettings]}
 	// El techo de una aprobación sin instalar solo acota permisos: no deja sin avisos a los tokens que ya había. Se filtra
 	// sobre un mapa nuevo, que el del token lo siguen usando las demás comprobaciones de la petición.
 	scope.Ceilings = map[uuid.UUID]authz.Ceiling{}
@@ -151,6 +178,8 @@ func (r *Reader) ShowsToToken(ctx context.Context, actor authz.Actor, kind strin
 		return r.Shows(ctx, actor, kind, project, detail)
 	}
 	switch {
+	case Kind(kind) == KindAffected, Kind(kind) == KindPath && len(followProjects(detail)) > 0: // todos los que nombra
+		return r.Shows(ctx, actor, kind, project, detail)
 	case project != nil:
 		ok, err := r.Sees(ctx, actor, kind, *project)
 		if err != nil {

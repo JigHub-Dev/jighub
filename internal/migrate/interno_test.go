@@ -54,21 +54,15 @@ func TestKindOffsetSeparaLosIdsDeCadaTipo(t *testing.T) {
 }
 
 func TestNormPieces(t *testing.T) {
-	got, err := normPieces([]string{"issues", "labels", "labels"}, TargetNew)
-	if err != nil || strings.Join(got, ",") != "code,labels,issues" {
-		t.Errorf("proyecto nuevo: %v, %v (el código va siempre, primero y sin repetir)", got, err)
-	}
-	if got, err = normPieces(nil, TargetNew); err != nil || strings.Join(got, ",") != "code" {
-		t.Errorf("proyecto nuevo sin piezas: %v, %v", got, err)
-	}
-	if got, err = normPieces([]string{"pulls", "code", "labels"}, TargetExisting); err != nil || strings.Join(got, ",") != "labels,pulls" {
-		t.Errorf("proyecto que ya existe: %v, %v (el código no se vuelve a traer)", got, err)
+	got, err := normPieces([]string{"pulls", "labels", "labels"})
+	if err != nil || strings.Join(got, ",") != "labels,pulls" {
+		t.Errorf("piezas: %v, %v (en el orden en que corren y sin repetir)", got, err)
 	}
 	for _, bad := range [][]string{{"code"}, nil, {"paquetes"}} {
-		_, err := normPieces(bad, TargetExisting)
+		_, err := normPieces(bad)
 		var ae *accounts.Error
 		if !errors.As(err, &ae) || ae.Kind != accounts.KindInvalid {
-			t.Errorf("normPieces(%v, existing) debe fallar como inválido: %v", bad, err)
+			t.Errorf("normPieces(%v) debe fallar como inválido: %v", bad, err)
 		}
 	}
 }
@@ -97,12 +91,6 @@ func TestLive(t *testing.T) {
 		if Live(st) {
 			t.Errorf("%s ya terminó", st)
 		}
-	}
-}
-
-func TestLastSegment(t *testing.T) {
-	if lastSegment("github.com/acme/app") != "app" || lastSegment("sinbarra") != "sinbarra" {
-		t.Error("lastSegment")
 	}
 }
 

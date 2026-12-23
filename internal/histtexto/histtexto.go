@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,11 +43,14 @@ const (
 var Gate = tope.New(4, 1, 5*time.Second)
 
 // ErrText es un texto que no se busca.
-var ErrText = errors.New("escribe de 3 caracteres a 200 bytes, en una sola línea")
+var ErrText = errors.New("escribe de 3 caracteres a 200 bytes en una línea, o un bloque de hasta 40 líneas y 2000 bytes")
 
-// Check dice si text se puede buscar. Se busca tal cual, con sus espacios.
+// Check dice si text se puede buscar. Se busca tal cual, con sus espacios; con saltos de línea, como un bloque (bloque.go).
 func Check(text string) error {
-	if len(text) > MaxBytes || !utf8.ValidString(text) || strings.ContainsAny(text, "\n\r\x00") || utf8.RuneCountInString(strings.TrimSpace(text)) < MinRunes {
+	if text = normalize(text); strings.Contains(text, "\n") {
+		return checkBlock(text)
+	}
+	if len(text) > MaxBytes || !utf8.ValidString(text) || strings.ContainsRune(text, 0) || utf8.RuneCountInString(strings.TrimSpace(text)) < MinRunes {
 		return ErrText
 	}
 	return nil
@@ -55,9 +59,15 @@ func Check(text string) error {
 // ErrEmptyMatch es una expresión que coincide con nada: contaría en todas las líneas.
 var ErrEmptyMatch = errors.New("la expresión no puede coincidir con el texto vacío")
 
+// ErrRegexLines es una expresión regular escrita en varias líneas: se busca línea a línea.
+var ErrRegexLines = errors.New("la expresión regular se busca línea a línea: escríbela en una sola")
+
 // Regex compila text como expresión regular RE2, con los topes y el turno de la búsqueda de código. Distingue mayúsculas. El
 // error es *codesearch.SyntaxError, ErrEmptyMatch o el de no haber hueco.
 func Regex(ctx context.Context, text string) (*regexp.Regexp, error) {
+	if MultiLine(text) {
+		return nil, ErrRegexLines
+	}
 	m, err := codesearch.CompileFor(ctx, codesearch.Options{Pattern: text, Regex: true, CaseSensitive: true})
 	if err != nil {
 		return nil, err
@@ -101,6 +111,8 @@ func (q Query) prefix() string {
 type Source interface {
 	LogQuery(ctx context.Context, project string, q jigd.LogQuery) (jigd.LogPage, error)
 	DiffPage(ctx context.Context, project string, tx uint64, path string, from int) (jigd.Diff, error)
+	// ReadFile solo se usa al buscar varias líneas.
+	ReadFile(ctx context.Context, project string, tx uint64, path string, maxBytes int64) ([]byte, jigd.CatInfo, error)
 }
 
 // Query es lo que se busca: Text, desde @Tx hacia atrás. Path es "" (todo el proyecto), una carpeta o un archivo; File dice que
@@ -111,6 +123,15 @@ type Query struct {
 	Tx         uint64
 	// Re, si no es nil, es lo que se busca en lugar de Text como literal (Regex).
 	Re *regexp.Regexp
+	// Agent deja solo los cambios de ese agente; Since y Until (sin incluirlo), los de ese intervalo. Vacíos no filtran.
+	Agent        string
+	Since, Until time.Time
+}
+
+// wants dice si el cambio entra en los filtros.
+func (q Query) wants(rec jigd.Record) bool {
+	return (q.Agent == "" || rec.Agent == q.Agent) && (q.Since.IsZero() || !rec.Time().Before(q.Since)) &&
+		(q.Until.IsZero() || rec.Time().Before(q.Until))
 }
 
 // Line es una línea puesta ('+') o quitada ('-') que lleva el texto. At es dónde empieza en Text.
@@ -196,6 +217,10 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 	if err := Check(q.Text); err != nil {
 		return res, err
 	}
+	if q.Re != nil && MultiLine(q.Text) {
+		return res, ErrRegexLines
+	}
+	q.Text = normalize(q.Text)
 	path, upTo := q.Path, q.Tx
 	if upTo == 0 {
 		return res, nil
@@ -204,7 +229,15 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 	for {
 		lq := jigd.LogQuery{To: upTo, Limit: logPage}
 		if q.File {
-			lq.Path = path
+			lq.Path = path // se piden todos: un renombre puede venir de un cambio que los filtros dejan fuera
+		} else {
+			lq.Agent = q.Agent
+			if !q.Since.IsZero() {
+				lq.Since = strconv.FormatInt(q.Since.UnixMilli()-1, 10) // jig da lo posterior
+			}
+			if !q.Until.IsZero() {
+				lq.Until = strconv.FormatInt(q.Until.UnixMilli()-1, 10)
+			}
 		}
 		page, err := src.LogQuery(ctx, project, lq)
 		if err != nil {
@@ -212,7 +245,7 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 		}
 		renamed := false
 		for _, rec := range page.Records {
-			if rec.Tx > upTo {
+			if rec.Tx > upTo || !q.File && !q.wants(rec) {
 				continue
 			}
 			if res.Looked > 0 && (res.Looked >= MaxLooked || len(res.Hits) >= MaxHits || time.Since(began) > maxTime) {
@@ -224,10 +257,10 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 				return res, err
 			}
 			res.Looked++
-			if len(hit.Files) > 0 {
+			if len(hit.Files) > 0 && q.wants(rec) {
 				res.Hits = append(res.Hits, hit)
 			}
-			if unread {
+			if unread && q.wants(rec) {
 				if len(res.Unread) < MaxUnread {
 					res.Unread = append(res.Unread, rec.Tx)
 				} else {
@@ -288,7 +321,19 @@ func look(ctx context.Context, src Source, project string, rec jigd.Record, path
 				unread = true
 				continue
 			}
-			file, ok := count(f.Diff, q)
+			var file File
+			var ok bool
+			if q.Re == nil && strings.Contains(q.Text, "\n") {
+				if time.Since(began) > 2*maxTime { // leer versiones enteras pesa más que mirar el diff
+					unread = true
+					continue
+				}
+				if file, ok, err = countBlock(ctx, src, project, rec.Tx, f, q); err != nil {
+					return hit, "", false, err
+				}
+			} else {
+				file, ok = count(f.Diff, q)
+			}
 			if !ok {
 				unread = true
 				continue

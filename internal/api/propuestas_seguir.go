@@ -1,11 +1,9 @@
 package api
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 )
 
@@ -20,16 +18,14 @@ func (a *API) propSubscribe(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	var in subscriptionIn
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-		fail(w, http.StatusBadRequest, "invalid_request", "El cuerpo debe ser JSON válido.")
+	if !readBody(w, r, &in, bodyRules{max: 4 << 10, optional: true}) {
 		return
 	}
 	if in.State == "" {
 		in.State = conv.SubSubscribed
 	}
 	if in.State != conv.SubSubscribed && in.State != conv.SubMuted && in.State != conv.SubMutedAll {
-		fail(w, http.StatusUnprocessableEntity, "invalid", "`state` es `subscribed`, `muted` o `muted_all`.")
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "`state` es `subscribed`, `muted` o `muted_all`.", campoerr.Dato{Field: "state", Allowed: []string{"subscribed", "muted", "muted_all"}})
 		return
 	}
 	if err := a.prop.Props.SetFollow(r.Context(), p, pr.Number, c.actor.ID, in.State); err != nil {

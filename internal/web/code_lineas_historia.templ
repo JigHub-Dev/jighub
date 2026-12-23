@@ -72,7 +72,9 @@ templ lineStep(vm LineHistoryVM, row LineStepRow) {
 		<div class="hlin-cab">
 			<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ at(row.Record.Tx) }</a>
 			<div class="hist-cuerpo">
-				<p class="hist-motivo">{ row.Motive }</p>
+				<p class="hist-motivo">
+					@autolinked(row.Motive, vm.MotiveRefs)
+				</p>
 				<p class="hist-meta">
 					@ui.Agent(row.Record.Agent)
 					@ui.TimeEl(row.Record.Time())
@@ -83,6 +85,9 @@ templ lineStep(vm LineHistoryVM, row LineStepRow) {
 					<span>+{ strconv.Itoa(row.Added) } −{ strconv.Itoa(row.Removed) }</span>
 					if row.OldPath != "" {
 						<span>renombrado desde <code>{ row.OldPath }</code></span>
+					}
+					if row.Moved != nil {
+						<span>movidas tal cual desde <code>{ row.Moved.Path }</code>, líneas { strconv.Itoa(row.Moved.From) } a { strconv.Itoa(row.Moved.To) }</span>
 					}
 					if row.Path != vm.Path && row.OldPath == "" {
 						<span>entonces <code>{ row.Path }</code></span>
@@ -95,6 +100,9 @@ templ lineStep(vm LineHistoryVM, row LineStepRow) {
 				}
 				if row.Born {
 					@ui.Pill("info", "Aquí se escribieron")
+				}
+				if row.Moved != nil {
+					@ui.Pill("info", "Código movido")
 				}
 				@ui.Pill(pillKind(row.State.Kind), row.State.Label)
 				<span class="hist-enlaces">

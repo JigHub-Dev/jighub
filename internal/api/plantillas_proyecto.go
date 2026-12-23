@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
@@ -120,7 +121,8 @@ func (a *API) projectFromTemplate(w http.ResponseWriter, r *http.Request, c call
 	}
 	from, slug, cut := strings.Cut(in.Template, "/")
 	if !cut {
-		fail(w, http.StatusBadRequest, "invalid_request", "`template` es organización/proyecto.")
+		failDetails(w, http.StatusBadRequest, "invalid_request", "`template` es organización/proyecto.",
+			campoerr.Dato{Field: "template", Expected: "organización/proyecto"})
 		return
 	}
 	res, err := a.onb.CreateFromTemplate(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, onboarding.NewFromTemplate{Org: org, TemplateOrg: from, TemplateSlug: slug,
@@ -167,6 +169,8 @@ func (a *API) failTemplate(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, "invalid_request", f.Msg)
 	case errors.As(err, &f):
 		fail(w, http.StatusServiceUnavailable, "unavailable", f.Msg)
+	case jigd.MaybeDone(err):
+		fail(w, http.StatusBadGateway, "unknown_outcome", jigd.Plain(err))
 	case errors.Is(err, jigd.ErrUnavailable):
 		fail(w, http.StatusServiceUnavailable, "unavailable", "jigd no responde ahora; reintenta en unos segundos.")
 	default:

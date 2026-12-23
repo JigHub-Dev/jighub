@@ -98,6 +98,8 @@ type Exchanger struct {
 	Allow func(ip string) (over string, retry time.Duration, ok bool)
 	// Frenos pueden cerrar la entrada de cambios (PuedeEntrar): quien los tiene no recibe `land`.
 	Frenos []Freno
+	// ReadOnly dice si la instalación está en solo lectura y con qué aviso (solo_lectura.go). nil: nunca.
+	ReadOnly ReadOnlyState
 	// Troncos son las reglas que no cierran el proyecto sino unos troncos (troncos.go): quien las tiene recibe `land:<tronco>`.
 	Troncos []ReglaDeTroncos
 	// TrunkScope dice si jigd entiende `land:<tronco>`. nil o false: se emite como antes (`land`) y solo jighub mira el tronco.
@@ -539,6 +541,9 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if aud == "" || !e.audienceOK(aud) {
 		return zero, oerr(400, "invalid_target", "audience desconocida: indica el jigd para el que pides el token")
 	}
+	if oe := e.refusedByMaintenance(ctx, r.Scope); oe != nil {
+		return zero, oe
+	}
 	pr, err := e.tokens.Authenticate(ctx, r.SubjectToken, r.IP)
 	if err != nil {
 		if errors.Is(err, ErrInvalidToken) {
@@ -659,6 +664,9 @@ func (e *Exchanger) HandleToken(w http.ResponseWriter, r *http.Request) {
 	if oe != nil {
 		if oe.Code == "invalid_dpop_proof" {
 			w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="Ed25519 ES256"`)
+		}
+		if oe.Code == "temporarily_unavailable" {
+			w.Header().Set("Retry-After", "120")
 		}
 		writeJSON(w, oe.Status, map[string]string{"error": oe.Code, "error_description": oe.Desc}, "no-store")
 		return

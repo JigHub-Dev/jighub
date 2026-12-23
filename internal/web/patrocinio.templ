@@ -234,6 +234,7 @@ templ sponsorSettingsPage(vm SponsorSettingsVM) {
 					<div>
 						<h1>Patrocinio</h1>
 						<p>Activa { vm.Owner } para que otras personas registren un compromiso, o gestiona los que tú hiciste.</p>
+						@screenHelp("patrocinio")
 					</div>
 					if vm.Active {
 						<div class="pagina-acciones">

@@ -3,6 +3,8 @@ package conv
 // Avisos a quien sigue una discusión (subscriptions.go). En una discusión los comentarios son el hilo: quien la sigue recibe en
 // «Para mirar» y en /avisos los comentarios nuevos. No salen por correo ni al teléfono. Quien la silenció no recibe nada de
 // esto; las menciones que le nombran siguen llegando, como en los issues.
+//
+// En un issue el mismo aviso llega solo a quien pidió cada comentario (cada_comentario.go).
 
 import (
 	"context"
@@ -29,7 +31,7 @@ func (s *Service) noticeDiscussionFollowers(ctx context.Context, sub Subject, ac
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discussionFollowTimeout)
 	defer cancel()
 	if err := s.notifyDiscussionFollowers(ctx, sub, actor, c); err != nil {
-		slog.WarnContext(ctx, "no se pudo avisar a quienes siguen la discusión", "proyecto", sub.Project.ID, "discusión", sub.Key, "error", err)
+		slog.WarnContext(ctx, "no se pudo avisar del comentario a quienes siguen", "proyecto", sub.Project.ID, "tipo", sub.Kind, "número", sub.Key, "error", err)
 	}
 }
 
@@ -37,18 +39,7 @@ func (s *Service) noticeDiscussionFollowers(ctx context.Context, sub Subject, ac
 // silenció a ese agente, ni a quien este comentario ya avisó por mención o respuesta. Sin leer hay como mucho un aviso por
 // discusión. Una discusión oculta no avisa.
 func (s *Service) notifyDiscussionFollowers(ctx context.Context, sub Subject, actor Actor, c store.ConvComment) error {
-	n, err := strconv.ParseInt(sub.Key, 10, 32)
-	if err != nil {
-		return nil
-	}
-	d, err := s.q.GetDiscussion(ctx, store.GetDiscussionParams{ProjectID: sub.Project.ID, Number: int32(n)})
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && d.Hidden {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	ids, err := s.Subscribers(ctx, sub)
+	ids, err := s.commentFollowers(ctx, sub)
 	if err != nil || len(ids) == 0 {
 		return err
 	}
@@ -81,6 +72,26 @@ func (s *Service) notifyDiscussionFollowers(ctx context.Context, sub Subject, ac
 		}
 		return nil
 	})
+}
+
+// commentFollowers son quienes reciben los comentarios nuevos: en una discusión visible, quien la sigue; en lo demás, quien
+// pidió cada comentario.
+func (s *Service) commentFollowers(ctx context.Context, sub Subject) ([]uuid.UUID, error) {
+	if sub.Kind != "discussion" {
+		return s.everyCommentFollowers(ctx, sub)
+	}
+	n, err := strconv.ParseInt(sub.Key, 10, 32)
+	if err != nil {
+		return nil, nil
+	}
+	d, err := s.q.GetDiscussion(ctx, store.GetDiscussionParams{ProjectID: sub.Project.ID, Number: int32(n)})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && d.Hidden {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.Subscribers(ctx, sub)
 }
 
 // unreadDiscussionFollow son quienes tienen sin leer un aviso de comentarios de esta discusión.

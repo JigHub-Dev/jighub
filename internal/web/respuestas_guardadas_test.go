@@ -47,7 +47,7 @@ func TestSavedRepliesWeb(t *testing.T) {
 		t.Fatalf("crear issue: %d", w.Code)
 	}
 	ficha := body(e.get(t, base+"/1"))
-	for _, want := range []string{`data-resp`, `data-resp-url="/ajustes/respuestas/selector"`, "Respuestas guardadas"} {
+	for _, want := range []string{`data-resp`, `data-resp-url="/ajustes/respuestas/selector?`, "Respuestas guardadas"} {
 		if !strings.Contains(ficha, want) {
 			t.Fatalf("el cuadro de comentario no tiene %q", want)
 		}

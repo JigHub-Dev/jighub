@@ -34,7 +34,7 @@ var (
 	ErrForbidden = errors.New("las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto")
 	ErrOwnChange = errors.New("este cambio es en parte tuyo (lo escribiste o editaste, lo uniste, o lo hizo un agente tuyo o que lanzaste con tu token) y nadie aprueba lo suyo ni lo rechaza como revisor: " + OwnChangeNext)
 	// ErrNotYours: ver CanWithdraw.
-	ErrNotYours = errors.New("retira este cambio quien propuso (o responde por el agente que propuso) y aún ve el proyecto, o quien puso algo en él y puede escribir en el proyecto; siempre con su sesión en la web")
+	ErrNotYours = errors.New("retira este cambio quien propuso (o responde por el agente que propuso) y aún ve el proyecto, o quien puso algo en él y puede escribir en el proyecto, una persona con su sesión en la web y nunca con un token; un agente, con su token, solo el que él mismo dejó retenido")
 	// ErrWithdrawn: se retiró antes de que llegara la decisión. Es un ErrDecided.
 	ErrWithdrawn = fmt.Errorf("%w: la retiraron antes de tu decisión, así que ni se aprobó ni entró al tronco", ErrDecided)
 	// ErrTrunkClosed: el cambio esperaba en un tronco que se cerró; jig no deja decidir nada en él.
@@ -163,6 +163,8 @@ type Service struct {
 	Authz     *authz.Authorizer
 	JD        *jigd.Client
 	OnDecided func(ctx context.Context, p store.Project, id string)
+	// Gate, si no es nil, vuelve a mirar lo retenido antes de aprobarlo (recheck.go). Quien aprueba lo tiene que poner.
+	Gate Gate
 }
 
 // Standing es la relación de una persona con el autor de un cambio retenido.
@@ -303,7 +305,8 @@ func SpanOf(fromMs, toMs int64) Span {
 }
 
 // accountsOf son las cuentas a las que puede referirse un nombre de jig. La vinculada al nombre (internal/autoria) manda; la que
-// se llama igual se mira también porque aquí el parecido solo quita permisos: nadie aprueba lo que podría ser suyo.
+// se llama igual se mira también porque aquí el parecido solo quita permisos: nadie aprueba lo que podría ser suyo. Una cuenta
+// borrada sigue siendo la de sus nombres: borrarla no puede sacar del cambio a quien lanzó a ese agente.
 func accountsOf(ctx context.Context, q store.Querier, org uuid.UUID, name string) ([]store.User, error) {
 	root, _, _ := strings.Cut(name, "/")
 	var accounts []store.User
@@ -321,7 +324,16 @@ func accountsOf(ctx context.Context, q store.Querier, org uuid.UUID, name string
 	for _, h := range []string{name, root} {
 		u, err := antes.User(ctx, q, h)
 		if errors.Is(err, pgx.ErrNoRows) {
-			continue
+			// Al borrar la cuenta se le quita el nombre y nadie más puede tomarlo: se busca en los que tuvo (user_handles).
+			deleted, err := q.ListDeletedUsersByHandle(ctx, h)
+			if err != nil {
+				return nil, err
+			}
+			if len(deleted) == 0 {
+				continue
+			}
+			accounts = append(accounts, deleted...)
+			break
 		} else if err != nil {
 			return nil, err
 		}
@@ -511,6 +523,18 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 	if !approve && (reason == "" || reason == WithdrawReason || len([]rune(reason)) > 1000) {
 		return Result{}, ErrReason
 	}
+	if approve && s.Gate != nil {
+		g, err := s.Gate(ctx, p, a)
+		if err != nil {
+			return Result{}, err
+		}
+		if g.Release != nil {
+			defer g.Release()
+		}
+		if g.Why != "" {
+			return Result{}, s.refuse(ctx, actor, p, a, g, ip)
+		}
+	}
 	ctx, cancel := sinCorte(ctx)
 	defer cancel()
 	action := "approval.approve"
@@ -578,23 +602,29 @@ func (s *Service) settlePulled(ctx context.Context, p store.Project, id string, 
 }
 
 // CanWithdraw dice si actor puede retirar lo retenido mientras esté pendiente. Retirar no es revisar: solo evita que entre.
-// Siempre con su sesión (ni un token ni un agente) y sin haber perdido de vista el proyecto:
+// Un agente, con su token, solo lo que él mismo dejó retenido (ownHeld). Una persona, siempre con su sesión (nunca con un token) y
+// sin haber perdido de vista el proyecto:
 //   - quien propuso, o responde por el agente que propuso, aunque no pueda escribir;
 //   - cualquier otro que no pueda aprobarlo porque es en parte suyo, solo si puede escribir en el proyecto y lo suyo está
 //     probado (Standing.Proven): un nombre registrado con el carril ya andando deja sin aprobar, pero no deja retirar.
 func (s *Service) CanWithdraw(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval) (bool, error) {
-	if !a.Pending() || !s.signedIn(ctx, p, actor) {
+	if !a.Pending() || !s.mayAsk(ctx, p, actor) {
 		return false, nil
 	}
 	return s.mayWithdraw(ctx, p, actor, a)
 }
 
-func (s *Service) signedIn(ctx context.Context, p store.Project, actor authz.Actor) bool {
-	return actor.IsHuman() && actor.Token == nil && s.Authz.Can(ctx, actor, authz.ProjectPropose, authz.ProjectRes(p))
+// mayAsk dice si actor puede pedir una retirada: una persona con su sesión o un agente con su token, y sin haber perdido de vista el
+// proyecto.
+func (s *Service) mayAsk(ctx context.Context, p store.Project, actor authz.Actor) bool {
+	return !actor.IsAnonymous() && actor.IsHuman() == (actor.Token == nil) && s.Authz.Can(ctx, actor, authz.ProjectPropose, authz.ProjectRes(p))
 }
 
 // mayWithdraw es la parte de CanWithdraw que depende de qué puso actor en el cambio.
 func (s *Service) mayWithdraw(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval) (bool, error) {
+	if !actor.IsHuman() {
+		return s.ownHeld(ctx, p, actor.ID, a)
+	}
 	if jigd.TrunkOf(ctx) == "" { // las aprobaciones de una propuesta son las de principal
 		rows, err := s.Q.ListPendingProposals(ctx, p.ID)
 		if err != nil {
@@ -619,7 +649,7 @@ func (s *Service) mayWithdraw(ctx context.Context, p store.Project, actor authz.
 // Withdraw retira lo retenido por una zona (ver CanWithdraw): en jig queda como no aprobado, a nombre de quien lo retiró. No cuenta
 // como revisión, no toca lo que otra persona ya decidió ni las aprobaciones de otras versiones.
 func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Project, id, ip string) (Result, error) {
-	if !s.signedIn(ctx, p, actor) {
+	if !s.mayAsk(ctx, p, actor) {
 		return Result{}, ErrNotYours
 	}
 	if !idRE.MatchString(id) {
@@ -634,7 +664,14 @@ func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Proje
 		return Result{}, err
 	}
 	// Quien ya lo retiró puede repetirlo: la propuesta dejó de esperar y puede no constar ya qué puso en ella.
-	if Withdrawn(a) && isNamed(ctx, s.Q, a.Decision.By, actor) {
+	repeats := Withdrawn(a) && isNamed(ctx, s.Q, a.Decision.By, actor)
+	// Por red jig apunta la decisión a la persona del token, no al agente: a un agente le vale que lo retirado sea suyo.
+	if !repeats && !actor.IsHuman() && Withdrawn(a) {
+		if repeats, err = s.ownHeld(ctx, p, actor.ID, a); err != nil {
+			return Result{}, err
+		}
+	}
+	if repeats {
 		s.settlePulled(ctx, p, id, a)
 		out := resultOf(a)
 		out.Repeated = true
@@ -668,7 +705,8 @@ func (s *Service) Withdraw(ctx context.Context, actor authz.Actor, p store.Proje
 		s.settlePulled(ctx, p, id, after)
 	}
 	switch {
-	case rerr == nil && !after.Pending() && !(Withdrawn(after) && isNamed(ctx, s.Q, after.Decision.By, actor)):
+	// A un agente, por red, jig le apunta la retirada a la persona de su token: si jig la aceptó y quedó retirada, es esta.
+	case rerr == nil && !after.Pending() && !(Withdrawn(after) && (isNamed(ctx, s.Q, after.Decision.By, actor) || !actor.IsHuman() && err == nil)):
 		return Result{}, ErrDecided
 	case err != nil:
 		return Result{}, err

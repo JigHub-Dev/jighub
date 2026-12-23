@@ -102,6 +102,22 @@ func TestPurgarCopiasDeUnTituloCorto(t *testing.T) {
 	if left(moved) != "" || left(theirs) != "clave" || left(legacy) != "clave" {
 		t.Errorf("entregas: la mía %q, la ajena %q, la anterior %q", left(moved), left(theirs), left(legacy))
 	}
+
+	// El lote de reemplazo: cae la fila de la propuesta y la del mismo lote sin propuesta; la de otra propuesta, no.
+	batch := uuid.New()
+	for _, r := range []struct {
+		project  uuid.UUID
+		proposal any
+	}{{mine.ID, 1}, {other.ID, nil}} {
+		exec(`INSERT INTO replace_batch_items (batch_id, project_id, title, state, proposal) VALUES ($1, $2, 'clave', 'proposed', $3)`, batch, r.project, r.proposal)
+	}
+	exec(`INSERT INTO replace_batch_items (batch_id, project_id, title, state, proposal) VALUES ($1, $2, 'clave', 'proposed', 2)`, uuid.New(), mine.ID)
+	if err := proposals.ScrubTitleCopies(ctx, q, mine.ID, 1, "clave"); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(`SELECT string_agg(title, '|' ORDER BY title COLLATE "C") FROM replace_batch_items`); got != "(título eliminado)|(título eliminado)|clave" {
+		t.Errorf("lote: %q", got)
+	}
 }
 
 // El resumen de una versión guarda el motivo entero de cada @N, con el título de la propuesta delante: también se quita, en

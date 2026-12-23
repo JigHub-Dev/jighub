@@ -9,6 +9,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/backoff"
 	"jighub/internal/obs"
+	"jighub/internal/retencion"
 )
 
 // SetLeader dice cómo saber si a este proceso le toca el trabajo de fondo que no se puede repetir (durante una actualización hay
@@ -21,6 +22,12 @@ func (s *Server) SetLeader(es func() bool) { s.leader = es }
 // Resiliencia: una pasada que falla (la base cayó, hubo un pánico) no mata el bucle ni espera una hora: se repite con retroceso
 // exponencial (de 30 s a 10 min, con jitter) hasta que sale bien, y cada fallo queda en el registro (docs/OBSERVABILIDAD.md).
 func (s *Server) Maintain(ctx context.Context) {
+	// Apagando, lo que falte de la pasada lo hace quien releva: cada paso cortado diría «context canceled» y no es un fallo.
+	fallo := func(msg string, err error) {
+		if ctx.Err() == nil {
+			slog.Error(msg, "error", err)
+		}
+	}
 	tick := func() (ok bool) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -36,22 +43,22 @@ func (s *Server) Maintain(ctx context.Context) {
 		s.auth.Purge(ctx)
 		if _, err := s.q.PurgeDPoPProofs(ctx); err != nil {
 			ok = false
-			slog.Error("no se pudieron purgar las pruebas DPoP vencidas", "error", err)
+			fallo("no se pudieron purgar las pruebas DPoP vencidas", err)
 		}
 		if _, err := apiusage.Purge(ctx, s.q, time.Now()); err != nil {
 			ok = false
-			slog.Error("mantenimiento: no se pudieron borrar las cifras de uso viejas", "error", err)
+			fallo("mantenimiento: no se pudieron borrar las cifras de uso viejas", err)
 		}
 		if err := s.oauth.PruneDevices(ctx); err != nil {
-			slog.Error("mantenimiento: códigos de dispositivo", "error", err)
+			fallo("mantenimiento: códigos de dispositivo", err)
 		}
 		if err := s.oauth.PruneUnusedClients(ctx); err != nil {
 			ok = false
-			slog.Error("no se pudieron borrar los clientes OAuth sin uso", "error", err)
+			fallo("no se pudieron borrar los clientes OAuth sin uso", err)
 		}
 		if rotated, err := s.keys.RotateIfOld(ctx); err != nil {
 			ok = false
-			slog.Error("no se pudo rotar la clave de firma", "error", err)
+			fallo("no se pudo rotar la clave de firma", err)
 		} else if rotated {
 			slog.Info("clave de firma de tokens rotada")
 			s.audit.Log(ctx, audit.Event{Action: audit.SigningKeyRotated, ResourceKind: "signing_key", ActorKind: "system"})
@@ -59,31 +66,37 @@ func (s *Server) Maintain(ctx context.Context) {
 		s.syncVisibility(ctx)
 		if n, err := s.checks.Sweep(ctx); err != nil {
 			ok = false
-			slog.Error("mantenimiento: no se pudo recortar el historial de checks", "error", err)
+			fallo("mantenimiento: no se pudo recortar el historial de checks", err)
 		} else if n > 0 {
 			slog.Info("historial de checks recortado", "filas", n)
 		}
 		if _, err := s.followDigests(ctx, time.Now()); err != nil {
 			ok = false
-			slog.Error("no se pudo dejar el resumen semanal de seguidos", "error", err)
+			fallo("no se pudo dejar el resumen semanal de seguidos", err)
 		}
 		if _, err := s.dailyDigests(ctx, time.Now()); err != nil {
 			ok = false
-			slog.Error("no se pudo dejar el resumen del día", "error", err)
+			fallo("no se pudo dejar el resumen del día", err)
 		}
 		if n, err := s.billing.RenewDue(ctx); err != nil {
 			ok = false
-			slog.Error("no se pudieron renovar las suscripciones", "error", err)
+			fallo("no se pudieron renovar las suscripciones", err)
 		} else if n > 0 {
 			slog.Info("suscripciones renovadas", "organizaciones", n)
 		}
 		if _, err := s.billing.RevokeUnpaid(ctx); err != nil {
 			ok = false
-			slog.Error("no se pudieron retirar los planes de pago sin cobro", "error", err)
+			fallo("no se pudieron retirar los planes de pago sin cobro", err)
 		}
 		if err := audit.EnsurePartitions(ctx, s.q, time.Now()); err != nil {
 			ok = false
-			slog.Error("no se pudieron crear las particiones de auditoría", "error", err)
+			fallo("no se pudieron crear las particiones de auditoría", err)
+		}
+		if months, err := retencion.PurgarAuditoria(ctx, s.pool, time.Now()); err != nil {
+			ok = false
+			fallo("no se pudo borrar la auditoría vencida", err)
+		} else if len(months) > 0 {
+			slog.Info("auditoría vencida borrada", "meses", months)
 		}
 		return ok
 	}
@@ -107,7 +120,11 @@ func (s *Server) Maintain(ctx context.Context) {
 			}
 			continue
 		}
-		if tick() {
+		ok := tick()
+		if ctx.Err() != nil {
+			return
+		}
+		if ok {
 			if failures > 0 {
 				slog.Info("mantenimiento: la pasada volvió a salir bien", "fallos_seguidos", failures)
 			}
@@ -129,3 +146,5 @@ const (
 	maintainRetryMin = 30 * time.Second
 	maintainRetryMax = 10 * time.Minute
 )
+
+func init() { auditLabels[audit.RetentionChanged] = "Cambió cuánto se guardan los registros" }

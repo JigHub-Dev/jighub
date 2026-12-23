@@ -226,6 +226,9 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 		if err := CheckVisibilityRule(in, q, to.ID, visibility); err != nil {
 			return err
 		}
+		if err := CheckMemberVisibility(in, q, c.Actor, to.ID, visibility); err != nil { // traerlo abierto es abrirlo allí
+			return err
+		}
 		why, err := q.TransferBlocker(in, store.TransferBlockerParams{JigdProject: cur.JigdProject, ProjectID: cur.ID, Destination: to.ID,
 			Slug: cur.Slug, Origin: from.ID, Private: cur.Visibility != authz.VisPublic})
 		if err != nil {

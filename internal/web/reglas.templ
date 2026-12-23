@@ -1,6 +1,9 @@
 package web
 
 import (
+	"strconv"
+
+	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -28,9 +31,30 @@ templ orgRulesPage(vm OrgRulesVM) {
 						<legend>Revisión</legend>
 						<label class="opcion">
 							<input type="checkbox" name="revision" value="si" checked?={ vm.Rules.RequireReview }/>
-							<span>Exigir que otra persona una cada cambio<small>Al tronco solo entra una propuesta que une alguien que no puso nada en ella. Se cierra la entrada directa desde la web, con jig land, desde CI, por espejos entrantes y al traer del original. Revertir un cambio sigue entrando.</small></span>
+							<span>Exigir que otra persona una cada cambio<small>Al tronco solo entra una propuesta que une alguien que no puso nada en ella. Se cierra la entrada directa desde la web, con jig land, desde CI y al traer del original. Revertir un cambio sigue entrando.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="caducar_org" value="si" checked?={ vm.Floor.DismissOnPush }/>
+							<span>El visto bueno cae al entrar una versión nueva<small>En todos los proyectos; un proyecto no lo apaga.</small></span>
+						</label>
+						<label class="opcion">
+							<input type="checkbox" name="resueltas_org" value="si" checked?={ vm.Floor.RequireResolved }/>
+							<span>Exigir conversaciones resueltas<small>Ninguna propuesta se une con hilos del diff abiertos, en ningún proyecto.</small></span>
 						</label>
 					</fieldset>
+					@ui.Field(ui.FieldProps{ID: "vistos_org", Label: "Vistos buenos para unir una propuesta", Hint: "Lo mínimo en todos los proyectos; cada uno puede pedir más."}) {
+						<select class="entrada entrada-corta" id="vistos_org" name="vistos_org" aria-describedby="vistos_org-ayuda">
+							for n := range accounts.MaxOrgApprovals + 1 {
+								<option value={ strconv.Itoa(n) } selected?={ n == vm.Floor.MinApprovals }>
+									if n == 0 {
+										No pedirlos
+									} else {
+										{ strconv.Itoa(n) }
+									}
+								</option>
+							}
+						</select>
+					}
 					if !vm.Rules.RequireReview && len(vm.Report.Stopped(false)) > 0 {
 						<div role="note">
 							<p class="campo-ayuda">Si la enciendes, se detiene esto:</p>
@@ -62,6 +86,11 @@ templ orgRulesPage(vm OrgRulesVM) {
 				</h2>
 				<p class="mut">Passkey o verificación en dos pasos para abrir cualquier proyecto. Vale para toda la organización y se cambia en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>Seguridad</a>.</p>
 			</section>
+			<section class="seccion" aria-labelledby="congelar-t">
+				<h2 id="congelar-t">Congelación de toda la organización</h2>
+				<p class="mut">Fechas en que ningún proyecto admite cambios. <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/congelacion") }>Ver y poner</a></p>
+			</section>
+			@memberPrivilegesSection(vm)
 			@ruleReport(vm)
 		</div>
 	}
@@ -106,7 +135,7 @@ templ ruleReport(vm OrgRulesVM) {
 	}
 	if len(vm.Report.Stopped(true)) > 0 {
 		@ruleGroup("g-detenidos", "Detenido por la revisión exigida") {
-			<p class="mut">Lo que llega de fuera no entra solo al tronco. En cada proyecto, pon el cambio con una propuesta, desactiva el espejo o quita la regla.</p>
+			<p class="mut">Lo que llega de fuera no entra solo al tronco. En cada proyecto, pon el cambio con una propuesta o quita la regla.</p>
 			@stoppedList(vm.Org.Slug, vm.Report.Stopped(true))
 		}
 	}
@@ -189,12 +218,7 @@ templ stoppedList(org string, rows []store.ListStoppedByReviewRow) {
 			<li class="fila">
 				<div class="fila-id"><a href={ templ.SafeURL(projectsHref(org, p.Slug, "")) }>{ p.Name }</a></div>
 				<div class="fila-datos">
-					if p.Mirror {
-						<a href={ templ.SafeURL(projectsHref(org, p.Slug, "/ajustes/espejo")) }>Espejo entrante</a>
-					}
-					if p.Derived {
-						<a href={ templ.SafeURL(projectsHref(org, p.Slug, "/traer")) }>Traer del original</a>
-					}
+					<a href={ templ.SafeURL(projectsHref(org, p.Slug, "/traer")) }>Traer del original</a>
 				</div>
 			</li>
 		}
@@ -259,15 +283,12 @@ templ projRulesPage(vm ProjectRulesVM) {
 									if vm.OrgRules.RequireReview {
 										Ya lo exige la organización: aquí no se puede quitar.
 									} else {
-										Se cierra la entrada directa al tronco, también con jig land, desde CI, por un espejo entrante y al traer del original.
+										Se cierra la entrada directa al tronco, también con jig land, desde CI y al traer del original.
 									}
 								</small>
 							</span>
 						</label>
 					</fieldset>
-					if vm.Mirror {
-						<p class="campo-ayuda">Con revisión exigida el <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/espejo") }>espejo entrante</a> de este proyecto no trae nada.</p>
-					}
 					if vm.Derived {
 						<p class="campo-ayuda">Con revisión exigida no se puede <a href={ templ.SafeURL(vm.Ref.Base() + "/traer") }>traer del original</a> de una vez.</p>
 					}

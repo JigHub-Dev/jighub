@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/scope"
@@ -387,88 +385,11 @@ func TestNetProjectCreateAndDeleteScopes(t *testing.T) {
 	}
 	ctx := context.Background()
 	_, _ = c.ProjectCreate(ctx, "pagos", nil, "ana", "")
-	_, _ = c.ImportStatus(ctx, "pagos")
+	_, _ = c.GitMirror(ctx, "pagos", false)
 	_, _ = c.ProjectDelete(jigd.WithIdentity(ctx, jigd.Identity{Handle: "ana"}), "pagos", "pagos", "ana")
 	if len(auth.calls) != 3 || auth.calls[0].Scope != scope.Project("pagos", scope.Create) || auth.calls[1].Scope != scope.All(scope.Read) ||
 		auth.calls[2].Scope != scope.Project("pagos", scope.Admin) || auth.calls[2].Handle != "ana" {
 		t.Fatalf("alcances pedidos: %+v", auth.calls)
-	}
-}
-
-// `git_import` pide `all:admin` a nombre del servicio, dice qué importación y qué carpeta, se emite cada vez y no admite otros
-// argumentos.
-func TestNetGitImportAsksAllAdmin(t *testing.T) {
-	auth := &fakeAuth{}
-	c, err := jigd.NewNet(jigd.NetConfig{URL: "http://127.0.0.1:1", Auth: auth})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := uuid.New()
-	ctx := jigd.WithIdentity(jigd.WithImport(context.Background(), id), jigd.Identity{Handle: "ana"})
-	repo := jigd.ImportRepoDir("/importaciones", id)
-	for range 2 {
-		_, _ = c.GitImport(ctx, "pagos", repo, "main", true) // no hay servidor: solo interesa lo que se pide
-	}
-	if len(auth.calls) != 2 {
-		t.Fatalf("se emite en cada petición: %+v", auth.calls)
-	}
-	got := auth.calls[0]
-	if got.Handle != "" || got.Scope != "project:pagos:create project:pagos:admin all:admin" || got.GitImport == nil ||
-		got.GitImport.ID != id || got.GitImport.Repo != repo {
-		t.Fatalf("lo pedido al emisor: %+v %+v", got, got.GitImport)
-	}
-	for _, extra := range []string{"group", "quota_bytes", "template"} {
-		if err := c.Call(ctx, "git_import", map[string]any{"project": "pagos", "repo": repo, extra: 0}, nil); err == nil {
-			t.Errorf("git_import con «%s» no se envía", extra)
-		}
-	}
-	if len(auth.calls) != 2 {
-		t.Fatalf("se pidió un token para una petición que no se envía: %+v", auth.calls[2:])
-	}
-}
-
-// `git_push` pide `all:admin` como servicio, con el espejo y su carpeta, sin más argumentos que los suyos, y no se repite solo si
-// jigd contesta 401: con parte ya dentro, el mismo `base` parecería que el tronco avanzó por otro lado.
-func TestNetGitPushAsksAllAdminAndDoesNotRepeat(t *testing.T) {
-	var sent int
-	c, auth, srv := newNet(t, func(s *netServer, m *http.ServeMux) {
-		m.HandleFunc("POST /v1/git_push", func(w http.ResponseWriter, r *http.Request) {
-			sent++
-			if _, ok := s.check(w, r); !ok {
-				return
-			}
-			_, _ = w.Write([]byte(`{"id":"1","ok":true,"result":{"commits":1,"tx":2,"head":"b","entered":[]}}`))
-		})
-	})
-	id := uuid.New()
-	ctx := jigd.WithIdentity(jigd.WithMirror(context.Background(), id), jigd.Identity{Handle: "ana"})
-	dir := jigd.MirrorRepoDir("/importaciones", id)
-	srv.deny401 = 1
-	var e *jigd.Error
-	if _, err := c.GitPush(ctx, "pagos", dir, "b", "a"); !errors.As(err, &e) || e.Code != "Unauthenticated" {
-		t.Fatalf("un 401 llega como tal: %v", err)
-	}
-	if sent != 1 || len(auth.calls) != 1 {
-		t.Fatalf("no se repite: %d envíos, %d tokens", sent, len(auth.calls))
-	}
-	if _, err := c.GitPush(ctx, "pagos", dir, "b", "a"); err != nil {
-		t.Fatal(err)
-	}
-	if len(auth.calls) != 2 {
-		t.Fatalf("un token por petición: %+v", auth.calls)
-	}
-	got := auth.calls[1]
-	if got.Handle != "" || got.Scope != "project:pagos:admin all:admin" || got.GitImport != nil || got.GitPush == nil ||
-		got.GitPush.Mirror != id || got.GitPush.Gitdir != dir {
-		t.Fatalf("lo pedido al emisor: %+v %+v", got, got.GitPush)
-	}
-	for _, extra := range []string{"pull", "dry_run", "trunk"} {
-		if err := c.Call(ctx, "git_push", map[string]any{"project": "pagos", "gitdir": dir, extra: true}, nil); err == nil {
-			t.Errorf("git_push con «%s» no se envía", extra)
-		}
-	}
-	if len(auth.calls) != 2 {
-		t.Fatalf("se pidió un token para una petición que no se envía: %+v", auth.calls[2:])
 	}
 }
 
@@ -483,13 +404,12 @@ func TestAttackNetTokenNeverInErrors(t *testing.T) {
 	}
 	for name, body := range bodies {
 		c, _, _ := newNet(t, func(_ *netServer, m *http.ServeMux) {
-			m.HandleFunc("POST /v1/git_import", func(w http.ResponseWriter, r *http.Request) {
+			m.HandleFunc("POST /v1/project_create", func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusBadGateway)
 				_, _ = w.Write([]byte(body(r.Header.Get("Authorization"))))
 			})
 		})
-		id := uuid.New()
-		_, err := c.GitImport(jigd.WithImport(context.Background(), id), "pagos", jigd.ImportRepoDir("/importaciones", id), "main", true)
+		_, err := c.ProjectCreate(context.Background(), "pagos", nil, "ana", "")
 		if err == nil {
 			t.Fatalf("%s: sin error", name)
 		}

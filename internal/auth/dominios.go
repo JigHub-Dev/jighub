@@ -1,9 +1,14 @@
 package auth
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
+
+	"jighub/internal/accounts"
+	"jighub/internal/store"
 )
 
 // ErrDomainNotAllowed: la instalación solo admite altas por cuenta propia con correos de ciertos dominios.
@@ -18,4 +23,35 @@ func (s *Service) signupDomainOK(email string, proven bool) bool {
 	}
 	at := strings.LastIndexByte(email, '@')
 	return proven && at > 0 && slices.Contains(s.SignupDomains, strings.ToLower(email[at+1:]))
+}
+
+// policyNow es el modo de registro que rige: el configurado, o el más cerrado que haya puesto la administración
+// (accounts.SetSignupRules). Si no se puede leer, cerrado.
+func (s *Service) policyNow(ctx context.Context, q store.Querier, configured string) string {
+	r, err := accounts.ReadSignupRules(ctx, q)
+	if err != nil {
+		slog.ErrorContext(ctx, "puerta: no se pudo leer el cierre de altas; se toma como cerrado", "error", err)
+		return SignupClosed
+	}
+	return accounts.StricterPolicy(configured, r.Policy)
+}
+
+// admitted es signupDomainOK más los dominios que la administración haya limitado o bloqueado.
+func (s *Service) admitted(ctx context.Context, q store.Querier, email string, proven bool) error {
+	if !s.signupDomainOK(email, proven) {
+		return ErrDomainNotAllowed
+	}
+	r, err := accounts.ReadSignupRules(ctx, q)
+	if err != nil {
+		return err
+	}
+	at := strings.LastIndexByte(email, '@')
+	domain := strings.ToLower(email[at+1:])
+	if len(r.Domains) > 0 && !(proven && at > 0 && slices.Contains(r.Domains, domain)) {
+		return ErrDomainNotAllowed
+	}
+	if at > 0 && accounts.DomainBlocked(domain, r.Blocked) {
+		return ErrDomainNotAllowed
+	}
+	return nil
 }

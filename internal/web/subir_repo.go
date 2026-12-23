@@ -5,10 +5,13 @@ import (
 	"encoding/base64"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 )
 
 // «Traer un repositorio que tienes en tu computadora»: `jig git upload` (jig @299) contra un proyecto recién creado. jig solo admite
@@ -16,9 +19,10 @@ import (
 
 // repoUpload es ese apartado de los primeros pasos. Sin Steps no se ofrece; Blocked dice por qué a quien venía a subir.
 type repoUpload struct {
-	Steps   []onboarding.Step
-	Caps    string // los topes (uploadCaps)
-	Blocked string
+	Steps    []onboarding.Step
+	Caps     string          // los topes (uploadCaps)
+	Troubles []uploadTrouble // lo que puede salir mal y cómo se arregla
+	Blocked  string
 }
 
 // repoUploadOf decide si a quien mira se le ofrece subir un repositorio a este proyecto. Solo con jig abierto por red, con el
@@ -48,13 +52,18 @@ func (s *Server) repoUploadOf(ctx context.Context, ref ProjectRef, u *store.User
 	if s.jigFolders() {
 		steps = steps[2:]
 	}
-	return repoUpload{Steps: append(steps, onboarding.UploadStep(remote, p.JigdProject)), Caps: uploadCaps(s.cfg.LandMaxMB, s.cfg.MaxFiles)}
+	topes := s.gitUploadTopes(ctx)
+	upload := onboarding.UploadStep(remote, p.JigdProject)
+	if jhDir() != "" { // donde se reparte jh, lo mismo es una orden que además prueba antes que todo cabe
+		site := strings.TrimRight(s.cfg.BaseURL, "/")
+		upload.Note += " También con jh, desde esa carpeta: " + terminalid.Nombre + " subir . --dueno " + onboarding.ShellWord(ref.Org.Slug) +
+			" --nombre " + onboarding.ShellWord(p.Slug) + " (antes, una vez: curl -fsSL " + site + "/jh/install.sh | sh y " + terminalid.Nombre + " entrar " + site + ")."
+	}
+	if migrate.Offered() { // con git solo sube el código: lo demás se dice aquí o no se descubre
+		upload.Note += " Cuando esté arriba, sus issues, versiones y pull requests cerrados se traen desde /migrar/github (o /migrar/gitlab, /migrar/gitea y, solo los pull requests, /migrar/bitbucket)."
+	}
+	return repoUpload{Steps: append(steps, upload), Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}
 }
-
-// Con importar apagado y jig abierto por red, traer el código es «Nuevo proyecto» (/importar redirige allí): se crea vacío y los
-// primeros pasos enseñan cómo subirlo. El servidor no se conecta a la dirección que se pegue ni la guarda: solo viaja en una cookie
-// de ese navegador hasta esos pasos, para poner delante el `git clone`.
-func (s *Server) uploadOnly() bool { return s.onb.GitImportOff && s.cfg.JigdRemoteURL() != "" }
 
 // reCloneAddress es lo único que entra en la orden `git clone`: https sin usuario, «?» ni «#», y sin nada que una consola
 // interprete. Lo que onboarding.ShellWord no toma tal cual («~», «+», «%20») va entre comillas.

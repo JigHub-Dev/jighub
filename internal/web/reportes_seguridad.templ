@@ -242,6 +242,7 @@ templ secManage(vm secShowVM) {
 					<label for="rep-motivo">Motivo para descartarlo</label>
 					<textarea id="rep-motivo" name="motivo" required rows="2" maxlength="1000"></textarea>
 				</div>
+				<label class="marca-fila"><input type="checkbox" name="spam" value="1"/> <span>Es spam: baja los cupos de quien lo envió</span></label>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Descartar", Type: "submit"})
 				</div>

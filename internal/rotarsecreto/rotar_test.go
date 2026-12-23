@@ -111,3 +111,47 @@ func TestNoFaltaNingunaColumna(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// En marcha conviven valores de las dos claves: solo se vuelven a cifrar los de la anterior, y al acabar la actual abre todo.
+func TestRotarEnMarcha(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	altas := map[string]string{}
+	var usuarios []store.User
+	for i, clave := range [][]byte{vieja, nueva} {
+		u, err := q.CreateUser(ctx, store.CreateUserParams{Handle: []string{"ana", "eva"}[i], DisplayName: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		alta, err := twofactor.New(pool, clave).Begin(ctx, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		altas[u.Handle], usuarios = alta.Secret, append(usuarios, u)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	in, err := rotarsecreto.RotarEnMarcha(ctx, tx, vieja, nueva)
+	if err != nil || in.Secretos != 1 || in.YaNuevos != 1 {
+		t.Fatalf("rotar: %+v %v", in, err)
+	}
+	if _, err := rotarsecreto.Comprobar(ctx, tx, nueva); err != nil {
+		t.Fatalf("la actual sola: %v", err)
+	}
+	if in, err := rotarsecreto.RotarEnMarcha(ctx, tx, vieja, nueva); err != nil || in.Secretos != 0 || in.YaNuevos != 2 {
+		t.Fatalf("repetido: %+v %v", in, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range usuarios {
+		despues, hay, err := twofactor.New(pool, nueva).Pending(ctx, u)
+		if err != nil || !hay || despues.Secret != altas[u.Handle] {
+			t.Fatalf("%s: %v %v", u.Handle, hay, err)
+		}
+	}
+}

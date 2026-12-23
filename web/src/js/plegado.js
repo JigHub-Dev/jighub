@@ -1,5 +1,5 @@
 // Plegar bloques en la vista de archivo (docs/diseno/PLEGAR-BLOQUES.md). Un bloque es una línea y las que la siguen con más
-// sangrado. El estado vive en las filas: data-fin (última línea del bloque) en la que lo abre y .f-plegada si está cerrado.
+// sangrado; lo que sigue dentro de un comentario o de una cadena abiertos antes no cuenta como sangrado. El estado vive en las filas: data-fin (última línea del bloque) en la que lo abre y .f-plegada si está cerrado.
 // codigo.js lo conecta a los eventos; al importarlo no toca el documento (las pruebas lo cargan en node).
 
 // sangria son las columnas de sangrado de una línea, o -1 si está en blanco.
@@ -14,19 +14,61 @@ export const sangria = (texto, tab = 4) => {
   return -1
 }
 
+// Sigue dentro de lo de antes (cadena, comentario o racha de comentarios): no abre ni cierra bloques.
+export const SIGUE = -2
+
+const APERTURAS = ['"""', "'''", '<!--', '/*', '"', "'", '`']
+const CIERRES = { '<!--': '-->', '/*': '*/' }
+
+// queda recorre lo que una línea tiene coloreado como cadena o comentario, partiendo del cierre que se esperaba, y devuelve el
+// que sigue faltando ('' si nada quedó abierto). Un comentario de línea no abre nada con lo que lleve detrás.
+export const queda = (texto, cierre = '') => {
+  for (let i = 0; i < texto.length; ) {
+    if (cierre) {
+      if (texto.startsWith(cierre, i)) {
+        i += cierre.length
+        cierre = ''
+      } else i += texto[i] === '\\' && cierre.length === 1 && cierre !== '`' ? 2 : 1
+      continue
+    }
+    const abre = APERTURAS.find((a) => texto.startsWith(a, i))
+    if (abre) {
+      cierre = CIERRES[abre] || abre
+      i += abre.length
+    } else if (texto[i] === '#' || texto.startsWith('//', i) || texto.startsWith('--', i)) break
+    else i++
+  }
+  return cierre
+}
+
+// sangrias da el sangrado de cada línea mirando la sintaxis. Cada línea es { texto, pintado, arranca, comentario }: pintado es
+// lo coloreado como cadena o comentario, arranca dice que la línea empieza así desde la primera columna y comentario, que no
+// tiene otra cosa.
+export const sangrias = (lineas) => {
+  let cierre = ''
+  return lineas.map((l, i) => {
+    const s = sangria(l.texto)
+    if (s < 0) return s
+    const dentro = !!cierre && l.arranca
+    cierre = queda(l.pintado, dentro ? cierre : '')
+    return dentro || (l.comentario && lineas[i - 1]?.comentario) ? SIGUE : s
+  })
+}
+
 // bloques recibe el sangrado de cada línea y devuelve índice que abre → índice donde acaba. Las líneas en blanco del final no
 // entran en el bloque, ni la llave que lo cierra (tiene el sangrado de la que abre).
-export const bloques = (sangrias) => {
+export const bloques = (niveles) => {
   const fin = new Map()
   const abiertos = []
   let ultima = -1 // última línea con algo escrito
   const cierra = (hasta) => {
-    while (abiertos.length && sangrias[abiertos.at(-1)] >= hasta) {
+    while (abiertos.length && niveles[abiertos.at(-1)] >= hasta) {
       const i = abiertos.pop()
       if (ultima > i) fin.set(i, ultima)
     }
   }
-  sangrias.forEach((s, i) => {
+  niveles.forEach((s, i) => {
+    if (s === SIGUE && abiertos.length) ultima = i
     if (s < 0) return
     cierra(s)
     abiertos.push(i)
@@ -36,10 +78,57 @@ export const bloques = (sangrias) => {
   return fin
 }
 
-const CAJA = '#vista-codigo[data-perma] .codigo' // el JSON formateado y las citas no llevan data-perma
+const CAJA = '#vista-codigo[data-perma] .codigo, #vista-codigo.vista-json .codigo' // las citas no se pliegan
 const caja = () => document.querySelector(CAJA)
-const filas = (c) => [...c.querySelectorAll('.f[id]')]
-const linea = (f) => +f.id.slice(1)
+const filas = (c) => [...c.querySelectorAll('.f')]
+// En el JSON formateado las filas no llevan id: el número está en su margen.
+const linea = (f) => (f.id ? +f.id.slice(1) : +f.querySelector(':scope > .n').dataset.n)
+// Donde el navegador sabe buscar dentro de lo escondido (hidden="until-found"), «Buscar en la página» abre el bloque.
+const BUSCABLE = typeof document !== 'undefined' && 'onbeforematch' in document.documentElement
+
+const tipo = (clase) => (/^hl-(c|c1|cm|cs|ch)$/.test(clase) ? 'c' : /^hl-(s[a-z0-9]?|dl)$/.test(clase) ? 's' : '')
+export const lee = (l) => {
+  const texto = l?.textContent ?? ''
+  let pintado = ''
+  let notas = ''
+  for (const e of l?.children ?? []) {
+    const t = tipo(e.className)
+    if (t) pintado += e.textContent
+    if (t === 'c') notas += e.textContent
+  }
+  const primero = l?.firstChild
+  const sin = (x) => x.replace(/\s/g, '')
+  return { texto, pintado, arranca: !!primero && primero === l.firstElementChild && tipo(primero.className) !== '', comentario: notas !== '' && sin(notas) === sin(texto) }
+}
+
+// autoriaALaVista repite quién escribió un tramo en su primera línea visible cuando la que lo decía quedó plegada.
+const autoriaALaVista = (c) => {
+  for (const b of c.querySelectorAll('.bl-copia')) {
+    b.replaceChildren()
+    b.classList.remove('bl-copia')
+  }
+  let tx
+  let fuente = null
+  let dicho = false
+  for (const f of filas(c)) {
+    if (f.dataset.tx !== tx) {
+      tx = f.dataset.tx
+      fuente = null
+      dicho = false
+    }
+    const bl = f.querySelector(':scope > .bl')
+    if (!bl) continue
+    const tiene = !!bl.querySelector('.bl-n')
+    if (tiene) fuente ||= bl
+    if (f.classList.contains('f-oculta')) continue
+    if (tiene) dicho = true
+    else if (!dicho && fuente) {
+      bl.append(...[...fuente.childNodes].map((n) => n.cloneNode(true)))
+      bl.classList.add('bl-copia')
+      dicho = true
+    }
+  }
+}
 const botonTodo = () => document.querySelector('[data-plegar-todo]')
 
 const pintaTodo = (c) => {
@@ -55,7 +144,12 @@ const pintaTodo = (c) => {
 const aplica = (c) => {
   let hasta = 0
   for (const f of filas(c)) {
-    f.classList.toggle('f-oculta', linea(f) <= hasta)
+    const oculta = linea(f) <= hasta
+    f.classList.toggle('f-oculta', oculta)
+    if (BUSCABLE) {
+      if (oculta) f.setAttribute('hidden', 'until-found')
+      else f.removeAttribute('hidden')
+    }
     if (!f.dataset.fin) continue
     const cerrado = f.classList.contains('f-plegada')
     f.querySelector(':scope > .pliegue')?.setAttribute('aria-expanded', String(!cerrado))
@@ -64,8 +158,10 @@ const aplica = (c) => {
   for (const t of c.querySelectorAll('.trozo')) {
     const n = t.querySelectorAll(':scope > .f-oculta').length
     t.classList.toggle('trozo-plegado', n > 0)
-    t.hidden = n > 0 && n === t.children.length
+    // Con el trozo entero escondido del todo, el navegador no podría encontrar lo de dentro.
+    t.hidden = !BUSCABLE && n > 0 && n === t.children.length
   }
+  autoriaALaVista(c)
   pintaTodo(c)
 }
 
@@ -80,7 +176,7 @@ export const recuerda = () => {
 const monta = (c) => {
   for (const b of c.querySelectorAll('.pliegue')) b.remove()
   const f = filas(c)
-  const fin = bloques(f.map((x) => sangria(x.querySelector(':scope > .l')?.textContent ?? '')))
+  const fin = bloques(sangrias(f.map((x) => lee(x.querySelector(':scope > .l')))))
   c.dataset.plegable = String(fin.size)
   const cerradas = guardado.perma === c.closest('#vista-codigo').dataset.perma ? new Set(guardado.lineas) : new Set()
   for (const [i, j] of fin) {
@@ -136,4 +232,12 @@ export const pliegaTodo = () => {
   for (const f of c.querySelectorAll('.f[data-fin]')) f.classList.toggle('f-plegada', cerrar)
   aplica(c)
   return cerrar
+}
+
+// Lo encontrado con «Buscar en la página» dentro de un bloque cerrado lo abre.
+if (typeof document !== 'undefined') {
+  document.addEventListener('beforematch', (e) => {
+    const f = e.target.closest?.('.f')
+    if (f) revela(linea(f))
+  })
 }

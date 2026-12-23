@@ -4,10 +4,12 @@
 package escritura
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -20,8 +22,9 @@ const (
 	MaxSegment = 255     // bytes de cada tramo de una ruta
 	DepthMax   = 32      // carpetas anidadas
 	PathsMax   = 2 << 20 // bytes de todas las rutas de un envío juntas
-	// SecretHead es cuánto se mira del principio de cada archivo en busca de secretos.
-	SecretHead = 64 << 10
+	// SecretScanMax es hasta dónde se mira un archivo entero en busca de claves. Lo que pesa más no se puede asegurar y pide
+	// confirmación, como una clave.
+	SecretScanMax = 32 << 20
 )
 
 // CheckPath normaliza la ruta que escribe la persona y rechaza las que no valen. El texto del error se muestra tal cual.
@@ -118,13 +121,53 @@ func SkipWhy(seg string) string {
 
 var secretNames = regexp.MustCompile(`(?i)^(\.env(\..*)?|.*\.(pem|key|p12|pfx|ppk|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|.*\.credentials|secrets?\.(json|ya?ml|toml|env|txt)|service[-_]?account.*\.json|\.(npmrc|netrc|pgpass|htpasswd))$`)
 
-// SecretName dice si el nombre de un archivo es de los que suelen guardar secretos.
-func SecretName(p string) bool { return secretNames.MatchString(path.Base(p)) }
+// SecretName dice si el nombre de un archivo es de los que suelen guardar secretos. `.env.example` no lo es, como para jig:
+// está para decir qué variables hacen falta. Su contenido se mira como el de cualquiera.
+func SecretName(p string) bool {
+	base := path.Base(p)
+	return udiff.FoldPath(base) != ".env.example" && secretNames.MatchString(base)
+}
 
 var secretText = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bsk_live_[A-Za-z0-9]{24,}\b`)
 
-// SecretContent dice si el principio de un archivo trae una clave privada o un token con forma conocida.
-func SecretContent(head []byte) bool { return secretText.Match(head) }
+// Unscanned es lo que se dice de un archivo que pasa de SecretScanMax.
+const Unscanned = "pesa más de 32 MiB y no se puede revisar entero"
+
+// secretMarks son los trozos fijos de lo que busca secretText: sin ninguno no hace falta la expresión, que sobre un archivo
+// grande es mucho más lenta.
+var secretMarks = [][]byte{[]byte("PRIVATE KEY"), []byte("AKIA"), []byte("ghp_"), []byte("gho_"), []byte("ghu_"),
+	[]byte("ghs_"), []byte("ghr_"), []byte("sk_live_")}
+
+// secretMatches son las posiciones de todo lo que parece una clave o un token en text.
+func secretMatches(text []byte) [][]int {
+	if !slices.ContainsFunc(secretMarks, func(mark []byte) bool { return bytes.Contains(text, mark) }) {
+		return nil
+	}
+	return secretText.FindAllIndex(text, -1)
+}
+
+// SecretContent dice si el texto trae una clave privada o un token con forma conocida.
+func SecretContent(text []byte) bool { return len(secretMatches(text)) > 0 }
+
+// SecretLine es la primera línea (desde 1) del texto que trae una clave o un token con forma conocida, y qué parece; 0 si no
+// hay ninguna. Nunca devuelve el valor.
+func SecretLine(text []byte) (int, string) {
+	found := secretMatches(text)
+	if len(found) == 0 {
+		return 0, ""
+	}
+	loc := found[0]
+	kind := "una clave privada"
+	switch m := string(text[loc[0]:loc[1]]); {
+	case strings.HasPrefix(m, "AKIA"):
+		kind = "una clave de acceso de AWS"
+	case strings.HasPrefix(m, "gh"):
+		kind = "un token de GitHub"
+	case strings.HasPrefix(m, "sk_live_"):
+		kind = "una clave de pago en producción"
+	}
+	return 1 + bytes.Count(text[:loc[0]], []byte("\n")), kind
+}
 
 // Problem es por qué una ruta no se puede escribir.
 type Problem struct {

@@ -1,0 +1,14 @@
+/* Imprimir o guardar como PDF un archivo, un README, la wiki o un cambio: sale el contenido entero, no solo lo que cabía en la
+   ventana, y sin la cabecera ni los botones. */
+@media print {
+  .cab, .salto, .toasts, .cod-barra, .pagina-acciones, .md-ancla { display: none !important }
+  .con-arbol { display: block }
+  .con-arbol > :not(.con-arbol-main) { display: none }
+  .codigo, .res-pre, .prosa pre, .nb-codigo, .registro, .cita-cuerpo, .hlin-diff, .ctx-cod { max-height: none !important; overflow: visible !important }
+  .prosa pre, .nb-codigo, .registro { white-space: pre-wrap; overflow-wrap: anywhere }
+  .trozo { content-visibility: visible !important; contain-intrinsic-block-size: auto !important }
+  .cuerpo { width: auto !important; min-width: 100% }
+  .f { height: auto !important; min-height: 24px; break-inside: avoid }
+  .cab-fija { display: none }
+  .codigo .f > .l { flex: 1 1 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+}

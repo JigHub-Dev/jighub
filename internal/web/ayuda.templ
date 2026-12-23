@@ -31,8 +31,8 @@ templ helpIndexPage(vm HelpIndexVM) {
 						<ol class="ayuda-hits" role="list">
 							for _, h := range vm.Hits {
 								<li>
-									<h3><a href={ templ.SafeURL("/ayuda/" + h.Page.Slug) }>{ h.Page.Title }</a></h3>
-									<p class="mut">{ h.Page.Group }</p>
+									<h3><a href={ templ.SafeURL(h.Href()) }>{ h.Page.Title }</a></h3>
+									<p class="mut">{ h.Where() }</p>
 									<p>{ h.Snippet.Before }<mark>{ h.Snippet.Match }</mark>{ h.Snippet.After }</p>
 								</li>
 							}
@@ -90,6 +90,19 @@ templ helpPageView(vm HelpPageVM) {
 					}
 					@ui.Lectura(vm.Waiting) {
 						@ui.Prose(vm.P.HTML)
+					}
+					if len(vm.Related) > 0 {
+						<nav class="ayuda-rel" aria-labelledby="ayuda-relacionados">
+							<h2 id="ayuda-relacionados">Artículos relacionados</h2>
+							<ul class="ayuda-lista" role="list">
+								for _, p := range vm.Related {
+									<li>
+										<a href={ templ.SafeURL("/ayuda/" + p.Slug) }>{ p.Title }</a>
+										<span class="mut">{ p.Summary }</span>
+									</li>
+								}
+							</ul>
+						</nav>
 					}
 					<nav class="ayuda-vecinas" aria-label="Siguiente y anterior">
 						if vm.Prev != nil {

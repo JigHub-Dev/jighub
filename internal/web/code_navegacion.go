@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jighub/internal/blame"
+	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
 )
@@ -228,11 +229,11 @@ const (
 
 // compactChain sigue a first mientras cada carpeta contenga solo otra carpeta, hasta tope tramos. Devuelve la cadena con first
 // delante; una carpeta que no compacta da una cadena de un tramo. list lee una carpeta; si falla, la cadena termina ahí.
-func compactChain(first Entry, list func(rel string) ([]Entry, error), tope int) []Entry {
+func compactChain(first Entry, list func(dir Entry) ([]Entry, error), tope int) []Entry {
 	chain := []Entry{first}
 	cur := first
 	for len(chain) < tope {
-		kids, err := list(cur.Path)
+		kids, err := list(cur)
 		if err != nil || len(kids) != 1 || !kids[0].Dir {
 			break
 		}
@@ -240,6 +241,16 @@ func compactChain(first Entry, list func(rel string) ([]Entry, error), tope int)
 		chain = append(chain, cur)
 	}
 	return chain
+}
+
+// unchangedSince es el @N más viejo en el que la carpeta dir de @tx ya era como en @tx: el de su último cambio. Leerla ahí
+// aprovecha lo ya leído: con un land por minuto, cada vista de la raíz volvía a pedir a jig decenas de carpetas que nadie tocó.
+// Solo en principal; los @N de un tronco de versión no cuentan igual.
+func unchangedSince(ctx context.Context, tx uint64, dir Entry) uint64 {
+	if jigd.TrunkOf(ctx) == "" && dir.LastTx > 0 && dir.LastTx < tx {
+		return dir.LastTx
+	}
+	return tx
 }
 
 // compactRows da, por la ruta de cada carpeta de entries que compacta, su cadena. Una carpeta sin archivos debajo no se mira
@@ -256,8 +267,8 @@ func (s *Server) compactRows(ctx context.Context, p store.Project, tx uint64, en
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	list := func(rel string) ([]Entry, error) {
-		l, err := s.folderHead(cctx, p, tx, rel) // una por tramos trae más de una entrada: no compacta
+	list := func(dir Entry) ([]Entry, error) {
+		l, err := s.folderHead(cctx, p, unchangedSince(cctx, tx, dir), dir.Path) // una por tramos trae más de una entrada: no compacta
 		return l.Entries, err
 	}
 	out := map[string][]Entry{}
@@ -454,12 +465,14 @@ func (vm *FileVM) fillPrior(res blame.Result) {
 	renamed := len(res.RenamedFrom) > 0
 	for i := 0; i < len(vm.Blame); {
 		j := i
-		for j < len(vm.Blame) && vm.Blame[j].Tx == vm.Blame[i].Tx {
+		for j < len(vm.Blame) && sameBlock(vm.Blame[j], vm.Blame[i]) {
 			j++
 		}
 		tx := vm.Blame[i].Tx
 		href, why := "", ""
-		if tx > 1 && existedBefore(vm.Hist, tx, truncated) {
+		if by := vm.Blame[i].MovedBy; by > 1 { // lo anterior a mover: el sitio de donde salió
+			href = vm.L.codeAt(by-1).File(vm.Blame[i].MovedFrom) + "#L" + strconv.Itoa(vm.Blame[i].MovedLine)
+		} else if tx > 1 && existedBefore(vm.Hist, tx, truncated) {
 			href = vm.L.codeAt(tx-1).File(vm.Path) + "#L" + strconv.Itoa(i+1)
 		} else if renamed {
 			why = "Con esta ruta el archivo no existía antes de este cambio: antes se llamaba distinto."

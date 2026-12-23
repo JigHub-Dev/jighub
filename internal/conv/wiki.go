@@ -127,3 +127,33 @@ func (s *Service) RetireDoc(ctx context.Context, q *store.Queries, comment uuid.
 	}
 	return q.SetDeletedByAuthor(ctx, store.SetDeletedByAuthorParams{ID: old.ID, ByAuthor: byAuthor})
 }
+
+// RestoreDoc saca de la papelera, en la transacción de q, el texto de un documento que no se ha eliminado, y deja la cuota
+// como estaba antes de borrarlo. Quien llama ya comprobó que se puede.
+func (s *Service) RestoreDoc(ctx context.Context, q *store.Queries, comment uuid.UUID) error {
+	old, err := q.LockComment(ctx, comment)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (!old.DeletedAt.Valid || old.PurgedAt.Valid || old.SubjectKind != WikiKind || old.Body == "") {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := q.DeleteRemovalRevision(ctx, old.ID); err != nil {
+		return err
+	}
+	// Con held_bytes sigue contando; sin él la cuota volvió al borrar y hay que sumarlo otra vez.
+	if old.HeldBytes == nil && old.AuthorID != nil {
+		n, err := heldBytes(ctx, q, old)
+		if err != nil {
+			return err
+		}
+		if err := s.StoredIn(ctx, q, old.ProjectID, n); err != nil {
+			return err
+		}
+	}
+	rows, err := q.UndeleteDocComment(ctx, old.ID)
+	if err == nil && rows != 1 {
+		return ErrNotFound
+	}
+	return err
+}

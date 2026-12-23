@@ -42,7 +42,7 @@ SELECT id FROM users WHERE is_instance_admin AND disabled_at IS NULL ORDER BY id
 SELECT o.id, o.slug, o.name, o.created_at,
        (SELECT count(*) FROM org_members m WHERE m.org_id = o.id)::int AS members,
        (SELECT count(*) FROM projects p WHERE p.org_id = o.id)::int AS projects,
-       coalesce((SELECT string_agg(u.handle, ', ' ORDER BY u.handle) FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = o.id AND m.role = 'owner'), '')::text AS owners
+       coalesce((SELECT string_agg(u.handle, ', ' ORDER BY u.handle) FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = o.id AND m.role = 'owner' AND u.disabled_at IS NULL), '')::text AS owners
 FROM organizations o
 WHERE (sqlc.narg(q)::text IS NULL OR strpos(lower(o.slug || ' ' || o.name), lower(sqlc.narg(q)::text)) > 0)
 ORDER BY o.slug;

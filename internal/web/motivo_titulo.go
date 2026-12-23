@@ -77,6 +77,7 @@ func (s *Server) titleSummary(ctx context.Context, project uuid.UUID, sum releas
 	for i := range sum.Tasks {
 		motives = append(motives, motiveFields(sum.Tasks[i].Items, func(it *releases.Item) *string { return &it.Motive })...)
 	}
+	motives = append(motives, motiveFields(sum.Undone, func(it *releases.Item) *string { return &it.Motive })...)
 	s.titleMotives(ctx, project, motives...)
 }
 

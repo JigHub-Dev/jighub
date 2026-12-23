@@ -2,12 +2,16 @@
 
 -- name: CreateMigration :one
 INSERT INTO migrations (id, org_id, project_id, requested_by, provider, source, repo, pieces, include_closed, target, slug, name, description,
-                        visibility, branch, import_id, token_sealed, token_expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                        visibility, branch, token_sealed, token_expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 RETURNING *;
 
 -- name: GetMigration :one
 SELECT * FROM migrations WHERE id = $1;
+
+-- La más reciente de un proyecto (API: `latest`).
+-- name: LatestProjectMigration :one
+SELECT * FROM migrations WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1;
 
 -- ¿Tiene esa persona alguna viva, sea la que sea? Una «en marcha» que no se mueve desde `since` se da por abandonada.
 -- name: HasLiveMigration :one

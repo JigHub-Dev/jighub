@@ -25,7 +25,7 @@ func TestDiscoLlenoFrenaLoQueOcupaYVuelveSolo(t *testing.T) {
 	_, mark := written(0)
 
 	const phrase = "El servidor tiene el disco casi lleno"
-	for _, p := range []string{"/nuevo", "/importar", "/migrar/github", "/equipo/jig/derivar"} {
+	for _, p := range []string{"/nuevo", "/migrar/github", "/equipo/jig/derivar"} {
 		if w := e.get(t, p); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), phrase) {
 			t.Errorf("GET %s: %d, sin la frase", p, w.Code)
 		}

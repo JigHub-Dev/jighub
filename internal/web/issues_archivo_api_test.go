@@ -29,15 +29,9 @@ func TestTokenDeArchivoDeIssues(t *testing.T) {
 	expect(t, e.get(t, "/ajustes/tokens"), 200, `value="issues.export"`, `value="issues.import"`)
 	tok := tokenRe.FindString(expect(t, e.cpost(t, "/ajustes/tokens", form), 200, "Token «Mudanza»"))
 
-	// El de un agente no los ofrece ni los admite.
+	// El de un agente también los ofrece, sin marcar, a quien responde por él.
 	expect(t, e.cpost(t, "/ajustes/agentes", url.Values{"handle": {"robot"}, "nombre": {"Robot"}}), http.StatusSeeOther)
-	if page := body(e.get(t, "/ajustes/agentes/robot/tokens")); strings.Contains(page, `value="issues.export"`) || strings.Contains(page, `value="issues.import"`) {
-		t.Error("la página de tokens de un agente ofrece los permisos personales")
-	}
-	e.cpost(t, "/ajustes/agentes/robot/tokens", form)
-	if n := e.cuenta(t, `SELECT count(*) FROM api_tokens`); n != 1 {
-		t.Fatalf("se emitió a un agente: %d tokens", n)
-	}
+	expect(t, e.get(t, "/ajustes/agentes/robot"), 200, `value="issues.export"`, `value="issues.import"`)
 
 	// Sin sesión, con el token, contra el servidor entero.
 	api := func(method, token string, length int64, path string) *httptest.ResponseRecorder {

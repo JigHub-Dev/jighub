@@ -96,11 +96,13 @@ type OrgDesignDocVM struct {
 	Intro     ProfileIntroVM
 	Projects  []CardVM
 	Members   []PersonRef
+	Links     []community.Link
 	Followers int
 }
 
 func (s *Server) anonOrg(ctx context.Context, org store.Organization) OrgDesignDocVM {
 	vm := OrgDesignDocVM{Org: org, Intro: s.orgIntro(ctx, nil, org, false), Members: s.orgPeople(ctx, org)}
+	vm.Links, _ = s.com.OrgLinks(ctx, org.ID)
 	projects, _ := s.visibleProjects(ctx, nil)
 	var ids []uuid.UUID
 	for _, p := range projects {
@@ -459,8 +461,14 @@ func (s *Server) orgDesignPost(w http.ResponseWriter, r *http.Request, u store.U
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	s.designSubmit(w, r, designTarget{
+	t := s.orgDesignTarget(r.Context(), u, org)
+	t.render = func(typed *savedDesign, alert string) { s.orgDesignRender(w, r, u, org, typed, alert) }
+	s.designSubmit(w, r, t)
+}
+
+// orgDesignTarget es lo que se le puede hacer al diseño de la página de org (el formulario y la API: diseno_api.go).
+func (s *Server) orgDesignTarget(ctx context.Context, u store.User, org store.Organization) designTarget {
+	return designTarget{
 		back: "/orgs/" + org.Slug + "/diseno", allowed: diseno.OrgBlocks, start: defaultOrgDesign(), presets: diseno.OrgPresets,
 		draft: func() (*savedDesign, error) {
 			d, _, _, _, err := s.orgDesign(ctx, org)
@@ -483,13 +491,12 @@ func (s *Server) orgDesignPost(w http.ResponseWriter, r *http.Request, u store.U
 		files: func() (string, string, error) {
 			return s.designFiles(ctx, u, org, errors.New("No encontramos perfil.html en el proyecto «perfil» de la organización. Súbelo con jig y vuelve a intentarlo."))
 		},
-		render:    func(typed *savedDesign, alert string) { s.orgDesignRender(w, r, u, org, typed, alert) },
 		imported:  "Traídos perfil.html y perfil.css del proyecto «perfil» de la organización.",
 		normal:    "La página vuelve al diseño normal. El borrador sigue aquí.",
 		published: "Publicado: ya se ve en la página de la organización.",
 		held:      func() (bool, error) { return s.q.ModerationHoldsOrg(ctx, org.ID) },
 		withdrawn: "La instalación retiró este diseño: no se ve, aunque lo publiques. El borrador quedó guardado.",
-	})
+	}
 }
 
 // fetchOrgDesignImages trae las imágenes que faltan. El tope de descargas es de quien guarda; el espacio, de la organización.

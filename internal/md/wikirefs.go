@@ -32,6 +32,7 @@ type WikiRef struct {
 	Start, End int
 	Kind       int
 	Text       string // el destino, el `src` o lo que va entre los corchetes
+	Image      bool   // destino de `![…](…)`: la página no enlaza, enseña
 	Alt        string // el `alt` de un <img>
 	// Before y After son lo que hay que poner alrededor de lo que sustituya a un <img> que está dentro de un bloque de HTML,
 	// para que el markdown que entra en su lugar se pinte como tal.
@@ -133,12 +134,13 @@ func wikiRefsHere(src string) ([]WikiRef, error) {
 
 	var out []WikiRef
 	// `](destino)`: enlaces e imágenes, también anidados.
+	images := imageBrackets(b)
 	for i := 0; i+2 < len(b); i++ {
 		if b[i] != ']' || b[i+1] != '(' || skip[i] || escaped(b, i) {
 			continue
 		}
 		if from, to := destination(b, i+2); to > from {
-			out = append(out, WikiRef{Start: from, End: to, Kind: WikiRefDest, Text: src[from:to]})
+			out = append(out, WikiRef{Start: from, End: to, Kind: WikiRefDest, Text: src[from:to], Image: images[i]})
 		}
 	}
 	for _, m := range wikiRefDef.FindAllSubmatchIndex(b, -1) {
@@ -212,6 +214,33 @@ func wikiRefsHere(src string) ([]WikiRef, error) {
 		end = r.End
 		return false
 	}), nil
+}
+
+// imageBrackets son los `]` que cierran el texto de una imagen: su `[` lleva un `!` delante. Se emparejan de una pasada: buscar
+// hacia atrás desde cada `](` cuesta el cuadrado del documento.
+func imageBrackets(b []byte) map[int]bool {
+	out := map[int]bool{}
+	var open []int
+	slashes := 0
+	for i, c := range b {
+		if c == '\\' {
+			slashes++
+			continue
+		}
+		plain := slashes%2 == 0
+		slashes = 0
+		switch {
+		case plain && c == '[':
+			open = append(open, i)
+		case plain && c == ']' && len(open) > 0:
+			at := open[len(open)-1]
+			open = open[:len(open)-1]
+			if at > 0 && b[at-1] == '!' && !escaped(b, at-1) {
+				out[i] = true
+			}
+		}
+	}
+	return out
 }
 
 // escaped dice si el byte i va detrás de un número impar de barras invertidas.
