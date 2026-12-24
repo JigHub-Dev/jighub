@@ -193,7 +193,7 @@ templ profileChips(people []vbase.PersonRef) {
 			<li>
 				<a href={ templ.SafeURL(p.Href) }>
 					if p.Kind == "org" {
-						@ui.AvatarOrg(p.DisplayName)
+						@ui.AvatarOrg(p.DisplayName, p.Handle)
 					} else {
 						@ui.AvatarCuenta(p.Handle, p.Kind == "agent")
 					}

@@ -14,9 +14,19 @@ export const conservaIsla = (viejo, nuevo) =>
   nuevo.dataset.src === viejo.dataset.src &&
   nuevo.getAttribute('hx-get') === viejo.getAttribute('hx-get')
 
+// El morph puede reutilizar el elemento que sondea para otra cosa de la página nueva. htmx solo vuelve a mirar los elementos que
+// aún traen atributos hx-, así que el temporizador y los oyentes viejos seguían vivos: pedían la URL anterior y, sin hx-target,
+// pintaban la respuesta dentro de ese elemento. htmx.process ve que los atributos cambiaron y los suelta.
+export const sueltaPeticiones = (nodo, htmx) => {
+  if (nodo['htmx-internal-data']?.path !== undefined) htmx.process(nodo)
+}
+
 export function creaNavegacion(doc) {
+  let pagina = 0 // sube en cada cambio de página
+  const pedidaEn = new WeakMap() // xhr -> página desde la que salió
   const enVuelo = new Set() // lecturas htmx de la página actual que no son navegaciones
   const corta = () => {
+    pagina++
     for (const xhr of enVuelo) xhr.abort()
     enVuelo.clear()
   }
@@ -25,12 +35,24 @@ export function creaNavegacion(doc) {
     enviada(e) {
       const { xhr, target, requestConfig } = e.detail
       if (target === doc.body || !requestConfig || requestConfig.verb !== 'get') return
+      pedidaEn.set(xhr, pagina)
       enVuelo.add(xhr)
       xhr.addEventListener('loadend', () => enVuelo.delete(xhr))
     },
-    // htmx:beforeSwap: el que reemplaza el <body> es el cambio de página.
+    // htmx:beforeSwap: el que reemplaza el <body> es el cambio de página. Una lectura de otra página, de un elemento que ya no
+    // está o cuyo destino dejó de ser el que pidió no se pinta.
     cambia(e) {
-      if (e.detail.shouldSwap && e.detail.target === doc.body) corta()
+      const { xhr, target, shouldSwap, requestConfig } = e.detail
+      if (target === doc.body) {
+        if (shouldSwap) corta()
+        return
+      }
+      if (!pedidaEn.has(xhr)) return
+      const elt = requestConfig.elt
+      const sel = elt?.getAttribute?.('hx-target')
+      if (pedidaEn.get(xhr) !== pagina || elt?.isConnected === false || (sel?.startsWith('#') && target.id !== sel.slice(1))) {
+        e.detail.shouldSwap = false
+      }
     },
     corta,
     pendientes: () => enVuelo.size,

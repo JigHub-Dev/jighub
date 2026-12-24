@@ -1,18 +1,17 @@
 # De qué salió cada archivo de jighubd/src/net: `crates/jig-server/src/net` de la etiqueta de jig que fija Cargo.toml, o
 # de la exportación que diga la línea «# exportacion» mientras jighubd use costuras que esa etiqueta no tiene.
 # comprobar.sh falla si jig cambió, añadió o quitó un archivo y aquí no se ha dicho qué se hizo con él.
-# exportacion: v306@3
 # Columnas, separadas por tabulador: sha256 del archivo de jig (o «-» si no se trae), archivo, versión, qué se hizo.
-a57216a2dd7dd14a79013d16c02824d52749cd4e09ba3202638704e87efc4edd	all_events.rs	306	traído; sin la pausa de las pruebas
-c870a13aefff3a6895f231935b284986b4bce1d47d5d91564b694160d99aefe9	anonymous.rs	306	traído; sin el freno de las pruebas (hold)
-fd5f0ccb0de9fdb0c2310467079e953ca12f0aab42558636181cf62cb044325e	audit.rs	306	traído sin cambios
-96efcf4b82da50bbaf566c40c47cd3a413bf5d3d448e12bf1aaec2df81631382	config.rs	306	traído; sin host_only, agent_reads, [resolver], unconfined ni los cargadores que jig publica (load_memory, load_delegates, load_delete_backups, load_trust_own_org_runners, load_shutdown_grace); Limits y Exempt son los de jig (NetLimits, NetExempt) y jobs no se nombra (es de jig-runner); public_reads apagado por omisión; copy_reads_per_identity lo aplica net::start (Server::set_copy_reads_per_identity)
--	hold.rs	306	descartado: ganchos de las pruebas de jig
-583ee2c35dea83fa24ef640623a8b5b171bce063a9a69356ded612195897269d	http.rs	306	traído; sin hold; project_server_exec se rechaza antes de llegar al motor; la identidad se anota con note_net_identity
-ee5831d9931fc64c8bd7a2820f26ad270b4619e542b2b4c8086091e0a6060634	limit.rs	306	traído sin cambios
-841cf8262357bc4923387ebc7014d14de217c31327e5af8635bbcfe9fa61150c	mod.rs	306	traído; start_net es net::start y entrega topes, emisores, reloj y revocaciones (auth.follow(server.token_cutoffs())) con las costuras de jig; lo demás que reexporta mod.rs se toma de jig_server
-dba0cd709a97f9bd80de5fa49552af7ad8e408e0025601e25fab7ff8a9ceda5a	policy.rs	306	traído sin cambios
-89269e8c93d1d6f023efdd6e6982d38f9430d85d4e478f323ff2378378d6e5bf	scope.rs	306	traído; sin only_reads (lo usa solo el motor)
--	tests.rs	306	descartado: pruebas de jig
--	tests/	306	descartado: pruebas de jig (la de token_revoke por red está rehecha en jighubd/tests/revocacion.rs)
-b2299c2f0dd511426f0896a8538feca385235c3db2dbbf0266a38546bff93b74	tip.rs	306	traído; importa el rasgo Topes
+a57216a2dd7dd14a79013d16c02824d52749cd4e09ba3202638704e87efc4edd	all_events.rs	310	traído; sin la pausa de las pruebas
+c870a13aefff3a6895f231935b284986b4bce1d47d5d91564b694160d99aefe9	anonymous.rs	310	traído; sin el freno de las pruebas (hold)
+fd5f0ccb0de9fdb0c2310467079e953ca12f0aab42558636181cf62cb044325e	audit.rs	310	traído sin cambios
+d7b9b68d8ecbf9296863e8a5fa6efa299e93d940d2f6714ec3b7631831a85062	config.rs	310	traído; sin host_only, agent_reads, [resolver], unconfined ni los cargadores que jig publica (load_memory, load_delegates, load_delete_backups, load_trust_own_org_runners, load_shutdown_grace); Limits y Exempt son los de jig (NetLimits, NetExempt) y jobs no se nombra (es de jig-runner); public_reads apagado por omisión; el ritmo de envío por omisión (send_window_s, send_min_kb) se copia en lib.rs, donde jig lo tiene privado; copy_reads_per_identity lo aplica net::start (Server::set_copy_reads_per_identity)
+-	hold.rs	310	descartado: ganchos de las pruebas de jig
+fc88c88d4550119e2a53e3273635bc6719e15e1d2a9fa614d088a83bb0f3deca	http.rs	310	traído; sin hold; project_server_exec se rechaza antes de llegar al motor; la identidad se anota con note_net_identity; presence con tope de 64 filas vivas por persona (PresenceRows) y cuerpo de 1 MiB
+ee5831d9931fc64c8bd7a2820f26ad270b4619e542b2b4c8086091e0a6060634	limit.rs	310	traído sin cambios
+a78dd11574bfdd7ee0733a1c74d57a41df0eaf8c8c97c37e120015b3da7efd07	mod.rs	310	traído; start_net es net::start y entrega topes, emisores, ritmo de envío, reloj y revocaciones (auth.follow(server.token_cutoffs())) con las costuras de jig; lo demás que reexporta mod.rs se toma de jig_server; Shared lleva las filas de presence de cada persona
+46132e1e80c14e8380fde5f25968c81dc0f6885f9a850320175ac6a1d80d71ab	policy.rs	310	traído; redact_event deja en cada evento solo lo que cada quien puede ver
+e02fa15a8416f5d810dd0edf1ee7596d1909ce86cbaceb545db4bc70cc0352ed	scope.rs	310	traído; sin only_reads (lo usa solo el motor)
+-	tests.rs	310	descartado: pruebas de jig
+-	tests/	310	descartado: pruebas de jig (la de token_revoke por red está rehecha en jighubd/tests/revocacion.rs)
+b2299c2f0dd511426f0896a8538feca385235c3db2dbbf0266a38546bff93b74	tip.rs	310	traído; importa el rasgo Topes

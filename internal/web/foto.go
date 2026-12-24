@@ -220,7 +220,17 @@ func (s *Server) withPhotos(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), vbase.PhotoUploadKey{}, s.cfg.PhotoUpload)
 		ctx = context.WithValue(ctx, vbase.IssueImagesKey{}, s.cfg.IssueImages)
 		var m map[string]ui.Foto
-		var once sync.Once
+		var once, orgOnce sync.Once
+		var orgs map[string]string
+		ctx = ui.ConFotosOrg(ctx, func(slug string) string {
+			orgOnce.Do(func() {
+				var err error
+				if orgs, err = s.com.OrgImageHashes(r.Context()); err != nil {
+					slog.ErrorContext(r.Context(), "no se pudo leer qué organizaciones tienen imagen", "error", err)
+				}
+			})
+			return orgs[slug]
+		})
 		next.ServeHTTP(w, r.WithContext(ui.ConFotos(ctx, func(handle string) ui.Foto {
 			once.Do(func() { m = s.photosNow(ctx) })
 			return m[strings.ToLower(handle)]

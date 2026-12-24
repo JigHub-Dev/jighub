@@ -241,7 +241,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	}
 	var allowed []string
 	if len(ts.ProjectIDs) > 0 { // sin proyectos, TokenScope vacío significaría «todos»: no se llama
-		if allowed, err = e.scopesFor(ctx, authz.ActorOf(agent).WithToken(ts), false, nil, nil); err != nil {
+		if allowed, err = e.scopesFor(ctx, authz.ActorOf(agent).WithToken(ts), false, false, nil, nil); err != nil {
 			return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
 		}
 	}

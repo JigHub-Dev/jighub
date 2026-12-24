@@ -4,7 +4,13 @@ image:
   jigd: ghcr.io/commonriskpro/jigd
   backup: ghcr.io/commonriskpro/jighub-backup   # solo si backup.enabled
   tag: dev
+  jigdTag: ""           # la imagen de jigd con otra etiqueta que las demás (volver a la de jigd guardada); "" = tag
   pullSecret: ""        # imagePullSecret si el registro es privado
+
+# El motor que trae la imagen de jigd: jigd o jighubd. Con jighubd el Ingress publica además la presencia de los agentes. El
+# contenedor no arranca si la imagen trae otro.
+motor: jigd
+jigdVolverAJigd: ""     # solo para volver de jighubd a jigd sobre los mismos datos: el código que dice jigd al negarse
 
 baseUrl: https://jighub.dev          # JIGHUB_BASE_URL; es también la dirección pública de jigd (mismo origen)
 jigdTrustedProxies: ""  # redes de las que jigd cree X-Forwarded-For (el ingress); vacío: las privadas

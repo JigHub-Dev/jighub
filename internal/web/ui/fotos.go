@@ -4,6 +4,25 @@ import "context"
 
 type fotosKey struct{}
 
+type fotosOrgKey struct{}
+
+// ConFotosOrg da a las plantillas la huella de la imagen de cada organización, por su slug.
+func ConFotosOrg(ctx context.Context, f func(slug string) string) context.Context {
+	return context.WithValue(ctx, fotosOrgKey{}, f)
+}
+
+// fotoOrg da la dirección de la imagen de una organización, o "" sin ella.
+func fotoOrg(ctx context.Context, slug string) string {
+	f, ok := ctx.Value(fotosOrgKey{}).(func(string) string)
+	if !ok || slug == "" {
+		return ""
+	}
+	if hash := f(slug); hash != "" {
+		return "/orgs/" + slug + "/imagen?v=" + hash
+	}
+	return ""
+}
+
 // Foto es la foto de una cuenta: su huella (de ella sale la dirección) y si la cuenta es de un agente.
 type Foto struct {
 	Hash   string

@@ -105,6 +105,46 @@ poner_arranque_de_jigd() {
     docker_cmd build -q -t "$img" -f - "$ROOT/deploy/jigd"
 }
 
+# La versión publicada de jig que fija motor/Cargo.lock: «<número de la etiqueta> <confirmación>». De ella salen jighubd y el
+# jigd al que se vuelve.
+version_de_jig_fijada() { # Cargo.lock
+  local fijo
+  fijo="$(sed -n 's|^source = "git+https://github.com/jighub-dev/jig?tag=v\{0,1\}\([0-9]*\)#\([0-9a-f]\{40\}\)"$|\1 \2|p' "$1" 2>/dev/null | sort -u)"
+  [ "$(printf '%s\n' "$fijo" | grep -c .)" = 1 ] ||
+    { echo "motor/Cargo.lock no fija una versión de jig: publícala o da un ref-jig" >&2; return 1; }
+  printf '%s\n' "$fijo"
+}
+
+# Qué motor hay («jigd 309», «jighubd 309») y, si corre sobre sus datos, el código con el que se confirma volver a jigd.
+# shellcheck disable=SC2016 # las variables son las de dentro del contenedor
+PREGUNTA_MOTOR='m=jigd; ! command -v jighubd >/dev/null 2>&1 || m=jighubd; n=$("$m" --version 2>/dev/null </dev/null | sed -n "s/.*@\([0-9][0-9]*\).*/\1/p"); c=; [ ! -f /data/motor ] || read -r _ _ c </data/motor; echo "$m ${n:-?} $c"'
+motor_de_imagen() { docker_cmd run --rm --network none --entrypoint sh "$1" -c "$PREGUNTA_MOTOR"; }
+
+# actualizar.sh: cambiar de motor pide el mismo @N de jig, y de jighubd a jigd no se vuelve sin JIGD_VOLVER_A_JIGD.
+exigir_mismo_motor() { # lo que corre (vacío si nada), lo que trae la imagen nueva
+  local antes="" antes_n="" codigo="" llega="" llega_n="" _resto
+  read -r antes antes_n codigo <<<"$1"
+  read -r llega llega_n _resto <<<"$2"
+  [ -n "$antes" ] && [ "$antes" != "$llega" ] || return 0
+  if [ "$antes_n" != "$llega_n" ]; then
+    echo "corre $antes de jig @$antes_n y la imagen nueva trae $llega de jig @$llega_n: tienen que ser el mismo @N. No se cambió nada" >&2
+    return 1
+  fi
+  [ "$llega" = jigd ] || return 0
+  [ -n "$codigo" ] && [ "$(env_get JIGD_VOLVER_A_JIGD)" = "$codigo" ] && return 0
+  echo "AVISO: corre jighubd y la imagen nueva trae jigd: actualizar no vuelve a jigd. No se cambió nada." >&2
+  echo "Para seguir en jighubd: JIGHUB_MOTOR=jighubd deploy/construir-jigd.sh. Para volver a jigd a propósito: JIGD_VOLVER_A_JIGD=$codigo en .env y JIGD_IMAGE=localhost/jighub/jigd:vuelta." >&2
+  return 1
+}
+
+# Antes de construir jighubd sobre una imagen con jigd, esa se guarda con un nombre que no se mueve: es a la que se vuelve.
+guardar_jigd_de_vuelta() { # etiqueta que se va a construir, motor que va a llevar
+  local hay
+  [ "$2" = jighubd ] && docker_cmd image inspect "$1" >/dev/null 2>&1 || return 0
+  hay=$(motor_de_imagen "$1")
+  [ "${hay%% *}" != jigd ] || docker_cmd tag "$1" localhost/jighub/jigd:vuelta
+}
+
 # Con el almacén de imágenes de containerd (el de Docker 29), mover una etiqueta borra la imagen que la tenía aunque un contenedor
 # corra con ella, y actualizar.sh ya no podría guardarla para volver: antes de construir jigd encima, se le pone otro nombre.
 guardar_jigd_anterior() { # guardar_jigd_anterior <etiqueta que se va a construir>

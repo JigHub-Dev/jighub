@@ -1,4 +1,4 @@
-// Copiado de jig 306, crates/jig-server/src/net/anonymous.rs (Apache-2.0).
+// Copiado de jig 310, crates/jig-server/src/net/anonymous.rs (Apache-2.0).
 // Cambios: sin el freno de las pruebas de jig (`hold`).
 
 //! Reading without a token (P11, option A of the petition): what a stranger may ask of a project that

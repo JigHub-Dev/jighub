@@ -374,7 +374,7 @@ templ AdminOrgsPage(vm AdminOrgsVM) {
 					for _, o := range vm.Rows {
 						<li class="fila">
 							<div class="fila-id">
-								@ui.AvatarOrg(o.Name)
+								@ui.AvatarOrg(o.Name, o.Slug)
 								<div>
 									<b><a href={ templ.SafeURL("/admin/organizaciones/" + o.Slug) }>{ o.Name }</a></b>
 									<small>

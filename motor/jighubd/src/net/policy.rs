@@ -1,5 +1,5 @@
-// Copiado de jig 306, crates/jig-server/src/net/policy.rs (Apache-2.0).
-// Cambios: ninguno.
+// Copiado de jig 310, crates/jig-server/src/net/policy.rs (Apache-2.0).
+// Cambios: `redact_event` deja en cada evento solo lo que cada quien puede ver.
 
 //! What the network layer does to a request before the server sees it, and to the answer after: the
 //! scope check, the identity taken from the token (never from the arguments), and the HTTP status of
@@ -94,6 +94,7 @@ fn acts_as_caller(op: &str) -> bool {
             | "git_import"
             | "git_bundle_apply"
             | "history_apply"
+            | "push_apply"
             | "project_delete"
             | "trunk_create"
             | "trunk_close"
@@ -110,6 +111,26 @@ fn acts_as_caller(op: &str) -> bool {
             | "notice_claim"
             | "notice_close"
     )
+}
+
+/// The `agent` of an operation that acts as the caller: the token's `sub`. A person's own session
+/// (the identity is that person) is shared by the agents that work for them, so what one of them
+/// enters names it under the person, `<person>/<agent>`: it can name nobody else.
+fn signer(who: &Principal, op: &str, args: &serde_json::Map<String, Value>) -> String {
+    // `presence` is signed the same way, so that the row of an agent and what it enters match.
+    let enters = matches!(op, "note" | "revert" | "presence")
+        || op == "land" && !args.contains_key("folder");
+    let named = args
+        .get("agent")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|a| !matches!(*a, "" | "agent") && *a != who.sub)
+        .filter(|_| enters && who.human.as_deref() == Some(who.sub.as_str()));
+    match named {
+        Some(a) if a.strip_prefix(&who.sub).is_some_and(|r| r.starts_with('/')) => a.to_string(),
+        Some(a) => format!("{}/{a}", who.sub),
+        None => who.sub.clone(),
+    }
 }
 
 /// The project a folder id belongs to. The folder of a trunk other than the first is
@@ -252,8 +273,10 @@ pub(crate) fn prepare(
     }
     let server_admin = scope::permits(&who.scopes, Class::Admin, "gc", Where::Global);
     // Whose a project is, and so whose runners work for it: only the server's administrator says it.
-    let bundle_makes = matches!(op.as_str(), "git_bundle_apply" | "history_apply")
-        && args.get("new").and_then(Value::as_bool) == Some(true);
+    let bundle_makes = matches!(
+        op.as_str(),
+        "git_bundle_apply" | "history_apply" | "push_apply"
+    ) && args.get("new").and_then(Value::as_bool) == Some(true);
     let makes = bundle_makes
         || matches!(
             op.as_str(),
@@ -398,7 +421,8 @@ pub(crate) fn prepare(
         map.insert("only_project".into(), json!(project));
     }
     if acts_as_caller(&op) {
-        map.insert("agent".into(), json!(who.sub));
+        let agent = signer(who, &op, map);
+        map.insert("agent".into(), json!(agent));
     }
     if matches!(op.as_str(), "notices" | "notice_claim" | "notice_close") {
         // Whether the token administers the project comes from its scopes, never from the body.
@@ -421,6 +445,7 @@ pub(crate) fn prepare(
             | "git_push"
             | "git_bundle_apply"
             | "history_apply"
+            | "push_apply"
             | "project_create"
             | "project_copy"
     ) {
@@ -433,8 +458,17 @@ pub(crate) fn prepare(
         map.insert("server_admin".into(), json!(whole));
     }
     // What brings content in and is not above: the disk's cap asks who came by the network.
-    if matches!(op.as_str(), "land" | "blob_put" | "git_bundle_put" | "git_bundle_apply" | "history_put" | "history_pack" | "history_apply")
-    {
+    if matches!(
+        op.as_str(),
+        "land"
+            | "blob_put"
+            | "git_bundle_put"
+            | "git_bundle_apply"
+            | "history_put"
+            | "history_pack"
+            | "history_apply"
+            | "push_apply"
+    ) {
         map.insert("over_network".into(), json!(true));
     }
     if matches!(op.as_str(), "mark_move" | "mark_delete") {
@@ -462,7 +496,7 @@ pub(crate) fn prepare(
     }
     if matches!(
         op.as_str(),
-        "start" | "land" | "graft" | "revert" | "git_bundle_apply" | "history_apply"
+        "start" | "land" | "graft" | "revert" | "git_bundle_apply" | "history_apply" | "push_apply"
     ) {
         // What the token says replaces what the caller declares: the `human` of a network identity is
         // authenticated, not declared.
@@ -513,9 +547,14 @@ pub(crate) fn prepare(
     request.remove("identity_caps");
     if matches!(
         op.as_str(),
-        "land" | "graft" | "revert" | "git_push" | "git_bundle_apply" | "history_apply"
-    )
-        && (who.max_changes_per_hour.is_some() || who.max_files_per_change.is_some())
+        "land"
+            | "graft"
+            | "revert"
+            | "git_push"
+            | "git_bundle_apply"
+            | "history_apply"
+            | "push_apply"
+    ) && (who.max_changes_per_hour.is_some() || who.max_files_per_change.is_some())
     {
         request.insert(
             "identity_caps".into(),
@@ -714,6 +753,28 @@ fn caller_of(who: &Principal) -> Caller {
 /// The diary of a project may name another one (a copy made from it): whoever may not read that one
 /// learns that a copy was made, with its `seq` (so nothing looks lost), and not which or by whom.
 pub(crate) fn redact_event(scopes: &[String], event: &mut Value) {
+    // Who works and who reads is told only to who may write on the project.
+    let writes = event["project"]
+        .as_str()
+        .and_then(|p| p.split('~').next())
+        .is_some_and(|p| scope::writes_on(scopes, p));
+    if !writes && let Some(fields) = event.as_object_mut() {
+        match fields.get("type").and_then(Value::as_str) {
+            Some("access") => {
+                for key in ["sub", "human", "act"] {
+                    fields.remove(key);
+                }
+            }
+            // That it happened, so that nothing looks lost.
+            Some("child_started" | "child_finished") => fields.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "seq" | "time_unix_ms" | "stamp" | "project" | "trunk" | "type"
+                )
+            }),
+            _ => {}
+        }
+    }
     // Who copied a project is the copy's business, not that of whoever reads the source.
     if event["type"] == "access"
         && event["op"] == "project_copy"
@@ -1557,6 +1618,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.request["caller"], json!({"id": "agent-a", "act_as": []}));
+    }
+
+    #[test]
+    fn a_persons_session_signs_what_their_agent_enters_under_their_name() {
+        let sent = |p: &Principal, op: &str, args: Value| {
+            let r = prepare(Approvers::Human, p, op, body(op, args)).unwrap();
+            r.request["args"]["agent"].clone()
+        };
+        let land =
+            |p: &Principal, name: &str| sent(p, "land", json!({"project": "d", "agent": name}));
+        // A person's own session: the identity is that person.
+        let person = who(&["all:land"], Some("agent-a"));
+        assert_eq!(land(&person, "robot"), json!("agent-a/robot"));
+        assert_eq!(land(&person, "boss"), json!("agent-a/boss"));
+        assert_eq!(land(&person, "agent-a/sub"), json!("agent-a/sub"));
+        assert_eq!(land(&person, "agent-ab"), json!("agent-a/agent-ab"));
+        for unnamed in ["", "agent", "agent-a"] {
+            assert_eq!(land(&person, unnamed), json!("agent-a"));
+        }
+        // A folder of the server is already somebody's: its name stays the token's.
+        let folder = json!({"folder": "d-01", "agent": "robot"});
+        assert_eq!(sent(&person, "land", folder), json!("agent-a"));
+        // The identity of an agent, with a person behind it or without, names nothing else.
+        for other in [who(&["all:land"], Some("ana")), who(&["all:land"], None)] {
+            assert_eq!(land(&other, "robot"), json!("agent-a"));
+        }
     }
 
     #[test]

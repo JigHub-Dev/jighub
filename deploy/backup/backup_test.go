@@ -198,14 +198,36 @@ func TestDatosMultiplicadosSeVenEnElOrigen(t *testing.T) {
 	}
 }
 
+// holguras apunta lo que sobraba cada uno de los últimos días, en MB y del más viejo a ayer.
+func (d *disco) holguras(t *testing.T, sobraba ...int) {
+	t.Helper()
+	var lineas strings.Builder
+	for i, v := range sobraba {
+		fmt.Fprintf(&lineas, "%d %d\n", time.Now().Add(-time.Duration(len(sobraba)-i)*24*time.Hour).Unix(), v*mb)
+	}
+	if err := os.WriteFile(filepath.Join(d.raiz, "copias", ".holgura"), []byte(lineas.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Un disco que se llenó de golpe una vez (instalar, compilar) no anuncia que se acaba en unos días.
+func TestUnSaltoDeUnaVezNoDaDias(t *testing.T) {
+	d := nuevoDisco(t, disco{total: 100 * mb, otros: 40 * mb, base: 10 * mb, copia: 10 * mb})
+	d.viejas(t, 2, 10*mb)
+	d.holguras(t, 54, 54, 54) // ahora sobran unos 14
+	codigo, salida := d.respaldar(t)
+	if codigo != 0 {
+		t.Fatalf("salió con %d\n%s", codigo, salida)
+	}
+	if aviso, err := os.ReadFile(filepath.Join(d.raiz, "estado", "aviso_sitio")); err == nil {
+		t.Fatalf("avisó por un salto: %q\n%s", aviso, salida)
+	}
+}
+
 func TestAvisaDeLosDiasQueQuedan(t *testing.T) {
 	d := nuevoDisco(t, disco{total: 100 * mb, otros: 40 * mb, base: 10 * mb, copia: 10 * mb})
 	d.viejas(t, 2, 10*mb)
-	// Hace dos días sobraban 35 MB; ahora unos 15.
-	antes := fmt.Sprintf("%d %d\n", time.Now().Add(-48*time.Hour).Unix(), 35*mb)
-	if err := os.WriteFile(filepath.Join(d.raiz, "copias", ".holgura"), []byte(antes), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	d.holguras(t, 44, 34, 24) // ahora sobran unos 14: mengua 10 MB al día
 	codigo, salida := d.respaldar(t)
 	if codigo != 0 {
 		t.Fatalf("salió con %d\n%s", codigo, salida)

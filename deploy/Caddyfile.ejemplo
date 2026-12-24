@@ -4,11 +4,25 @@
 jighub.ejemplo.com {
 	@abierto {
 		method GET
-		path /v1/health /v1/auth-info /v1/events /v1/tip
+		path /v1/health /v1/auth-info /v1/tip
+	}
+	# De los eventos se publica solo la forma que pide «jig watch».
+	@eventos {
+		method GET
+		path /v1/events
+		expression `{query}.matches("^project=[A-Za-z0-9_.-]+&types=land_entered(&trunk=[A-Za-z0-9_.%-]+)?$")`
+	}
+	handle @eventos {
+		reverse_proxy 127.0.0.1:7080 {
+			header_up -Cookie
+			flush_interval -1
+			lb_try_duration 30s
+			lb_try_interval 200ms
+		}
 	}
 	@operaciones {
 		method POST
-		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/events /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result
+		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result
 	}
 	handle @abierto {
 		reverse_proxy 127.0.0.1:7080 {
@@ -62,6 +76,21 @@ jighub.ejemplo.com {
 			}
 		}
 	}
+	# Solo si el motor es jighubd: quita los «#» para que los agentes remotos salgan trabajando.
+	# @presencia {
+	# 	method POST
+	# 	path /v1/presence
+	# }
+	# handle @presencia {
+	# 	request_body {
+	# 		max_size 1MiB
+	# 	}
+	# 	reverse_proxy 127.0.0.1:7080 {
+	# 		header_up -Cookie
+	# 		lb_try_duration 30s
+	# 		lb_try_interval 200ms
+	# 	}
+	# }
 	@historia {
 		method POST
 		path /v1/history_missing /v1/history_put /v1/history_apply

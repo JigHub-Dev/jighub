@@ -16,7 +16,7 @@ templ myInvites(rows []vbase.NamedInvite) {
 				for _, i := range rows {
 					<li class="fila">
 						<div class="fila-id">
-							@ui.AvatarOrg(i.OrgName)
+							@ui.AvatarOrg(i.OrgName, i.OrgSlug)
 							<div>
 								<b>{ i.OrgName }</b>
 								<small>

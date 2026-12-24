@@ -2,7 +2,7 @@
 //! cuotas, los avisos y el diario de acceso. Los oyentes, la validación de tokens y las rutas de los runners son de
 //! `jig-net`; aquí va lo que se monta a su lado.
 //!
-//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 306: cada archivo dice qué cambia. No
+//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 310: cada archivo dice qué cambia. No
 //! vinieron las pruebas de integración de jig (usan piezas privadas del motor).
 
 mod all_events;
@@ -50,6 +50,7 @@ pub(crate) fn start(
     let copies = cfg.limits.copies;
     server.set_copy_caps(copies.total, copies.per_identity, copies.wait);
     server.set_copy_reads_per_identity(cfg.limits.copy_reads_per_identity);
+    server.set_send_pace(cfg.send_window, cfg.send_min);
     // Lo que `health` dice de la red. Como en el motor, el primer valor se queda.
     server.set_dpop_clock(auth.clock_notice());
     auth.check_keys(http::wall_clock_ms())
@@ -110,6 +111,7 @@ pub(crate) fn start(
         follows: Default::default(),
         clock: http::wall_clock_ms,
         limiter: Default::default(),
+        presence: Default::default(),
         access,
         auth: Arc::clone(&auth),
         cfg,

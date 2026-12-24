@@ -13,9 +13,12 @@
         "jigd": { "type": "string", "minLength": 1 },
         "backup": { "type": "string", "minLength": 1 },
         "tag": { "type": "string", "minLength": 1 },
+        "jigdTag": { "type": "string" },
         "pullSecret": { "type": "string" }
       }
     },
+    "motor": { "type": "string", "enum": ["jigd", "jighubd"] },
+    "jigdVolverAJigd": { "type": "string" },
     "baseUrl": { "type": "string", "format": "uri", "pattern": "^https?://[^/\\s]+", "description": "JIGHUB_BASE_URL" },
     "org": {
       "type": "object",

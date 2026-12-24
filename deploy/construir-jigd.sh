@@ -7,6 +7,8 @@
 #            JIG_SRC (carpeta de la exportación; por omisión una temporal bajo ~/.cache que se borra al terminar), JIG_PROJECT
 #            (por omisión jig), JIG_REF (@N de jig que se exporta; por omisión el de scripts/jig/JIG_VERSION, y el verde
 #            del momento si no está), CARGO_BUILD_JOBS (trabajos de cargo, para máquinas con poca memoria).
+#            JIGHUB_MOTOR=jighubd: la imagen lleva jighubd (motor/) en lugar de jigd, y jig sale de la etiqueta que fija
+#            motor/Cargo.lock (no usa JIG_REF). La imagen de jigd que hubiera queda guardada como localhost/jighub/jigd:vuelta.
 #            Con Lima, JIG_SRC debe estar dentro de $HOME: es lo único que la VM ve.
 source "$(dirname "$0")/lib.sh"
 TAG="${1:-localhost/jighub/jigd:dev}"
@@ -20,7 +22,19 @@ else
   trap 'rm -rf "$SRC"' EXIT
 fi
 
-if [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
+MOTOR="${JIGHUB_MOTOR:-jigd}"
+[[ $MOTOR = jigd || $MOTOR = jighubd ]] || { echo "JIGHUB_MOTOR es jigd o jighubd: $MOTOR" >&2; exit 2; }
+if [ "$MOTOR" = jighubd ]; then
+  ! grep -qs '^# exportacion: ' motor/red-de-jig.tsv ||
+    { echo "motor/ todavía sale de una exportación de jig (red-de-jig.tsv): la imagen con jighubd necesita la etiqueta" >&2; exit 1; }
+  fijada=$(version_de_jig_fijada motor/Cargo.lock)
+  read -r etiqueta confirmacion <<<"$fijada"
+  JIG_REF="@$etiqueta"
+  if [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
+    git clone -q https://github.com/jighub-dev/jig "$SRC"
+    git -C "$SRC" checkout -q "$confirmacion"
+  fi
+elif [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
   echo "== exportando el código de jig a $SRC"
   # La imagen lleva el jig con que se probó esta versión de jighub.
   if [ -z "${JIG_REF:-}" ] && [ -f "$ROOT/scripts/jig/JIG_VERSION" ]; then
@@ -30,8 +44,10 @@ if [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
 fi
 
 guardar_jigd_anterior "$TAG"
+guardar_jigd_de_vuelta "$TAG" "$MOTOR"
 
-args=(-f deploy/jigd/Dockerfile --build-context "deploy=deploy/jigd" -t "$TAG")
+args=(-f deploy/jigd/Dockerfile --build-context "deploy=deploy/jigd" -t "$TAG" --build-arg "MOTOR=$MOTOR")
+[ "$MOTOR" != jighubd ] || args+=(--build-context "motor_src=motor")
 tx=$(printf '%s' "${JIG_REF:-}" | sed -n 's/^[@v]*\([0-9][0-9]*\).*/\1/p') # v<C>@<K> → C
 if [ -n "$tx" ]; then args+=(--build-arg "JIG_BUILD_TX=$tx"); fi
 if [ -n "${PLATFORMS:-}" ]; then args+=(--platform "$PLATFORMS"); fi

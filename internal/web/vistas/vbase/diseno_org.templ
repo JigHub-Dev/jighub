@@ -65,9 +65,7 @@ templ DesignedOrgPage(vm OrgProfileVM) {
 	@ui.Shell(WithFeed(ShellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Org.Name)) {
 		<div class="pagina pagina-perfil pagina-diseno">
 			<header class="diseno-barra">
-				<span class="avatar-org-xl">
-					@ui.AvatarOrg(vm.Org.Name)
-				</span>
+				@OrgFace(vm.Org.Name, vm.Image)
 				<div class="perfil-nombre">
 					<h1>{ vm.Org.Name }</h1>
 					@NameMark(vm.Org.Name)

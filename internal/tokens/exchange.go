@@ -271,7 +271,7 @@ func (e *Exchanger) allowedScopes(ctx context.Context, actor authz.Actor, reques
 		}
 		every = every || strings.HasPrefix(f, "all:")
 	}
-	return e.scopesFor(ctx, actor, true, func(jigdName string) bool { return every || named[nombres.Key(jigdName)] }, notes)
+	return e.scopesFor(ctx, actor, true, false, func(jigdName string) bool { return every || named[nombres.Key(jigdName)] }, notes)
 }
 
 // scopesFor es allowedScopes; withAll=false deja fuera los alcances `all:<op>` y no consulta a jigd (la identidad de CI nunca los lleva).
@@ -282,7 +282,10 @@ func (e *Exchanger) allowedScopes(ctx context.Context, actor authz.Actor, reques
 // Un proyecto donde el actor no tiene un rol propio (lo ve por ser público, o porque administra la instalación) no entra, salvo
 // que su token nombre proyectos o que `foreign` lo admita: cualquiera puede hacer proyectos, y con unas decenas ajenos el token de
 // otra persona dejaría de caber. Un proyecto archivado es de solo lectura.
-func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bool, foreign func(jigdName string) bool, notes *[]Frenado) ([]string, error) {
+//
+// Lo público se lee sin alcance: de un proyecto público solo lleva alcance quien tiene un rol en él, lo nombre o no, o quien
+// administra la instalación. tope=true es la excepción: lo que no se emite, solo se cruza con lo de un agente.
+func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll, tope bool, foreign func(jigdName string) bool, notes *[]Frenado) ([]string, error) {
 	projects, err := e.az.ReadableProjects(ctx, actor)
 	if err != nil {
 		return nil, err
@@ -327,6 +330,15 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll bo
 		chosen := actor.Token != nil && len(actor.Token.ProjectIDs) > 0
 		if !own[p.ID] && !chosen && (foreign == nil || !foreign(p.JigdProject)) {
 			continue
+		}
+		if !tope && p.Visibility == authz.VisPublic && !(actor.Admin && actor.IsHuman()) {
+			member, err := e.az.HasRole(ctx, actor, authz.ProjectRes(p))
+			if err != nil {
+				return nil, err
+			}
+			if !member {
+				continue
+			}
 		}
 		outside := actor.Kind == "agent" && e.Outside != nil && e.Outside(ctx, actor, p.OrgID)
 		for _, op := range scopeOps {

@@ -35,6 +35,24 @@ func (s *Service) OrgImageHash(ctx context.Context, orgID uuid.UUID) (string, er
 	return hash, err
 }
 
+// OrgImageHashes son las marcas de todas las imágenes puestas, por slug.
+func (s *Service) OrgImageHashes(ctx context.Context) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT o.slug, i.hash FROM org_images i JOIN organizations o ON o.id = i.org_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := map[string]string{}
+	for rows.Next() {
+		var slug, hash string
+		if err := rows.Scan(&slug, &hash); err != nil {
+			return nil, err
+		}
+		m[slug] = hash
+	}
+	return m, rows.Err()
+}
+
 // OrgImage son los bytes de la imagen grande y su tipo; data es nil si no hay.
 func (s *Service) OrgImage(ctx context.Context, orgID uuid.UUID) (hash, contentType string, data []byte, err error) {
 	err = s.pool.QueryRow(ctx, `SELECT hash, content_type, large FROM org_images WHERE org_id = $1`, orgID).Scan(&hash, &contentType, &data)

@@ -164,10 +164,11 @@ templ Avatar(cuenta string) {
 	</span>
 }
 
-// AvatarOrg es el de una organización, que no tiene foto: así nunca toma la de una persona que se llame igual.
-templ AvatarOrg(nombre string) {
+// AvatarOrg es el de una organización: su imagen o las iniciales. Se busca por slug: nunca toma la foto de una persona que
+// se llame igual.
+templ AvatarOrg(nombre, slug string) {
 	<span class={ "avatar", claseAvatar(nombre) } title={ nombre }>
-		@cara(nombre, "")
+		@cara(nombre, fotoOrg(ctx, slug))
 		<span class="sr">{ nombre }</span>
 	</span>
 }

@@ -51,6 +51,14 @@ y `JIGHUB_HEARTBEAT_URL` (latido para un monitor externo).
 de jighub, con tope `import.sizeLimit` (4Gi): cuenta como almacenamiento efímero del nodo, y si se pasa el pod se desaloja. Los permisos `allow*` valen también
 para migrar issues desde un GitLab o Gitea de la red interna. El código se trae desde la computadora con `jig git upload`, que necesita jigd abierto por red.
 
+## Motor: jigd o jighubd
+
+La imagen de jigd trae uno de los dos (`JIGHUB_MOTOR=jighubd deploy/construir-jigd.sh` para jighubd) y `motor` tiene que decir
+cuál: con `jighubd` el Ingress publica además `/v1/presence`. Los dos tienen que ser del mismo `@N` de jig para cambiar de uno
+a otro. `helm upgrade` no vuelve de jighubd a jigd solo: el contenedor se niega y dice el código para `jigdVolverAJigd`. Antes
+de pasar a jighubd anota la etiqueta de la imagen de jigd que corre y no la borres del registro: es a la que se vuelve
+(`motor=jigd`, `image.jigdTag`, `jigdVolverAJigd`).
+
 ## Respaldos
 
 ```sh

@@ -94,6 +94,17 @@ pub fn servir_red(
 
 // Lo que el código de red pide por los nombres que tenía dentro de `jig-server`: así su copia queda casi igual y
 // se puede comparar con la original.
+mod answer {
+    use std::time::Duration;
+
+    pub(crate) use jig_server::collect_answer as collect;
+
+    /// Lo mínimo que tiene que avanzar una respuesta grande en cada ventana, si `[net.limits]` no lo dice. Copia de
+    /// `jig-server` (allí son privadas).
+    pub(crate) const WINDOW: Duration = Duration::from_secs(60);
+    pub(crate) const MIN_BYTES: u64 = 16 * 1024;
+}
+
 mod caller {
     pub(crate) use jig_server::{Caller, Person};
 }

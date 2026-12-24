@@ -1,4 +1,4 @@
-// Copiado de jig 306, crates/jig-server/src/net/all_events.rs (Apache-2.0).
+// Copiado de jig 310, crates/jig-server/src/net/all_events.rs (Apache-2.0).
 // Cambios: sin la pausa de las pruebas de jig.
 
 //! `GET /v1/events?all=1`: one stream of server-sent events for every project the token may read

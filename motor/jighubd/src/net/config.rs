@@ -1,4 +1,4 @@
-// Copiado de jig 306, crates/jig-server/src/net/config.rs (Apache-2.0).
+// Copiado de jig 310, crates/jig-server/src/net/config.rs (Apache-2.0).
 // Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni los cargadores que jig publica
 // (`load_memory`, `load_delegates`…); los tipos de los topes son los del motor. El archivo se acepta entero, como en `jigd`, aunque aquí
 // esas claves no hagan nada. `public_reads` va apagado por omisión.
@@ -262,6 +262,10 @@ struct LimitsSection {
     copy_wait_s: Option<u64>,
     /// Open connections from one address (IPv6: one /64); trusted proxies are not counted.
     per_ip_connections: Option<usize>,
+    /// An answer being sent has no time limit while it moves: its connection is closed when
+    /// `send_window_s` passes with fewer than `send_min_kb` KiB taken.
+    send_window_s: Option<u64>,
+    send_min_kb: Option<u64>,
     /// Requests and streams at once of all the people of one organization (the `responsible` of a
     /// token whose `responsible_kind` is `org`); by default half of the shared places.
     per_org_requests: Option<usize>,
@@ -311,6 +315,8 @@ struct IdentitySection {
     per_org_streams: Option<usize>,
     projects_per_identity: Option<u64>,
     projects_quota_gb: Option<u64>,
+    /// DPoP proofs its token's person may have alive at once, in place of the common cap.
+    dpop_proofs: Option<usize>,
 }
 
 pub(crate) use jig_server::{NetExempt as Exempt, NetLimits as Limits};
@@ -503,6 +509,11 @@ pub struct NetConfig {
     /// `behind_proxy`.
     pub(crate) trusted_proxies: Vec<Cidr>,
     pub(crate) limits: Limits,
+    /// What a big answer has to move in each window for its connection to be kept.
+    pub(crate) send_window: Duration,
+    pub(crate) send_min: u64,
+    /// `dpop_proofs` of each `[[net.limits.identity]]`, in the order of the exceptions.
+    pub(crate) dpop_proofs: Vec<Option<usize>>,
     pub public: PublicLimits,
     pub(crate) issuers: Vec<IssuerConfig>,
     /// The `iss` that `GET /v1/auth-info` tells a client to log in with.
@@ -749,6 +760,21 @@ pub(crate) fn parse(text: &str, base: &Path) -> Result<Option<NetConfig>> {
     let max_connections = net.max_connections.max(1);
     let max_in_flight = net.max_in_flight.max(1);
     let max_sse_streams = net.max_sse_streams.max(1);
+    let dpop_proofs = net.limits.identity.iter().map(|i| i.dpop_proofs).collect();
+    let pace = |value: Option<u64>, key: &str, default: u64| match value {
+        Some(0) => Err(bad(format!("[net.limits] {key} no puede ser 0"))),
+        other => Ok(other.unwrap_or(default)),
+    };
+    let window = pace(
+        net.limits.send_window_s,
+        "send_window_s",
+        crate::answer::WINDOW.as_secs(),
+    )?;
+    let min_kb = pace(
+        net.limits.send_min_kb,
+        "send_min_kb",
+        crate::answer::MIN_BYTES >> 10,
+    )?;
     let limits = limits_of(
         net.limits,
         &issuers,
@@ -782,6 +808,9 @@ pub(crate) fn parse(text: &str, base: &Path) -> Result<Option<NetConfig>> {
         approvers,
         trusted_proxies,
         limits,
+        send_window: Duration::from_secs(window),
+        send_min: min_kb.saturating_mul(1024),
+        dpop_proofs,
         public: PublicLimits {
             rate_per_min: file.public.rate_per_min.max(1),
             burst: file.public.burst.max(1),
@@ -794,6 +823,19 @@ pub(crate) fn parse(text: &str, base: &Path) -> Result<Option<NetConfig>> {
 
 /// The longest `copy_wait_s`: a request waiting holds its place and a thread.
 const MAX_COPY_WAIT_S: u64 = 60;
+
+impl NetConfig {
+    /// The cap of DPoP proofs that the exception of `who` sets, if it falls under one that does.
+    pub(crate) fn dpop_most(&self, who: &jig_net::auth::Principal) -> Option<usize> {
+        let found = self
+            .limits
+            .exempt_of(&who.issuer, who.client_id.as_deref(), &who.sub)?;
+        let mut all = self.limits.exempt.iter().zip(&self.dpop_proofs);
+        all.find(|(e, _)| std::ptr::eq(*e, found))?
+            .1
+            .map(|n| n.max(1))
+    }
+}
 
 /// The places of `[net.limits]`. With exceptions, each one has its own and the rest share what is
 /// left of the total, never less than the reserve: neither side can leave the other out.

@@ -1,14 +1,15 @@
-// Copiado de jig 306, crates/jig-server/src/net/http.rs (Apache-2.0).
-// Cambios: sin `hold`, y `project_server_exec` se rechaza antes de llegar al motor.
+// Copiado de jig 310, crates/jig-server/src/net/http.rs (Apache-2.0).
+// Cambios: sin `hold`, `project_server_exec` se rechaza antes de llegar al motor, y `presence` tiene tope de filas
+// por persona y de cuerpo.
 
 //! The HTTPS/HTTP2 transport: the same JSON messages as the socket, one per `POST /v1/<op>`, and the
 //! event diary as server-sent events on `GET /v1/events`. Authentication is per request (token and,
 //! when the issuer asks, a DPoP proof), so a connection may serve many clients.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
@@ -30,13 +31,20 @@ use super::policy::{self, Refusal};
 use super::scope::{self, Class, Where};
 use crate::events::Leave;
 use crate::server::Server;
+use crate::util::lock;
 pub(super) use jig_net::auth::person_of;
-use jig_net::serve::{ClientGone, Mount, Observed, Permit};
+use jig_net::serve::{ClientGone, Mount, Observed, Permit, Sending};
 
 /// The largest request body, the same as a line of the socket.
 pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
 /// The largest body of a request without a token: the reads it may ask are a few arguments.
 const ANON_MAX_BODY: usize = 64 * 1024;
+/// The most bytes of a `presence` request: its row stays in memory.
+const PRESENCE_MAX_BODY: usize = 1024 * 1024;
+/// The most live `presence` rows one person holds over the network, in all projects together.
+const PRESENCE_ROWS_MAX: usize = 64;
+/// The life of a row in seconds: what `ttl_s` admits and what it is without one.
+const PRESENCE_TTL_S: (u64, u64) = (60, 900);
 const HEADER_READ: Duration = Duration::from_secs(10);
 
 pub(super) use jig_net::serve::{Body, Conn, body_of, json_reply, too_busy, unauthenticated};
@@ -72,6 +80,63 @@ pub(crate) struct Shared {
     pub follows: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// What anonymous readers have spent (P11).
     pub limiter: super::limit::Limiter,
+    pub presence: PresenceRows,
+}
+
+/// When each row of one person expires, by what names it.
+type HeldRows = HashMap<String, u64>;
+
+/// The `presence` rows each person holds.
+#[derive(Default)]
+pub(crate) struct PresenceRows(Mutex<HashMap<String, Arc<Mutex<HeldRows>>>>);
+
+impl PresenceRows {
+    /// Those of `person`. Of whoever holds none and has no request running, nothing is kept.
+    fn of(&self, person: &str, now: u64) -> Arc<Mutex<HeldRows>> {
+        let mut all = lock(&self.0);
+        all.retain(|_, held| {
+            Arc::strong_count(held) > 1 || lock(held).values().any(|&until| until > now)
+        });
+        Arc::clone(all.entry(person.to_string()).or_default())
+    }
+}
+
+/// Runs a `presence` request if its row fits among those `held`. They stay locked as long as the
+/// request, so that what is counted is what the server keeps.
+fn presence_within<P>(
+    held: &Mutex<HeldRows>,
+    request: &Value,
+    now: u64,
+    run: impl FnOnce() -> (Value, Option<P>),
+) -> (Value, Option<P>) {
+    let args = &request["args"];
+    let agent = args["agent"].as_str().unwrap_or_default().trim();
+    let named = json!([args["project"], args["trunk"], agent]).to_string();
+    let row = jig_types::Hash::of(named.as_bytes()).to_hex();
+    let mut held = lock(held);
+    held.retain(|_, until| *until > now);
+    let ends = !args["end"].is_null();
+    let new = !held.contains_key(&row);
+    if !ends && new && held.len() >= PRESENCE_ROWS_MAX {
+        let next = held.values().copied().min().unwrap_or(now);
+        let why = "tienes demasiados agentes anunciados a la vez";
+        let refusal = Refusal::new(429, "Busy", why).with_details(json!({
+            "reason": "presence_rows",
+            "retry_after_s": next.saturating_sub(now).div_ceil(1000),
+        }));
+        return (refusal.to_response(request["id"].clone()), None);
+    }
+    let answer = run();
+    if answer.0["ok"] == true {
+        if ends {
+            held.remove(&row);
+        } else {
+            let (least, most) = PRESENCE_TTL_S;
+            let ttl = args["ttl_s"].as_u64().unwrap_or(most).clamp(least, most);
+            held.insert(row, now + ttl * 1000);
+        }
+    }
+    answer
 }
 
 /// Milliseconds since the epoch.
@@ -236,7 +301,11 @@ impl Shared {
             .cfg
             .limits
             .lists_client(&who.issuer, who.client_id.as_deref());
-        match self.auth.spend(&unspent, from, listed, || self.now_ms()) {
+        let most = self.cfg.dpop_most(&who);
+        match self
+            .auth
+            .spend_up_to(&unspent, from, listed, most, || self.now_ms())
+        {
             Ok(()) => {
                 self.seen(&who);
                 Ok(who)
@@ -395,7 +464,12 @@ pub(super) async fn read_request(
         )
     };
     let (max_body, time_limit) = if who.is_some() {
-        (MAX_BODY, sh.cfg.request_timeout)
+        let most = if route_op == "presence" {
+            PRESENCE_MAX_BODY
+        } else {
+            MAX_BODY
+        };
+        (most, sh.cfg.request_timeout)
     } else {
         (ANON_MAX_BODY, sh.cfg.request_timeout.min(HEADER_READ))
     };
@@ -930,6 +1004,7 @@ async fn api(
             | "history_put"
             | "history_pack"
             | "history_apply"
+            | "push_apply"
     ) {
         request["caller"]["upload"] = serde_json::json!(person_of(&who));
     }
@@ -939,14 +1014,39 @@ async fn api(
         .cloned()
         .unwrap_or_default();
     let leave = Leave::from_flag(gone.0);
+    let sending = parts
+        .extensions
+        .get::<Sending>()
+        .cloned()
+        .unwrap_or_default();
     let (shared, token) = (Arc::clone(&sh), who.clone());
-    let mut response = tokio::task::spawn_blocking(move || {
+    // Each person holds a bounded number of rows. No other key of the request may take one to a
+    // trunk other than the one it is counted on.
+    let presence = (prepared.op == "presence").then(|| {
+        if let Some(args) = request["args"].as_object_mut() {
+            for key in jig_server::REF_KEYS {
+                args.remove(key);
+            }
+        }
+        let now = sh.now_ms();
+        (sh.presence.of(&person_of(&who), now), request.clone(), now)
+    });
+    let (mut response, piece) = tokio::task::spawn_blocking(move || {
         let check = move || super::all_events::lapsed(&shared, &token);
-        crate::writer::with_token(check, || leave.during(|| server.handle_value(request)))
+        let run = move || {
+            crate::answer::collect(|| {
+                crate::writer::with_token(check, || leave.during(|| server.handle_value(request)))
+            })
+        };
+        match presence {
+            Some((held, asked, now)) => presence_within(&held, &asked, now, run),
+            None => run(),
+        }
     })
     .await
     .unwrap_or_else(|_| {
-        Refusal::new(500, "Internal", "error interno al atender la petición").to_response(id)
+        let refused = Refusal::new(500, "Internal", "error interno al atender la petición");
+        (refused.to_response(id), None)
     });
     // With public reads off, a public project is not named to who has no permission on it.
     if !sh.cfg.public_reads
@@ -1004,7 +1104,14 @@ async fn api(
         stream: false,
         anonymous: false,
     });
-    let mut reply = json_reply(status, &response);
+    let empty = Value::Null;
+    let mut reply = json_reply(status, if piece.is_some() { &empty } else { &response });
+    if let Some(piece) = piece {
+        // The place is held until the bytes have left, and the connection is closed if they stall.
+        let body = response.to_string().into_bytes();
+        let (window, min) = sh.server.send_pace();
+        *reply.body_mut() = sending.body(body, window, min, piece);
+    }
     if status == 503
         && let Some(wait_s) = response["error"]["details"]["retry_after_s"].as_u64()
     {

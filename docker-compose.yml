@@ -94,6 +94,7 @@ services:
       JIGD_DISK_FULL_FILE: ${JIGD_DISK_FULL_FILE:-}   # freno de disco de jigd y topes de subidas a medias (deploy/.env.example)
       JIGD_HISTORY_PENDING_MB: ${JIGD_HISTORY_PENDING_MB:-}
       JIGD_STAGING_SLACK_MB: ${JIGD_STAGING_SLACK_MB:-}
+      JIGD_VOLVER_A_JIGD: ${JIGD_VOLVER_A_JIGD:-}   # solo para volver de jighubd a jigd: el código que dice jigd al negarse
     volumes:
       - jigd-data:/data
     ports:

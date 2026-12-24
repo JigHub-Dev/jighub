@@ -12,6 +12,7 @@ source "$ROOT/deploy/avisar-despliegue.sh"
 exigir_forma_de_entrar
 despliegue_empieza "${JIGHUB_DEPLOY_TX:-}"
 trap 'despliegue_termina $?' EXIT
+motor_antes="$(dc exec -T jigd sh -c "$PREGUNTA_MOTOR" 2>/dev/null || true)"
 echo "== respaldo previo"
 dc exec -T backup /usr/local/bin/backup.sh once
 echo "== guardando las imágenes en marcha; para volver a ellas:"
@@ -38,6 +39,13 @@ echo "== imágenes"
 poner_arranque_de_jigd
 # `backup` lleva el binario `jig` de la imagen de jigd: si es local se reconstruye también, para que no quede con uno viejo.
 preparar_imagenes siempre
+motor_llega="$(motor_de_imagen "$(imagen jigd)")"
+exigir_mismo_motor "$motor_antes" "$motor_llega"
+# El jigd que corría antes de pasar a jighubd se guarda con un nombre que no se mueve.
+if [[ $motor_antes = "jigd "* && $motor_llega = "jighubd "* ]]; then
+  docker_cmd tag "localhost/jighub/jigd:$marca" localhost/jighub/jigd:vuelta ||
+    echo "Aviso: no pude guardar la imagen de jigd como localhost/jighub/jigd:vuelta" >&2
+fi
 echo "== recreando (jighub migra la base al arrancar; PostgreSQL, S3 y los volúmenes no se tocan)"
 dc up -d --no-build
 esperar_listo 300

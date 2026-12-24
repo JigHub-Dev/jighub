@@ -1,7 +1,7 @@
 // Al navegar con hx-boost, lo de la página anterior no puede pisar la nueva. Se corre con: node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { conservaIsla, creaNavegacion, devuelveFoco, enfocaError, errorTrasEnvio } from '../src/js/navegacion.js'
+import { conservaIsla, creaNavegacion, sueltaPeticiones, devuelveFoco, enfocaError, errorTrasEnvio } from '../src/js/navegacion.js'
 
 const nodo = (dataset, hxGet = null) => ({ dataset, getAttribute: (a) => (a === 'hx-get' ? hxGet : null) })
 const sondeo = (proyecto, montada) =>
@@ -109,4 +109,32 @@ test('solo el 422 de un formulario enviado mueve el foco, no una vista previa ni
   const a = conErrores({ campo: 0 })
   errorTrasEnvio(de(422, 'submit'), a.doc)
   assert.deepEqual(a.enfocados, [a.campo])
+})
+
+test('el elemento que sondeaba y el morph reutilizó se vuelve a mirar: suelta el temporizador de la página anterior', () => {
+  const vistos = []
+  const htmx = { process: (n) => vistos.push(n) }
+  const reutilizado = { 'htmx-internal-data': { path: '/equipo/a/cola/vivo' } }
+  sueltaPeticiones(reutilizado, htmx)
+  sueltaPeticiones({ 'htmx-internal-data': {} }, htmx)
+  sueltaPeticiones({}, htmx)
+  assert.deepEqual(vistos, [reutilizado])
+})
+
+test('no se pinta lo pedido desde otra página, por un elemento que ya no está o con el destino cambiado', () => {
+  const body = {}
+  const pinta = ({ navega, elt = { isConnected: true, getAttribute: () => '#vivo' }, id = 'vivo' }) => {
+    const n = creaNavegacion({ body })
+    const x = xhr()
+    const requestConfig = { verb: 'get', elt }
+    n.enviada({ detail: { xhr: x, target: { id: 'vivo' }, requestConfig } })
+    if (navega) n.corta()
+    const detail = { xhr: x, target: { id }, shouldSwap: true, requestConfig }
+    n.cambia({ detail })
+    return detail.shouldSwap
+  }
+  assert.equal(pinta({}), true)
+  assert.equal(pinta({ navega: true }), false)
+  assert.equal(pinta({ elt: { isConnected: false, getAttribute: () => null } }), false)
+  assert.equal(pinta({ id: 'otro' }), false)
 })

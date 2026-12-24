@@ -794,10 +794,11 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			return 0, err
 		}
 	}
-	// Con una subida en marcha los demás no se reparten el hueco: solo conservan la holgura de un arreglo pequeño.
+	// Con una subida en marcha los demás no se reparten el hueco: solo conservan lo de una subida corta (pushRoom), sin pasar entre
+	// todos de la mitad de lo que queda.
 	var spare int64
 	if uploads > 0 && rest > 0 {
-		spare = min(s.SmallRoom, free/2/int64(rest))
+		spare = min(max(s.SmallRoom, pushRoom), free/2/int64(rest))
 		free -= spare * int64(rest)
 	}
 	target := make([]int64, n)

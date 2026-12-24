@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -254,9 +255,20 @@ func (s *Server) profileSummary(ctx context.Context, vm *vbase.PublicProfileVM, 
 		o := orgOf(p.OrgID)
 		base := "/" + o.Slug + "/" + p.Slug
 		vm.Work = append(vm.Work, vbase.WorkVM{Project: ui.FullName(o.Slug, p.Slug), Href: base, Task: wk.Task, Motive: wk.Motive, Lands: wk.Lands, Kept: wk.Kept, Reverted: wk.Reverted,
-			At: wk.Last, Agents: wk.Agents, TxHref: base + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)})
+			At: wk.Last, Agents: wk.Agents, TxHref: workHref(base, wk.Task, wk.LastTx)})
 	}
 	vm.Cal = s.profileCalendar(ctx, fam, handles, ids)
+}
+
+// propTask es la tarea de un land de la rama de una propuesta (internal/proposals/troncos.go).
+var propTask = regexp.MustCompile(`^Propuesta #([0-9]+), versión [0-9]+$`)
+
+// workHref lleva a lo que se ve: un land de una propuesta vive en su rama y no tiene página de cambio.
+func workHref(base, task string, tx int64) string {
+	if m := propTask.FindStringSubmatch(task); m != nil {
+		return base + "/propuestas/" + m[1]
+	}
+	return base + "/cambio/" + strconv.FormatInt(tx, 10)
 }
 
 // starPageSize son los destacados por página del perfil; starScanMax, los que se miran de una cuenta.

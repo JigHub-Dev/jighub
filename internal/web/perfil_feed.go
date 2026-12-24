@@ -105,7 +105,7 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 			sum += ". " + wk.Motive
 		}
 		items = append(items, feedItem{At: wk.Last, Id: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), kind: "land",
-			Title: what + " en " + title, Href: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), summary: sum})
+			Title: what + " en " + title, Href: s.abs(workHref(path, wk.Task, wk.LastTx)), summary: sum})
 	}
 	stars, _ := s.com.StarsOf(ctx, who.ID, ids, profileFeedEntries)
 	for _, st := range stars {

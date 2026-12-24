@@ -44,12 +44,14 @@ func (s *Service) sinkAccess(ctx context.Context, actor, jigdProject string, pub
 }
 
 // TellPublic es ConfirmClosed para un alta pública: la escribe en jig al momento, sin esperar a SyncPublicProjects, para que
-// el primer `land` ya avise de un secreto. Un jig que no contesta no rompe el alta: se repite solo.
+// el primer `land` ya avise de un secreto. Un jig que no contesta no rompe el alta: queda apuntado y se repite en segundos
+// (RetryPendingCloses). Se apunta aquí porque no todo fallo lo deja apuntado, por ejemplo uno tras el que sí se pudo cerrar.
 func (s *Service) TellPublic(ctx context.Context, jigdProject string) {
 	ctx = authz.AsSystem(context.WithoutCancel(ctx))
 	s.recordNew(ctx, jigdProject)
 	if _, err := s.ApplyVisibility(ctx, "", jigdProject); err != nil {
 		slog.WarnContext(ctx, "visibilidad: jig no supo si el proyecto es público; se reintenta", "proyecto", jigdProject, "error", err)
+		s.CheckLater(ctx, jigdProject)
 	}
 }
 

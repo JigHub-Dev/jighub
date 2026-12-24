@@ -4,8 +4,9 @@ package espacio
 // history_pack, y después history_apply o push_apply) y mientras entra puede ocupar mucho más de lo que acaba ocupando: los
 // objetos quedan sueltos hasta que jig empaqueta. Lo que la delata, sea cual sea la orden que la aplique, es `usage.upload_bytes`:
 // lo que espera en jig (también un `blob_put` que aún no entró). Mientras dura, ese proyecto recibe todo el hueco libre de su
-// dueño (dos o más, a partes iguales) y los demás conservan solo SmallRoom. No cambia cuánto puede ocupar el dueño ni la
-// instalación, solo cómo se reparte entre sus proyectos.
+// dueño (dos o más, a partes iguales) y los demás conservan solo pushRoom, o menos si queda poco: su parte de la mitad del
+// hueco, y sin hueco la holgura de quien no tiene sitio (holgura.go). No cambia cuánto puede ocupar el dueño ni la instalación,
+// solo cómo se reparte entre sus proyectos.
 
 import (
 	"context"
@@ -20,6 +21,9 @@ import (
 )
 
 const (
+	// pushRoom es lo que conserva cada uno de los demás mientras otro sube: una subida corta no llega a verse entre dos miradas
+	// y tiene que caberle.
+	pushRoom   = 32 << 20
 	uploadIdle = 30 * time.Minute // sin que cambie lo que espera ni lo que ocupa, deja de contar
 	uploadMax  = 6 * time.Hour    // ni cambiando dura más, hasta que no quede nada esperando
 	uploadPoll = 10 * time.Second

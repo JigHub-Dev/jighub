@@ -80,6 +80,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -373,7 +375,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jig-agentkit"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "serde",
  "serde_json",
@@ -382,15 +384,18 @@ dependencies = [
 [[package]]
 name = "jig-core"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "jig-types",
+ "regex",
+ "serde",
+ "toml",
 ]
 
 [[package]]
 name = "jig-dash"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "jig-types",
  "serde_json",
@@ -399,7 +404,7 @@ dependencies = [
 [[package]]
 name = "jig-fs"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "libc",
  "unicode-normalization",
@@ -408,7 +413,7 @@ dependencies = [
 [[package]]
 name = "jig-git"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "jig-fs",
  "jig-store",
@@ -419,7 +424,7 @@ dependencies = [
 [[package]]
 name = "jig-heal"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "jig-core",
  "jig-types",
@@ -430,13 +435,14 @@ dependencies = [
 [[package]]
 name = "jig-net"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "base64",
  "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jig-fs",
  "jig-types",
  "ring",
  "rustls",
@@ -449,7 +455,7 @@ dependencies = [
 [[package]]
 name = "jig-resolver"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "jig-core",
  "jig-fs",
@@ -461,7 +467,7 @@ dependencies = [
 [[package]]
 name = "jig-runner"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "base64",
  "bytes",
@@ -485,7 +491,7 @@ dependencies = [
 [[package]]
 name = "jig-scan"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "blake3",
  "ignore",
@@ -500,7 +506,7 @@ dependencies = [
 [[package]]
 name = "jig-search"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "blake3",
  "serde",
@@ -510,7 +516,7 @@ dependencies = [
 [[package]]
 name = "jig-server"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "base64",
  "bytes",
@@ -531,6 +537,7 @@ dependencies = [
  "jig-search",
  "jig-store",
  "jig-types",
+ "regex",
  "ring",
  "rustls",
  "serde",
@@ -540,12 +547,13 @@ dependencies = [
  "tokio-rustls",
  "toml",
  "unicode-normalization",
+ "zstd",
 ]
 
 [[package]]
 name = "jig-store"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -553,12 +561,13 @@ dependencies = [
  "jig-types",
  "serde",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]
 name = "jig-types"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=305#e2deda023682a81a1b12974064d5f291112eda20"
+source = "git+https://github.com/jighub-dev/jig?tag=310#15e8887fc98f2e52d1caa9427e354a664b1ca8f0"
 dependencies = [
  "blake3",
  "caseless",
@@ -584,6 +593,16 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
 ]
 
 [[package]]
@@ -634,6 +653,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -656,6 +681,18 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
 
 [[package]]
 name = "regex-automata"
@@ -1137,3 +1174,31 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]

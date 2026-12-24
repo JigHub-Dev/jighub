@@ -1,5 +1,8 @@
 #!/bin/sh
 # Arranque de jigd en contenedor: escribe jigd.toml desde variables de entorno, espera las claves públicas de jighub y sirve.
+# El motor es el que traiga la imagen: jighubd (deploy/construir-jigd.sh con JIGHUB_MOTOR=jighubd) o, si no, jigd.
+#   JIGD_MOTOR         jigd o jighubd: el que se espera (lo pone Helm, que publica rutas según él); con otro no arranca.
+#   JIGD_VOLVER_A_JIGD para volver de jighubd a jigd sobre los mismos datos: el código que el propio arranque dice al negarse.
 #   JIGD_PUBLIC_URL    lo que ven los clientes de jigd (htu de DPoP y audience del token). Obligatoria.
 #   JIGHUB_BASE_URL    emisor (iss) de los tokens: la dirección pública de jighub. Obligatoria.
 #   JIGD_JWKS_MODE     file (por omisión) o url. file: un bucle baja las claves públicas de jighub (JIGD_JWKS_FETCH, por la red interna,
@@ -36,6 +39,47 @@ if [ "${1:-}" = "healthcheck" ]; then
   exit $?
 fi
 
+MOTOR=jigd
+! command -v jighubd >/dev/null 2>&1 || MOTOR=jighubd
+if [ -n "${JIGD_MOTOR:-}" ] && [ "$JIGD_MOTOR" != "$MOTOR" ]; then
+  echo "jigd: se esperaba $JIGD_MOTOR y esta imagen trae $MOTOR: no arranca" >&2
+  exit 1
+fi
+
+# jighubd que sale con error lo vuelve a arrancar Docker (o el kubelet), con tope: al sexto arranque fallido en 5 minutos se
+# queda quieto y sin salud, para que una configuración mala no quede en bucle. Uno que aguanta 60 s borra la cuenta.
+ARRANQUES="$(dirname "$CONF")/arranques-de-jighubd"
+if [ "$MOTOR" = jighubd ]; then
+  ahora=$(date +%s)
+  { [ ! -f "$ARRANQUES" ] || awk -v desde=$((ahora - 300)) '$1 > desde' "$ARRANQUES"; echo "$ahora"; } >"$ARRANQUES.tmp"
+  mv -f "$ARRANQUES.tmp" "$ARRANQUES"
+  if [ "$(wc -l <"$ARRANQUES")" -gt 5 ]; then
+    rm -f "$ARRANQUES"
+    echo "jigd: jighubd lleva 5 arranques fallidos en 5 minutos: no se reintenta. Arregla la causa (arriba) y recrea el contenedor" >&2
+    exec sleep infinity
+  fi
+fi
+
+# Qué motor sirvió estos datos la última vez («motor @N código»). Cambiar de motor pide el mismo @N de jig (uno anterior puede
+# no leer lo que escribió el otro), y volver de jighubd a jigd, además, que alguien lo confirme: nunca pasa al actualizar.
+MARCA_MOTOR="$(dirname "$CONF")/motor"
+N=$("$MOTOR" --version 2>/dev/null </dev/null | sed -n 's/.*@\([0-9][0-9]*\).*/\1/p')
+antes="" antes_n="" codigo=""
+[ ! -f "$MARCA_MOTOR" ] || read -r antes antes_n codigo <"$MARCA_MOTOR" || true
+if [ "$antes" != "$MOTOR" ]; then
+  if [ -n "$antes" ]; then
+    if [ -z "$N" ] || [ "$N" != "$antes_n" ]; then
+      echo "jigd: estos datos los sirve $antes de jig @$antes_n y esta imagen trae $MOTOR de jig @${N:-?}: tienen que ser el mismo @N" >&2
+      exit 1
+    fi
+    if [ "$MOTOR" = jigd ] && [ "${JIGD_VOLVER_A_JIGD:-}" != "$codigo" ]; then
+      echo "jigd: estos datos los sirve jighubd y esta imagen trae jigd: no se vuelve sin confirmarlo. Si de verdad quieres volver, pon JIGD_VOLVER_A_JIGD=$codigo y repite" >&2
+      exit 1
+    fi
+  fi
+  codigo=$(date -u +%Y%m%dT%H%M%SZ)
+fi
+
 : "${JIGD_PUBLIC_URL:?define JIGD_PUBLIC_URL}"
 : "${JIGHUB_BASE_URL:?define JIGHUB_BASE_URL}"
 HOST_ONLY="${JIGD_HOST_ONLY:-true}"
@@ -46,7 +90,18 @@ ISS=$(printf %s "$JIGHUB_BASE_URL" | sed 's:/*$::')
 PUB=$(printf %s "$JIGD_PUBLIC_URL" | sed 's:/*$::')
 
 # Un jigd rechaza las claves que no conoce y no arranca: cada bloque se escribe solo si su binario lo entiende.
-conoce() { grep -qa "$1" "$(command -v jigd)"; }
+conoce() { grep -qa "$1" "$(command -v "$MOTOR")"; }
+# De un jighubd se exige que no ejecute comandos y que conozca todos los topes y frenos (la lista de jighub-servidor.sh): sin
+# alguno arrancaría sin él y sin decir nada.
+if [ "$MOTOR" = jighubd ]; then
+  faltan=""
+  for m in jighubd:no-ejecuta-comandos-de-proyecto per_identity_requests projects_total_quota_gb max_dpop_proofs group_claim \
+    projects_per_identity trust_own_org_runners land_max_mb apply_max files_per_project public_reads public_reads_include_private \
+    disk_full_file history_upload_ttl_s history_pending_per_identity_mb staging_slack_mb manifest_cache_mb; do
+    conoce "$m" || faltan="$faltan $m"
+  done
+  [ -z "$faltan" ] || { echo "jigd: este jighubd no conoce:$faltan. No arranca" >&2; exit 1; }
+fi
 # Desde jig 304 las lecturas sin cuenta de proyectos públicos vienen encendidas: se apagan siempre. Un jigd anterior no
 # arranca con la clave.
 LECTURAS=""
@@ -215,4 +270,10 @@ TOML
 echo "jigd: sirviendo $HOME_DIR (trabajo $WORK_DIR) con red en 0.0.0.0:7080, emisor $ISS" >&2
 # glibc abre una reserva de memoria por hilo y no la devuelve tras una operación grande: con dos basta.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+echo "$MOTOR ${N:-?} $codigo" >"$MARCA_MOTOR"
+if [ "$MOTOR" = jighubd ]; then
+  # Sigue vivo a los 60 s: el arranque fue bueno (el mismo pid, por el exec).
+  (sleep 60; kill -0 "$$" 2>/dev/null && rm -f "$ARRANQUES") >/dev/null 2>&1 &
+  exec jighubd --home "$HOME_DIR" --net-config "$CONF"
+fi
 exec jigd --home "$HOME_DIR" --work "$WORK_DIR" --net-config "$CONF"

@@ -6,12 +6,13 @@
 //! `--version` imprime `jig @N`. `JIG_DIE_WITH_PID=<pid>` (pruebas): sale cuando ese proceso deja de existir.
 //! La red está apagada mientras `jigd.toml` no tenga `[net]`.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jighubd::{Ajustes, JIG_N, MARCA, abrir, servir_red};
+use jighubd::{Ajustes, JIG_N, MARCA, Server, abrir, servir_red};
 
 enum Orden {
     Version,
@@ -92,6 +93,32 @@ fn die_with(pid: u32) {
     });
 }
 
+/// Un servidor cuyo socket desapareció o cambió está vivo e inalcanzable, y tiene el cerrojo que impide arrancar otro:
+/// acaba lo que sirve y sale con error, para que el servicio arranque uno que escuche. Copia de `jigd`.
+fn watch_socket(server: &Arc<Server>, grace: Duration) {
+    let identity = |server: &Server| {
+        std::fs::symlink_metadata(server.socket_path())
+            .ok()
+            .map(|m| (m.dev(), m.ino()))
+    };
+    let bound = identity(server);
+    let watched = Arc::clone(server);
+    std::thread::spawn(move || {
+        while bound.is_some() {
+            std::thread::sleep(Duration::from_secs(2));
+            // El que está parando borra él mismo su socket.
+            if identity(&watched) != bound && !watched.draining() {
+                eprintln!(
+                    "jighubd: se perdió el socket {}: termina para que arranque otro que escuche",
+                    watched.socket_path().display()
+                );
+                watched.drain(grace);
+                std::process::exit(1);
+            }
+        }
+    });
+}
+
 fn main() -> ExitCode {
     // Antes de cualquier hilo: lo que glibc retiene de la memoria liberada crece con sus arenas.
     jig_fs::limit_heap_arenas();
@@ -148,6 +175,7 @@ fn main() -> ExitCode {
         eprintln!("jighubd: no habrá parada ordenada: {e}");
     }
     eprintln!("jighubd: escuchando en {}", socket.display());
+    watch_socket(&server, grace);
     match servir_red(&server, &ajustes.home, ajustes.net_config.as_deref()) {
         Ok(None) => {}
         Ok(Some((https, http))) => {

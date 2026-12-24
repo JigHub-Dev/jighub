@@ -43,11 +43,11 @@ func TestPublicosAjenosNoLlenanElToken(t *testing.T) {
 		t.Fatalf("solo lo propio: %v", c["scope"])
 	}
 
-	// El público ajeno que se marca por su nombre sí entra, y solo para leer.
+	// El público ajeno, ni marcándolo por su nombre: sin un rol en él no da alcance.
 	other := nuevaMaquina(t, "203.0.113.61")
 	access = e.conectar(t, other, url.Values{"alcance": {"algunos"}, "proyecto": {e.jig.ID.String(), foreign[7].ID.String()}})
 	scopes := jwtClaims(t, map[string]any{"access_token": access})["scope"].(string)
-	if !strings.Contains(scopes, "project:"+foreign[7].JigdProject+":read") || strings.Contains(scopes, foreign[7].JigdProject+":land") || strings.Contains(scopes, foreign[8].JigdProject) {
+	if !strings.Contains(scopes, "project:jig:read") || strings.Contains(scopes, "ajeno-") {
 		t.Fatalf("el marcado: %s", scopes)
 	}
 }

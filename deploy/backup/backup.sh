@@ -261,10 +261,17 @@ abrir_sitio() {
   return 1
 }
 
+# Lo que la holgura de «.holgura» mengua en un día normal, en KB: la mediana de lo que menguó al día entre cada dos muestras.
+# Así un salto de una sola vez (instalar, compilar) no se cuenta como si fuera a repetirse. Con menos de 3 tramos no dice nada.
+ritmo_kb_dia() {
+  awk 'NR > 1 && $1 > t { printf "%.0f\n", (h - $2) * 86400 / ($1 - t) } { t = $1; h = $2 }' "$BACKUP_DIR/.holgura" | sort -n |
+    awk '{ v[NR] = $1 } END { if (NR >= 3) printf "%.0f\n", (v[int((NR + 1) / 2)] + v[int(NR / 2) + 1]) / 2 }'
+}
+
 # Avisa antes del límite. La holgura es lo que sobra para tener 2 copias y la siguiente dejando libre el mínimo; los días salen
-# de cuánto ha menguado en las últimas pasadas.
+# de lo que mengua en un día normal de las dos últimas semanas.
 avisar_sitio() {
-  local d dos=() siguiente holgura ahora t0 h0 dias aviso=""
+  local d dos=() siguiente holgura ahora ritmo dias=14 aviso=""
   leer_disco
   while IFS= read -r d; do dos+=("$d"); done < <(buenas | tail -n 2)
   siguiente=$(estimar_kb)
@@ -275,10 +282,10 @@ avisar_sitio() {
     echo "$ahora $holgura"
   } >"$BACKUP_DIR/.holgura.tmp"
   mv -f "$BACKUP_DIR/.holgura.tmp" "$BACKUP_DIR/.holgura"
-  read -r t0 h0 <"$BACKUP_DIR/.holgura"
-  if [ "$holgura" -gt 0 ] && [ $((ahora - t0)) -ge 86400 ] && [ "$h0" -gt "$holgura" ]; then
-    dias=$((holgura * (ahora - t0) / (h0 - holgura) / 86400))
-    [ "$dias" -ge 14 ] || aviso="quedan $dias días de sitio para respaldos"
+  ritmo=$(ritmo_kb_dia)
+  if [ "$holgura" -gt 0 ] && [ "${ritmo:-0}" -gt 0 ]; then dias=$((holgura / ritmo)); fi
+  if [ "$dias" -lt 14 ]; then
+    aviso="quedan $dias días de sitio para respaldos"
   elif [ "$holgura" -lt "$siguiente" ]; then
     aviso="queda poco sitio para respaldos: casi no caben dos copias y la siguiente"
   fi

@@ -91,8 +91,9 @@ func (o *outsider) expect(t *testing.T, when, project string, open bool) {
 			t.Fatalf("%s: sin cuenta, %s de %s = %v, se esperaba %v", when, op, project, got, open)
 		}
 	}
-	if got := o.stranger(t, project); got != open {
-		t.Fatalf("%s: un ajeno con cuenta recibe token para leer %s = %v, se esperaba %v", when, project, got, open)
+	// Sin un rol en él, su cuenta no le da alcance ni cuando es público: lee como quien no tiene cuenta.
+	if o.stranger(t, project) {
+		t.Fatalf("%s: un ajeno con cuenta recibe token para leer %s", when, project)
 	}
 }
 

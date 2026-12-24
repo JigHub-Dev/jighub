@@ -44,7 +44,7 @@ templ OrgImageSection(vm OrgImageVM) {
 templ OrgFace(nombre, url string) {
 	<span class="avatar-org-xl">
 		if url == "" {
-			@ui.AvatarOrg(nombre)
+			@ui.AvatarOrg(nombre, "")
 		} else {
 			<span class="avatar"><img class="avatar-foto" src={ url } alt="" decoding="async"/></span>
 		}
