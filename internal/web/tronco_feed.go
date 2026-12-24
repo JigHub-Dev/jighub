@@ -63,9 +63,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			if verified && row.State.Kind != "probado" {
 				continue
 			}
-			if only == nil || agent == "" || row.Agent == agent { // con `only`, el índice no filtra además por agente
-				tp.Rows = append(tp.Rows, row)
-			}
+			tp.Rows = append(tp.Rows, row)
 		}
 		if page.NextTo == 0 || len(page.Rows) == 0 || only != nil { // `only` cabe entero en una página
 			break

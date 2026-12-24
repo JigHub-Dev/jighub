@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // text_history: en qué cambios se añadió o se quitó un texto. Es GET …/text-history, con sus permisos y topes.
@@ -72,7 +74,8 @@ func (s *session) textHistory(ctx context.Context, in textHistoryInput) (string,
 				} `json:"lines"`
 				MoreLines int `json:"more_lines"`
 			} `json:"files"`
-			MoreFiles int `json:"more_files"`
+			MoreFiles     int `json:"more_files"`
+			firmado.Otros     // en lo unido desde una propuesta
 		} `json:"changes"`
 		Why        string   `json:"why"`
 		Unread     []uint64 `json:"unread"`
@@ -93,8 +96,8 @@ func (s *session) textHistory(ctx context.Context, in textHistoryInput) (string,
 			t.line("\nPor el tamaño de la respuesta faltan %d cambios: repite con change=%d.", len(d.Changes)-i, c.Tx)
 			break
 		}
-		who := t.inline(c.Agent, 80)
-		if c.Human != "" {
+		who := t.inline(c.Junto(c.Agent), 200)
+		if c.Human != "" && c.Human != c.Agent {
 			who += " (de " + t.inline(c.Human, 80) + ")"
 		}
 		t.line("\n@%d por %s: %s", c.Tx, who, effects[c.Effect])

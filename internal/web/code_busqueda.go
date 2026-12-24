@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"jighub/internal/autoria"
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
@@ -408,11 +409,19 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 			if err != nil {
 				return vm, err
 			}
+			txs := []uint64{}
+			for _, f := range part {
+				txs = append(txs, f.LastTx)
+			}
+			signed, err := autoria.Firmas(ctx, s.q, p.ID, txs) // agente: cuenta también a quien propuso
+			if err != nil {
+				return vm, err
+			}
 			for _, f := range part {
 				switch rec, ok := recs[int64(f.LastTx)]; {
 				case !ok && f.LastTx > 0:
 					vm.Behind++
-				case ok && filt.AuthorOK(rec.Agent):
+				case ok && filt.AuthorOK(rec.Agent, signed[f.LastTx].Autor):
 					kept = append(kept, f)
 				}
 			}
@@ -495,6 +504,11 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		}
 		vm.Files = append(vm.Files, row)
 	}
+	lasts := make([]*vbase.LastChange, len(vm.Files))
+	for i := range vm.Files {
+		lasts[i] = vm.Files[i].Last
+	}
+	s.signLast(ctx, p.ID, lasts...) // en otro tronco no hay ninguno
 	vm.Short = fitPage(vm.Files, textPageBytes)
 	return vm, nil
 }

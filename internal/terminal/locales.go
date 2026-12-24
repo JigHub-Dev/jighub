@@ -6,6 +6,7 @@ package terminal
 // ser él mismo un enlace, esté donde esté.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -32,6 +33,9 @@ func leerParaSubir(ruta string, tope int) ([]byte, fs.FileInfo, error) {
 		}
 	}
 	antes, err := mirar(nombre)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, uso("No existe «" + linea(ruta) + "» en esta máquina: las rutas se buscan desde la carpeta donde estás.")
+	}
 	if err != nil || !antes.Mode().IsRegular() {
 		return nil, nil, no
 	}

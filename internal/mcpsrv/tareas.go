@@ -314,7 +314,7 @@ func (s *session) listTasks(ctx context.Context, in listTasksInput) (string, err
 			t.line("  usa secretos: la lanza una persona en la web")
 		}
 		if x.Warning != "" {
-			t.line("  aviso: %s", t.inline(x.Warning, 300))
+			t.line("  aviso: %s", t.inline(x.Warning, 600))
 		}
 		if len(x.Needs) > 0 {
 			t.line("  antes tiene que salir bien en el mismo @N: %s", t.inline(strings.Join(x.Needs, ", "), 1200))

@@ -29,12 +29,12 @@ type retiredNotice struct {
 	body, href     string
 }
 
-// howToUpload dice cómo seguir. Sin jigdProject todavía no hay proyecto; sin remote jig no está abierto por red.
+// howToUpload dice cómo seguir. Sin jigdProject todavía no hay proyecto; sin remote falta la dirección de jig para la red.
 func howToUpload(remote, jigdProject string) (body, href string) {
 	const gone = "El servidor de jighub ya no trae código. "
 	switch {
 	case remote == "":
-		return gone + "Para subirlo desde tu computadora con jig git upload, quien administra tiene que abrir jig por red.", "/ayuda"
+		return gone + "Se sube desde tu computadora con jig git upload. " + NoJigAddressAny, "/ayuda"
 	case jigdProject == "":
 		return gone + "Crea el proyecto en /nuevo y súbelo desde tu computadora con jig git upload: al crearlo salen las órdenes con su nombre.", "/nuevo"
 	}

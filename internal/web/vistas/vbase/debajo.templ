@@ -67,7 +67,10 @@ templ underResult(vm UnderVM, x debajo.Under) {
 							</p>
 							<p class="prop-meta">
 								<span>{ c.Agent }</span>
-								if c.Human != nil && *c.Human != "" {
+								if a := c.Aparte(); a != "" {
+									<span>{ a }</span>
+								}
+								if c.Human != nil && *c.Human != "" && *c.Human != c.Agent {
 									<span>de { mensaje.SinCorreos(*c.Human) }</span>
 								}
 								if c.Reverts != nil {

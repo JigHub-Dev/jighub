@@ -14,7 +14,7 @@ func init() {
 			NoContent: true, Desc: who + " Cerrar la de la propia petición la deja sin acceso."},
 		"POST " + sessionsRoute + "/close-all": {Tag: tCuenta, Summary: "Cerrar todo lo de una cuenta", Perm: authz.AccountSessions,
 			Body: accountCloseAllIn{}, Resp: accountClosedJSON{},
-			Desc: who + " Cierra sesiones, aplicaciones y tokens de tu cuenta, o del agente que digas en `account`, menos la credencial de esta petición. Los ejecutores no."},
+			Desc: who + " Cierra sesiones, aplicaciones y tokens de tu cuenta, o del agente que digas en `account`, menos la credencial de esta petición. Los ejecutores no. Cerrar lo de tu cuenta no para a tus agentes: ellos y sus tokens siguen activos (se paran en /ajustes/agentes)."},
 	} {
 		docs[k] = v
 	}

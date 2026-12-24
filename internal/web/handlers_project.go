@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,11 +69,32 @@ func (s *Server) projectList(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	vm.NeedsOrg = s.needsOrg(ctx, u)
 	vm.StrongAuth = s.strongAuthPending(ctx, u)
+	s.deadEnds(ctx, u, projects, &vm)
 	if invited, err := s.myInvites(ctx, u.ID); err == nil {
 		vm.Invited = len(invited)
 	}
 	vm.NoAccess = s.orgsWithoutProjects(ctx, u.ID, projects)
 	s.render(w, r, http.StatusOK, vtrabajo.ProjectsPage(vm))
+}
+
+// canCreateOrg dice si esta cuenta puede crear organizaciones en la instalación (accounts.CreateOrg decide de verdad).
+func (s *Server) canCreateOrg(u store.User) bool { return s.cfg.OpenOrgs || u.IsInstanceAdmin }
+
+// deadEnds marca lo que la lista tiene que explicar en vez de ofrecer crear: no estar en ninguna organización, o no tener dónde.
+// Con un segundo factor o un SSO pendientes, lo que falta es eso y ya lo dice su aviso.
+func (s *Server) deadEnds(ctx context.Context, u store.User, projects []store.Project, vm *vcuentas.ProjectsVM) {
+	if vm.NeedsOrg || s.canCreateOrg(u) || len(vm.StrongAuth) > 0 || len(s.ssoPending(ctx, u.ID)) > 0 {
+		return
+	}
+	if slices.ContainsFunc(projects, func(p store.Project) bool { return p.Visibility != authz.VisPublic }) {
+		return
+	}
+	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
+	if err != nil {
+		return
+	}
+	vm.NoOrg = len(orgs) == 0
+	vm.CantCreate = len(s.derivableOrgs(ctx, u)) == 0
 }
 
 // ProjectPage arma el Page de una pantalla de proyecto y carga su estado vivo.
@@ -123,7 +145,7 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref vbase.Project
 	agent := strings.TrimSpace(r.URL.Query().Get("agente"))
 	s.touch(ref)
 	task, path := trunkQuery(r)
-	extra, pathCut, err := s.trunkExtraSet(ctx, ref, task, path)
+	extra, pathCut, err := s.trunkExtraSet(ctx, ref, task, path, pg.Status.Tip)
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -194,11 +216,15 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if kind, text := s.takeFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
+	if kind, text := s.avisoTake(w, r); text != "" { // los avisos del `land` al guardar o subir desde la web
+		pg.Flash, pg.FlashKind = text, kind
+	}
 	if tab == "resumen" {
 		pg.Meta = s.metaChange(ref, u, tx, c)
 	}
 	vm := vbase.ChangeVM{Page: pg, Change: c, Tab: tab, Base: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10), X: x}
 	vm.Autoria = s.autoriaDeCambio(ctx, ref, u, c.Show.Record)
+	s.signChange(ctx, ref.Project.ID, &vm) // solo lo que se pinta: c sigue como lo da jig
 	vm.Origin = declaredOrigin(c.Show.Record, member)
 	if member { // quién gastó qué es de los miembros (gasto.go)
 		vm.Gasto = s.changeTokenUsage(r, ref, tx)

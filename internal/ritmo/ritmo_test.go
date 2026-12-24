@@ -12,7 +12,7 @@ func TestLimitesAdmiten(t *testing.T) {
 		vale bool
 	}{
 		{Web, 60, true}, {Web, 59, false}, {Web, 0, false}, {Web, Max, true}, {Web, Max + 1, false},
-		{Token, 30, true}, {Token, 0, false},
+		{Token, 30, true}, {Token, 0, false}, {Account, 60, true}, {Account, 0, false},
 		{Anonymous, 1, true}, {Anonymous, 0, false},
 		{OrgAgents, 0, true}, {OrgAgents, 29, false}, {OrgAgents, 30, true},
 		{Org, 0, true}, {MCP, 0, true}, {MCP, -1, false},

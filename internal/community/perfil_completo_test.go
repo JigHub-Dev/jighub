@@ -341,3 +341,48 @@ func TestEstadoVencidoNoSeLee(t *testing.T) {
 		t.Errorf("vigente: %+v", st)
 	}
 }
+
+// Las listas son de lo destacado: quitar la estrella saca el proyecto de las propias, sin borrarlas ni tocar las de otra cuenta.
+func TestQuitarLaEstrellaSacaElProyectoDeLasListas(t *testing.T) {
+	e := newEnv(t)
+	listas := func(u store.User, nombres ...string) (out []community.ProjectList) {
+		t.Helper()
+		if err := e.star(u, e.proj); err != nil {
+			t.Fatal(err)
+		}
+		for i, n := range nombres {
+			l, err := e.svc.CreateList(e.ctx, community.Owner{User: &u.ID}, n, "", i == 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.svc.AddToList(e.ctx, l, e.proj.ID); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+	deAna, deBeto := listas(e.ana, "Publica", "Privada"), listas(e.beto, "De Beto")
+	antes, err := e.svc.StarredLists(e.ctx, e.ana.ID, e.proj.ID)
+	if err != nil || len(antes) != 2 {
+		t.Fatalf("las listas con el proyecto: %v %v", antes, err)
+	}
+	salio, err := e.svc.Unstar(e.ctx, e.ana, e.proj)
+	if err != nil || len(salio) != 2 {
+		t.Fatalf("de dónde salió: %v %v", salio, err)
+	}
+	for _, l := range deAna {
+		if ids, err := e.svc.ListItems(e.ctx, l.ID); err != nil || len(ids) != 0 {
+			t.Errorf("la lista %s: %v %v", l.Name, ids, err)
+		}
+	}
+	if quedan, err := e.svc.ListsOf(e.ctx, community.Owner{User: &e.ana.ID}, true); err != nil || len(quedan) != 2 {
+		t.Errorf("las listas no se borran: %v %v", quedan, err)
+	}
+	if ids, err := e.svc.ListItems(e.ctx, deBeto[0].ID); err != nil || len(ids) != 1 {
+		t.Errorf("la lista de otra cuenta: %v %v", ids, err)
+	}
+	if otra, err := e.svc.Unstar(e.ctx, e.ana, e.proj); err != nil || len(otra) != 0 {
+		t.Errorf("repetir: %v %v", otra, err)
+	}
+}

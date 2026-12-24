@@ -76,7 +76,7 @@ Relacionado: [Enjambre](/ayuda/enjambre), [Código, historia y autoría por lín
 
 ## Revertir a mano
 
-Quien puede entrar cambios tiene **Revertir** en la página de cada `@N`: un cambio nuevo deshace ese y lo que entró después se conserva. Si algo posterior tocó lo mismo, se dice en qué archivos y no se guarda nada.
+Quien puede entrar cambios tiene **Revertir** en la página de cada `@N`: un cambio nuevo deshace ese y lo que entró después se conserva. Si algo posterior tocó lo mismo, se dice en qué archivos y no se guarda nada. Si revertir borra archivos, antes de confirmar se ve cuántos y cuáles.
 
 Para deshacer varios, **Revertir varios** en el tronco: marca cambios o escribe `@12 @15 @20..@23` (hasta 20). Antes de confirmar se ve, de cada uno, qué archivos toca, qué cambios posteriores tocan lo mismo y si chocará. Se revierten uno a uno, del más nuevo al más viejo, con el mismo motivo; las zonas protegidas retienen como siempre.
 

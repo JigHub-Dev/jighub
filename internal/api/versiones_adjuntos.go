@@ -136,6 +136,7 @@ func (a *API) assetUpload(w http.ResponseWriter, r *http.Request, c caller) {
 	case body.err != nil:
 		fail(w, http.StatusRequestTimeout, "too_slow", "El archivo no llegó entero o llegaba demasiado despacio. Vuelve a enviarlo.")
 	case errors.Is(err, authz.ErrDiskFull):
+		_, _ = io.Copy(io.Discard, body) // puede cortar a media subida: que quien sube reciba la respuesta y no un corte de conexión
 		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 	case errors.Is(err, espacio.ErrUnmeasured):
 		fail(w, http.StatusServiceUnavailable, "server_error", "No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento.")

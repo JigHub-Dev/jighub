@@ -214,6 +214,11 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 	}
 	s.titleMotives(ctx, ref.Project.ID, motives...)
+	whys := make([]*vcodigo.SymWhy, len(vm.Rows))
+	for i := range vm.Rows {
+		whys[i] = vm.Rows[i].Why
+	}
+	s.signWhy(ctx, ref.Project.ID, whys...)
 	q := url.Values{"nombre": {name}, "en": {vbase.At(e.tx)}}
 	if here != "" {
 		q.Set("desde", here)
@@ -320,6 +325,11 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 		}
 		return &f.Why.Motive
 	})...)
+	whys := make([]*vcodigo.SymWhy, len(vm.Files))
+	for i := range vm.Files {
+		whys[i] = vm.Files[i].Why
+	}
+	s.signWhy(ctx, p.ID, whys...)
 	if refs.Failed && len(vm.Files) == 0 {
 		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
 	}

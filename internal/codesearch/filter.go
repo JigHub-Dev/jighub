@@ -52,12 +52,16 @@ func (f Filters) byPath() bool { return f.count() > len(f.NotAgents)+f.ByContent
 // ByAuthor dice si los filtros miran quién tocó el archivo por última vez.
 func (f Filters) ByAuthor() bool { return f.Agent != "" || len(f.NotAgents) > 0 }
 
-// AuthorOK dice si un archivo cuyo último cambio es de agent cumple agente: y -agente:.
-func (f Filters) AuthorOK(agent string) bool {
-	if f.Agent != "" && !strings.EqualFold(agent, f.Agent) {
+// AuthorOK dice si un archivo cumple agente: y -agente: según de quién es su último cambio: quien lo entró y, si vino de una
+// propuesta, también quien la propuso.
+func (f Filters) AuthorOK(agents ...string) bool {
+	is := func(name string) bool {
+		return slices.ContainsFunc(agents, func(a string) bool { return strings.EqualFold(a, name) })
+	}
+	if f.Agent != "" && !is(f.Agent) {
 		return false
 	}
-	return !slices.ContainsFunc(f.NotAgents, func(a string) bool { return strings.EqualFold(a, agent) })
+	return !slices.ContainsFunc(f.NotAgents, is)
 }
 
 // Topes de los filtros que escribe la gente: cada uno se prueba contra cada ruta del árbol.

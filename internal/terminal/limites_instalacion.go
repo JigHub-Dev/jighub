@@ -12,7 +12,7 @@ var ordenLimitesInstalacion = orden{ruta: "instalacion limites", hacer: (*petici
 	ayuda: "Los límites de peticiones por minuto de la instalación: lo que rige, lo configurado y lo puesto. Solo para quien la\nadministra, con un token sin recortar."}
 
 var ordenLimitePoner = orden{ruta: "instalacion limites poner", args: "<límite> <peticiones por minuto>", n: 2, hacer: (*peticion).instalacionLimitePoner,
-	ayuda: "Cambia un límite (web, token, anonymous, org_agents, org o mcp) sin reiniciar; 0 es sin tope donde se admite.\nPide un token sin recortar que lleve instance.manage."}
+	ayuda: "Cambia un límite (web, token, account, anonymous, org_agents, org o mcp) sin reiniciar; 0 es sin tope donde se admite.\nPide un token sin recortar que lleve instance.manage."}
 
 var ordenLimiteQuitar = orden{ruta: "instalacion limites quitar", args: "<límite>", n: 1, hacer: (*peticion).instalacionLimiteQuitar,
 	ayuda: "Devuelve un límite a lo configurado en el servidor. Pide un token sin recortar que lleve instance.manage."}

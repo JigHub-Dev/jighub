@@ -152,7 +152,7 @@ func TestChecksAPI(t *testing.T) {
 	if code, obj, _ := f.send("POST", base+"/changes/2/checks", ci, `{"name":"x","state":"success","salida":"`+strings.Repeat("a", 1<<20)+`"}`); code != 413 || errCode(obj) != "too_large" {
 		t.Fatalf("enorme: %d %v", code, obj)
 	}
-	if code, obj, _ := f.send("GET", base+"/changes/2/checks/a%00b/history", "", ""); code != 404 {
+	if code, obj, _ := f.send("GET", base+"/changes/2/checks/a%00b/history", "", ""); code != 400 { // lo para antes la capa de texto no válido
 		t.Fatalf("nombre con byte nulo: %d %v", code, obj)
 	}
 	for _, cur := range []string{"bm8", "MDE5MDAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAw"} { // «no» y un id que no está

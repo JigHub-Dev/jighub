@@ -97,7 +97,7 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 	if r.RequestedTokenType == TypeJWT {
 		issued = TypeJWT
 	}
-	return ExchangeResponse{AccessToken: signed, IssuedTokenType: issued, TokenType: "Bearer", ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope}, nil
+	return ExchangeResponse{AccessToken: signed, IssuedTokenType: issued, TokenType: "Bearer", ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, account: claims.UID}, nil
 }
 
 // PackageActor identifica a quien presenta en el registro un token de CI. ErrInvalidToken no distingue el motivo.

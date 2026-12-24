@@ -160,6 +160,7 @@ func New(d Deps) http.Handler {
 			return
 		}
 		if errors.Is(err, tokens.ErrInvalidToken) {
+			tope.Refused(r.Context(), tope.ByHeader)
 			if retry, ok := d.Rejected(r.Context(), ip); !ok {
 				failBadTokens(w, d.RejectedLimit, int(retry/time.Second)+1)
 				return
@@ -173,6 +174,7 @@ func New(d Deps) http.Handler {
 			fail(w, http.StatusInternalServerError, "server_error", "No se pudo validar el token.")
 			return
 		}
+		tope.Proven(r.Context(), tope.ByHeader, pr.Actor.ID.String())
 		if retry, over, ok := d.Allow(r.Context(), pr); !ok {
 			secs := strconv.Itoa(int(retry/time.Second) + 1)
 			w.Header().Set("Retry-After", secs)

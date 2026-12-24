@@ -50,6 +50,9 @@ func ShellProps(ctx context.Context, p Page, island string) ui.ShellProps {
 			sp.Flash, sp.FlashKind, sp.FlashFijo = notice, "aviso", true
 		}
 	}
+	if p.Proj != nil && sp.Flash == "" && Blocked(ctx, p.Proj.Project.ID) {
+		sp.Flash, sp.FlashKind, sp.FlashFijo = BlockedMessage, "peligro", true
+	}
 	if p.Proj != nil {
 		sp.Privado = p.Proj.Project.Visibility != authz.VisPublic
 		data := navDataOf(ctx)
@@ -84,8 +87,15 @@ func StatusProps(ref ProjectRef, st Status) ui.StatusProps {
 		SinRunner: st.SinRunner() && !st.SinConexion, SinMaquinas: st.SinConexion && st.PendienteSinRunner(),
 		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos",
 	}
+	var held []string
 	if st.Held > 0 {
-		sp.Held, sp.HeldHref = Plural(st.Held, "cambio sin revertir", "cambios sin revertir"), ref.Base()+"/verificacion"
+		held = append(held, Plural(st.Held, "cambio sin revertir", "cambios sin revertir"))
+	}
+	if st.Back > 0 {
+		held = append(held, Plural(st.Back, "cambio revertido que vuelve en parte", "cambios revertidos que vuelven en parte"))
+	}
+	if len(held) > 0 {
+		sp.Held, sp.HeldHref = strings.Join(held, " y "), ref.Base()+"/verificacion"
 	}
 	if st.Incident {
 		sp.Incident = "El tronco está roto: hay un incidente abierto."
@@ -167,7 +177,7 @@ func TrunkRows(base string, rows []TrunkRow, x TrunkExtra) []ui.TrunkRowProps {
 	out := make([]ui.TrunkRowProps, 0, len(rows))
 	for _, r := range rows {
 		p := ui.TrunkRowProps{
-			Tx: int(r.Tx), Agent: r.Agent, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
+			Tx: int(r.Tx), Agent: r.Agent, Aparte: r.Aparte, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
 			When: r.At, Files: r.Files, Declared: r.State.Declared, State: r.State.Kind, RevertOf: int(r.RevertOf), Green: r.IsGreen,
 			Labels: labelPropsList(x.Labels[r.Tx]), Comments: x.Comments[r.Tx], Task: mensaje.SinCorreos(r.Task), Chain: r.Chain, Markers: x.Markers[r.Tx],
 		}
@@ -186,7 +196,7 @@ func PillKind(state string) string {
 	switch state {
 	case "probado":
 		return "ok"
-	case "revertido":
+	case "revertido", "en-rojo":
 		return "peligro"
 	}
 	return "neutro"
@@ -207,6 +217,8 @@ func StateIcon(kind string) string {
 		return "circle-check"
 	case "revertido", "reversion":
 		return "undo-2"
+	case "en-rojo":
+		return "circle-x"
 	}
 	return "circle-dashed"
 }
@@ -229,7 +241,8 @@ func LinkVerb(kind string, out bool) string {
 	m := map[string][2]string{
 		"follows": {"Sigue a", "Lo sigue"}, "fixes": {"Arregla", "Lo arregla"}, "relates": {"Relacionado con", "Relacionado con"},
 		"reverts": {"Revierte", "Revertido por"}, "reapplies": {"Reaplica", "Reaplicado por"}, "repairs": {"Repara", "Reparado por"},
-		"batch-with": {"Entró con", "Entró con"},
+		"batch_with": {"Entró en el mismo lote que", "Entró en el mismo lote que"},
+		"resolves_conflict_with": {"Resolvió el choque con", "Su choque lo resolvió"},
 	}
 	if v, ok := m[kind]; ok {
 		if out {

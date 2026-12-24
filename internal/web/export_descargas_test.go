@@ -2,6 +2,8 @@ package web
 
 import "github.com/google/uuid"
 
+var CleanPath = cleanPath
+
 // Ganchos para las pruebas externas de descargas (code_descargas_test.go): bajar los topes y ocupar un puesto.
 
 func (s *Server) SetDescargaTopes(bytes int64, files, simult int) {

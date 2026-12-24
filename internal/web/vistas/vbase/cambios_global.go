@@ -41,7 +41,8 @@ type GlobalChangeRow struct {
 	Motive string
 	Task   string
 	At     time.Time
-	Notes  bool // la coincidencia está en las notas largas
+	Notes  bool   // la coincidencia está en las notas largas
+	Aparte string // como en TrunkRow
 	// Refs son las referencias automáticas del motivo, que ya es un enlace: van a su lado.
 	Refs templ.Component
 }

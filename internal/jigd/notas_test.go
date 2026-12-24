@@ -58,7 +58,8 @@ func TestRealNotaPorElSocket(t *testing.T) {
 	}
 }
 
-// Por red jig firma con el `sub` del token: es de quien revisa aunque el cuerpo diga otra cosa.
+// Por red jig firma con el `sub` del token: es de quien revisa aunque el cuerpo diga otra cosa. En la sesión propia de una
+// persona, jig desde @517 deja lo que nombre el cuerpo debajo de ella (`ana/otra`); uno anterior lo descarta.
 func TestRealNotaPorRed(t *testing.T) {
 	jigdtest.Binary(t)
 	ctx := context.Background()
@@ -80,7 +81,12 @@ func TestRealNotaPorRed(t *testing.T) {
 	if _, err := c.Note(ctx, "notas", 1, "review-ok", "bien", "otra"); err != nil {
 		t.Fatal(err)
 	}
-	if got := notesOf(t, jigd.New(jd.Socket), "notas", 1); len(got) != 1 || got[0].Agent != "ana" {
+	// Lo que manda jighub: la misma cuenta del token, que queda tal cual.
+	if _, err := c.Note(ctx, "notas", 1, "info", "mío", "ana"); err != nil {
+		t.Fatal(err)
+	}
+	got := notesOf(t, jigd.New(jd.Socket), "notas", 1)
+	if len(got) != 2 || got[0].Agent != "ana" && got[0].Agent != "ana/otra" || got[1].Agent != "ana" {
 		t.Fatalf("nota por red: %+v", got)
 	}
 }

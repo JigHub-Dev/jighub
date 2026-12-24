@@ -38,6 +38,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 	pg := vbase.AuthPage{Title: "Entrar", Origin: s.origin, Providers: s.providerLinks(""), SSO: s.ssoAvailable(r.Context()), Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
 	pg.Signup = s.signupPolicy(r.Context())
+	pg.NoPasskeys = !s.auth.Passkeys()
 	s.render(w, r, http.StatusOK, vtrabajo.LoginPage(pg))
 }
 
@@ -53,7 +54,15 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 	}
 	pg := vbase.AuthPage{Title: "Crear al dueño", Origin: s.origin}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
+	pg.NoPasskeys = !s.auth.Passkeys()
 	s.render(w, r, http.StatusOK, vtrabajo.SetupPage(pg))
+}
+
+// noticeNoPasskeys avisa, en las pantallas que acaban pidiendo una passkey, de que aquí no las hay.
+func (s *Server) noticeNoPasskeys(pg *vbase.AuthPage) {
+	if !s.auth.Passkeys() && pg.Notice == "" {
+		pg.NoticeKind, pg.Notice = "aviso", auth.ErrSinPasskeys.Error()
+	}
 }
 
 var errCeremonyMissing = errors.New("falta la ceremonia: empieza de nuevo")

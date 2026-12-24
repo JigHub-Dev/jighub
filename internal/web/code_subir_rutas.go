@@ -2,7 +2,6 @@ package web
 
 import (
 	"jighub/internal/escritura"
-	"jighub/internal/udiff"
 )
 
 // Qué rutas admite la subida desde el navegador, qué se deja fuera, qué parece un secreto y qué rutas de un mismo envío chocan
@@ -19,10 +18,7 @@ var (
 	uploadSkipped    = escritura.Skipped
 	uploadSkipWhy    = escritura.SkipWhy
 	checkUploadPath  = escritura.CheckUploadPath
-	secretName       = escritura.SecretName
 	secretLine       = escritura.SecretLine
-	blockedName      = udiff.BlockedName
-	blockedWhy       = udiff.BlockedWhy
 	uploadPathLimit  = escritura.PathLimit
 	uploadPathsLimit = escritura.PathsLimit
 	uploadClashes    = escritura.Clashes

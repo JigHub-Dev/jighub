@@ -31,8 +31,8 @@ type querier interface {
 
 // El rango «ruta/» … «ruta0» es lo de dentro de una carpeta y usa los índices (los paréntesis hacen falta: ~>=~ y ||
 // tienen la misma precedencia). Las importaciones no cuentan: quien trae la historia no la escribió.
-const pathAuthorsSQL = `WITH latest AS (
-  SELECT i.agent, coalesce(i.human, '') AS human, i.tx, i.landed_at FROM trunk_index i
+var pathAuthorsSQL = `WITH latest AS (
+  SELECT ` + AgenteSQL("i") + ` AS agent, coalesce(i.human, '') AS human, i.tx, i.landed_at FROM trunk_index i
   WHERE i.project_id = $1 AND i.tx <= $2 AND i.kind <> 'import'
     AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx
         AND (t.path = $3 OR (t.path ~>=~ ($3 || '/') AND t.path ~<~ ($3 || '0'))))
@@ -64,7 +64,7 @@ type RecentChange struct {
 	LandedAt            time.Time
 }
 
-const recentChangesSQL = `SELECT i.tx, i.kind, i.agent, i.motive, i.landed_at FROM trunk_index i
+var recentChangesSQL = `SELECT i.tx, i.kind, ` + AgenteSQL("i") + `, i.motive, i.landed_at FROM trunk_index i
 WHERE i.project_id = $1 AND i.tx <= $2 AND i.kind <> 'import'
   AND EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = i.project_id AND t.tx = i.tx
       AND (t.path = $3 OR (t.path ~>=~ ($3 || '/') AND t.path ~<~ ($3 || '0'))))

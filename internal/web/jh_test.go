@@ -55,6 +55,15 @@ func TestServeJH(t *testing.T) {
 	}
 }
 
+// Sin Caddy delante (Docker, Kubernetes), /install.sh no puede dar 404: es la orden de instalar jig que enseña la web.
+func TestInstallShMandaAlInstaladorPublicadoDeJig(t *testing.T) {
+	w := httptest.NewRecorder()
+	serveJH("", "https://jighub.test", http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("GET", "/install.sh", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != jigInstaller {
+		t.Errorf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+}
+
 // Instalado fuera del PATH, el instalador da la orden que lo arregla y la siguiente funciona tal como sale.
 func TestInstaladorDeJHDiceComoSeguir(t *testing.T) {
 	system := map[string]string{"linux": "linux", "darwin": "macos"}[runtime.GOOS]

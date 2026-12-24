@@ -227,6 +227,8 @@ func TestCodeTextSearchIndexingPoll(t *testing.T) {
 	b := body(e.get(t, B+"&q=aguja"))
 	mustContain(t, "indexando", b, "Indexando @2", `hx-get="`, `hx-trigger="load delay:1500ms"`, "<progress", `aria-busy="true"`, "contenidos")
 	notContain(t, "indexando", b, "45 coincidencias")
+	// Se leen por tandas: una petición cortada no guarda la tanda a medias, así que el sondeo necesita que quepa entera.
+	web.SetTextIndexBudget(5 * time.Second)
 	// el sondeo pide el fragmento (sin la página entera)
 	var last string
 	for i := 0; i < 60; i++ {

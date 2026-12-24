@@ -23,6 +23,7 @@ func (a *API) SetLimits(l *ritmo.Live) { a.limits = l }
 
 // Los límites que rigen ahora: lo que puso la administración o, si no, la configuración.
 func (a *API) tokenLimit() int     { return a.limits.Value(ritmo.Token, a.d.TokenPerMinute) }
+func (a *API) accountLimit() int   { return a.limits.Value(ritmo.Account, a.d.AccountPerMinute) }
 func (a *API) anonLimit() int      { return a.limits.Value(ritmo.Anonymous, a.d.AnonPerMinute) }
 func (a *API) orgAgentsLimit() int { return a.limits.Value(ritmo.OrgAgents, a.orgAgentsPerMinute) }
 func (a *API) orgLimit() int       { return a.limits.Value(ritmo.Org, a.orgPerMinute) }
@@ -67,6 +68,7 @@ func (a *API) writeInstanceLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	configured := ritmo.Configured(a.d.TokenPerMinute, a.d.AnonPerMinute, a.orgAgentsPerMinute, a.orgPerMinute)
+	configured[ritmo.Account] = a.d.AccountPerMinute
 	out := instanceLimitsJSON{Limits: []instanceLimitJSON{}}
 	for _, s := range ritmo.Statuses(configured, overrides) {
 		out.Limits = append(out.Limits, instanceLimitJSON{Key: s.Key, Description: s.What, PerMinute: s.Effective, Configured: s.Configured,

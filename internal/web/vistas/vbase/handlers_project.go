@@ -39,6 +39,9 @@ type Page struct {
 	Meta *ui.Meta
 }
 
+// ProjectArchived: la página es de un proyecto archivado, que es de solo lectura: no ofrece nada que escriba.
+func (p Page) ProjectArchived() bool { return p.Proj != nil && p.Proj.Project.ArchivedAt.Valid }
+
 // Crumb es una miga de pan.
 type Crumb struct {
 	Label string
@@ -61,6 +64,8 @@ type AuthPage struct {
 	// Abuse: hay un contacto de abuso que enseñar.
 	Terms string
 	Abuse bool
+	// NoPasskeys: la dirección es una IP y ahí no hay passkeys (auth/sin_dominio.go).
+	NoPasskeys bool
 }
 
 // TrunkVM es el dato de la pestaña Tronco.

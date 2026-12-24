@@ -18,6 +18,16 @@ import (
 // MaxOrgName es el largo del nombre visible de una organización.
 const MaxOrgName = 100
 
+// orgNameFits dice si un nombre visible, ya sin saltos de línea, cabe y no lleva control ni marcas de dirección (Cf).
+func orgNameFits(name string) bool {
+	return utf8.RuneCountInString(name) <= MaxOrgName &&
+		!strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+}
+
+func errOrgNameShape() error {
+	return atField(invalid("El nombre visible va en una línea de hasta %d caracteres.", MaxOrgName), badOrgName)
+}
+
 // CleanOrgName valida un nombre visible sin guardarlo. Vacío es el nombre corto. El que ya tiene pasa siempre: guardar el
 // resto de la página no obliga a cambiarlo.
 func (s *Service) CleanOrgName(ctx context.Context, c Caller, org store.Organization, raw string) (string, error) {
@@ -27,9 +37,8 @@ func (s *Service) CleanOrgName(ctx context.Context, c Caller, org store.Organiza
 		return name, nil
 	case name == "":
 		return org.Slug, nil
-	// Cf: marcas de dirección y caracteres que no se ven.
-	case utf8.RuneCountInString(name) > MaxOrgName || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }):
-		return "", atField(invalid("El nombre visible va en una línea de hasta %d caracteres.", MaxOrgName), badOrgName)
+	case !orgNameFits(name):
+		return "", errOrgNameShape()
 	}
 	if !c.Actor.Admin {
 		if err := CheckAccountName(ctx, s.q, name, org.Slug); err != nil {

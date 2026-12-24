@@ -207,7 +207,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 		return
 	}
-	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, SinCheck: res.CheckSkipped}
+	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, Already: res.AlreadyOpen, SinCheck: res.CheckSkipped}
 	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.replace", What: motive,
 		Detail: map[string]any{"files": len(plan.Files), "matches": plan.Matches, "base": plan.Tx}, Flash: "edit-entro"})
 }

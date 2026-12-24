@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/jigd"
 	"jighub/internal/obs"
 )
 
@@ -220,11 +221,19 @@ func (w *writer) complete(id string) (body []byte, code, applied string, ok bool
 		return body, "", "", false
 	}
 	code, _ = e["code"].(string)
+	// Se quedó sin jigd a medias: no es un fallo sin explicación, y quien pide tiene que saber si pudo quedar hecho.
+	if lost := jigd.Unanswered(w.r.Context()); lost != nil && code == "server_error" {
+		w.status, code = http.StatusServiceUnavailable, "unavailable"
+		if jigd.MaybeDone(lost) {
+			w.status, code = http.StatusBadGateway, "unknown_outcome"
+		}
+		e["code"], e["message"] = code, jigd.Plain(lost)
+	}
 	m := w.r.Method
 	reads := m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 	applied = Quiza
 	// En /mcp un 5xx sale antes de llegar a ninguna herramienta.
-	if reads || w.r.URL.Path == "/mcp" || nothingDone[code] {
+	if reads || w.r.URL.Path == "/mcp" || nothingDone[code] || jigd.NothingSent(w.r.Context()) {
 		applied = No
 	}
 	key := w.r.Header.Get("Idempotency-Key")

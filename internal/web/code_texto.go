@@ -107,7 +107,7 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	defer release()
-	q := histtexto.Query{Text: vm.Q, Path: rel, Tx: rf.Tx, Re: re, Agent: vm.Agent, Since: since, Until: until}
+	q := histtexto.Query{Text: vm.Q, Path: rel, Tx: rf.Tx, Re: re, Agent: vm.Agent, Since: since, Until: until, Proposed: s.proposedBy(ctx, p, vm.Agent)}
 	if rel != "" {
 		info, err := s.catMemo(ctx, p, rf.Tx, rel)
 		switch {

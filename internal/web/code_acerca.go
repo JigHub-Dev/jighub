@@ -450,7 +450,12 @@ func (c *caminante) carpeta(ctx context.Context, e vcodigo.Entry) (lenguajes.Des
 	case <-ctx.Done():
 		return lenguajes.Desglose{}, ctx.Err()
 	}
-	sub, err := c.s.treeSeen(ctx, c.p, c.tx, e.Path)
+	var sub []vcodigo.Entry
+	// Un recorrido del árbol entero es un trabajo masivo: a su turno, y si jig está ocupado espera.
+	err := jigd.Paced(ctx, func() (err error) {
+		sub, err = c.s.treeSeen(ctx, c.p, c.tx, e.Path)
+		return err
+	})
 	<-c.sem
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

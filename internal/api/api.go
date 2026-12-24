@@ -45,6 +45,7 @@ import (
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/ritmo"
+	"jighub/internal/runners"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -63,6 +64,8 @@ type Deps struct {
 	Quota *quota.Service
 	// Peticiones por minuto: por token (600 si es 0) y por IP para quien no manda token (60 si es 0).
 	TokenPerMinute int
+	// AccountPerMinute es el techo de una persona con todos sus tokens y agentes (ritmo.DefaultAccount si es 0).
+	AccountPerMinute int
 	// Version sale en info.version de la especificación OpenAPI.
 	Version       string
 	AnonPerMinute int
@@ -74,6 +77,8 @@ type Deps struct {
 	Sessions *aparatos.Service
 	// Activity dice qué hizo un agente (agente_actividad.go). nil: esas rutas contestan 503.
 	Activity *bitacora.Service
+	// Runners pregunta a jigd por las máquinas antes de enseñarlas (maquinas_estado.go). nil: salen con lo anotado.
+	Runners *runners.Service
 	// DB y SecretKey (la clave maestra) guardan las `Idempotency-Key` (idempotencia.go, commits.go).
 	DB        store.DBTX
 	SecretKey []byte
@@ -214,6 +219,9 @@ func (a *API) Routes() []string { return append([]string{}, a.routes...) }
 func New(d Deps) *API {
 	if d.TokenPerMinute <= 0 {
 		d.TokenPerMinute = defaultTokenPerMinute
+	}
+	if d.AccountPerMinute <= 0 {
+		d.AccountPerMinute = ritmo.DefaultAccount
 	}
 	if d.AnonPerMinute <= 0 {
 		d.AnonPerMinute = defaultAnonPerMinute
@@ -490,6 +498,7 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 		}
 		if err != nil {
 			if errors.Is(err, tokens.ErrInvalidToken) {
+				tope.Refused(r.Context(), tope.ByHeader)
 				// Quien prueba tokens al azar tiene el ritmo de un anónimo, y pasado el tope ya no llena la auditoría.
 				if retry, allowed := a.BadToken(c.ip); !allowed {
 					obs.CountRateLimited(obs.LimiterAPI)
@@ -508,6 +517,7 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 		}
 		c.actor, c.token = pr.Actor, &pr
 		c.payer, c.payerOrg = a.payer(r.Context(), pr)
+		tope.Proven(r.Context(), tope.ByHeader, c.payer.String())
 	}
 	remember(w, c) // para decir dónde mirar si luego no está (errores_accionables.go)
 	a.rememberPolicy(w, r, c)
@@ -540,6 +550,9 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 		scope := "token"
 		if c.token == nil {
 			scope = "anonymous"
+		}
+		if got.account {
+			scope = "account"
 		}
 		failDetails(w, http.StatusTooManyRequests, "rate_limited", got.over+" Espera "+wait+" s.", rateOf(scope, got.limit, got.reset, atoi(wait)))
 		return c, false
@@ -626,11 +639,18 @@ func (c caller) signed(r *http.Request) *http.Request {
 }
 
 func (a *API) deny(w http.ResponseWriter, r *http.Request, c caller, act authz.Action, kind, id string) {
+	a.denyAfter("", w, r, c, act, kind, id)
+}
+
+// denyAfter es deny con una frase delante del mensaje, para cuando el permiso solo no explica el «no».
+func (a *API) denyAfter(lead string, w http.ResponseWriter, r *http.Request, c caller, act authz.Action, kind, id string) {
 	a.au.Log(r.Context(), audit.Event{Action: audit.AccessDenied, ResourceKind: kind, ResourceID: id, Result: audit.Denied, IP: c.ip,
 		Detail: map[string]any{"acción": string(act), "origen": "api"}}.By(c.actor))
 	msg, details := a.denialOf(c, act)
 	if kind == "project" {
 		msg, details = a.withOwnRole(r, c, act, id, msg, details)
+	} else {
+		msg, details = a.boundedForOrg(r, c, act, msg, details)
 	}
 	if details.Reason == "role" { // contar como nadie por una política no se arregla con un rol
 		if what, d := a.orgPolicy(r, c); d != nil {
@@ -640,7 +660,7 @@ func (a *API) deny(w http.ResponseWriter, r *http.Request, c caller, act authz.A
 	if c.actor.Unmarked && details.Reason == "role" {
 		msg += " " + authz.NeedsAdminMark
 	}
-	failDetails(w, http.StatusForbidden, "forbidden", msg, details)
+	failDetails(w, http.StatusForbidden, "forbidden", lead+msg, details)
 }
 
 // ---- formas de respuesta ----
@@ -767,7 +787,7 @@ func (a *API) projectView(ctx context.Context, c caller, org store.Organization,
 		j.ClosedInJig = err == nil && !public
 	}
 	if detail {
-		j.ReceiveOnly = p.JigdUnlinkedName == nil && a.t.JD.ReceiveOnly(ctx, p.JigdProject)
+		j.ReceiveOnly = p.JigdUnlinkedName == nil && a.t.JD.ReceiveOnlyNow(ctx, p.JigdProject)
 		j.Sections = &sectionsJSON{Issues: !p.IssuesOff, Wiki: !p.WikiOff, Discussions: p.DiscussionsOn,
 			WikiReadOnly: secciones.ReadOnly(p, secciones.Wiki), DiscussionsReadOnly: secciones.ReadOnly(p, secciones.Discussions)}
 		if role, err := a.d.Authz.ProjectRole(ctx, c.actor, authz.ProjectRes(p)); err == nil {

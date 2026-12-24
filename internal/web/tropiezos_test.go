@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,6 +85,10 @@ func TestCutsAndStatsAgainstRealJigd(t *testing.T) {
 	}
 	if w := post(t, e, resolve, "tx=999"); w.Header().Get("Location") != "/equipo/jig/enjambre/tropiezos?r=tx" {
 		t.Errorf("cambio que no existe: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	all, _, err := client.Cuts(ctx, "jig", "all", "")
+	if err != nil || slices.ContainsFunc(all, func(c jigd.Cut) bool { return c.Op == "cuts_resolve" }) {
+		t.Fatalf("un número que no existe no deja un tropiezo: %+v %v", all, err)
 	}
 	if w := post(t, e, resolve, "tx=%40"+strings.TrimSpace(itoa(int64(tx)))+"&nota=arreglado"); w.Header().Get("Location") != "/equipo/jig/enjambre/tropiezos?r=resuelto" {
 		t.Fatalf("resolver: %d %s %s", w.Code, w.Header().Get("Location"), body(w))

@@ -235,7 +235,19 @@ func (p *peticion) propio(cola, metodo string, cuerpo any, dicho string) error {
 func (p *peticion) destacar() error { return p.propio("/star", http.MethodPut, nil, "Destacaste %s.") }
 
 func (p *peticion) destacarQuitar() error {
-	return p.propio("/star", http.MethodDelete, nil, "Quitaste el destacado de %s.")
+	base, err := p.proyecto(0)
+	if err != nil {
+		return err
+	}
+	return hecho(p, http.MethodDelete, base+"/star", nil, nil, func(x struct {
+		Project string   `json:"project"`
+		Lists   []string `json:"removed_from_lists"`
+	}) {
+		p.di("Quitaste el destacado de %s.", linea(x.Project))
+		if len(x.Lists) > 0 {
+			p.di("Salió de tus listas: %s", linea(strings.Join(x.Lists, ", ")))
+		}
+	})
 }
 
 func (p *peticion) observar() error {

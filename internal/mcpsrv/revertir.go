@@ -17,6 +17,8 @@ type revertChangesInput struct {
 	Reason  string `json:"reason,omitempty" jsonschema:"con confirm: por qué se revierten, en una línea; queda para siempre en la historia"`
 	Seen    string `json:"seen,omitempty" jsonschema:"con confirm: el «seen» que dio la vista previa"`
 	Trunk   string `json:"trunk,omitempty" jsonschema:"tronco de versión de esos @N; sin él, principal"`
+	// AllowMassDelete: ver move_files.
+	AllowMassDelete bool `json:"allow_mass_delete,omitempty" jsonschema:"con confirm: confirma un borrado que jig frenó por grande (mass_delete)"`
 	textInput
 	idemInput
 }
@@ -46,6 +48,8 @@ type revertChangesStep struct {
 	WaitsFor uint64   `json:"waits_for"`
 	By       uint64   `json:"by"`
 	Reason   string   `json:"reason"`
+	// MassDeleteFiles: ver revertStep en la API.
+	MassDeleteFiles int `json:"mass_delete_files"`
 }
 
 var revertStateNames = map[string]string{
@@ -65,6 +69,9 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 	body := map[string]any{"changes": in.Changes, "dry_run": !in.Confirm}
 	if in.Confirm {
 		body["motive"], body["seen"] = in.Reason, strings.TrimSpace(in.Seen)
+		if in.AllowMassDelete {
+			body["allow_mass_delete"] = true
+		}
 	}
 	if trunk := strings.TrimSpace(in.Trunk); trunk != "" {
 		body["trunk"] = trunk
@@ -87,6 +94,7 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 		t.line("Vista previa, no se escribió nada. Se revierten uno a uno, del más nuevo al más viejo.")
 	}
 	t.open()
+	braked := 0
 	for _, c := range d.Changes {
 		state := revertStateNames[c.State]
 		switch {
@@ -107,6 +115,10 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 		}
 		if c.Reason != "" {
 			t.line("  %s", t.path(c.Reason))
+		}
+		if c.MassDeleteFiles > 0 {
+			braked += c.MassDeleteFiles
+			t.line("  borra %d archivos y jig lo frena por grande", c.MassDeleteFiles)
 		}
 		if len(c.Files) > 0 {
 			paths := make([]string, len(c.Files))
@@ -140,6 +152,8 @@ func (s *session) revertChanges(ctx context.Context, in revertChangesInput) (str
 	case in.Confirm:
 	case d.Blocker != "":
 		t.line("No se puede confirmar: %s", t.path(d.Blocker))
+	case braked > 0:
+		t.line("Borra %d archivos y jig lo frena por grande. Si es a propósito: repite con confirm=true, reason, seen=%q y allow_mass_delete=true.", braked, d.Seen)
 	default:
 		t.line("Para revertir: repite con confirm=true, reason y seen=%q.", d.Seen)
 	}

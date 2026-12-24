@@ -30,6 +30,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
@@ -394,13 +395,14 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 		why[p.Path] = p.Why
 	}
 	tree := escritura.NewTree(s.jd, ref.Project.JigdProject, tip)
+	rule := reglaclaves.For(r.Context(), s.jd, ref.Project.JigdProject)
 	reply := uploadReviewReply{Base: tip, Items: []uploadReviewItem{}}
 	var zonePaths []string
 	for i, f := range req.Files {
 		p := paths[i]
 		it := uploadReviewItem{Path: f.Path, Why: why[p]} // la página reconoce cada archivo por la ruta que mandó
-		if it.Why == "" && blockedName(p) {
-			it.Why = blockedWhy(p)
+		if it.Why == "" && rule.Blocks(p) {
+			it.Why = rule.Why(p)
 		}
 		if it.Why == "" {
 			t, err := tree.Target(ctx, p)
@@ -409,7 +411,7 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 				fail(http.StatusServiceUnavailable, jigd.Plain(err))
 				return
 			}
-			it.Replace, it.Why, it.Secret = t.Replaces, t.Why, secretName(p)
+			it.Replace, it.Why, it.Secret = t.Replaces, t.Why, rule.AsksName(p)
 			if f.Size > limits.FileBytes {
 				it.Why = fmt.Sprintf("Pesa %s y el máximo por archivo es %s. %s", vbase.HumanSize(f.Size), vbase.HumanSize(limits.FileBytes), uploadBigFix)
 			}
@@ -495,6 +497,7 @@ type uploadForm struct {
 	Replace map[string]bool // rutas cuyo reemplazo se confirmó
 	Secrets map[string]bool // posibles secretos que se confirmó subir
 	Files   []uploadFile
+	Rule    reglaclaves.Rule // la del proyecto, preguntada antes de leer
 }
 
 func (f uploadForm) total() (n int64) {
@@ -507,8 +510,8 @@ func (f uploadForm) total() (n int64) {
 // readUpload lee el formulario por partes. El contenido va a archivos de dir; nunca entero en memoria. Ante un fallo sigue
 // leyendo los campos (sin guardar más archivos) para devolver el motivo ya escrito. Sin JavaScript no hay campo `ruta`: cada
 // archivo va a la carpeta `carpeta` con su nombre.
-func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimits, gate func(int64) error) (uploadForm, *uploadFail) {
-	f := uploadForm{Replace: map[string]bool{}, Secrets: map[string]bool{}}
+func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimits, gate func(int64) error, rule reglaclaves.Rule) (uploadForm, *uploadFail) {
+	f := uploadForm{Rule: rule, Replace: map[string]bool{}, Secrets: map[string]bool{}}
 	var fail *uploadFail
 	var oversize []vcodigo.UploadProblem
 	var total int64
@@ -574,8 +577,12 @@ func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimit
 						fail = uploadError(http.StatusRequestEntityTooLarge, "Los archivos pasan de %s en total. No se subió nada: súbelos en varias veces.", vbase.HumanSize(limits.Bytes))
 						continue
 					}
-					line, kind := scanUpload(p, sp.File, sp.Size)
-					f.Files = append(f.Files, uploadFile{Path: p, Content: sp, Secret: secretName(p) || kind != "", Line: line, Kind: kind})
+					var line int
+					var kind string
+					if rule.AsksContent(p) {
+						line, kind = scanUpload(p, sp.File, sp.Size, rule.Except(p))
+					}
+					f.Files = append(f.Files, uploadFile{Path: p, Content: sp, Secret: rule.AsksName(p) || kind != "", Line: line, Kind: kind})
 				}
 			}
 			continue
@@ -680,7 +687,7 @@ func diskBrake(int64) error {
 
 // scanUpload busca una clave en el archivo entero que se guardó como p. Sin línea pero con texto, no se pudo revisar: se
 // confirma igual que una clave.
-func scanUpload(p, file string, size int64) (line int, kind string) {
+func scanUpload(p, file string, size int64, except func(string) bool) (line int, kind string) {
 	if size > escritura.SecretScanMax {
 		return 0, escritura.Unscanned
 	}
@@ -688,7 +695,7 @@ func scanUpload(p, file string, size int64) (line int, kind string) {
 	if err != nil {
 		return 0, "el servidor no pudo leerlo para revisarlo"
 	}
-	return secretLine(p, b)
+	return secretLine(p, b, except)
 }
 
 func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -776,7 +783,7 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	defer os.RemoveAll(dir)
 
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(uploadReadTime + writeBudget))
-	f, fail := readUpload(body, params["boundary"], dir, limits, diskBrake)
+	f, fail := readUpload(body, params["boundary"], dir, limits, diskBrake, reglaclaves.For(ctx, s.jd, ref.Project.JigdProject))
 	if fail != nil {
 		answer(fail)
 		return
@@ -839,7 +846,6 @@ func (s *Server) uploadRecheck(ctx context.Context, r *http.Request, ref vbase.P
 // uploadOutcome es lo que pasó al subir.
 type uploadOutcome struct {
 	editOutcome
-	Warnings []string
 }
 
 // uploadSave vuelve a comprobarlo todo y entra los archivos en un solo cambio (o una sola propuesta).
@@ -861,8 +867,8 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 	}
 	var keyFiles []vcodigo.UploadProblem
 	for _, p := range paths {
-		if blockedName(p) {
-			keyFiles = append(keyFiles, vcodigo.UploadProblem{Path: p, Why: blockedWhy(p)})
+		if f.Rule.Blocks(p) {
+			keyFiles = append(keyFiles, vcodigo.UploadProblem{Path: p, Why: f.Rule.Why(p)})
 		}
 	}
 	if len(keyFiles) > 0 {
@@ -881,6 +887,27 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 	}
 	if base > tip {
 		return none, uploadError(http.StatusUnprocessableEntity, "El @%d de la revisión no existe: el tronco va en @%d. Vuelve a cargar la página.", base, tip)
+	}
+	var keyed, keyedAt []string
+	since := f.Rule.Since(escritura.Before(ctx, s.jd, ref.Project.JigdProject, base))
+	for _, x := range f.Files {
+		if x.Line == 0 || !since.Strict() {
+			continue
+		}
+		where := escritura.SecretAt(x.Path, x.Line, x.Kind)
+		if data, err := x.Content.Bytes(); err == nil {
+			where = escritura.KeyIn(since, x.Path, data)
+		}
+		if where != "" { // la que el archivo ya traía solo pide confirmarse
+			keyed, keyedAt = append(keyed, x.Path), append(keyedAt, where)
+		}
+	}
+	if no := escritura.Unconfirmable(f.Rule, keyed, keyedAt); no != nil {
+		fail := &uploadFail{Status: no.Status, Msg: no.Msg}
+		for _, p := range no.Problems {
+			fail.Problems = append(fail.Problems, vcodigo.UploadProblem{Path: p.Path, Why: p.Why})
+		}
+		return none, fail
 	}
 	tree := escritura.NewTree(s.jd, ref.Project.JigdProject, tip)
 	var bad, changed, suspect []vcodigo.UploadProblem
@@ -961,7 +988,7 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 	}
 	entered = true
 	s.registrarAutoria(ctx, ref.Project.ID, landed.Tx, u.ID, u.ID)
-	return uploadOutcome{editOutcome: editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped}, Warnings: filtro.Warnings(landed.Warnings)}, nil
+	return uploadOutcome{editOutcome: editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.Warnings(landed.Warnings)}}, nil
 }
 
 func (s *Server) uploadPropose(ctx context.Context, r *http.Request, ref vbase.ProjectRef, u store.User, f uploadForm, base uint64) (uploadOutcome, *uploadFail) {
@@ -990,7 +1017,7 @@ func (s *Server) uploadPropose(ctx context.Context, r *http.Request, ref vbase.P
 		s.logErr(r, err)
 		return uploadOutcome{}, uploadError(http.StatusServiceUnavailable, "%s", jigd.Plain(err))
 	}
-	return uploadOutcome{editOutcome: editOutcome{Proposal: pr.Number}}, nil
+	return uploadOutcome{editOutcome: editOutcome{Proposal: pr.Number, Already: pr.AlreadyOpen}}, nil
 }
 
 // secretWhy dice por qué se sospecha de un archivo: el archivo y la línea, nunca el valor.
@@ -1031,12 +1058,17 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref vbase.P
 	_ = json.Unmarshal(je.Details, &d)
 	out := &uploadFail{Status: http.StatusUnprocessableEntity}
 	switch {
+	case d.Reason == "scan":
+		out.Msg, _ = filtro.Refusal(err)
+		for _, x := range filtro.Findings(err) {
+			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: x.Path, Why: x.Why})
+		}
 	case je.Code == "BlockedPath" && len(d.Paths) > 0:
 		out.Msg = "jig no deja entrar estos archivos. No se subió nada: quítalos y vuelve a subir."
 		for _, p := range d.Paths {
 			why := "jig lo bloquea por seguridad. Quítalo de la selección."
-			if blockedName(p) {
-				why = blockedWhy(p)
+			if jig := reglaclaves.Today(); jig.Blocks(p) { // lo rechazó jig: se explica con su lista
+				why = jig.Why(p)
 			}
 			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: p, Why: why})
 		}
@@ -1140,7 +1172,7 @@ func (s *Server) uploadDone(ctx context.Context, w http.ResponseWriter, r *http.
 	case out.Proposal != 0:
 		detail["via"], detail["proposal"] = "proposal", out.Proposal
 		href = ref.Base() + "/propuestas/" + strconv.Itoa(out.Proposal)
-		s.setFlash(w, "prop-creada")
+		s.setFlash(w, propFlash(out.Already))
 	case out.Pending:
 		detail["pending"], detail["approval"] = true, out.Approval
 		href = ref.Base() + "/aprobaciones"

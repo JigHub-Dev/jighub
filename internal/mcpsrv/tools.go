@@ -17,6 +17,7 @@ import (
 	"jighub/internal/avisoref"
 	"jighub/internal/declarado"
 	"jighub/internal/enclaro"
+	"jighub/internal/firmado"
 )
 
 // add registra una herramienta que contesta texto. Un error sale como resultado con isError: el agente lo lee y corrige.
@@ -304,7 +305,7 @@ func register(srv *mcp.Server, s *session) {
 	add(srv, "search_code", "Buscar en todo el código", "Busca texto o regex en el código de todos los proyectos que alcanza tu token (último @N indexado), con quién cambió cada archivo y por qué. Dice lo que no miró; se sigue con after.", true, s.searchCode)
 	add(srv, "search_changes", "Buscar en los cambios", "Busca en motivos, tareas, notas y revisiones de los cambios @N de todos los proyectos a tu alcance: si algo ya se hizo, cuándo se quitó o quién tocó un archivo y por qué. Úsala antes de empezar.", true, s.searchChanges)
 	add(srv, "search_issues", "Buscar issues y propuestas", "Busca issues y propuestas, con sus comentarios, en todo lo que alcanza tu token: míralo antes de abrir un duplicado o repetir una propuesta. «is:propuesta autor:yo is:cambios-pedidos» son las tuyas por rehacer.", true, s.searchIssues)
-	addCreate(srv, "revert_changes", "Revertir varios cambios", "Revierte varios @N a la vez, del más nuevo al más viejo. Sin confirm solo dice qué pasaría; con confirm pide reason y el seen de la vista previa. Úsala solo si te pidieron revertir.", s.revertChanges)
+	addCreate(srv, "revert_changes", "Revertir varios cambios", "Revierte varios @N a la vez, del más nuevo al más viejo. Sin confirm solo dice qué pasaría; con confirm pide reason y el seen de la vista previa. Confirmar lo hace una persona: si eres un agente, se te dice a quién pedírselo. Úsala solo si te pidieron revertir.", s.revertChanges)
 	add(srv, "trunk_status", "Estado del tronco", "Sin change: punta, verde o rojo, incidente, últimas corridas y cambios. Con change: la ficha de ese @N (motivo, notas, archivos, verificación).", true, s.trunkStatus)
 	add(srv, "get_review", "Leer una revisión", "La revisión de un @N o una propuesta (di solo uno): qué cambia, veredictos y conversación. Con path, el diff del archivo con los números de línea que piden comment y review_proposal. Con summary, definiciones tocadas y riesgos por archivo. Con missing, lo que falta para unir.", true, s.getReview)
 	addCreate(srv, "answer_review", "Revisar un cambio", "Tu revisión de un @N ya entrado: ok, concern (reparo, con body), resolve (cierra el reparo review_id que pusiste tú; en los demás contesta «corregido en @N» con comment) o withdraw (retira tu ok; un reparo no se retira). No das ok a un cambio tuyo, de tu responsable o de otro agente suyo. No aprueba zonas protegidas. El body de ok y concern queda en la historia y no se puede borrar.", s.answerReview)
@@ -437,6 +438,7 @@ type change struct {
 	Review           string     `json:"review"`
 	CreatedAt        *time.Time `json:"created_at"`
 	declarado.Campos            // solo en un cambio subido con jig
+	firmado.Otros               // en lo unido desde una propuesta
 }
 
 // ---- herramientas ----
@@ -1152,7 +1154,7 @@ func (s *session) trunkStatus(ctx context.Context, in trunkInput) (string, error
 		t.line("\nÚltimos cambios:")
 		t.open()
 		for _, c := range cs.Data {
-			t.line("- @%d%s %s: %s (%d arch.)", c.Tx, c.Marcas(), t.inline(c.Agent, 80), t.inline(c.Motive, 140), c.Files)
+			t.line("- @%d%s %s: %s (%d arch.)", c.Tx, c.Marcas(), t.inline(c.Junto(c.Agent), 200), t.inline(c.Motive, 140), c.Files)
 		}
 		t.close()
 	}
@@ -1170,7 +1172,8 @@ type changeSheet struct {
 		Check *struct {
 			Command string `json:"command"` // si está, pasó: con el check en rojo un cambio no entra
 		} `json:"check"`
-		RevertedBy any `json:"reverted_by"`
+		RevertedBy any      `json:"reverted_by"`
+		Warnings   []string `json:"warnings"`
 	} `json:"server_saw"`
 	Changed []struct {
 		Path string `json:"path"`
@@ -1205,7 +1208,7 @@ func (s *session) changeSheet(ctx context.Context, t *text, base string, tx uint
 		}
 	}
 	t.open()
-	t.line("Agente: %s", t.inline(c.Agent, 80))
+	t.line("Agente: %s", t.inline(c.Junto(c.Agent), 200))
 	if c.CreatedAt != nil {
 		t.line("Fecha: %s", day(*c.CreatedAt))
 	}
@@ -1229,6 +1232,14 @@ func (s *session) changeSheet(ctx context.Context, t *text, base string, tx uint
 		t.line("Comprobación del servidor antes de unirlo: pasó")
 		t.open()
 		t.line("%s", t.inline(k.Command, 120))
+		t.close()
+	}
+	if len(c.Saw.Warnings) > 0 {
+		t.line("Avisos con que entró:")
+		t.open()
+		for _, w := range c.Saw.Warnings {
+			t.line("%s", t.inline(w, 300))
+		}
 		t.close()
 	}
 	if c.Saw.RevertedBy != nil {
@@ -1749,6 +1760,7 @@ func (s *session) proposeChange(ctx context.Context, in proposeInput) (string, e
 		Removed int      `json:"removed"`
 		URL     string   `json:"url"`
 		Dropped []string `json:"dropped"`
+		Already bool     `json:"already_open"`
 	}
 	path := base + "/proposals"
 	body := map[string]any{"title": in.Title, "body": in.Body, "base_tx": in.BaseTx, "files": in.Files, "patch": in.Patch, "draft": in.Draft, "note": in.Note}
@@ -1773,6 +1785,9 @@ func (s *session) proposeChange(ctx context.Context, in proposeInput) (string, e
 	}
 	t := newText(ctx, textInput{})
 	t.line("Propuesta #%d, versión %d (%s): %d archivos, +%d −%d. %s", p.Number, p.Version, enClaraF(p.State), p.Files, p.Added, p.Removed, p.URL)
+	if p.Already {
+		t.line("Ya estaba abierta con esto mismo: no se abrió otra.")
+	}
 	if len(p.Dropped) > 0 {
 		t.line("Esta versión ya no toca estos archivos de la anterior:")
 		t.open()
@@ -1786,8 +1801,8 @@ func (s *session) proposeChange(ctx context.Context, in proposeInput) (string, e
 		t.close()
 		t.line("Si no era a propósito, sube otra con version=%d y el cambio entero (los files de antes y los de ahora).", p.Version)
 	}
-	t.line("Síguela con get_review (proposal=%d, missing) o wait_for. Para otra versión: propose_change con proposal=%d y version=%d; sin proposal abrirías otra.", p.Number, p.Number, p.Version)
-	if in.Proposal == 0 {
+	t.line("Síguela con get_review (proposal=%d, missing) o wait_for. Para otra versión: propose_change con proposal=%d y version=%d; repetir sin proposal no la cambia.", p.Number, p.Number, p.Version)
+	if in.Proposal == 0 && !p.Already {
 		t.line("Si no debía abrirse: set_proposal_state con proposal=%d y action=close.", p.Number)
 	}
 	return t.finish(), nil

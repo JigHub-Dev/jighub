@@ -51,13 +51,16 @@ func tramosServer(t *testing.T, names []string, viejo bool) (s *Server, asked fu
 				var req struct {
 					ID   any
 					Args struct {
-						Limit int
-						After string
+						Project string
+						Limit   int
+						After   string
 					}
 				}
 				_ = json.Unmarshal(line, &req)
 				mu.Lock()
-				limits = append(limits, req.Args.Limit)
+				if req.Args.Project != "" { // el saludo (`ping`) no es un tramo de carpeta
+					limits = append(limits, req.Args.Limit)
+				}
 				mu.Unlock()
 				page := names
 				res := map[string]any{}

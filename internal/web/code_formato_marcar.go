@@ -14,6 +14,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -138,13 +139,14 @@ func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		}
 		return
 	}
-	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, SinCheck: res.CheckSkipped}
+	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, Already: res.AlreadyOpen, SinCheck: res.CheckSkipped}
 	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.format_only", What: req.Motive,
 		Detail: map[string]any{"tx_listed": vm.Tx, "listed": on}, Flash: "edit-entro"})
 }
 
 // saveRequest entra un envío al tronco o lo deja como propuesta.
 func (s *Server) saveRequest(ctx context.Context, ref vbase.ProjectRef, u store.User, req escritura.Request, lim escritura.Limits, direct bool) (escritura.Result, error) {
+	req.Rule = reglaclaves.For(ctx, s.jd, ref.Project.JigdProject).Since(escritura.Before(ctx, s.jd, ref.Project.JigdProject, req.Base))
 	if err := req.Check(lim); err != nil {
 		return escritura.Result{}, err
 	}

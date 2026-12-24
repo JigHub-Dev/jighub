@@ -15,15 +15,16 @@ import (
 	"jighub/internal/web"
 )
 
-// Los primeros pasos y la ayuda dicen el tope por subida de esta instalación; si no se sabe, no prometen ninguno.
+// Los primeros pasos y la ayuda dicen los topes de la instalación y no prometen uno por el total de la historia, que no lo
+// tiene: jig la manda contenido a contenido.
 func TestTopesDeSubidaSalenDeLaInstalacion(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		mb   int64
 		want string
 	}{
-		{"con tope", 128, "Admite hasta 128 MB por subida, 10 MB por archivo y 10 000 confirmaciones."},
-		{"sin dato", 0, "Admite hasta 10 MB por archivo y 10 000 confirmaciones."},
+		{"con tope", 128, "los archivos de más de 10 MB no entran"},
+		{"sin dato", 0, "los archivos de más de 10 MB no entran"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			jd := jigdtest.Start(t)
@@ -50,13 +51,15 @@ func TestTopesDeSubidaSalenDeLaInstalacion(t *testing.T) {
 			for _, path := range []string{"/equipo/vacio/", "/ayuda/traer-repositorio"} {
 				wants := []string{c.want}
 				if path == "/equipo/vacio/" && l != nil {
-					wants = []string{fmt.Sprintf("%d MB por subida", l.LandMaxBytes>>20),
-						fmt.Sprintf("Los archivos de más de %d MB no entran", l.MaxFileBytes>>20)}
+					wants = []string{fmt.Sprintf("los archivos de más de %d MB no entran", l.MaxFileBytes>>20)}
 					if l.FilesPerProject > 0 {
-						wants = append(wants, milesTope(l.FilesPerProject)+" archivos por proyecto")
+						wants = append(wants, "admite hasta "+milesTope(l.FilesPerProject)+" archivos")
 					}
 				}
 				b := expect(t, e.get(t, path), 200, wants[0])
+				if strings.Contains(b, "MB por subida") {
+					t.Errorf("%s: promete un tope por subida", path)
+				}
 				for _, want := range wants[1:] {
 					if !strings.Contains(b, want) {
 						t.Errorf("%s: no dice %q", path, want)

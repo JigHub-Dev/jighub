@@ -262,8 +262,14 @@ func (s *session) starProject(ctx context.Context, in starProjectInput) (string,
 	if in.Unstar {
 		method, done = http.MethodDelete, "Ya no está destacado."
 	}
-	if err := s.call(ctx, method, base+"/star", nil, nil); err != nil {
+	var out struct {
+		Lists []string `json:"removed_from_lists"`
+	}
+	if err := s.call(ctx, method, base+"/star", nil, &out); err != nil {
 		return "", err
+	}
+	if len(out.Lists) > 0 {
+		done += " Salió de tus listas: " + strings.Join(out.Lists, ", ") + "."
 	}
 	return done, nil
 }

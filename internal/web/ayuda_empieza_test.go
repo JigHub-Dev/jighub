@@ -23,7 +23,7 @@ func TestAyudaEmpiezaAqui(t *testing.T) {
 	e := newCloudEnv(t, open, func(c *config.Config) { c.GitHub = config.OAuthApp{ClientID: "id", ClientSecret: "secreto"} })
 	b := expect(t, e.get(t, page), 200, "Empieza aquí", "Si te invitaron a un proyecto que ya existe", "Me encargo", "Continuar con GitHub", "Mandarme un código", "Voy a subir un repositorio que ya tengo",
 		"jig login https://jigd.ejemplo.com", "jig push https://jigd.ejemplo.com mi-usuario.mi-proyecto --dry-run", "git upload . --project mi-usuario.mi-proyecto", "export JIG_AGENT=mi-agente",
-		"128 MB por subida", "20 000 archivos por proyecto", "5 GB en total")
+		"los archivos de más de 10 MB no entran", "admite hasta 20 000 archivos", "5 GB en total")
 	if strings.Contains(b, "{{") || strings.ContainsAny(reKbd.ReplaceAllString(b, ""), "—→⟶➜") || strings.Contains(b, "Continuar con Google") {
 		t.Errorf("la guía tiene huecos sin rellenar, flechas o rayas, u ofrece Google sin tenerlo")
 	}
@@ -46,7 +46,7 @@ func TestAyudaEmpiezaAqui(t *testing.T) {
 	// Sin proveedores ni registro abierto, solo la invitación.
 	inv := newCloudEnv(t, func(c *config.Config) { c.JigdPublicURL, c.Signup = "https://jigd.ejemplo.com", "invite" })
 	ib := expect(t, inv.get(t, page), 200, "con invitación")
-	for _, off := range []string{"GitHub</strong>", "Mandarme un código", "MB por subida"} {
+	for _, off := range []string{"GitHub</strong>", "Mandarme un código", "MB por subida", ":::"} {
 		if strings.Contains(ib, off) {
 			t.Errorf("con invitación y sin nada más, la guía no dice %q", off)
 		}

@@ -12,7 +12,6 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
-	"jighub/internal/mensaje"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
@@ -82,16 +81,11 @@ func (a *API) changePatch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	mail := ""
 	if r.URL.Query().Get("format") == "patch" {
-		pr := proposals.Proposal{Title: "@" + strconv.FormatUint(tx, 10)}
-		if jigd.TrunkOf(r.Context()) == "" {
-			if rec, err := a.d.Q.GetTrunkRecord(r.Context(), store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil {
-				pr.Title, pr.CreatedAt, pr.Author.Handle = mensaje.Titulo(rec.Motive), rec.LandedAt.Time, rec.Agent
-				if rec.Human != nil && *rec.Human != "" {
-					pr.Author.Handle = *rec.Human
-				}
-			}
+		var rec *jigd.Record
+		if sh, err := a.t.JD.Show(r.Context(), p.JigdProject, tx); err == nil {
+			rec = &sh.Record
 		}
-		mail = proposals.PatchMail(pr)
+		mail = proposals.PatchMailOfChange(tx, rec)
 	}
 	a.writePatch(w, r, p, tx, mail)
 }

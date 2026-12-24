@@ -147,6 +147,7 @@ export interface AccountCloseAllInput {
 /** Esquema `AccountClosed` de la API. */
 export interface AccountClosed {
   closed: number;
+  note?: string;
 }
 
 /** Esquema `AccountCredit` de la API. */
@@ -1205,6 +1206,9 @@ export interface BlameRange {
   skipped?: number | null;
   moved_in?: number | null;
   moved_from?: string;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `Block` de la API. */
@@ -1671,6 +1675,9 @@ export interface Change {
   declared_origin?: DeclaredOrigin | null;
   omitted?: string[];
   unpublished?: boolean;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `ChangeApplied` de la API. */
@@ -1721,9 +1728,12 @@ export interface ChangeDetail {
   declared_origin?: DeclaredOrigin | null;
   omitted?: string[];
   unpublished?: boolean;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
   trunk?: string;
   agent_says: { motive: string; task?: string; notes?: string };
-  server_saw: { check?: ServerCheck | null; batch_size?: number; verified?: unknown; reverted_by?: unknown; approved_by?: unknown; zones?: unknown };
+  server_saw: { check?: ServerCheck | null; batch_size?: number; verified?: unknown; reverted_by?: unknown; approved_by?: unknown; zones?: unknown; warnings?: string[] };
   changed_files: ChangedFile[];
   next_cursor: string | null;
   links: { in: JigLink[]; out: JigLink[] };
@@ -1748,6 +1758,10 @@ export interface ChangeMissing {
   environments: MissingEnv[];
   missing: string[];
   incomplete: string[];
+  state?: string;
+  declared_origin?: DeclaredOrigin | null;
+  omitted?: string[];
+  unpublished?: boolean;
 }
 
 /** Esquema `ChangeReviewRequest` de la API. */
@@ -1794,6 +1808,13 @@ export interface ChangeSearchItem {
   created_at?: string | null;
   url: string;
   in_notes?: boolean;
+  state?: string;
+  declared_origin?: DeclaredOrigin | null;
+  omitted?: string[];
+  unpublished?: boolean;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `ChangeSearchProject` de la API. */
@@ -2005,6 +2026,9 @@ export interface CodeSearchLast {
   agent: string;
   motive: string;
   at: string;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `CodeSearchLine` de la API. */
@@ -2195,6 +2219,7 @@ export interface CommitOut {
   pending_approval: boolean;
   approval?: string;
   proposal?: number;
+  already_open?: boolean;
   check_skipped?: string;
   warnings?: string[];
   zones?: string[];
@@ -2357,6 +2382,8 @@ export interface ContextChange {
   human?: string;
   motive: string;
   at: string;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `ContribFile` de la API. */
@@ -2680,6 +2707,9 @@ export interface DeletedFile {
   motive: string;
   at?: string | null;
   moved_to?: string;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `Deletion` de la API. */
@@ -3354,6 +3384,9 @@ export interface EntryChange {
   human?: string;
   motive: string;
   at?: string | null;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `Environment` de la API. */
@@ -3980,6 +4013,7 @@ export interface GlobalIssue {
 
 /** Esquema `GlobalProp` de la API. */
 export interface GlobalProp {
+  already_open?: boolean;
   number: number;
   title: string;
   hidden_text?: boolean;
@@ -4233,6 +4267,9 @@ export interface HeldRevert {
   tests: string[];
   said: string[];
   still_red: boolean;
+  reverted_by?: number;
+  back_by?: number;
+  back_paths?: string[];
   at: string;
 }
 
@@ -5699,6 +5736,8 @@ export interface Item {
   reverted?: boolean;
   undone_by?: number;
   undone_by_trunk?: string;
+  declared?: boolean;
+  at?: string | null;
 }
 
 /** Esquema `Iteration` de la API. */
@@ -6019,6 +6058,9 @@ export interface LineChange {
   format_only?: boolean;
   rows: LineRow[];
   more_rows?: number;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `LineHistory` de la API. */
@@ -6131,6 +6173,7 @@ export interface Machine {
   secrets_allowed: boolean;
   labels?: string[];
   cooldown_until?: string | null;
+  revoked?: boolean;
 }
 
 /** Esquema `MachineList` de la API. */
@@ -6284,6 +6327,7 @@ export interface MergeOut {
   proposal: Prop;
   tx: number;
   pending_approval: boolean;
+  warnings?: string[];
   zones?: string[];
   next?: string;
   fixes: MergeFix[];
@@ -6492,6 +6536,7 @@ export interface MoveOut {
   pending_approval: boolean;
   approval?: string;
   proposal?: number;
+  already_open?: boolean;
   check_skipped?: string;
   warnings?: string[];
   zones?: string[];
@@ -7651,6 +7696,9 @@ export interface PathChange {
   agent: string;
   motive: string;
   landed_at: string;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `PathFailureChange` de la API. */
@@ -8228,6 +8276,7 @@ export interface ProjectSpace {
 
 /** Esquema `Prop` de la API. */
 export interface Prop {
+  already_open?: boolean;
   number: number;
   title: string;
   hidden_text?: boolean;
@@ -9502,6 +9551,11 @@ export interface ReleaseBringsChange {
   reverted?: boolean;
   undone_by?: number;
   undone_by_trunk?: string;
+  created_at?: string | null;
+  state?: string;
+  declared_origin?: DeclaredOrigin | null;
+  omitted?: string[];
+  unpublished?: boolean;
 }
 
 /** Esquema `ReleaseBringsRef` de la API. */
@@ -9963,6 +10017,7 @@ export interface RestoreOut {
   pending_approval: boolean;
   approval?: string;
   proposal?: number;
+  already_open?: boolean;
   check_skipped?: string;
   warnings?: string[];
   zones?: string[];
@@ -10241,6 +10296,7 @@ export interface RevertInput {
   motive?: string;
   dry_run?: boolean;
   trunk?: string;
+  allow_mass_delete?: boolean;
 }
 
 /** Esquema `RevertManyInput` de la API. */
@@ -10250,6 +10306,7 @@ export interface RevertManyInput {
   dry_run?: boolean;
   seen?: string;
   trunk?: string;
+  allow_mass_delete?: boolean;
 }
 
 /** Esquema `RevertManyOut` de la API. */
@@ -10277,6 +10334,7 @@ export interface RevertOut {
   conflicts?: PropClash[];
   zones?: string[];
   next?: string;
+  mass_delete_files?: number;
 }
 
 /** Esquema `RevertStep` de la API. */
@@ -10298,6 +10356,7 @@ export interface RevertStep {
   waits_for?: number;
   by?: number;
   reason?: string;
+  mass_delete_files?: number;
 }
 
 /** Esquema `RevertStepFile` de la API. */
@@ -11375,6 +11434,7 @@ export interface Star {
   project: string;
   starred: boolean;
   stars: number;
+  removed_from_lists?: string[];
 }
 
 /** Esquema `StarredRef` de la API. */
@@ -11755,6 +11815,9 @@ export interface SymbolChange {
   motive: string;
   at: string;
   whole_file: boolean;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `SymbolDefinition` de la API. */
@@ -12186,6 +12249,9 @@ export interface TestHeld {
   tx: number;
   agent: string;
   still_red: boolean;
+  reverted_by?: number;
+  back_by?: number;
+  back_paths?: string[];
 }
 
 /** Esquema `TestHistory` de la API. */
@@ -12307,6 +12373,9 @@ export interface TextChange {
   removed: number;
   files: TextFile[];
   more_files?: number;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `TextFile` de la API. */
@@ -12817,6 +12886,9 @@ export interface UnderChange {
   created_at?: string | null;
   files: UnderFile[];
   more_files?: number;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `UnderFile` de la API. */
@@ -12831,6 +12903,11 @@ export interface UnderFile {
 export interface UnknownOwner {
   owner: string;
   lines: number[];
+}
+
+/** Esquema `UnlinkInput` de la API. */
+export interface UnlinkInput {
+  confirm: string;
 }
 
 /** Esquema `UnlinkedName` de la API. */
@@ -12898,6 +12975,9 @@ export interface UpstreamChange {
   tx: number;
   agent: string;
   motive: string;
+  proposal?: number;
+  merged_by?: string;
+  co_authors?: string[];
 }
 
 /** Esquema `UpstreamFile` de la API. */

@@ -2,7 +2,7 @@
 {{- if not .Values.backup.enabled }}{{ fail "restore.enabled necesita backup.enabled: restaura desde su PVC y con sus datos de PostgreSQL" }}{{ end }}
 # Pod ocioso para restaurar (como el servicio «restaurar» del compose): los volúmenes en escritura, jighub y jigd parados
 # (el StatefulSet baja a 0 réplicas) y los CronJob de respaldo suspendidos. No restaura nada solo: se entra con terminal y se
-# corre restore.sh, que dice qué se pierde y pide escribirlo (docs/DESPLIEGUE.md, «Restaurar con Helm»).
+# corre restore.sh, que dice qué se pierde y pide escribirlo (README.md del chart, «Respaldos»).
 {{- $db := .Values.backup.database }}
 {{- $pass := $db.passwordSecret }}
 apiVersion: v1

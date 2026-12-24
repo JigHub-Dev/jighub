@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/rls"
+	"jighub/internal/scope"
 	"jighub/internal/store"
 )
 
@@ -107,6 +108,42 @@ func (e *Exchanger) RunnerToken(ctx context.Context, runner store.Runner, client
 	c := Claims{Iss: e.Issuer, Sub: sub, Handle: sub, Kind: "runner", Responsible: responsible,
 		RunnerName: runner.Name, Human: owner.Handle, HumanID: owner.ID.String()}
 	return e.machineToken(ctx, c, uuid.Nil, clientID, audience, runner.Jkt, scopes)
+}
+
+// probeProject es el proyecto del alcance del token de la pregunta: no hay ninguno que se llame así, y no abre nada.
+const probeProject = "jighub-sin-proyecto"
+
+// IdleRunnerScopes es el alcance del token de un runner sin ningún proyecto: con él jigd le deja preguntar y no le da
+// trabajo. El nombre es al azar para que nadie pueda crear antes un proyecto que se llame así.
+func IdleRunnerScopes() []string {
+	return []string{scope.Project(probeProject+"-"+uuid.NewString(), scope.Run)}
+}
+
+// probeTTL es lo que vive ese token: se usa en el acto.
+const probeTTL = 30 * time.Second
+
+// ProbeRunnerToken firma el token con el que jighub pregunta a jigd si un runner sigue admitido (jigd.Client.RunnerDenied),
+// ligado a la clave jkt de quien pregunta. No es para la máquina: no se le entrega, no queda anotado y su alcance no abre
+// ningún proyecto. Con el runner ya revocado en jighub, o sin quien responda por él, no se firma.
+func (e *Exchanger) ProbeRunnerToken(ctx context.Context, runner store.Runner, jkt string) (string, error) {
+	if len(e.Audiences) == 0 {
+		return "", errors.New("no hay ningún jigd para el que firmar")
+	}
+	ctx = authz.AsSystem(rls.Maintenance(ctx, "preguntar a jigd por un runner"))
+	owner, err := e.q.GetUser(ctx, runner.OwnerUserID)
+	if err != nil {
+		return "", err
+	}
+	responsible, err := OrgResponsible(ctx, e.q, runner.OrgID)
+	if err != nil {
+		return "", err
+	}
+	sub, now := RunnerSubject(runner.ID), e.now()
+	c := Claims{Iss: e.Issuer, Sub: sub, Handle: sub, Kind: "runner", Responsible: responsible, RunnerName: runner.Name,
+		Human: owner.Handle, HumanID: owner.ID.String(), Aud: e.Audiences[0], ClientID: "jig-runner",
+		Scope: scope.Project(probeProject, scope.Run), Iat: now.Unix(), Nbf: now.Unix(), Exp: now.Add(probeTTL).Unix(), Cnf: &Cnf{JKT: jkt}}
+	tok, _, err := e.keys.Mint(ctx, c, uuid.Nil, now)
+	return tok, err
 }
 
 func (e *Exchanger) machineToken(ctx context.Context, c Claims, backer uuid.UUID, clientID, audience, jkt string, scopes []string) (string, Claims, error) {

@@ -124,3 +124,21 @@ SELECT (
                    AND (r.user_id = sqlc.arg(user_id)::uuid OR r.user_id = sqlc.narg(responsible_id)::uuid))
     )
 )::boolean AS backed;
+
+-- Las propuestas que entraron como esos @N de principal, con cada versión que tuvieron (autoria.Firmas). Lo subido con jig
+-- (declared_at) es la historia del origen: no se vuelve a firmar.
+-- name: ListMergedSignatures :many
+SELECT p.merged_tx::bigint AS tx, p.number, p.author_name, COALESCE(p.merged_by_name, '')::text AS merged_by,
+       COALESCE(r.by_name, '')::text AS by_name, COALESCE(r.note, '')::text AS note, p.contributors
+FROM proposals p
+LEFT JOIN proposal_revisions r ON r.proposal_id = p.id
+WHERE p.project_id = sqlc.arg(project_id)::uuid AND p.state = 'merged' AND p.merged_tx = ANY(sqlc.arg(txs)::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM trunk_index t WHERE t.project_id = p.project_id AND t.tx = p.merged_tx AND t.declared_at IS NOT NULL)
+ORDER BY p.merged_tx, r.rev;
+
+-- Los @N que entraron al unir una propuesta de esa persona (autoria.Propuestos). Lo subido con jig conserva lo que declara su origen.
+-- name: ListTxsProposedBy :many
+SELECT pr.merged_tx::bigint AS tx FROM proposals pr
+JOIN trunk_index t ON t.project_id = pr.project_id AND t.tx = pr.merged_tx AND t.declared_at IS NULL
+WHERE pr.project_id = sqlc.arg(project_id)::uuid AND pr.state = 'merged' AND pr.merged_tx IS NOT NULL
+  AND lower(pr.author_name) = lower(sqlc.arg(agent)::text);

@@ -91,6 +91,7 @@ type writeNotices struct {
 	MoreNotes int              `json:"more_notes"`
 	Intents   []pathIntentView `json:"intents"`
 	TrunkRed  *trunkRed        `json:"trunk_red"`
+	Warnings  []string         `json:"warnings"` // los avisos de [scan] con que entró
 }
 
 // trunkRed es el rojo del tronco que dicen land-status y las escrituras. Advice lo escribe jighub.
@@ -112,6 +113,13 @@ func (r *trunkRed) lines(t *text) {
 }
 
 func (n writeNotices) lines(t *text) {
+	if len(n.Warnings) > 0 { // citan rutas del proyecto
+		t.open()
+		for _, w := range n.Warnings {
+			t.line("Aviso: %s", t.inline(w, 300))
+		}
+		t.close()
+	}
 	n.TrunkRed.lines(t)
 	if len(n.Intents) > 0 {
 		t.line("Avisaron que van a tocar lo que has escrito (puede haber un aviso tuyo). Coordina si hace falta:")
@@ -126,7 +134,7 @@ func (n writeNotices) lines(t *text) {
 
 // after pone detrás de said lo que traiga la escritura.
 func (n writeNotices) after(ctx context.Context, said string) string {
-	if len(n.Notes) == 0 && len(n.Intents) == 0 && n.TrunkRed == nil {
+	if len(n.Notes) == 0 && len(n.Intents) == 0 && n.TrunkRed == nil && len(n.Warnings) == 0 {
 		return said
 	}
 	t := newText(ctx, textInput{})

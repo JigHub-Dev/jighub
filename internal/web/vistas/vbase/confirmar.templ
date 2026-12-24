@@ -31,6 +31,8 @@ templ ConfirmPage(vm ConfirmVM) {
 							@ConfirmWithPasskey(vm)
 						case auth.ProofTOTP:
 							@confirmWithCode(vm)
+						case auth.ProofNone:
+							@confirmByEnteringAgain(vm)
 						default:
 							@confirmWithProvider(vm)
 					}
@@ -93,6 +95,25 @@ templ confirmWithCode(vm ConfirmVM) {
 		</p>
 	} else {
 		<p class="mut aviso-bloque">¿Sin teléfono ni códigos? Quien administra el servidor puede quitar la verificación con <code>jighub admin dos-pasos-quitar { vm.User.Handle }</code>.</p>
+	}
+}
+
+// confirmByEnteringAgain es para la cuenta que todavía no tiene con qué confirmar: vale haber entrado hace poco.
+templ confirmByEnteringAgain(vm ConfirmVM) {
+	<h2 id="confirmar-t">Entra otra vez</h2>
+	<p class="mut">Tu cuenta todavía no tiene con qué confirmar que eres tú. Cierra la sesión, vuelve a entrar y, nada más entrar, activa la <a href="/ajustes/dos-pasos">verificación en dos pasos</a> o añade una passkey o un proveedor en <a href="/ajustes/seguridad">Seguridad</a>.</p>
+	if vm.Action != "" {
+		<p class="mut">Al volver tendrás que rellenar el formulario otra vez.</p>
+	}
+	if SelfService(ctx).Cloud {
+		<p class="mut">
+			if SelfService(ctx).Mail {
+				<a href="/recuperar">Entra recuperando el acceso por correo</a>.
+			}
+			@AskSupport()
+		</p>
+	} else {
+		<p class="mut">Quien administra el servidor puede darte un enlace de entrada con <code>jighub admin enlace { vm.User.Handle }</code>.</p>
 	}
 }
 

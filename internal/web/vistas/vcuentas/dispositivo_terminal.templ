@@ -17,7 +17,7 @@ templ DeviceTerminalPage(vm DeviceApproveVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Conectar el programa de terminal</h1>
-					<p>El programa <span class="mono">{ terminalid.Nombre }</span> quiere usar jighub como tú desde otra máquina: verá los issues, las propuestas, el código y tus avisos de los proyectos que elijas.</p>
+					<p>El programa <span class="mono">{ terminalid.Nombre }</span> quiere usar jighub como tú, { "@" + vm.Handle }, desde otra máquina: verá los issues, las propuestas, el código y tus avisos de los proyectos que elijas.</p>
 				</div>
 			</header>
 			@ui.Flash("aviso", "Apruébalo solo si acabas de ejecutar la orden tú, en una máquina que reconoces.")
@@ -25,7 +25,7 @@ templ DeviceTerminalPage(vm DeviceApproveVM) {
 				@ui.Flash("peligro", vm.Error)
 			}
 			if vm.First {
-				@ui.Flash("info", "Todavía no tienes proyectos, así que no viene nada marcado. Para subir con «" + terminalid.Nombre + " subir .» un repositorio que ya tienes, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos». «Todos» alcanza también los de organizaciones que te den después.")
+				@ui.Flash("info", "Todavía no tienes proyectos, así que no viene nada marcado. Para subir con «" + terminalid.Nombre + " subir .» un repositorio que ya tienes, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos». «Todos» alcanza también los de organizaciones que te den después. Si esperabas ver proyectos, pide acceso a quien los administra. " + vbase.OtherAccount)
 			}
 			@deviceWho(vm)
 			<form class="form maq-form" method="post" action={ templ.SafeURL(vbase.DevicePath + "/aprobar") } hx-boost="false" novalidate>

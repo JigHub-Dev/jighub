@@ -10,10 +10,16 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/authz"
+	"jighub/internal/autoria"
+	"jighub/internal/firmado"
+	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -79,6 +85,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		pull, err := s.props.PreviewPull(ctx, ref.Project, *o, until)
 		vm.Pull = pull
 		vm.MotiveRefs = s.conv.Autolinks(ctx, o.ID) // los motivos son del original
+		vm.Pull.Changes, vm.Signed = s.signPull(rls.WithOrg(ctx, o.OrgID), o.ID, pull.Changes)
 		switch {
 		case proposals.IsUserError(err):
 			vm.Problem, status = err.Error(), http.StatusUnprocessableEntity
@@ -186,4 +193,20 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	default:
 		s.finish(w, r, ref.Base()+"/cambio/"+strconv.FormatUint(out.Tx, 10), nil, "Lo nuevo del original ya entró."+left)
 	}
+}
+
+// signPull titula lo que vendría del original y dice, de lo que allí se unió desde una propuesta, quién lo propuso y quién lo
+// unió. Devuelve una copia: lo que se trae no se toca.
+func (s *Server) signPull(ctx context.Context, origin uuid.UUID, changes []jigd.Record) ([]jigd.Record, map[uint64]string) {
+	changes = slices.Clone(changes)
+	motives := make([]*string, len(changes))
+	for i := range changes {
+		motives[i] = &changes[i].Motive
+	}
+	s.titleMotives(ctx, origin, motives...)
+	signed := map[uint64]string{}
+	autoria.Firmar(ctx, s.q, origin, changes, func(c *jigd.Record) uint64 { return c.Tx }, func(c *jigd.Record, f autoria.Firma) {
+		signed[c.Tx] = firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con}.Junto(f.Autor)
+	})
+	return changes, signed
 }

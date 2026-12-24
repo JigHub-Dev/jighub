@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/enclaro"
 )
 
 // Resultado es en qué quedó un vistazo: cumplido (Hecho), imposible o, sin ninguno de los dos, pendiente de Falta. Ajeno es lo
@@ -43,6 +45,18 @@ type Verificacion struct {
 		RevertTx uint64 `json:"revert_tx"`
 		Summary  string `json:"summary"`
 	} `json:"reverts"`
+	// Held son las sospechas que el verificador no revierte solo.
+	Held []struct {
+		Tx       uint64 `json:"tx"`
+		StillRed bool   `json:"still_red"`
+		// Solo en lo revertido que volvió en parte.
+		RevertedBy uint64 `json:"reverted_by"`
+		BackBy     uint64 `json:"back_by"`
+	} `json:"held"`
+	// Untested es por qué nadie está probando lo que entra; nil si alguien lo hace.
+	Untested *struct {
+		Reason string `json:"reason"`
+	} `json:"untested"`
 }
 
 // Verde mira si el verificador dio por bueno @n (con completo, con la batería entera) o, con n 0, si el tronco no está en rojo.
@@ -58,7 +72,13 @@ func Verde(v Verificacion, n uint64, completo bool) Resultado {
 	if n != 0 {
 		for _, r := range v.Reverts {
 			if r.Tx == n {
-				return Resultado{Imposible: fmt.Sprintf("@%d se revirtió en @%d.", n, r.RevertTx), Ajeno: r.Summary, Motivo: MotivoRevertido}
+				que := fmt.Sprintf("se revirtió en @%d", r.RevertTx)
+				for _, h := range v.Held {
+					if h.Tx == n && h.RevertedBy != 0 {
+						que = enclaro.Volvio(h.RevertedBy, h.BackBy, nil, nil)
+					}
+				}
+				return Resultado{Imposible: fmt.Sprintf("@%d %s.", n, que), Ajeno: r.Summary, Motivo: MotivoRevertido}
 			}
 		}
 	}
@@ -78,10 +98,23 @@ func Verde(v Verificacion, n uint64, completo bool) Resultado {
 	if verde != nil && verde.Tx >= n {
 		return Resultado{Hecho: fmt.Sprintf("el verificador dio por bueno @%d%s.", n, hasta), Motivo: MotivoVerde}
 	}
+	for _, h := range v.Held {
+		if h.Tx == n && h.StillRed { // corrió y falló: sin decirlo se espera un verde que no llega solo
+			return Resultado{Falta: fmt.Sprintf("que alguien lo decida: @%d falló las pruebas y el servidor no lo revierte solo (revertirlo o arreglarlo)", n)}
+		}
+	}
 	if v.Incident != nil && slices.Contains(v.Incident.Suspects, n) {
 		return Resultado{Falta: fmt.Sprintf("que se aclare el rojo: @%d está entre los sospechosos", n), Ajeno: pruebas}
 	}
-	return Resultado{Falta: fmt.Sprintf("que el verificador llegue a @%d", n)}
+	falta := fmt.Sprintf("que el verificador llegue a @%d", n)
+	if u := v.Untested; u != nil { // sin decirlo se espera sin saber que hace falta una máquina
+		if u.Reason == "no_matching_runner" {
+			falta += " (ahora nadie puede probarlo: ningún runner conectado sirve para este proyecto)"
+		} else {
+			falta += " (ahora nadie puede probarlo: no hay ningún runner conectado)"
+		}
+	}
+	return Resultado{Falta: falta}
 }
 
 // Retencion es lo que se mira de cada cambio retenido (GET …/approvals).

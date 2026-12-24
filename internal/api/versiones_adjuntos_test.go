@@ -1,7 +1,10 @@
 package api_test
 
 import (
+	"io"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -101,5 +104,69 @@ func TestReleaseAssetsAPI(t *testing.T) {
 	}
 	if code, out := f.sendFile("DELETE", asset, full, "", ""); code != 404 {
 		t.Fatalf("borrar dos veces: %d %s", code, out)
+	}
+}
+
+// fillsDisk entrega un archivo en dos partes y marca el disco como lleno entre una y otra.
+type fillsDisk struct {
+	t    *testing.T
+	flag string
+	n    int
+}
+
+func (f *fillsDisk) Read(p []byte) (int, error) {
+	f.n++
+	switch f.n {
+	case 1:
+		return copy(p, "primera parte"), nil
+	case 2:
+		if err := os.WriteFile(f.flag, nil, 0o644); err != nil {
+			f.t.Fatal(err)
+		}
+		authz.WatchDiskFile(f.flag) // sin esperar a la mirada periódica
+		return copy(p, "segunda parte"), nil
+	}
+	return 0, io.EOF
+}
+
+// Un adjunto que ya estaba llegando cuando se marca el disco lleno se corta: no queda ni el archivo ni su fila, y al reemplazar
+// sigue el que había.
+func TestReleaseAssetCutWhenDiskFills(t *testing.T) {
+	t.Cleanup(func() { authz.WatchDiskFile("") })
+	f := setup(t)
+	f.withReleases(t)
+	base := "/api/v1/projects/acme/abierto"
+	tok := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand)
+	const bin = "application/octet-stream"
+	if code, o, _ := f.send("POST", base+"/releases", tok, `{"tag":"v1.0","tx":4}`); code != 201 {
+		t.Fatalf("borrador: %d %v", code, o)
+	}
+	if code, out := f.sendFile("POST", base+"/releases/v1.0/assets/app.bin", tok, bin, "el que estaba"); code != 201 {
+		t.Fatalf("subir: %d %s", code, out)
+	}
+	flag := filepath.Join(t.TempDir(), "disco-lleno")
+	for _, path := range []string{"/releases/v1.0/assets/nuevo.bin", "/releases/v1.0/assets/app.bin?replace=true"} {
+		authz.WatchDiskFile(flag) // con sitio al empezar
+		req := httptest.NewRequest("POST", base+path, &fillsDisk{t: t, flag: flag})
+		req.RemoteAddr = "198.51.100.3:5555"
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", bin)
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		if w.Code != 503 || !strings.Contains(w.Body.String(), "disk_full") {
+			t.Fatalf("%s con el disco llenándose: %d %s", path, w.Code, w.Body.String())
+		}
+		if err := os.Remove(flag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authz.WatchDiskFile(flag)
+	code, o, _, _ := f.get(base+"/releases/v1.0", tok)
+	assets, _ := o["assets"].([]any)
+	if code != 200 || len(assets) != 1 || assets[0].(map[string]any)["size"] != float64(len("el que estaba")) {
+		t.Fatalf("tras el corte solo está el anterior: %d %v", code, o)
+	}
+	if code, out := f.sendFile("POST", base+"/releases/v1.0/assets/nuevo.bin", tok, bin, "ya hay sitio"); code != 201 {
+		t.Fatalf("al bajar el disco vuelve: %d %s", code, out)
 	}
 }

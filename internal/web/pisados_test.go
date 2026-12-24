@@ -79,3 +79,17 @@ func TestActualizarConservaDescripcionYSaltos(t *testing.T) {
 	expect(t, e.postForm(t, at+"/actualizar", send(rejected, "La mía.", "d\r\n")), http.StatusSeeOther)
 	expect(t, e.get(t, at+"/actualizar"), 200, ">La mía.</textarea>")
 }
+
+// Dos con «Cambiar el título» abierto sobre la misma propuesta: el segundo no pisa el del primero.
+func TestCambiarElTituloDeUnaPropuestaNoPisaElDeOtro(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	expect(t, e.postForm(t, "/equipo/jig/propuestas", url.Values{"titulo": {"Original"}, "modo": {"archivo"},
+		"ruta": {"docs/pisado.md"}, "contenido": {"x\n"}, "eol": {""}}), http.StatusSeeOther)
+	const at = "/equipo/jig/propuestas/1"
+	seen := campo(t, expect(t, e.get(t, at), 200), "titulo_antes")
+	save := func(title string) url.Values { return url.Values{"titulo": {title}, "titulo_antes": {seen}} }
+	expect(t, e.postForm(t, at+"/titulo", save("De la primera")), http.StatusSeeOther)
+	expect(t, e.postForm(t, at+"/titulo", save("De la segunda")), http.StatusConflict, "Alguien lo cambió")
+	expect(t, e.get(t, at), 200, `value="De la primera"`)
+}

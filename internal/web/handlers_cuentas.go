@@ -158,7 +158,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	// entrada social e invitaciones
 	g.HandleFunc("GET /entrar/{provider}", s.socialAsk)
 	g.HandleFunc("POST /entrar/{provider}", s.socialStart)
-	g.HandleFunc("GET /entrar/{provider}/retorno", s.socialCallback)
+	g.HandleFunc("GET /entrar/{provider}/retorno", s.onceReturn(s.socialCallback))
 	g.HandleFunc("GET /invitacion/{token}", secretPage(s.inviteView))
 	g.HandleFunc("POST /invitacion/{token}/con/{provider}", secretPage(s.socialStart))
 	g.HandleFunc("POST /invitacion/{token}/correo", secretPage(s.inviteEmail))

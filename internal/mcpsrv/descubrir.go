@@ -167,7 +167,11 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 	}
 	t := newText(ctx, in.textInput)
 	if len(list.Data) == 0 {
-		t.line("No hay proyectos con ese filtro.")
+		why := "No hay proyectos con ese filtro."
+		if !in.ForYou && in.Collection == "" && in.LikeOf == "" && unfiltered(q) {
+			why = "Ningún proyecto público pidió salir en Explorar (lo marca quien lo lleva, en Ajustes, Presentación). Los que ves tú: my_work."
+		}
+		t.line("%s", why)
 		return t.finish(), nil
 	}
 	t.open()
@@ -215,4 +219,14 @@ func (s *session) listCollections(ctx context.Context, in listInput) (string, er
 	t.close()
 	list.more(t)
 	return t.finish(), nil
+}
+
+// unfiltered dice si la búsqueda de Explorar no pedía nada más que la lista: entonces vacío es que ninguno pidió salir.
+func unfiltered(q url.Values) bool {
+	for k := range q {
+		if k != "limit" && k != "cursor" && (k != "orden" || q.Get(k) == "semana") {
+			return false
+		}
+	}
+	return true
 }

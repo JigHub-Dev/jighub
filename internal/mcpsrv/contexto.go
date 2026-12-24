@@ -91,10 +91,10 @@ func writePack(t *text, d *contexto.Pack) {
 		t.line("")
 		t.line("## %s  (%s)", t.path(f.Path), t.inline(strings.Join(f.Why, "; "), 300))
 		if c := f.LastChange; c != nil {
-			t.line("último: @%d %s: %s", c.Tx, t.inline(c.Agent, 80), t.inline(c.Motive, 200))
+			t.line("último: @%d %s: %s", c.Tx, t.inline(c.Junto(c.Agent), 200), t.inline(c.Motive, 200))
 		}
 		for _, c := range f.History {
-			t.line("antes: @%d %s: %s", c.Tx, t.inline(c.Agent, 80), t.inline(c.Motive, 200))
+			t.line("antes: @%d %s: %s", c.Tx, t.inline(c.Junto(c.Agent), 200), t.inline(c.Motive, 200))
 		}
 		if len(f.Owners) > 0 {
 			t.line("responsables: %s", t.inline(strings.Join(f.Owners, " "), 300))

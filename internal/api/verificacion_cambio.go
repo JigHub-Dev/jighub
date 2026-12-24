@@ -74,6 +74,9 @@ func (a *API) whyFate(w http.ResponseWriter, r *http.Request, c caller, org stor
 	for _, h := range v.Held {
 		if h.Tx == tx {
 			out.Held = heldRevertsOf([]jigd.Held{h})
+			if h.StillRed && fate.State != "reverted" {
+				fate.State = "suspect" // corrió y falló: decir «sin verificar» deja al agente esperando un verde que no llega
+			}
 		}
 	}
 

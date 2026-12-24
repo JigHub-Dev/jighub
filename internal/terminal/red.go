@@ -100,6 +100,7 @@ type respuesta struct {
 const (
 	vecesEspera  = 2                // repeticiones ante un 429, un 503 o un envío que aún se atiende
 	esperaMaxima = 30 * time.Second // una más larga no se espera sola: se dice cuánto y se falla
+	esperaCupo   = 65 * time.Second // ante un límite de peticiones, que cuenta por minuto, se espera la ventana entera
 	pausaCorte   = time.Second      // antes de la única repetición tras un fallo de red
 )
 
@@ -258,6 +259,20 @@ func aCiegasNo(datos []byte) bool {
 	return json.Unmarshal(datos, &env) == nil && env.Error.Retry != nil && !env.Error.Retry.Safe
 }
 
+// alPortero dice si un 429 es de un límite de peticiones (`details.scope`): el servidor lo niega antes de atender, así que
+// no hizo nada y se puede repetir cualquier petición.
+func alPortero(datos []byte) bool {
+	var env struct {
+		Error struct {
+			Details struct {
+				Scope     string `json:"scope"`
+				PerMinute int    `json:"limit_per_minute"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(datos, &env) == nil && env.Error.Details.Scope != "" && env.Error.Details.PerMinute > 0
+}
+
 // pideEsperar dice cuánto y por qué si la respuesta es un «vuelve en un momento» que se puede esperar solo; si no, «».
 func pideEsperar(r *respuesta, sin429 bool) (time.Duration, string) {
 	var porque string
@@ -272,7 +287,11 @@ func pideEsperar(r *respuesta, sin429 bool) (time.Duration, string) {
 		return 0, ""
 	}
 	s, err := strconv.Atoi(r.cab.Get("Retry-After"))
-	if err != nil || s <= 0 || s > int(esperaMaxima/time.Second) {
+	maxima := esperaMaxima
+	if r.estado == http.StatusTooManyRequests && alPortero(r.datos) {
+		maxima = esperaCupo
+	}
+	if err != nil || s <= 0 || s > int(maxima/time.Second) {
 		return 0, ""
 	}
 	return time.Duration(s) * time.Second, porque
@@ -293,7 +312,8 @@ func pedir(ctx context.Context, rt http.RoundTripper, base, metodo, ruta string,
 	var corte error // el primer envío no tuvo respuesta
 	for esperas := 0; ; {
 		r, seCorto, err := pedirUnaVez(ctx, rt, base, metodo, ruta, q, cuerpo, cab)
-		if !repetible {
+		frenada := err == nil && con.dormir != nil && !con.sin429 && r.estado == http.StatusTooManyRequests && alPortero(r.datos)
+		if !repetible && !frenada {
 			return r, err
 		}
 		var espera time.Duration
@@ -375,8 +395,11 @@ func pistaRed(err error) string {
 		return ""
 	case errors.As(err, &nombre):
 		return "\nEse nombre no se resuelve: mira que la dirección esté bien escrita y revisa la red, el DNS o la VPN."
+	case errors.Is(err, http.ErrSchemeMismatch):
+		return "\nAhí se habla http y no https: escribe la dirección con http:// delante."
 	case errors.As(err, &certificado):
-		return "\nSu certificado no se acepta: comprueba la dirección y la fecha y hora de este equipo."
+		return "\nSu certificado no se acepta: comprueba la dirección y la fecha y hora de este equipo. Si la instalación usa una autoridad propia, " +
+			"pide su certificado a quien la administra y añádelo a los de este equipo, o indica su archivo en la variable SSL_CERT_FILE."
 	case errors.As(err, &red) && red.Timeout():
 		return "\nNo contestó a tiempo: comprueba la red o la VPN y que la instalación esté en marcha. Si ibas a escribir algo, mira si llegó antes de repetir."
 	}

@@ -25,6 +25,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/autoria"
 	"jighub/internal/db"
 	"jighub/internal/horario"
 	"jighub/internal/mensaje"
@@ -1425,6 +1426,11 @@ func Current(reverts []store.RevertsFromRow, tx, said uint64) uint64 {
 	return said
 }
 
+// sign pone de autor, en lo unido desde una propuesta, a quien la propuso.
+func (s *Service) sign(ctx context.Context, p store.Project, list []Change) {
+	autoria.Firmar(ctx, s.q, p.ID, list, func(c *Change) uint64 { return c.Tx }, func(c *Change, f autoria.Firma) { c.Agent = f.Autor })
+}
+
 // Changes son los cambios de (from, to], el más nuevo primero y PageSize como mucho; total es cuántos hay.
 func (s *Service) Changes(ctx context.Context, p store.Project, from, to uint64) (out []Change, total int64, err error) {
 	if to <= from {
@@ -1445,6 +1451,7 @@ func (s *Service) Changes(ctx context.Context, p store.Project, from, to uint64)
 	for _, r := range rows {
 		out = append(out, Change{Tx: uint64(r.Tx), Motive: mensaje.Titulo(r.Motive), Agent: r.Agent, Revert: r.Kind == "revert", RevertedBy: reverted[uint64(r.Tx)]})
 	}
+	s.sign(ctx, p, out)
 	return out, total, nil
 }
 

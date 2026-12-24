@@ -1,8 +1,10 @@
 package jigd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 )
 
@@ -19,6 +21,9 @@ const (
 func unmarshalResult(raw []byte, out any) error {
 	if err := json.Unmarshal(raw, out); err != nil {
 		return err
+	}
+	if bytes.Contains(raw, nulJSON) {
+		cleanValue(reflect.ValueOf(out))
 	}
 	if d, ok := out.(interface{ dropOmitted() }); ok {
 		d.dropOmitted()

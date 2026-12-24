@@ -7,6 +7,7 @@ package api
 // existe contestan exactamente lo mismo.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -48,7 +49,7 @@ const (
 func lookHint(c caller, org bool) string {
 	list := "GET /api/v1/projects (en MCP, my_work; en jh, «jh proyectos») lista los que ves"
 	if org {
-		list = "GET /api/v1/orgs (en jh, «jh organizaciones») lista las tuyas"
+		list = "GET /api/v1/orgs (en MCP, list_organizations; en jh, «jh organizaciones») lista las tuyas"
 	}
 	switch {
 	case c.token == nil:
@@ -114,9 +115,49 @@ func (a *API) howToGet(c caller, p authz.Action) string {
 	case c.token != nil && c.token.App != uuid.Nil:
 		return "Vuelve a autorizar la aplicación y marca ese permiso."
 	case c.actor.Kind == "agent":
-		return "Un token no gana permisos después de creado: quien responde por ti crea otro con ese permiso en " + web + "/ajustes/agentes (pídeselo; en MCP, ask_question; en jh, preguntar)."
+		return "Un token no gana permisos después de creado: quien responde por ti crea otro con ese permiso en " + a.agentTokensAt(c) + " (pídeselo; en MCP, ask_question; en jh, preguntar)."
 	}
 	return "Un token no gana permisos después de creado: crea otro con ese permiso en " + web + "/ajustes/tokens (con «jh», «jh entrar» otra vez y márcalo)."
+}
+
+// agentTokensAt es la pantalla donde quien responde por el agente le crea un token: al agente de una organización se le
+// crean en la organización, no en los ajustes de nadie.
+func (a *API) agentTokensAt(c caller) string {
+	web := strings.TrimRight(a.d.BaseURL, "/")
+	if c.payerOrg {
+		if o, err := a.d.Q.GetOrg(context.Background(), c.payer); err == nil {
+			return web + "/orgs/" + o.Slug + "/agentes/" + c.actor.Handle
+		}
+	}
+	return web + "/ajustes/agentes"
+}
+
+// boundedForOrg corrige el «no» por rol de algo de la organización entera cuando el rol basta y lo que sobra es que el
+// token está limitado a algunos proyectos: pedir un rol que ya se tiene no lleva a ninguna parte.
+func (a *API) boundedForOrg(r *http.Request, c caller, act authz.Action, msg string, d denial) (string, denial) {
+	need := authz.NeedsOf(act)
+	if d.Reason != "role" || !need.OfOrg && !need.OrgOwner || c.actor.Token == nil || !c.actor.Token.Carries(act) {
+		return msg, d
+	}
+	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if err != nil || !c.actor.Token.ProjectBounded(org.ID) {
+		return msg, d
+	}
+	if role, err := a.d.Authz.OrgRole(r.Context(), c.actor, org.ID); err != nil || !role.AtLeast(need.Role) {
+		return msg, d
+	}
+	web := strings.TrimRight(a.d.BaseURL, "/")
+	d.Reason = "token_scope"
+	switch {
+	case c.token != nil && c.token.App != uuid.Nil:
+		d.How = "Vuelve a autorizar la aplicación sin limitarla a unos proyectos."
+	case c.actor.Kind == "agent":
+		d.How = "Quien responde por ti crea otro token con «Todos los proyectos a los que tiene acceso» en " + a.agentTokensAt(c) + "."
+	default:
+		d.How = "Crea otro token con «Todos los proyectos a los que tiene acceso» en " + web + "/ajustes/tokens."
+	}
+	perm := authz.TokenPermission(act)
+	return "No alcanza para «" + authz.ActionLabel(perm) + "» (" + string(perm) + "): tu rol y el permiso del token bastan, pero el token está limitado a algunos proyectos y esto es de toda la organización. " + d.How, d
 }
 
 // denialOf explica por qué no se deja hacer act: que el token no lo lleva, que es cosa de una persona o que no basta el rol.
@@ -316,7 +357,7 @@ func whatNow(w http.ResponseWriter, code, msg string) string {
 // howToSignIn dice qué hacer con un token que no vale, sin decir por qué no vale. ajustes es la dirección de la web.
 func (a *API) howToSignIn() string {
 	web := strings.TrimRight(a.d.BaseURL, "/")
-	return "Pide uno nuevo: una persona lo crea en " + web + "/ajustes/tokens (con «jh», «jh entrar» otra vez); un agente se lo pide a quien responde por él, que lo crea en " + web + "/ajustes/agentes. " + noNewToken
+	return "Pide uno nuevo: una persona lo crea en " + web + "/ajustes/tokens (con «jh», «jh entrar» otra vez); un agente se lo pide a quien responde por él, que lo crea en " + web + "/ajustes/agentes (o, si responde una organización, en sus Agentes). " + noNewToken
 }
 
 // noNewToken va con todo token que no vale, sea cual sea el motivo: no delata si la cuenta existe ni cómo está.
@@ -336,7 +377,7 @@ func (a *API) failStale(w http.ResponseWriter, err error) {
 
 // rateDetails es `error.details` de un 429 por peticiones: el tope, lo que queda y cuándo se repone.
 type rateDetails struct {
-	Scope      string `json:"scope"` // token | anonymous | organization | bad_token
+	Scope      string `json:"scope"` // token | account | anonymous | organization | bad_token
 	Limit      int    `json:"limit_per_minute"`
 	Remaining  int    `json:"remaining"`
 	Reset      int64  `json:"reset"` // segundos Unix

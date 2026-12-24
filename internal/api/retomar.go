@@ -480,10 +480,10 @@ func (r *resumeRun) questions(ctx context.Context, all []uuid.UUID, now time.Tim
 			state = issues.QuestionExpired // la pasada de fondo aún no la cerró
 		}
 		id := x.ID.String()
-		r.out.Questions = append(r.out.Questions, resumeQuestionJSON{Project: p.name, ID: id, State: state, Question: x.Question,
+		r.out.Questions = append(r.out.Questions, resumeQuestionJSON{Project: p.name, ID: id, State: state, Question: issues.RedactText(x.Question),
 			Path:   x.Path,
-			Answer: x.Answer, AnsweredBy: x.AnsweredHandle, Blocked: x.Blocked, Issue: int(x.Number), CreatedAt: x.CreatedAt.Time.UTC(),
-			ExpiresAt: x.ExpiresAt.Time.UTC(), ClosedAt: resumeTime(x.ClosedAt), URL: p.url + "/preguntas#p-" + id, IfNoAnswer: x.Fallback})
+			Answer: issues.RedactText(x.Answer), AnsweredBy: x.AnsweredHandle, Blocked: x.Blocked, Issue: int(x.Number), CreatedAt: x.CreatedAt.Time.UTC(),
+			ExpiresAt: x.ExpiresAt.Time.UTC(), ClosedAt: resumeTime(x.ClosedAt), URL: p.url + "/preguntas#p-" + id, IfNoAnswer: issues.RedactText(x.Fallback)})
 	}
 	return nil
 }

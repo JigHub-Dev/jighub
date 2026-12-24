@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -111,7 +112,7 @@ func (s *Service) PausedPlans(ctx context.Context, p conv.Project) ([]PlanPause,
 	}
 	out := make([]PlanPause, len(rows))
 	for k, r := range rows {
-		out[k] = PlanPause{Number: int(r.Number), QueuePause: QueuePause{At: r.PausedAt.Time, By: r.PausedHandle, Reason: r.Reason}}
+		out[k] = PlanPause{Number: int(r.Number), QueuePause: QueuePause{At: r.PausedAt.Time, By: r.PausedHandle, Reason: claves.Redact(r.Reason)}}
 	}
 	return out, nil
 }

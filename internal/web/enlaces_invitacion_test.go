@@ -86,6 +86,22 @@ func TestEnlaceDeProyectoEnLaWeb(t *testing.T) {
 	expect(t, e.get(t, "/equipo/jig/ajustes/acceso"), 200, "No hay enlaces sin usar.")
 }
 
+// La caja del enlace recién creado dice los usos y el vencimiento que se eligieron, no los de por omisión.
+func TestEnlaceReciénCreadoDiceSusUsosYPlazo(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	crear := func(f url.Values) string {
+		return expect(t, e.cpost(t, "/equipo/jig/ajustes/acceso/enlaces", f), 200, "Copia el enlace ahora")
+	}
+	if b := crear(url.Values{"rol": {"reader"}}); !strings.Contains(b, "vale una sola vez y vence el ") {
+		t.Fatalf("un uso: %.600s", b)
+	}
+	b := crear(url.Values{"rol": {"reader"}, "usos": {"3"}, "dias": {"1"}})
+	if !strings.Contains(b, "vale para 3 usos y vence el ") || strings.Contains(b, "vale una sola vez y vence") {
+		t.Fatalf("tres usos: %.600s", b)
+	}
+}
+
 // Un enlace anulado, usado o inventado responde lo mismo, sin nombrar nada y sin repetir el secreto.
 func TestEnlaceQueNoValeRespondeIgual(t *testing.T) {
 	e := newEnv(t)
@@ -188,6 +204,7 @@ func TestEnlaceSegunElRegistro(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			p := newPuerta(t, mode, true, true)
 			e := newEnv(t, func(c *config.Config) { c.Signup = mode })
+			e.srv.SetAccessMail(p.mailer) // la misma instalación que p: con correo, quien crea el enlace no ve el aviso de que falta
 			e.login(t)
 			// Primero quien no administra: después ana asciende en e y ya no vuelve atrás.
 			for _, admin := range []bool{false, true} {

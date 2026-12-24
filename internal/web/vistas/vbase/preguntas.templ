@@ -10,7 +10,7 @@ import (
 templ QuestionWaiting(base, back string, q QuestionRow) {
 	@QuestionBody(base, q)
 	<p class="mut">
-		Preguntó
+		{ "Preguntó " }
 		@ui.TimeEl(q.CreatedAt)
 		{ " · caduca " + ui.FechaHora(q.ExpiresAt.Local()) }
 	</p>

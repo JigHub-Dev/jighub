@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"jighub/internal/tapado"
 )
 
 // Projects lista los proyectos que jigd conoce.
@@ -200,6 +202,11 @@ func (c *Client) Folders(ctx context.Context, project string) (Folders, error) {
 	err := c.Call(ctx, "folders", map[string]any{"project": project}, &out)
 	for i := range out.Folders {
 		out.Folders[i].fromPresence()
+		for _, t := range []*string{out.Folders[i].Task, out.Folders[i].Subtask} {
+			if t != nil {
+				*t = tapado.Texto(*t)
+			}
+		}
 	}
 	return out, err
 }
@@ -208,6 +215,7 @@ func (c *Client) Folders(ctx context.Context, project string) (Folders, error) {
 func (c *Client) VerifyStatus(ctx context.Context, project string) (VerifyStatus, error) {
 	var out VerifyStatus
 	err := c.Call(ctx, "verify_status", map[string]any{"project": project}, &out)
+	out.Held = porDecidir(out.Held, out.Reverts)
 	return out, err
 }
 

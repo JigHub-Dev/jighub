@@ -222,7 +222,8 @@ func (t *netTransport) token(ctx context.Context, r TokenRequest, force bool) (s
 
 var fixedTx = regexp.MustCompile(`^(@?\d+|@\d+\.\.@\d+)$`)
 
-// immutableRead dice si la lectura es de un @N fijo (jigd la marca con ETag e immutable).
+// immutableRead dice si la lectura es de un @N fijo (jigd la marca con ETag e immutable). @1 no cuenta: `jig push` lo
+// sustituye en un proyecto recién creado y el ETag sigue siendo el mismo.
 func immutableRead(op string, args map[string]any) bool {
 	switch op {
 	case "cat", "diff", "tree", "blame", "show":
@@ -234,9 +235,9 @@ func immutableRead(op string, args map[string]any) bool {
 	}
 	switch v := args["tx"].(type) {
 	case int, int64, uint64, float64:
-		return true
+		return fmt.Sprint(v) != "1"
 	case string:
-		return fixedTx.MatchString(v)
+		return fixedTx.MatchString(v) && v != "1" && v != "@1"
 	}
 	return false
 }

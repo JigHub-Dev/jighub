@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/ritmo"
 )
 
 const edPost = "http://localhost:8080/equipo/jig/editar"
@@ -72,7 +77,13 @@ func TestEditorChecksPermissionBeforeReadingTheBody(t *testing.T) {
 // El límite por persona vale para cualquier acción y se aplica sin leer el formulario. Los envíos cambian de dirección cada
 // 500: el tope por IP (600 por minuto, seguridad.go) no llega a saltar, así que el 429 es el de la persona, venga de donde venga.
 func TestEditorLimitsEveryActionBeforeReadingTheBody(t *testing.T) {
-	e, _ := newEdEnv(t)
+	// Los 720 llegan en menos de un minuto: se sube el cupo general de la cuenta (600 por minuto), que si no saltaría
+	// antes que el del editor, que es de 10 minutos.
+	e, _ := newEdEnv(t, func(pool *pgxpool.Pool) {
+		if err := ritmo.Set(context.Background(), pool, ritmo.Web, 2000, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
 	// Varios a la vez: el tope cuenta envíos, no el orden en que llegan, y el 721 va solo, después de todos.
 	var next atomic.Int64
 	var wg sync.WaitGroup

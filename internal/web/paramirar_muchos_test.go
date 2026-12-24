@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/conv"
 	"jighub/internal/notify"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -17,6 +18,21 @@ func TestCadaTipoDeAvisoTieneNombre(t *testing.T) {
 		}
 		if label, _ := vrevision.KindLabel(string(k)); label == string(k) {
 			t.Errorf("%s: sin nombre en «Para mirar»", k)
+		}
+	}
+}
+
+// El aviso de los topes es también el de la parada que hace una persona y el de una pausa: su rótulo no puede decir que fue un tope.
+func TestLaParadaDeUnaPersonaNoSeRotulaComoTope(t *testing.T) {
+	if label, _ := vrevision.KindLabel(string(notify.KindAgentLimit)); strings.Contains(label, "tope") {
+		t.Errorf("rótulo: %q", label)
+	}
+	if got := mailKindLabels[notify.KindAgentLimit]; !strings.Contains(got, "persona") {
+		t.Errorf("ajuste: %q", got)
+	}
+	for _, x := range conv.NoticeTypes {
+		if x.Key == string(notify.KindAgentLimit) && strings.Contains(x.Label, "Tope") {
+			t.Errorf("filtro: %q", x.Label)
 		}
 	}
 }

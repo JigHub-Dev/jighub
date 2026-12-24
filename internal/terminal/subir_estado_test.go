@@ -23,6 +23,7 @@ type jighubDePrueba struct {
 	repo, tronco string
 	origen       string // el de la punta: «» si nació en jighub
 	sesion       string
+	topes        string // más campos de GET /api/v1/user/upload
 	subidas      int
 }
 
@@ -164,7 +165,7 @@ func nuevoJighubDePrueba(t *testing.T) *jighubDePrueba {
 		const proyecto = `{"org":"ana","slug":"tienda","jig_project":"tienda","visibility":"private"}`
 		switch {
 		case r.URL.Path == "/api/v1/user/upload":
-			_, _ = io.WriteString(w, `{"jig_remote":"https://jig.example.com","personal_org":"ana"}`)
+			_, _ = io.WriteString(w, `{"jig_remote":"https://jig.example.com","personal_org":"ana"`+j.topes+`}`)
 		case r.URL.Path == "/api/v1/orgs/ana/projects/empty":
 			creado = true
 			w.WriteHeader(http.StatusCreated)
@@ -379,5 +380,24 @@ func TestNombresEnNFDSeComparanComoLosGuardaJig(t *testing.T) {
 	nombres := strings.Split(strings.Trim(git("ls-tree", "-r", "-z", "--name-only", punta), "\x00"), "\x00")
 	if !slices.Equal(nombres, []string{mia + "dos.txt", mia + "uno.txt"}) {
 		t.Errorf("bajar no respetó tus nombres: %+q", nombres)
+	}
+}
+
+// El tope del total es el del paquete de git, que jig solo usa para lo que va sobre cambios hechos en jighub: ni un
+// proyecto vacío ni lo que sigue a una subida lo miran. Donde sí aplica, el ensayo lo dice antes que la subida.
+func TestTopeDelTotalSoloSobreCambiosDeJighub(t *testing.T) {
+	j := nuevoJighubDePrueba(t)
+	j.topes = `,"max_upload_bytes":10`
+	j.confirma("c.txt", "c\n", "tercera")
+	contiene(t, j.corre(0, "subir", j.repo), "1 confirmaciones nuevas")
+	j.cambioEnJighub("web.txt", "w\n", "cambio de la web")
+	j.corre(0, "bajar", j.repo, "--git")
+	j.confirma("d.txt", "d\n", "cuarta")
+	for quiere, args := range map[int][]string{salidaBien: {"subir", j.repo, "--estado"}, salidaRechazo: {"subir", j.repo}} {
+		dicho := j.corre(quiere, args...)
+		contiene(t, dicho, "No cabe", "branch parte", "--rama parte")
+		if strings.Contains(dicho, "strip-blobs") {
+			t.Errorf("no hay archivos grandes: %s", dicho)
+		}
 	}
 }

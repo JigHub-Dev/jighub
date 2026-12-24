@@ -283,6 +283,9 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	if err != nil {
 		return none, err
 	}
+	if err := s.TakesNew(ctx, p); err != nil { // repartir abre propuestas
+		return none, err
+	}
 	if err := s.maySplit(ctx, p, u, cur); err != nil {
 		return none, err
 	}

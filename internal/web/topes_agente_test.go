@@ -2,15 +2,20 @@ package web_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/jigd"
+	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 	"jighub/internal/topesagente"
 )
 
@@ -102,5 +107,109 @@ func TestAgentLimitsAreReadOnlyForTheAgent(t *testing.T) {
 	}
 	if code, out := e.api(t, "/api/v1/user/limits", token); code != http.StatusOK || out["per_hour"] != float64(3) {
 		t.Fatalf("cambiaron sin sesión: %d %v", code, out)
+	}
+}
+
+// trunkLog es un jig con su registro (del más nuevo al más viejo) que el índice todavía no leyó.
+type trunkLog struct {
+	records []jigd.Record
+	down    bool
+}
+
+func (l *trunkLog) Log(_ context.Context, _ string, from, to uint64, limit int) (jigd.LogResult, error) {
+	if l.down {
+		return jigd.LogResult{}, errors.New("jig no contesta")
+	}
+	var out jigd.LogResult
+	for _, r := range l.records {
+		out.Tip = max(out.Tip, r.Tx)
+		if r.Tx >= from && (to == 0 || r.Tx <= to) && len(out.Records) < limit {
+			out.Records = append(out.Records, r)
+		}
+	}
+	return out, nil
+}
+
+// Con el índice parado los topes cuentan igual: lo que falta se lee de jig y lo apartado, de su tabla.
+func TestAgentLimitsCountWhatTheIndexLacks(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ctx := context.Background()
+	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"robot", "libre"} {
+		expect(t, e.cpost(t, "/ajustes/agentes", url.Values{"handle": {h}, "nombre": {h}}), http.StatusSeeOther)
+	}
+	robot, _ := e.q.GetUserByHandle(ctx, "robot")
+	free, _ := e.q.GetUserByHandle(ctx, "libre")
+	expect(t, e.cpost(t, "/ajustes/agentes/robot/topes", url.Values{"por_hora": {"2"}}), http.StatusSeeOther)
+
+	log := &trunkLog{}
+	svc := &topesagente.Service{Q: e.q, Jig: log}
+	now := time.Now()
+	land := func(tx uint64) {
+		log.records = append([]jigd.Record{{Tx: tx, Agent: "robot", Kind: jigd.Kind{Type: "land"}, Files: 1, TimeUnixMs: now.UnixMilli()}}, log.records...)
+	}
+	veto := func(u store.User) string {
+		t.Helper()
+		svc.Forget(u.ID)
+		v, err := svc.Freno()(ctx, authz.ActorOf(u), p, now.Add(5*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v == nil {
+			return ""
+		}
+		return v.Motivo
+	}
+	// El token firmado apunta dónde puede entrar; nada de esto pasa por el índice.
+	if err := svc.Signed(ctx, tokens.Claims{Kind: "agent", Sub: "robot", UID: robot.ID.String(), Scope: scope.Project(p.JigdProject, scope.Land)}); err != nil {
+		t.Fatal(err)
+	}
+	land(2001)
+	if why := veto(robot); why != "" {
+		t.Fatal("un cambio de dos no para: " + why)
+	}
+
+	// Sitio para uno: dos a la vez no pasan los dos.
+	release, why, err := svc.Hold(ctx, robot.ID, "robot", p.JigdProject)
+	if err != nil || why != "" {
+		t.Fatalf("el primero cabe: %q %v", why, err)
+	}
+	if _, why, err := svc.Hold(ctx, robot.ID, "robot", p.JigdProject); err != nil || why == "" {
+		t.Fatalf("el segundo no cabe mientras entra el primero: %v", err)
+	}
+	release()
+	if release, why, err = svc.Hold(ctx, robot.ID, "robot", p.JigdProject); err != nil || why != "" {
+		t.Fatalf("si el primero no entró, cabe: %q %v", why, err)
+	}
+	land(2002)
+	release()
+	if why := veto(robot); !strings.Contains(why, "tope de 2 cambios") {
+		t.Fatal("dos cambios sin indexar tienen que parar: " + why)
+	}
+
+	// Sin poder contar, se frena solo a quien tiene tope.
+	log.down = true
+	if why := veto(robot); why != topesagente.MsgNoCount {
+		t.Fatal("sin cuenta: " + why)
+	}
+	if why := veto(free); why != "" {
+		t.Fatal("sin tope no se frena: " + why)
+	}
+
+	// Lo apartado del índice también cuenta, aunque jig ya no tenga nada pendiente.
+	log.down, log.records = false, nil
+	for tx := int64(3001); tx <= 3002; tx++ {
+		if err := e.q.AddUnindexedLand(ctx, store.AddUnindexedLandParams{ProjectID: p.ID, Tx: tx, Agent: "robot", Files: 1,
+			LandedAt: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if why := veto(robot); !strings.Contains(why, "tope de 2 cambios") {
+		t.Fatal("dos apartados tienen que parar: " + why)
 	}
 }

@@ -4,6 +4,7 @@ package terminal
 // (GET /api/v1/orgs/{org}/swarm/work). Lo que escribió otro sale en una sola línea.
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -71,7 +72,8 @@ func (p *peticion) organizacionTrabajo() error {
 			if v.QueuePaused != nil {
 				marcas += "  reparto pausado"
 			}
-			p.di("%s: %d tomadas, %d libres, %d paradas%s", linea(v.Project), v.Taken, v.Ready, v.Stopped, marcas)
+			p.di("%s: %s, %s, %s%s", linea(v.Project), contadas(v.Taken, "tomada", "tomadas"), contadas(v.Ready, "libre", "libres"),
+				contadas(v.Stopped, "parada", "paradas"), marcas)
 		}
 		if len(x.Agents) > 0 {
 			p.di("")
@@ -121,4 +123,12 @@ func (p *peticion) organizacionTrabajo() error {
 			p.avisa("Sin leer: " + linea(strings.Join(x.Incomplete, ", ")))
 		}
 	})
+}
+
+// contadas escribe n con su palabra en singular o en plural.
+func contadas(n int, uno, varios string) string {
+	if n == 1 {
+		return "1 " + uno
+	}
+	return strconv.Itoa(n) + " " + varios
 }

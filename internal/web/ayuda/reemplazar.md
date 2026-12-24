@@ -28,7 +28,7 @@ En los dos, «Reemplazar con» puede usar `$1` a `$9` (lo que casó cada `*` o c
 
 «Solo en» y «Sin mirar» acotan por ruta: `src/**`, `*.go` (cualquier carpeta) o `docs/`.
 
-No se cambian los binarios, los archivos de más de 1 MiB, `jig.toml` ni lo que jig no deja escribir. Si alguno de ellos tiene el texto y se puede saber, la página lo nombra.
+No se cambian los binarios, los archivos de más de 1 MiB, los que no están en UTF-8 (por ejemplo latin1), `jig.toml` ni lo que jig no deja escribir. La vista previa (en la web, `jh`, la API y MCP) nombra los que no están en UTF-8 y los demás que se salta, hasta 100, y dice cuántos más hay; los binarios solo se cuentan. Para cambiar un archivo que no está en UTF-8, hazlo desde una carpeta de jig.
 
 ## En varios proyectos
 

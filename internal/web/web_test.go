@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -308,6 +309,22 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 				return nil, &jigd.Error{Code: "NotFound", Message: "no existe"}
 			}
 			return map[string]any{"project": "jig", "path": "a.go", "tx": args["tx"], "lines": 3, "ranges": st.blame}, nil
+		case "trunk_blobs": // las descargas leen por grupos, por la huella que da `tree`
+			blobs := []any{}
+			wanted, _ := args["hashes"].([]any)
+			for _, h := range wanted {
+				var data []byte
+				switch h {
+				case "h-leeme":
+					data, _ = os.ReadFile(readme)
+				case "h-a":
+					data = []byte("package a")
+				default:
+					return nil, &jigd.Error{Code: "NotFound", Message: "ese contenido no es del árbol"}
+				}
+				blobs = append(blobs, map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString(data), "next": nil})
+			}
+			return map[string]any{"blobs": blobs}, nil
 		case "cat":
 			st.cats++
 			if text, ok := st.at[fmt.Sprintf("%v:%d:%v", args["project"], int(num(args["tx"])), args["path"])]; ok {
@@ -325,7 +342,7 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 			}
 			if args["path"] == "README.md" {
 				text, _ := os.ReadFile(readme)
-				return map[string]any{"tx": 3, "path": "README.md", "kind": "file", "size": len(text), "hash": "h", "mode": "0644",
+				return map[string]any{"tx": 3, "path": "README.md", "kind": "file", "size": len(text), "hash": "h-leeme", "mode": "0644",
 					"content": string(text), "encoding": "utf8", "offset": 0, "length": len(text), "eof": true}, nil
 			}
 			if fp, _ := args["path"].(string); st.files[fp] != "" {
@@ -339,7 +356,7 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 					"content": text, "encoding": "utf8", "offset": 0, "length": len(text), "eof": true}, nil
 			}
 			if args["path"] == "src/a.go" { // el árbol lo lista: los empaquetados (tar.gz, zip) lo leen
-				return map[string]any{"tx": 3, "path": "src/a.go", "kind": "file", "size": 9, "hash": "h", "mode": "0644",
+				return map[string]any{"tx": 3, "path": "src/a.go", "kind": "file", "size": 9, "hash": "h-a", "mode": "0644",
 					"content": "package a", "encoding": "utf8", "offset": 0, "length": 9, "eof": true}, nil
 			}
 			return nil, &jigd.Error{Code: "NotFound", Message: "no existe"}
@@ -368,10 +385,10 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 			case nil, "":
 				return map[string]any{"project": "jig", "tx": 3, "path": "", "entries": []any{
 					map[string]any{"name": "src", "path": "src", "kind": "dir", "size": 9, "mode": "0755", "hash": nil, "last_tx": 1, "files": 1},
-					map[string]any{"name": "README.md", "path": "README.md", "kind": "file", "size": 47, "mode": "0644", "hash": "h", "last_tx": 3, "files": 0}}}, nil
+					map[string]any{"name": "README.md", "path": "README.md", "kind": "file", "size": 47, "mode": "0644", "hash": "h-leeme", "last_tx": 3, "files": 0}}}, nil
 			case "src":
 				return map[string]any{"project": "jig", "tx": 3, "path": "src", "entries": []any{
-					map[string]any{"name": "a.go", "path": "src/a.go", "kind": "file", "size": 9, "mode": "0644", "hash": "h", "last_tx": 1, "files": 0}}}, nil
+					map[string]any{"name": "a.go", "path": "src/a.go", "kind": "file", "size": 9, "mode": "0644", "hash": "h-a", "last_tx": 1, "files": 0}}}, nil
 			}
 			return nil, &jigd.Error{Code: "NotFound", Message: "no existe"}
 		}

@@ -111,6 +111,7 @@ import (
 // Server reúne las dependencias de todas las rutas.
 type Server struct {
 	attaching     attachSlots     // subidas de adjuntos en marcha por cuenta
+	returns       returnMemory    // retornos de entrada externa recién contestados (entrada_repetida.go)
 	photos        photoIndex      // qué cuentas tienen foto (foto.go)
 	accessMail    *accessMail     // alta y recuperación por correo (puerta.go); nil: sin correo saliente
 	img           *imgproxy.Proxy // imágenes externas (README, notas, comentarios)
@@ -152,6 +153,7 @@ type Server struct {
 	jd          *jigd.Client
 	cortes      *cortejigd.Cortes // cortes.go
 	cache       *cache
+	catching    catchUps               // puestas al día del índice que las páginas esperan (indice_espera.go)
 	cifras      estadisticas.Guardadas // estadísticas calculadas, un minuto (estadisticas.go)
 	org         store.Organization
 	limit       *limiter
@@ -336,18 +338,24 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	}
 	exch := tokens.NewExchanger(tk, keys, az, q, cfg.BaseURL, cfg.JigdAudiences)
 	exch.RequireDPoP = cfg.RequireDPoP
-	exch.Allow = newLimiter(60, time.Minute).named(obs.LimiterToken).oauthAllow
+	// Por IP solo se quedan los canjes que fallan; los buenos se cuentan por cuenta.
+	canjes, canjesPorCuenta := newLimiter(60, time.Minute).named(obs.LimiterToken), newLimiter(ritmo.DefaultToken, time.Minute)
+	exch.Allow = canjes.oauthAllow
+	exch.Granted = granted(canjes, canjesPorCuenta)
 	oa := oauthsrv.New(pool, az, cfg.BaseURL)
-	oa.Allow = newLimiter(60, time.Minute).named(obs.LimiterToken).oauthAllow
+	grants := newLimiter(60, time.Minute).named(obs.LimiterToken)
+	oa.Allow = grants.oauthAllow
+	oa.Granted = granted(grants, newLimiter(ritmo.DefaultToken, time.Minute))
 	oa.DynamicForced = cfg.OAuthDynamic
 	rn := runners.New(pool, az, jd)
 	acc.RunnerRevoked = func(ctx context.Context, id uuid.UUID, reason string) { rn.Notify(ctx, id, reason) }
+	rn.Probe, rn.Issuer = exch.ProbeRunnerToken, exch.Issuer
 	oa.Devices, oa.Runners = exch, rn
 	tk.OAuth = oa
 	u, _ := url.Parse(cfg.BaseURL)
 	s := &Server{
 		gate: mantenimiento.NewGate(pool), announcements: aviso.NewBoard(pool, cfg.Mode == config.ModeCloud),
-		cfg: cfg, pool: pool, q: tapado.Lecturas(q), fuera: desdefuera.De(az, q), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(q), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
+		cfg: cfg, pool: pool, q: tapado.Lecturas(q), fuera: desdefuera.De(az, q), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(q), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), Runners: rn, DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
 		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
 		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
 		img: img, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
@@ -516,7 +524,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch))))))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))))
 }
 
 // reserved son los primeros segmentos de ruta que no son una organización.
@@ -553,6 +561,10 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	if s.followRenamed(w, r) { // direcciones de una organización o una cuenta que cambió de nombre (renombrar.go)
 		return
 	}
+	if to, ok := s.formPage(r); ok { // recargar una página pintada por un formulario (recargar.go)
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
 	switch s.muxFor(r) {
 	case s.global:
 		if s.unknownPage(r) { // una dirección mal escrita en un navegador no acaba en el «404 page not found» de Go
@@ -575,7 +587,7 @@ func (s *Server) unknownPage(r *http.Request) bool {
 	if _, pattern := s.global.Handler(r); pattern != "" {
 		return false
 	}
-	asPost := r.Clone(r.Context()) // una ruta que solo admite POST sigue respondiendo 405
+	asPost := r.Clone(r.Context()) // una ruta que solo admite POST no es desconocida (recargar.go)
 	asPost.Method = http.MethodPost
 	_, pattern := s.global.Handler(asPost)
 	return pattern == ""
@@ -599,7 +611,7 @@ func (s *Server) routes() {
 	g.HandleFunc("GET "+recoverPath, s.recover)
 	g.HandleFunc("POST "+recoverPath, s.recoverLink)
 	g.HandleFunc("POST /salir", s.logout)
-	g.Handle("/api/", s.oauth.WithResourceMetadata(s.api))
+	g.Handle("/api/", s.oauth.WithResourceMetadata(s.liveAPI(s.api)))
 	g.HandleFunc("GET /api/{$}", s.apiDocs)
 	g.Handle("/mcp", s.usage.Count(apiusage.RouteMCP, s.mcpHandler()))
 	g.Handle("POST /oauth/token", s.usage.Count(apiusage.RouteExchange, s.oauth.TokenRoute(http.HandlerFunc(s.exch.HandleToken))))
@@ -965,6 +977,7 @@ func (l *limiter) allow(key string) bool {
 
 // refund devuelve el último cupo gastado de una clave, cuando lo que se iba a limitar no llegó a ocurrir.
 func (l *limiter) refund(key string) {
+	key = tope.OriginKey(key)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if n := len(l.hits[key]); n > 0 {
@@ -989,8 +1002,10 @@ func (s *Server) currentUser(r *http.Request) (store.User, bool) {
 	}
 	u, err := s.auth.UserFor(r.Context(), c.Value)
 	if err != nil {
+		tope.Refused(r.Context(), tope.ByCookie)
 		return store.User{}, false
 	}
+	tope.Proven(r.Context(), tope.ByCookie, u.ID.String())
 	s.auth.Touch(r.Context(), c.Value, clientIP(r)) // «activa hace…» de Ajustes → Sesiones; escribe como mucho una vez por minuto
 	return u, true
 }
@@ -1119,6 +1134,12 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 		r = s.withReadable(r, up)                                   // qué otros proyectos lee quien mira, para enlazar `otro#12` solo si puede (issues_entre_proyectos.go)
 		ref := vbase.ProjectRef{Org: org, Project: p}
 		r = s.withProjectNotice(r, ref) // anuncio_proyecto.go
+		// Al leer: a quien está bloqueado no se le ofrecen formularios que luego se le rechazan. Al escribir decide mayWrite.
+		if up != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			if blocked, _ := s.com.BlockedInProject(r.Context(), p.ID, *up); blocked {
+				r = r.WithContext(vbase.WithBlocked(r.Context(), p.ID))
+			}
+		}
 		if p.Visibility != authz.VisPublic {
 			w = &sinGuardar{ResponseWriter: w}
 		}
@@ -1250,16 +1271,17 @@ func (s *Server) Bootstrap(ctx context.Context) {
 	}
 }
 
-// refreshBudget es lo más que una página espera a que el índice del tronco se ponga al día.
+// refreshBudget es lo más que dura una puesta al día del índice pedida por una página; la página espera solo pagePatience.
 const refreshBudget = 6 * time.Second
 
 func (s *Server) refresh(ctx context.Context, p store.Project) error {
-	_, err := memo(s.cache, "refresh:"+s.llave(ctx, p), 2*time.Second, func() (struct{}, error) {
+	key := "refresh:" + s.llave(ctx, p)
+	_, err := memo(s.cache, key, 2*time.Second, func() (struct{}, error) {
 		// Una historia de cien mil cambios sin indexar no cabe en una página: aquí se avanza un rato y el resto lo sigue la cola.
-		cctx, cancel := context.WithTimeout(ctx, refreshBudget)
-		defer cancel()
-		_, _, err := index.Refresh(cctx, s.q, s.jd, p)
-		return struct{}{}, err
+		return struct{}{}, s.catching.wait(ctx, key, pagePatience, refreshBudget, func(wctx context.Context) error {
+			_, _, err := index.Refresh(wctx, s.q, s.jd, p)
+			return err
+		})
 	})
 	return err
 }
@@ -1308,7 +1330,9 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 		s.toLogin(w, r)
 		return
 	}
-	if vm.User == nil {
+	if vm.User != nil { // la misma frase para lo ajeno y lo inexistente: solo habla de la cuenta de quien mira
+		vm.Detail = "La dirección no existe o tu cuenta @" + vm.User.Handle + " no tiene acceso. Revisa que esté bien escrita. Si esperabas verla, pide acceso a quien la administra. " + vbase.OtherAccount
+	} else {
 		vm.Detail = detail + "Entra para verlo: si tienes acceso, te llevamos a esta misma página."
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			vm.Back = r.URL.RequestURI()

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"jighub/internal/escritura"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
@@ -28,6 +30,14 @@ const (
 	maxTime      = 30 * time.Second
 	maxDiffs     = 512 << 10 // bytes de diff que se enseñan
 	maxSkipped   = 100
+	// maxBinaryTime es lo que se gasta, además, en separar de los binarios el texto que no está en UTF-8.
+	maxBinaryTime = 5 * time.Second
+	notedSkipped  = 3 // los que nombra SkippedNote
+)
+
+const (
+	notUTF8 = "No está en UTF-8 (por ejemplo latin1): no se miró ni se cambia."
+	notSeen = "No dio tiempo a mirarlo: no se cambia."
 )
 
 // File es un archivo que cambiaría.
@@ -52,7 +62,7 @@ type Plan struct {
 	Matches     int
 	Skipped     []Skip
 	MoreSkipped int
-	Binary      int // archivos binarios, que no se miran
+	Binary      int // archivos binarios, que no se miran; el texto que no está en UTF-8 va en Skipped
 	// Incomplete dice por qué Files no es todo lo que cambiaría; con él no se aplica.
 	Incomplete string
 }
@@ -63,6 +73,35 @@ func (p *Plan) skip(path, why string) {
 		return
 	}
 	p.Skipped = append(p.Skipped, Skip{path, why})
+}
+
+// notText cuenta o nombra un contenido que no es texto en UTF-8; falso: lo es.
+func (p *Plan) notText(path string, data []byte) bool {
+	switch {
+	case bytes.IndexByte(data, 0) >= 0:
+		p.Binary++
+	case !utf8.Valid(data):
+		p.skip(path, notUTF8)
+	default:
+		return false
+	}
+	return true
+}
+
+// SkippedNote dice en una línea qué no se miró o no se cambia, para la vista previa de varios proyectos; "" si no hay nada.
+func SkippedNote(skipped []Skip, more int) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	named := make([]string, 0, notedSkipped)
+	for _, s := range skipped[:min(len(skipped), notedSkipped)] {
+		named = append(named, s.Path+" ("+strings.TrimSuffix(s.Why, ".")+")")
+	}
+	out := fmt.Sprintf("Sin cambiar, %d: %s", len(skipped)+more, strings.Join(named, "; "))
+	if rest := len(skipped) + more - len(named); rest > 0 {
+		out += fmt.Sprintf("; y %d más", rest)
+	}
+	return out + "."
 }
 
 // Changes es el envío que deja los archivos como dice el plan.
@@ -132,20 +171,62 @@ func Run(ctx context.Context, env Env, p store.Project, tx uint64, o Options, li
 			files = append(files, f)
 		}
 	}
-	binary := 0
+	var binary []codesearch.File
 	if env.DB != nil {
 		if files, binary, err = codesearch.MayHold(ctx, env.DB, p.ID, files, r.need); err != nil {
 			return Plan{}, err
 		}
 	}
 	plan, err := Build(ctx, env.JD, p.JigdProject, snap.Tx, files, r, lim)
-	plan.Binary += binary
+	if err == nil {
+		err = plan.sortBinary(ctx, env.JD, p.JigdProject, binary, lim)
+	}
 	return plan, err
+}
+
+// sortBinary separa, de lo que el índice apartó como binario, el texto que no está en UTF-8: el índice no los distingue y ese hay
+// que nombrarlo. Tiene su propio tope y no deja el plan incompleto: ninguno de estos se cambia.
+func (p *Plan) sortBinary(ctx context.Context, src Source, project string, files []codesearch.File, lim escritura.Limits) error {
+	bounded, cancel := context.WithTimeout(ctx, maxBinaryTime)
+	defer cancel()
+	var reads int
+	var read int64
+	for _, f := range files {
+		if f.Size > lim.FileBytes {
+			p.Binary++
+			continue
+		}
+		if bounded.Err() != nil || reads == maxReads || read > maxReadBytes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			p.skip(f.Path, notSeen)
+			continue
+		}
+		reads++
+		data, _, err := src.ReadFile(bounded, project, p.Tx, f.Path, lim.FileBytes)
+		var big *jigd.ContentTooLarge
+		switch {
+		case errors.As(err, &big), jigd.IsUnsupportedFile(err):
+			p.Binary++
+		case err != nil && bounded.Err() != nil && ctx.Err() == nil:
+			p.skip(f.Path, notSeen)
+		case err != nil:
+			return err
+		default:
+			read += int64(len(data))
+			if !p.notText(f.Path, data) {
+				p.Binary++ // el índice dijo binario: no se cambia, y se cuenta
+			}
+		}
+	}
+	return nil
 }
 
 // Build lee files en @tx y devuelve los que cambian con la regla. files ya son los que entran en lo pedido.
 func Build(ctx context.Context, src Source, project string, tx uint64, files []codesearch.File, r *Rule, lim escritura.Limits) (Plan, error) {
 	out := Plan{Tx: tx}
+	keys := reglaclaves.For(ctx, src, project)
 	bounded, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
 	var reads int
@@ -179,8 +260,7 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 			return out, err
 		}
 		read += int64(len(data))
-		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-			out.Binary++
+		if out.notText(f.Path, data) {
 			continue
 		}
 		old := string(data)
@@ -206,7 +286,7 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 		case n == 0:
 			continue
 		}
-		if why := unwritable(f.Path); why != "" {
+		if why := unwritable(keys, f.Path); why != "" {
 			out.skip(f.Path, why)
 			continue
 		}
@@ -228,9 +308,14 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 			file.Diff = d.Text
 			diffs += int64(len(d.Text))
 		}
-		if line, kind := escritura.SecretLine(f.Path, file.Content); line > 0 {
+		var line int
+		var kind string
+		if keys.AsksContent(f.Path) {
+			line, kind = escritura.SecretLine(f.Path, file.Content, keys.Except(f.Path))
+		}
+		if line > 0 {
 			file.Secret = "línea " + strconv.Itoa(line) + ": parece " + kind
-		} else if escritura.SecretName(f.Path) {
+		} else if keys.AsksName(f.Path) {
 			file.Secret = "por su nombre"
 		}
 		out.Files = append(out.Files, file)
@@ -240,14 +325,14 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 }
 
 // unwritable dice por qué una ruta no se cambia por aquí, como en cualquier envío (escritura.Request.Check).
-func unwritable(path string) string {
+func unwritable(keys reglaclaves.Rule, path string) string {
 	for _, seg := range strings.Split(path, "/") {
 		if udiff.CanonicalName(seg) == "jig.toml" {
-			return "jig.toml decide qué órdenes ejecuta el servidor: cámbialo en el editor de la web o con jig."
+			return "jig.toml decide qué órdenes ejecuta el servidor: no se reemplaza. Propón el cambio (jh propuesta abrir; en MCP, propose_change), o cámbialo en el editor de la web o con jig."
 		}
 	}
-	if udiff.BlockedName(path) {
-		return udiff.BlockedWhy(path)
+	if keys.Blocks(path) {
+		return keys.Why(path)
 	}
 	if _, err := escritura.CheckPath(path); err != nil {
 		return err.Error()

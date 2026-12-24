@@ -101,3 +101,29 @@ func TestResumeOnlyOwn(t *testing.T) {
 	}
 	check("el bot sin acceso", route, bot, "claude-ana", "", "")
 }
+
+// Lo que se guardó antes de tapar las claves al escribir se tapa al retomar.
+func TestResumeHidesSecretsAlreadySaved(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.projectRole(t, f.priv, f.bot, "contributor")
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment, authz.UserRead)
+	if code, obj, _ := f.send("POST", "/api/v1/projects/acme/cerrado/questions", bot, `{"question":"¿Sirve?"}`); code != 201 {
+		t.Fatalf("preguntar: %d %v", code, obj)
+	}
+	clave := "gh" + "p_" + strings.Repeat("Ab3dE7hJ9k", 4)[:36] // inventada; se arma aquí para no dejarla escrita
+	if _, err := f.pool.Exec(context.Background(), "UPDATE agent_questions SET question = $1, fallback = $1, answer = $1", "antes: "+clave); err != nil {
+		t.Fatal(err)
+	}
+	code, obj, _ := f.send("GET", "/api/v1/user/resume", bot, "")
+	list, _ := obj["questions"].([]any)
+	if code != 200 || len(list) != 1 {
+		t.Fatalf("retomar: %d, %d preguntas", code, len(list))
+	}
+	q, _ := list[0].(map[string]any)
+	for _, k := range []string{"question", "if_no_answer", "answer"} {
+		if got, _ := q[k].(string); got == "" || strings.Contains(got, clave[4:20]) {
+			t.Errorf("%s sin tapar o vacío", k)
+		}
+	}
+}

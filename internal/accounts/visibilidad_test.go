@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/store"
 )
 
 // gateSink es un jig de pega: recuerda cómo quedó cada proyecto, puede pararse antes de aplicar una apertura y puede fallar
@@ -123,7 +124,8 @@ func TestRegistroPrivadoEnOtraOrganizacionNoSeAbre(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CreateProject(ctx, e.caller(e.admin), other, "web", "Web", "", "web", authz.VisPrivate); err != nil {
+	// La segunda fila, de antes de que se rechazara registrar lo ajeno.
+	if _, err := e.q.CreateProject(ctx, store.CreateProjectParams{OrgID: other.ID, Slug: "web", Name: "Web", JigdProject: "web", Visibility: authz.VisPrivate, CreatedBy: &e.admin.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.SetVisibility(ctx, e.caller(e.maint), e.proj, authz.VisPublic); err != nil {

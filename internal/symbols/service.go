@@ -112,6 +112,10 @@ func (s *Service) IndexFile(ctx context.Context, p store.Project, path string, t
 	data, _, err := s.JD.ReadFile(ctx, p.JigdProject, tx, path, MaxBytes)
 	if err != nil {
 		// lo que jig contesta mal por culpa del archivo (enlace simbólico, binario, borrado) se salta; un fallo de conexión se reintenta
+		// Que jig esté ocupado no es culpa del archivo: marcarlo lo dejaría fuera del índice para siempre.
+		if _, limited := jigd.Limited(err); limited {
+			return err
+		}
 		var je *jigd.Error
 		if ctx.Err() == nil && (errors.As(err, &je) || strings.Contains(err.Error(), "no es un archivo") || strings.Contains(err.Error(), "pesa más de")) {
 			return s.markSkipped(ctx, p, path, tx, "ilegible")
@@ -179,26 +183,19 @@ func (s *Service) IndexUpTo(ctx context.Context, p store.Project, tx uint64, max
 		remaining, err = s.MissingCount(ctx, p, tx)
 		return 0, remaining, err
 	}
-	deadline := time.Now().Add(budget)
-	for indexed < maxFiles && time.Now().Before(deadline) {
-		batch, err := s.Missing(ctx, p, tx, min(50, maxFiles-indexed))
+	l := s.nuevoLote(p, tx, time.Now().Add(budget))
+	for indexed < maxFiles && !l.acabado(ctx) {
+		batch, err := s.Missing(ctx, p, tx, min(tandaArchivos, maxFiles-indexed))
 		if err != nil {
 			return indexed, 0, err
 		}
 		if len(batch) == 0 {
 			return indexed, 0, nil
 		}
-		for _, f := range batch {
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				break
-			}
-			if err := s.IndexFile(ctx, p, f.Path, f.Tx, f.Size); err != nil {
-				return indexed, 0, err
-			}
-			indexed++
-		}
-		if ctx.Err() != nil {
-			break
+		done, err := l.indexar(ctx, batch)
+		indexed += done
+		if err != nil {
+			return indexed, 0, err
 		}
 	}
 	remaining, err = s.MissingCount(ctx, p, tx)

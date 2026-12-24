@@ -21,6 +21,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
 	"jighub/internal/tope"
@@ -673,8 +674,10 @@ type editOutcome struct {
 	Tx       uint64 // entró como @Tx
 	Pending  bool   // una zona protegida lo retuvo
 	Approval string
-	Proposal int    // se creó la propuesta #N
-	SinCheck string // por qué entró sin `check` (jigd.Landed.CheckSkipped)
+	Proposal int      // se creó la propuesta #N
+	Already  bool     // la propuesta ya estaba abierta con esto
+	SinCheck string   // por qué entró sin `check` (jigd.Landed.CheckSkipped)
+	Warnings []string // avisos con que entró (filtro.Warnings): con ruta, línea y clase
 }
 
 // editBaseContent lee el archivo con el que se abrió el editor (en su @N) y comprueba que sea el de la huella del formulario.
@@ -762,7 +765,7 @@ func (s *Server) editLand(ctx context.Context, p store.Project, u store.User, f 
 		return editOutcome{Pending: true, Approval: landed.Approval}, nil
 	}
 	s.registrarAutoria(ctx, p.ID, landed.Tx, u.ID, u.ID)
-	return editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped}, nil
+	return editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.Warnings(landed.Warnings)}, nil
 }
 
 // editPropose crea una propuesta con el cambio, sobre el @N con que se abrió el archivo.
@@ -776,7 +779,7 @@ func (s *Server) editPropose(ctx context.Context, p store.Project, u store.User,
 	if err != nil {
 		return editOutcome{}, err
 	}
-	return editOutcome{Proposal: pr.Number}, nil
+	return editOutcome{Proposal: pr.Number, Already: pr.AlreadyOpen}, nil
 }
 
 // editConflictVM llena la página con el choque: qué cambió el tronco, qué cambió la persona y el texto con el que seguir.
@@ -914,7 +917,7 @@ func (s *Server) webChangeDone(w http.ResponseWriter, r *http.Request, ref vbase
 	s.cache.drop("status:"+jigKey(ref.Project), "refresh:"+jigKey(ref.Project))
 	switch {
 	case out.Proposal != 0:
-		s.setFlash(w, "prop-creada")
+		s.setFlash(w, propFlash(out.Already))
 		http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(out.Proposal), http.StatusSeeOther)
 	case out.Pending:
 		if conservado(r) { // no redirige, pero lo escrito ya está entregado
@@ -929,7 +932,11 @@ func (s *Server) webChangeDone(w http.ResponseWriter, r *http.Request, ref vbase
 			ApprovalsHref: ref.Base() + "/aprobaciones", CanApprove: s.can(ctx, &u, authz.ProjectApprove, ref),
 			TroncoHref: ref.Base() + "/tronco", BackHref: vbase.CodeLinks{Base: ref.Base(), AtTip: true}.Tree(c.Back)}))
 	default:
-		s.setFlash(w, flashAlEntrar(c.Flash, out.SinCheck))
+		if len(out.Warnings) > 0 {
+			s.avisoSet(w, "aviso", clipFlash("El cambio entró al tronco. "+strings.Join(out.Warnings[:min(len(out.Warnings), 3)], " ")))
+		} else {
+			s.setFlash(w, flashAlEntrar(c.Flash, out.SinCheck))
+		}
 		http.Redirect(w, r, vbase.TxHref(ref.Base(), out.Tx), http.StatusSeeOther)
 	}
 }
@@ -1055,16 +1062,19 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	// Una clave no se guarda ni se propone sin que quien escribe diga que no lo es: lo que entra en la historia no se borra.
-	if r.PostFormValue("secreto") != rel {
-		var old []byte
-		if f.Orig != "" {
-			old = []byte(origLF)
-		}
-		if where := escritura.AddedSecret(rel, old, []byte(f.Content), f.Orig != rel); where != "" {
-			vm.SecretPath = rel
-			s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, "Todavía no se guardó: esto parece una clave, en "+where+". Si es de verdad, quítala y cámbiala en su proveedor. Si no lo es, marca la casilla de abajo y vuelve a guardar.")
+	rule := reglaclaves.For(ctx, s.jd, ref.Project.JigdProject).Confirm(r.PostFormValue("secreto"))
+	var old []byte
+	if f.Orig != "" {
+		old = []byte(origLF)
+	}
+	if where := escritura.AddedSecret(rule, rel, old, []byte(f.Content), f.Orig != rel); where != "" {
+		if no := escritura.Unconfirmable(rule, []string{rel}, []string{where}); no != nil {
+			s.editFailPage(w, r, vm, no.Status, no.Msg)
 			return
 		}
+		vm.SecretPath = rel
+		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, "Todavía no se guardó: esto parece una clave, en "+where+". Si es de verdad, quítala y cámbiala en su proveedor. Si no lo es, marca la casilla de abajo y vuelve a guardar.")
+		return
 	}
 	out, err := s.editSave(ctx, ref, u, f, rel)
 	if err != nil {

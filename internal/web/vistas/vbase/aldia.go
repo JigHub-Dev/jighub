@@ -14,10 +14,11 @@ type PullVM struct {
 	OriginName string // vacío: no hay un original del que traer, y no se dice por qué
 	OriginHref string
 	Pull       proposals.Pull
-	Problem    string   // por qué no se puede calcular ese rango
-	Zones      []string // zonas protegidas que tocan los archivos que entran: al pulsar queda esperando aprobación
-	ZonePaths  []string // cuáles de los que entran están en ellas
-	ZoneUnsure string   // aviso de que de alguno no se pudo saber: se trata como si tocara una zona
+	Signed     map[uint64]string // de los cambios unidos desde una propuesta: quién la propuso y quién la unió
+	Problem    string            // por qué no se puede calcular ese rango
+	Zones      []string          // zonas protegidas que tocan los archivos que entran: al pulsar queda esperando aprobación
+	ZonePaths  []string          // cuáles de los que entran están en ellas
+	ZoneUnsure string            // aviso de que de alguno no se pudo saber: se trata como si tocara una zona
 	Config     []PullConfigVM
 	ReviewHeld bool // el proyecto exige revisión: se enseña lo que hay, sin botón de traer
 }

@@ -444,7 +444,15 @@ func (s *Server) boardUpdate(w http.ResponseWriter, r *http.Request, c *boardCtx
 		s.boardFail(w, r, c, errString(onlyOwnerPublishes), http.StatusForbidden)
 		return
 	}
-	b, err := s.boards.svc.Update(r.Context(), c.Board, boards.BoardInput{Title: r.PostFormValue("titulo"), Description: r.PostFormValue("descripcion"), Visibility: r.PostFormValue("visibilidad")})
+	ctx := r.Context()
+	if r.PostForm.Has("titulo_antes") {
+		ctx = boards.WithSeen(ctx, r.PostFormValue("titulo_antes"), r.PostFormValue("descripcion_antes"))
+	}
+	b, err := s.boards.svc.Update(ctx, c.Board, boards.BoardInput{Title: r.PostFormValue("titulo"), Description: r.PostFormValue("descripcion"), Visibility: r.PostFormValue("visibilidad")})
+	if errors.Is(err, conv.ErrStale) {
+		s.fail(w, r, http.StatusConflict, "El tablero no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+		return
+	}
 	if err == nil {
 		s.boards.svc.VisibilityChanged(r.Context(), b, c.Board.Visibility, c.Actor)
 	}
@@ -765,7 +773,12 @@ func (s *Server) optionEdit(w http.ResponseWriter, r *http.Request, c *boardCtx)
 		return
 	}
 	_ = r.ParseForm()
-	_, err := s.boards.svc.UpdateOption(r.Context(), c.Board, id, boards.OptionInput{Name: r.PostFormValue("nombre"), Color: r.PostFormValue("color"), Description: r.PostFormValue("descripcion")})
+	cur, err := s.q.GetBoardOption(r.Context(), store.GetBoardOptionParams{BoardID: c.Board.ID, ID: id})
+	if err == nil && changedMeanwhile(r, map[string]string{"nombre": cur.Name, "descripcion": cur.Description}) {
+		s.fail(w, r, http.StatusConflict, "La opción no se guardó", "Alguien la cambió mientras la editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+		return
+	}
+	_, err = s.boards.svc.UpdateOption(r.Context(), c.Board, id, boards.OptionInput{Name: r.PostFormValue("nombre"), Color: r.PostFormValue("color"), Description: r.PostFormValue("descripcion")})
 	if err == nil && r.PostForm.Has("cierra_antes") { // el formulario que trae la casilla; sin ella marcada, se quita
 		err = s.boards.svc.SetOptionCloses(r.Context(), c.Board, id, r.PostFormValue("cierra") != "")
 	}
@@ -937,6 +950,12 @@ func today(s *Server) time.Time { return s.boards.svc.Today() }
 func (s *Server) boardsHome(w http.ResponseWriter, r *http.Request, u store.User) {
 	orgs, err := s.q.ListOrgsForUser(r.Context(), u.ID)
 	slug := s.org.Slug
+	// Sin organización y sin ver la de la instalación no hay tableros que enseñar (su dirección responde 404): se va a
+	// «Organizaciones», que lo explica.
+	if err == nil && len(orgs) == 0 && !s.orgShown(r.Context(), s.org, &u) {
+		http.Redirect(w, r, "/orgs", http.StatusSeeOther)
+		return
+	}
 	if err == nil && len(orgs) > 0 {
 		slug = orgs[0].Slug
 		for _, o := range orgs {

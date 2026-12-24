@@ -33,10 +33,12 @@ func (e *NotAFile) Error() string {
 	return fmt.Sprintf("%s no es un archivo (es %s)", e.Path, e.Info.Kind)
 }
 
-// IsUnsupportedFile dice si jigd rechazó la petición por el tipo o el tamaño del archivo (binario, más de 2 MiB…).
+// IsUnsupportedFile dice si de eso no se puede leer contenido: jigd lo rechaza por el tipo o el tamaño (binario, más de
+// 2 MiB…) o no es un archivo corriente (un enlace simbólico). Quien recorre el árbol lo salta y sigue con lo demás.
 func IsUnsupportedFile(err error) bool {
 	var e *Error
-	return errors.As(err, &e) && e.Code == "Unsupported"
+	var other *NotAFile
+	return errors.As(err, &e) && e.Code == "Unsupported" || errors.As(err, &other)
 }
 
 // TreeEntry es una entrada de una carpeta. En una carpeta, Size suma sus bytes, Files cuenta los archivos de abajo y LastTx es el

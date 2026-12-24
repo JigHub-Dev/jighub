@@ -22,7 +22,7 @@ type missingEnvJSON struct {
 
 type changeMissingJSON struct {
 	Tx uint64 `json:"tx"`
-	// Verification: green | pending | suspect | reverted | off
+	// Verification: green | pending | suspect | reverted | off | declared (subido con jig: ni probado aquí ni pendiente)
 	Verification  string   `json:"verification"`
 	GreenTx       uint64   `json:"green_tx,omitempty"`
 	RevertTx      uint64   `json:"revert_tx,omitempty"`
@@ -40,6 +40,7 @@ type changeMissingJSON struct {
 	Missing []string `json:"missing"`
 	// Incomplete: lo que no se pudo leer; ahí, no salir en missing no quiere decir que esté hecho.
 	Incomplete []string `json:"incomplete"`
+	declaredMarksJSON
 }
 
 func (a *API) changeMissing(w http.ResponseWriter, r *http.Request, c caller) {
@@ -72,10 +73,15 @@ func (a *API) changeMissing(w http.ResponseWriter, r *http.Request, c caller) {
 	if v.Green != nil {
 		out.GreenTx = v.Green.Tx
 	}
+	var own changeJSON
+	own.declare(show.Record)
+	out.declaredMarksJSON = own.marks()
 	said := string(a.revertedNow(ctx, p, tx, show.ServerSaw.RevertedBy))
 	switch by, _ := strconv.ParseUint(said, 10, 64); {
 	case by > 0:
 		out.Verification, out.RevertTx = "reverted", by
+	case show.Declared(): // antes que el verde: lo declarado nunca sale como probado
+		out.Verification = stateDeclared
 	case !v.Enabled:
 		out.Verification = "off"
 	case out.GreenTx >= tx:
@@ -86,6 +92,12 @@ func (a *API) changeMissing(w http.ResponseWriter, r *http.Request, c caller) {
 			if s == tx {
 				out.Verification = "suspect"
 			}
+		}
+	}
+
+	for _, h := range v.Held {
+		if h.Tx == tx && h.StillRed && out.Verification == "pending" {
+			out.Verification = "suspect"
 		}
 	}
 

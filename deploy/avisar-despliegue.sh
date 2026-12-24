@@ -92,7 +92,7 @@ _despliegue_pedir() {
   case "$fila" in
     *'"protected":false') protegido=no ;;
     *'"protected":true') protegido=si ;;
-    *) _despliegue_parar "no hay ningún entorno «$entorno»: créalo en los ajustes del proyecto o corrige JIGHUB_DEPLOY_ENV."; return 1 ;;
+    *) _despliegue_parar "no hay ningún entorno «${entorno}»: créalo en los ajustes del proyecto o corrige JIGHUB_DEPLOY_ENV."; return 1 ;;
   esac
 
   # Si ya hay un pedido abierto de este @N (el que se aprobó en la web tras el intento anterior), se usa ese.

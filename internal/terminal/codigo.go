@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // troncoLeido pone --tronco en la consulta; sin él, principal.
@@ -95,6 +97,7 @@ func (p *peticion) archivos() error {
 			Why   *struct {
 				Agent  string `json:"agent"`
 				Motive string `json:"motive"`
+				firmado.Otros
 			} `json:"last_change"`
 		} `json:"entries"`
 	}) {
@@ -104,15 +107,21 @@ func (p *peticion) archivos() error {
 		}
 		for _, e := range t.Entries {
 			nombre, tamano := linea(e.Name), strconv.FormatInt(e.Size, 10)+" B"
+			if nombre != e.Name { // espacios de más, saltos o caracteres ocultos: tal cual es, para poder copiarlo
+				nombre = citarExacto(e.Name)
+			}
 			switch e.Kind {
 			case "dir":
 				nombre, tamano = nombre+"/", strconv.Itoa(e.Files)+" archivos"
+				if e.Files == 1 {
+					tamano = "1 archivo"
+				}
 			case "symlink":
 				nombre += " (enlace)"
 			}
 			who, why := "", ""
 			if e.Why != nil {
-				who, why = linea(e.Why.Agent), linea(e.Why.Motive)
+				who, why = linea(e.Why.Junto(e.Why.Agent)), linea(e.Why.Motive)
 			}
 			p.di("%s", partes(nombre, tamano, "@"+n10(e.Last), who, why))
 		}
@@ -148,12 +157,13 @@ func (p *peticion) borrados() error {
 		Agent   string `json:"agent"`
 		Motive  string `json:"motive"`
 		MovedTo string `json:"moved_to"`
+		firmado.Otros
 	}) {
 		moved := ""
 		if f.MovedTo != "" {
 			moved = "movido a " + linea(f.MovedTo)
 		}
-		p.di("%s", partes(linea(f.Path), "borrado en @"+n10(f.Tx), moved, "estaba en @"+n10(f.LastRef), linea(f.Agent), linea(f.Motive)))
+		p.di("%s", partes(linea(f.Path), "borrado en @"+n10(f.Tx), moved, "estaba en @"+n10(f.LastRef), linea(f.Junto(f.Agent)), linea(f.Motive)))
 	})
 }
 
@@ -674,6 +684,7 @@ func (p *peticion) autoria() error {
 			Motive    string  `json:"motive"`
 			MovedIn   *uint64 `json:"moved_in"`
 			MovedFrom string  `json:"moved_from"`
+			firmado.Otros
 		} `json:"ranges"`
 		Truncated bool `json:"truncated"`
 		Authors   []struct {
@@ -702,7 +713,7 @@ func (p *peticion) autoria() error {
 			if r.Tx != nil {
 				cambio = "@" + n10(*r.Tx)
 			}
-			if r.Human != nil {
+			if r.Human != nil && *r.Human != r.Agent {
 				persona = linea(*r.Human)
 			}
 			movido := ""
@@ -710,14 +721,14 @@ func (p *peticion) autoria() error {
 				movido = "movido en @" + n10(*r.MovedIn) + " desde " + linea(r.MovedFrom)
 			}
 			if !p.marcas["breve"] {
-				p.di("%s", partes(tramo, cambio, linea(r.Agent), persona, linea(r.Motive), movido))
+				p.di("%s", partes(tramo, cambio, linea(r.Junto(r.Agent)), persona, linea(r.Motive), movido))
 				continue
 			}
 			// Cada cambio se cuenta una vez, al final: un archivo repite los mismos en muchos tramos.
 			p.di("%s", partes(tramo, cambio, movido))
 			if r.Tx != nil && !vistos[*r.Tx] {
 				vistos[*r.Tx] = true
-				motivos = append(motivos, partes(cambio, linea(r.Agent), persona, linea(r.Motive)))
+				motivos = append(motivos, partes(cambio, linea(r.Junto(r.Agent)), persona, linea(r.Motive)))
 			}
 		}
 		if len(motivos) > 0 {

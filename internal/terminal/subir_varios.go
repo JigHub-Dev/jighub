@@ -566,7 +566,7 @@ func (p *peticion) subirVarios() error {
 		return err
 	}
 	if p.valores["dueno"] == "" && t.Personal == "" {
-		return uso("No tienes espacio personal (un agente no lo tiene): di dónde con --dueno <organización>.")
+		return uso(sinEspacioPersonal("dónde"))
 	}
 	if err := p.entraJig(t); err != nil {
 		return err

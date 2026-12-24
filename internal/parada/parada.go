@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -32,6 +33,7 @@ func maintenance(ctx context.Context) context.Context {
 const can = " Puedes leer y preguntar; no tomar de la cola, entrar cambios, proponer ni lanzar."
 
 func because(reason string) string {
+	reason = claves.Redact(reason)
 	if reason == "" {
 		return ""
 	}

@@ -38,11 +38,13 @@ type Campos struct {
 	Origen      *Origen  `json:"declared_origin"` // nil: el cambio no es declarado
 	Omitted     []string `json:"omitted"`
 	Unpublished bool     `json:"unpublished"` // llegó sin archivos publicados
+	// Estado es `state`, para lo que lo trae aunque jig no contestara y falte Origen.
+	Estado string `json:"state"`
 }
 
 // Marcas va en la línea de un listado; vacío si el cambio no es declarado.
 func (c Campos) Marcas() string {
-	if c.Origen == nil {
+	if !c.declarado() {
 		return ""
 	}
 	s := Marca
@@ -52,9 +54,11 @@ func (c Campos) Marcas() string {
 	return s
 }
 
+func (c Campos) declarado() bool { return c.Origen != nil || c.Estado == "declared" }
+
 // Faltan dice qué no publicó el origen.
 func (c Campos) Faltan() []string {
-	if c.Origen == nil {
+	if !c.declarado() {
 		return nil
 	}
 	var out []string

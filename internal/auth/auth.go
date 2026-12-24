@@ -50,7 +50,7 @@ var ErrSetupClosed = errors.New("el registro está cerrado: ya existe el dueño 
 type Service struct {
 	pool   *pgxpool.Pool
 	q      store.Querier
-	wa     *webauthn.WebAuthn
+	wa     relyingParty // sinPasskeys si la dirección es una IP (sin_dominio.go)
 	secure bool
 	now    func() time.Time
 	// Quota comprueba la cuota de miembros del plan al aceptar una invitación. nil: nada se limita.
@@ -81,13 +81,15 @@ func New(pool *pgxpool.Pool, q store.Querier, baseURL string, secure bool) (*Ser
 	if err != nil || u.Hostname() == "" {
 		return nil, fmt.Errorf("JIGHUB_BASE_URL inválida: %q", baseURL)
 	}
-	wa, err := webauthn.New(&webauthn.Config{
-		RPDisplayName: "jighub",
-		RPID:          u.Hostname(),
-		RPOrigins:     []string{u.Scheme + "://" + u.Host},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("webauthn: %w", err)
+	var wa relyingParty = sinPasskeys{}
+	if !IPAddress(baseURL) {
+		if wa, err = webauthn.New(&webauthn.Config{
+			RPDisplayName: "jighub",
+			RPID:          u.Hostname(),
+			RPOrigins:     []string{u.Scheme + "://" + u.Host},
+		}); err != nil {
+			return nil, fmt.Errorf("JIGHUB_BASE_URL %q no sirve para las passkeys: usa un nombre de dominio válido: %w", baseURL, err)
+		}
 	}
 	return &Service{pool: pool, q: q, wa: wa, secure: secure, now: time.Now, touched: map[[32]byte]touchMark{}}, nil
 }

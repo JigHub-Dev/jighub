@@ -110,6 +110,7 @@ type servidorMirado struct {
 
 	llega      bool
 	sesion     bool
+	agente     bool // el token es de un agente
 	jig        bool // jig tiene sesión en su dirección de jig
 	jhNuevo    string
 	instalador []uint64 // la versión de jig que reparte; nil: no la publica
@@ -191,6 +192,10 @@ func (d *diagnostico) servidores() ([]*servidorMirado, error) {
 	uno := func(base string) []*servidorMirado {
 		s := &servidorMirado{base: base, alm: p.alm.de(base)}
 		return []*servidorMirado{s}
+	}
+	if p.fija != nil { // el token del entorno manda, como en las demás órdenes
+		d.bien("servidor", p.fija.Servidor, "Se usa el token del entorno contra "+p.fija.Servidor+" ("+variableServidor+").")
+		return uno(p.fija.Servidor), nil
 	}
 	if v, ok := p.valores["servidor"]; ok {
 		base, err := servidor(v)
@@ -696,7 +701,14 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 		d.falla(salidaSesion, "sesion", s.base, s.errAlm.Error(), arreglo...)
 		return
 	}
-	guardada, err := s.alm.leerPropia()
+	var guardada sesion
+	var err error
+	if p.fija != nil {
+		guardada = *p.fija
+		entrar = "export " + variableTokenArchivo + "=<archivo con un token que sirva>"
+	} else {
+		guardada, err = s.alm.leerPropia()
+	}
 	if errors.Is(err, errSinSesion) {
 		d.falla(salidaSesion, "sesion", s.base, "No has entrado en "+s.base+".", entrar)
 		return
@@ -712,7 +724,7 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 		d.salta("sesion", s.base, "Tu sesión está guardada; no se comprobó porque no se llega al servidor.")
 		return
 	}
-	if guardada.Clase == claseToken {
+	if guardada.Clase == claseToken && p.fija == nil {
 		entrar += " --con-token < archivo"
 	}
 	p.elegida = &s.alm
@@ -730,7 +742,7 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 		d.falla(salida, "sesion", s.base, "Tu sesión en "+s.base+" no sirve: "+linea(err.Error()), entrar)
 		return
 	}
-	s.sesion = true
+	s.sesion, s.agente = true, u.Kind == "agent"
 	d.bien("sesion", s.base, "Entraste en "+s.base+" como @"+linea(u.Handle)+" ("+linea(u.Kind)+").")
 	if t := u.Token; t != nil && !t.ExpiresAt.IsZero() && guardada.Clase == claseToken {
 		if queda := t.ExpiresAt.Sub(p.e.Ahora()); queda < 7*24*time.Hour {
@@ -778,6 +790,12 @@ func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 		if strings.Contains(bajo, "certificat") || strings.Contains(bajo, "certificad") || strings.Contains(bajo, "unknownissuer") {
 			arreglo = []string{entra + " --ca autoridad.pem"}
 		}
+		// Un agente trabaja sin «jig login», con «jh jig»: no es un fallo, salvo que pregunte por una carpeta que quiere subir.
+		if s.agente && t.JigAgente && strings.Contains(bajo, "no ha entrado en") && (len(p.args) == 0 || reProyecto.MatchString(p.args[0])) {
+			d.aviso("jig-sesion", s.base, "jig no tiene sesión en "+t.Remoto+". Para trabajar no te hace falta: con tu token, «"+terminalid.Nombre+
+				" jig <org/proyecto> -- clone». La piden «"+terminalid.Nombre+" subir», «"+terminalid.Nombre+" bajar» y «jig clone»: «"+entra+"» (lo aprueba quien responde por ti).")
+			return
+		}
 		d.falla(salidaSesion, "jig-sesion", s.base, "jig no pudo hablar con "+t.Remoto+": "+linea(msg), arreglo...)
 		return
 	}
@@ -801,6 +819,10 @@ func (d *diagnostico) organizaciones(s *servidorMirado) {
 	datos, err := p.api(http.MethodGet, "/api/v1/user", nil, nil)
 	var u cuenta
 	if err != nil || json.Unmarshal(datos, &u) != nil {
+		return
+	}
+	if sinVerOrganizaciones(u) {
+		d.aviso("organizaciones", s.base, sinOrgRead(s.base))
 		return
 	}
 	var si, no []string
@@ -943,6 +965,7 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 	var ver struct {
 		JigProject  string `json:"jig_project"`
 		ReceiveOnly bool   `json:"receive_only"`
+		URL         string `json:"url"`
 	}
 	if datos, err := p.api(http.MethodGet, ruta, nil, nil); err == nil && json.Unmarshal(datos, &ver) != nil {
 		ver.JigProject = ""
@@ -950,7 +973,7 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 	var clonar []string
 	enJig := reProyectoJig.MatchString(ver.JigProject)
 	if enJig && s.topes.Remoto != "" {
-		clonar = []string{"jig clone " + citar(s.topes.Remoto+"/"+ver.JigProject)}
+		clonar = []string{ordenDeClonar(s.topes.Remoto, ver.JigProject)}
 	}
 	papel := "sin papel en el proyecto"
 	if x.Role != "" {
@@ -1164,8 +1187,8 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 				"jig login "+citar(s.topes.Remoto))
 		}
 		if y.JigProject != y.Org+"."+y.Slug {
-			d.bien("nombre-en-jig", s.base, "En jig ese proyecto se llama "+y.JigProject+" (jig distingue mayúsculas: escríbelo así en --project).",
-				"jig clone "+citar(s.topes.Remoto+"/"+y.JigProject))
+			d.bien("nombre-en-jig", s.base, "En jig ese proyecto se llama "+y.JigProject+" (en --project va ese nombre, tal cual).",
+				ordenDeClonar(s.topes.Remoto, y.JigProject))
 		}
 	}
 	for _, a := range v.Avisos {

@@ -522,6 +522,7 @@ var AgentClasses = map[string]AgentClass{
 	"POST /api/v1/projects/{org}/{project}/trunk/visit":                                                     AgentFree,
 	"POST /api/v1/projects/{org}/{project}/trunks":                                                          AgentFree,
 	"POST /api/v1/projects/{org}/{project}/trunks/{name}/close":                                             AgentReversible,
+	"POST /api/v1/projects/{org}/{project}/unlink":                                                          AgentNever,
 	"POST /api/v1/projects/{org}/{project}/upstream":                                                        AgentReversible,
 	"POST /api/v1/projects/{org}/{project}/verification/cancel":                                             AgentReversible,
 	"PUT /api/v1/projects/{org}/{project}/visibility":                                                       AgentReversible,

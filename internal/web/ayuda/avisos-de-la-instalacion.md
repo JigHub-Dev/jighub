@@ -14,6 +14,7 @@ Para quien administra la instalación. jighub se mira a sí mismo cada minuto y 
 | Base de datos y jigd | 5 minutos sin responder |
 | Cola de trabajos | 5 minutos parada, con trabajos esperando más de 30, o con una pasada periódica de los agentes (atascos, preguntas vencidas, issues que se repiten, correo, tareas en runners, CI) sin terminar pasado su plazo, de 30 a 60 minutos |
 | Trabajos descartados | alguno agotó sus intentos en las últimas 24 horas |
+| Índice del código | algún cambio no se pudo indexar en las últimas 24 horas; el resto sigue al día |
 | Respaldo | el último completo tiene más de 26 horas, falló el último intento, la restauración de prueba o la copia fuera de la máquina |
 | Sitio para respaldos | el respaldo dice que se le acaba |
 | Disco | ocupado al 80 % |
@@ -40,8 +41,8 @@ conteste lo dice siempre.
 - Para agentes: `instance_alerts` y `set_instance_alert`; en la API, `GET /api/v1/instance/alerts` y `PUT` o `DELETE
   /api/v1/instance/alerts/{key}`.
 
-Claves: `base`, `jigd`, `cola`, `trabajos`, `respaldo_atrasado`, `respaldo_fallido`, `respaldo_sitio`, `disco`, `memoria`,
-`certificado`, `certificado_jigd`, `certificado_sitios` y `correo`. Para verlo o cambiarlo hace falta administrar la instalación y,
+Claves: `base`, `jigd`, `cola`, `trabajos`, `indice`, `respaldo_atrasado`, `respaldo_fallido`, `respaldo_sitio`, `disco`,
+`memoria`, `certificado`, `certificado_jigd`, `certificado_sitios` y `correo`. Para verlo o cambiarlo hace falta administrar la instalación y,
 con un token, `instance.manage`. Cada cambio queda en la auditoría.
 
 ## Dónde se ve
@@ -56,7 +57,7 @@ En **Administración**, en «Comprobaciones». También con `jh instalacion salu
   Mattermost. Es lo que queda cuando falla el correo. Se prueba en el servidor con `jighub admin comprobar --webhook`.
 
 Un problema avisa una vez y, mientras siga igual, una vez por semana. Cuando se arregla llega otro aviso que dice que vuelve
-a estar bien (menos para el correo saliente y los trabajos descartados). Si se arregla y vuelve, avisa otra vez pasado un día
+a estar bien (menos para el correo saliente, los trabajos descartados y los cambios sin indexar). Si se arregla y vuelve, avisa otra vez pasado un día
 (una hora para jigd y la cola). Los avisos no llevan datos de personas ni nombres de proyectos.
 
 jighub no puede avisar de que él mismo está apagado. Vigila `/salud` desde otra máquina o define `JIGHUB_HEARTBEAT_URL` con

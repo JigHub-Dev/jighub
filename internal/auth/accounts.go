@@ -27,9 +27,9 @@ import (
 
 // Errores con mensaje para la persona.
 var (
-	ErrSignupClosed      = errors.New("esta instalación no admite cuentas nuevas sin invitación: pídele una a quien administra tu organización")
+	ErrSignupClosed      = errors.New("esta instalación no admite cuentas nuevas sin invitación: pídele una a quien administra tu organización; si ya tienes cuenta aquí, entra con la passkey o la cuenta con la que la creaste")
 	ErrIdentityTaken     = errors.New("esa cuenta de GitHub o Google ya está vinculada a otra cuenta de jighub")
-	ErrAccountDisabled   = errors.New("esa cuenta está desactivada")
+	ErrAccountDisabled   = errors.New("esa cuenta está desactivada: pide que la reactiven a quien administra esta instalación o tu organización, o entra con otra cuenta")
 	ErrLastSignInMethod  = errors.New("no puedes quitar tu única forma de entrar: añade otra primero")
 	ErrHandleUnavailable = errors.New("ese nombre ya está en uso o está reservado")
 )

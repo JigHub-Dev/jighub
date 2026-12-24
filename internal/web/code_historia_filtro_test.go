@@ -69,3 +69,13 @@ func TestHistoriaFiltradaDeUnPrivado(t *testing.T) {
 		t.Errorf("otra cuenta lee la historia filtrada de un privado: %d", w.Code)
 	}
 }
+
+// jig solo filtra el `log` por archivo: el tronco filtrado por una carpeta sale del índice de rutas.
+func TestTroncoFiltradoPorCarpeta(t *testing.T) {
+	e, toy := newEdEnv(t)
+	toy.externo("zoe", "zoe crea en src", "src/x.go", "package src\n", false)
+
+	b := body(e.get(t, "/equipo/jig/tronco?ruta=src"))
+	mustContain(t, "carpeta", b, "zoe crea en src", `href="/equipo/jig/cambio/3"`)
+	notContain(t, "carpeta", b, `href="/equipo/jig/cambio/2"`)
+}

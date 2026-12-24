@@ -363,12 +363,21 @@ func (s *Service) EditComment(ctx context.Context, id uuid.UUID, actor Actor, bo
 	var out store.ConvComment
 	changed := false
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
-		old, err := q.GetComment(ctx, id)
+		// Con WithBase la fila queda bloqueada: de dos que guardan a la vez sobre la misma revisión, la segunda la ve cambiada.
+		get := q.GetComment
+		rev, based := ctx.Value(baseKey{}).(int)
+		if based {
+			get = q.LockComment
+		}
+		old, err := get(ctx, id)
 		if err != nil || old.DeletedAt.Valid || !pendingVisible(old, actor) {
 			return ErrNotFound
 		}
 		if err := s.Writable(ctx, subjectOf(old)); err != nil {
 			return err
+		}
+		if based && int(old.Rev) != rev && old.Body != body {
+			return ErrStale
 		}
 		out, err = s.applyEdit(ctx, q, old, actor, body, refs)
 		changed = old.Body != body
@@ -621,8 +630,8 @@ func (s *Service) SetResolved(ctx context.Context, threadID uuid.UUID, resolved 
 
 type baseKey struct{}
 
-// WithBase ata a SetDescription la revisión del texto que la persona tenía delante (0: no había ninguno). Si el texto cambió
-// desde entonces, SetDescription devuelve ErrStale y no toca nada.
+// WithBase ata a SetDescription y EditComment la revisión del texto que la persona tenía delante (0: no había ninguno). Si el
+// texto cambió desde entonces, devuelven ErrStale y no tocan nada.
 func WithBase(ctx context.Context, rev int) context.Context {
 	return context.WithValue(ctx, baseKey{}, rev)
 }

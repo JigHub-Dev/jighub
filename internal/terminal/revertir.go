@@ -4,6 +4,7 @@ package terminal
 // /mcp). Sin --confirmar solo dice qué pasaría; confirmar pide el --visto de ese ensayo, para no revertir a ciegas.
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -38,6 +39,8 @@ type pasoReversion struct {
 	WaitsFor uint64   `json:"waits_for"`
 	By       uint64   `json:"by"`
 	Reason   string   `json:"reason"`
+	// MassDeleteFiles: cuántos borra, si jig lo frena por grande.
+	MassDeleteFiles int `json:"mass_delete_files"`
 }
 
 func (p *peticion) pintaPaso(c pasoReversion) {
@@ -63,6 +66,9 @@ func (p *peticion) pintaPaso(c pasoReversion) {
 	}
 	if c.Reason != "" {
 		p.di("  %s", linea(c.Reason))
+	}
+	if c.MassDeleteFiles > 0 {
+		p.di("  borra %d archivos y jig lo frena por grande", c.MassDeleteFiles)
 	}
 	if len(c.Files) > 0 {
 		rutas := make([]string, len(c.Files))
@@ -96,18 +102,26 @@ func (p *peticion) revertir() error {
 	if confirmar && (motivo == "" || visto == "") {
 		return uso("Con --confirmar van --motivo y --visto: corre antes la orden sin --confirmar y lee qué pasaría.")
 	}
-	if !confirmar && (motivo != "" || visto != "") {
-		return uso("--motivo y --visto solo valen con --confirmar.")
+	masivo := p.marcas["borrado-masivo"]
+	if !confirmar && (motivo != "" || visto != "" || masivo) {
+		return uso("--motivo, --visto y --borrado-masivo solo valen con --confirmar.")
 	}
 	cuerpo := map[string]any{"changes": p.args[1], "dry_run": !confirmar}
 	if confirmar {
 		cuerpo["motive"], cuerpo["seen"] = motivo, visto
+		if masivo {
+			cuerpo["allow_mass_delete"] = true
+		}
 	}
 	enTronco := ""
 	if t := strings.TrimSpace(p.valores["tronco"]); t != "" {
 		cuerpo["trunk"], enTronco = t, "--tronco "+linea(t)+" "
 	}
-	return hecho(p, http.MethodPost, base+"/reverts", nil, cuerpo, func(x struct {
+	datos, err := p.api(http.MethodPost, base+"/reverts", nil, cuerpo)
+	if err != nil {
+		return err
+	}
+	if err := pintarRespuesta(p, datos, func(x struct {
 		Changes     []pasoReversion `json:"changes"`
 		Blocker     string          `json:"blocker"`
 		Seen        string          `json:"seen"`
@@ -120,8 +134,10 @@ func (p *peticion) revertir() error {
 		} else {
 			p.di("Vista previa, no se escribió nada. Se revierten uno a uno, del más nuevo al más viejo.")
 		}
+		frenados := 0
 		for _, c := range x.Changes {
 			p.pintaPaso(c)
+			frenados += c.MassDeleteFiles
 		}
 		switch {
 		case confirmar && x.NotReverted > 0:
@@ -129,8 +145,22 @@ func (p *peticion) revertir() error {
 		case confirmar:
 		case x.Blocker != "":
 			p.di("No se puede confirmar: %s", linea(x.Blocker))
+		case frenados > 0:
+			p.di("Borra %d archivos y jig lo frena por grande. Si es a propósito, repite con %s--confirmar --motivo \"…\" --visto %s --borrado-masivo", frenados, enTronco, linea(x.Seen))
 		default:
 			p.di("Para revertir, repite con %s--confirmar --motivo \"…\" --visto %s", enTronco, linea(x.Seen))
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	// El servidor contesta bien aunque no entre ninguno: quien confirmó no puede salir con 0.
+	var hizo struct {
+		Reverted    int `json:"reverted"`
+		Pending     int `json:"pending"`
+		NotReverted int `json:"not_reverted"`
+	}
+	if confirmar && json.Unmarshal(datos, &hizo) == nil && hizo.NotReverted > 0 && hizo.Reverted+hizo.Pending == 0 {
+		return fallo(salidaRechazo, "No se revirtió nada: el porqué va en cada cambio.")
+	}
+	return nil
 }

@@ -3,8 +3,10 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -318,7 +320,7 @@ func TestReleasesAPI(t *testing.T) {
 		t.Fatalf("descargas: %v", a0["downloads"])
 	}
 	// Una versión publicada no se borra; un borrador sí.
-	if code, o, _ := f.send("DELETE", base+"/releases/v0.1", maint, ""); code != 409 || errCode(o) != "conflict" {
+	if code, o, _ := f.send("DELETE", base+"/releases/v0.1", maint, ""); code != 409 || errCode(o) != "conflict" || !strings.Contains(fmt.Sprint(o), "jh version retirar") {
 		t.Fatalf("borrar publicada: %d %v", code, o)
 	}
 	if code, _, _ := f.send("POST", base+"/releases", maint, `{"tag":"v0.3"}`); code != 201 {

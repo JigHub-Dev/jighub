@@ -70,6 +70,18 @@ func CleanAttachmentName(raw string) (string, error) {
 	return name, nil
 }
 
+// diskCut corta la subida si el disco se marca como lleno mientras el archivo llega: lo que empezó antes no lo sigue llenando. Es
+// el mismo corte por trozos que «subir archivos» hace en la web; lo recibido a medias se borra.
+type diskCut struct{ r io.Reader }
+
+func (d diskCut) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	if authz.DiskFull() {
+		return 0, authz.ErrDiskFull
+	}
+	return n, err
+}
+
 // activeTypes son tipos que un navegador ejecutaría o interpretaría: un adjunto nunca los declara, se sirve como binario.
 var activeTypes = map[string]bool{
 	"text/html": true, "application/xhtml+xml": true, "image/svg+xml": true, "text/xml": true, "application/xml": true,
@@ -212,7 +224,7 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 		return Attachment{}, err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, limit+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(diskCut{r}, limit+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

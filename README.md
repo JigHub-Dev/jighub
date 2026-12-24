@@ -96,6 +96,46 @@ Este repositorio no publica imágenes. Los valores que apuntan a `ghcr.io` en `d
 
 </details>
 
+<details>
+<summary><b>Usar jig con esa instalación</b></summary>
+
+<br>
+
+`jig` solo entra por `https://`. En `http://localhost:8080` puedes probar la web, pero para subir un proyecto o trabajar con `jig` hace falta un nombre de dominio y un certificado. Elige la dirección antes de crear cuentas y proyectos (las passkeys quedan ligadas a ella y cambiarla después no está resuelto) e instala con ella:
+
+```sh
+JIG_SRC=/ruta/a/jig deploy/instalar.sh --url https://jighub.ejemplo.com --jigd-url https://jighub.ejemplo.com
+```
+
+Pon delante un proxy con TLS en el mismo servidor. Con Caddy, usa [deploy/Caddyfile.ejemplo](deploy/Caddyfile.ejemplo) con tu nombre.
+
+Si ya la habías levantado sin esas opciones solo para probar, `docker compose down -v` la borra entera (datos incluidos) y `rm .env` deja que el guion cree otro.
+
+Después, en cada computadora, `jig login https://jighub.ejemplo.com`. La página «Primeros pasos» de cada proyecto trae las órdenes.
+
+</details>
+
+<details>
+<summary><b>Actualizarlo</b></summary>
+
+<br>
+
+Antes, mira las notas de la [versión nueva](https://github.com/jighub-dev/jighub/releases) y apunta en cuál estás (`git rev-parse HEAD`). En la carpeta de la instalación:
+
+```sh
+git pull
+JIG_SRC=/ruta/a/jig deploy/construir-jigd.sh   # solo si hay un jig nuevo, con su código en esa carpeta
+deploy/actualizar.sh
+```
+
+`actualizar.sh` hace un respaldo, guarda las imágenes en marcha, construye las nuevas y recrea los contenedores (hay un corte corto). La base se migra al arrancar. Tu `.env` no se toca: compáralo con `deploy/.env.example` por si hay variables nuevas.
+
+Para volver atrás hacen falta las imágenes y también los datos, y se pierde lo escrito desde la actualización: `git checkout` del punto que apuntaste, las órdenes «para volver» que imprimió `actualizar.sh` y `deploy/restaurar.sh <respaldo>` con el respaldo que hizo al empezar. Los que hay salen con `deploy/respaldar.sh list`.
+
+Si usas imágenes ya hechas, cambia `JIGHUB_IMAGE`, `JIGD_IMAGE` y `BACKUP_IMAGE` en `.env` y corre `deploy/actualizar.sh`.
+
+</details>
+
 ## Documentación
 
 - [De GitHub a jighub](docs/GUIA-DE-GITHUB-A-JIGHUB.md): qué cambia y cómo traer un equipo.

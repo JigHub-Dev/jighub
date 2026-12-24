@@ -2,6 +2,7 @@ package jigd
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -104,6 +105,8 @@ type Info struct {
 	Origin          *CopyOrigin `json:"origin"`
 	Derivatives     []string    `json:"derivatives"`
 	SharesStoreWith []string    `json:"shares_store_with"`
+	// Scan es la regla `[scan]` ya resuelta (jig 309); la lee internal/reglaclaves. Un jig anterior no la manda.
+	Scan json.RawMessage `json:"scan,omitempty"`
 }
 
 // ProjectInfo lee la ficha de un proyecto: su origen, sus derivados y si es público.

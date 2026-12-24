@@ -6,7 +6,6 @@ package escritura
 import (
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -117,20 +116,13 @@ func SkipWhy(seg string) string {
 	return fmt.Sprintf("«%s» se vuelve a generar solo o es del sistema.", seg)
 }
 
-// SecretName dice si el nombre de un archivo es de los que suelen guardar secretos. `.env.example` no lo es, como para jig:
-// está para decir qué variables hacen falta. Su contenido se mira como el de cualquiera.
-func SecretName(p string) bool {
-	base := path.Base(p)
-	return udiff.FoldPath(base) != ".env.example" && secretos.NombreSensible(base)
-}
-
 // Unscanned es lo que se dice de un archivo que pasa de SecretScanMax.
 const Unscanned = "pesa más de 32 MiB y no se puede revisar entero"
 
 // SecretLine es la primera línea (desde 1) del archivo p que trae algo con forma de clave o contraseña (internal/secretos),
 // y qué parece; 0 si no hay ninguna. Nunca devuelve el valor.
-func SecretLine(p string, text []byte) (int, string) {
-	found := secretos.Detectar(p, text)
+func SecretLine(p string, text []byte, except ...func(string) bool) (int, string) {
+	found := secretos.Detectar(p, text, except...)
 	if len(found) == 0 {
 		return 0, ""
 	}

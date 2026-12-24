@@ -63,6 +63,17 @@ func F(codigo string) string {
 	return codigo
 }
 
+var verificaciones = map[string]string{"green": "verificado", "pending": "sin verificar", "suspect": "bajo sospecha",
+	"reverted": "revertido", "off": "sin verificador", "declared": "declarado, no comprobado aquí"}
+
+// Verificacion dice en español el `verification` de «qué falta» de un cambio ya entrado.
+func Verificacion(codigo string) string {
+	if t, ok := verificaciones[codigo]; ok {
+		return t
+	}
+	return codigo
+}
+
 // Rol es lo que enseña un listado de miembros o accesos: el valor que se escribe en las órdenes y, al lado, su nombre.
 // Un rol propio u otro texto sale como llegó.
 func Rol(codigo string) string {
@@ -89,6 +100,11 @@ var avisos = map[string]string{
 	"mention": "mención", "reply": "respuesta", "ref": "referencia", "review": "revisión", "review_request": "te piden revisar",
 	"review_ok": "visto bueno", "assigned": "asignación", "closed": "cierre", "reopened": "reapertura",
 	"unblocked": "desbloqueo",
+	// Lo que pasa en una conversación que sigues (internal/conv/seguidores.go).
+	"follow_comment": "comentario en lo que sigues", "follow_version": "versión nueva en lo que sigues",
+	"follow_merged": "unión en lo que sigues", "follow_closed": "cierre en lo que sigues",
+	"follow_approved": "visto bueno en lo que sigues", "follow_changes": "cambios pedidos en lo que sigues",
+	"follow_discussion": "discusión nueva en lo que sigues",
 }
 
 // Aviso dice la clase de un aviso; las que no conoce salen como llegaron.

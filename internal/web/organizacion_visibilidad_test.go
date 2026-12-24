@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +52,24 @@ func TestVisibilidadAlCrearOrganizacion(t *testing.T) {
 	expect(t, e.cpost(t, "/orgs/qx-abierta/visibilidad", url.Values{"visibilidad": {"privada"}}), 200, "No se ha cambiado nada", "Tableros públicos", "Ruta")
 	if private("qx-abierta") {
 		t.Error("se hizo privada con un tablero público")
+	}
+}
+
+// El nombre visible tiene al crear el mismo tope que al cambiarlo.
+func TestNombreDeOrganizacionAlCrearTieneTope(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.login(t)
+	if _, err := e.pool(t).Exec(ctx, `UPDATE users SET is_instance_admin = true WHERE handle = 'ana'`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.cpost(t, "/orgs", url.Values{"slug": {"qx-larga"}, "nombre": {strings.Repeat("y", 101)}}), 303)
+	if _, err := e.q.GetOrgBySlug(ctx, "qx-larga"); err == nil {
+		t.Fatal("se creó con un nombre de 101 caracteres")
+	}
+	expect(t, e.cpost(t, "/orgs", url.Values{"slug": {"qx-justa"}, "nombre": {"Una\r\nlínea " + strings.Repeat("y", 80)}}), 303)
+	org, err := e.q.GetOrgBySlug(ctx, "qx-justa")
+	if err != nil || strings.ContainsAny(org.Name, "\r\n") {
+		t.Fatalf("el salto de línea queda como espacio: %q, %v", org.Name, err)
 	}
 }

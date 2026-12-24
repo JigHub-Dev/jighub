@@ -32,6 +32,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
@@ -109,7 +110,8 @@ type commitIn struct {
 	// Patch es un diff unificado, en vez de files (parche_aplicar.go).
 	Patch string `json:"patch,omitempty"`
 	// DryRun, con patch, solo dice qué cambiaría: no escribe.
-	DryRun bool `json:"dry_run,omitempty"`
+	DryRun bool     `json:"dry_run,omitempty"`
+	moved  []string // las rutas nuevas de `/move` (escritura.Request.Moved)
 }
 
 type commitOut struct {
@@ -121,7 +123,9 @@ type commitOut struct {
 	PendingApproval bool   `json:"pending_approval"`
 	Approval        string `json:"approval,omitempty"`
 	// Proposal es la propuesta creada, cuando quien escribe no entra directo al tronco.
-	Proposal     int      `json:"proposal,omitempty"`
+	Proposal int `json:"proposal,omitempty"`
+	// AlreadyOpen va con proposal: ya estaba abierta con esto y no se abrió otra.
+	AlreadyOpen  bool     `json:"already_open,omitempty"`
 	CheckSkipped string   `json:"check_skipped,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
 	// Zones y Next van con pending_approval: qué zonas lo retienen (solo a miembros), quién decide y qué hacer.
@@ -194,7 +198,7 @@ func readCommit(w http.ResponseWriter, r *http.Request) (commitIn, [sha256.Size]
 
 // request pasa el cuerpo a lo que entiende la escritura. Cada archivo dice exactamente una cosa: su texto, su base64 o su borrado.
 func (in commitIn) request(w http.ResponseWriter) (escritura.Request, bool) {
-	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, AllowMassDelete: in.AllowMassDelete, Replace: in.Replace, Changes: make([]escritura.Change, 0, len(in.Files))}
+	req := escritura.Request{Base: in.BaseTx, Motive: in.Motive, Notes: in.Notes, AllowSecrets: in.AllowSecrets, AllowMassDelete: in.AllowMassDelete, Replace: in.Replace, Moved: in.moved, Changes: make([]escritura.Change, 0, len(in.Files))}
 	for _, f := range in.Files {
 		c := escritura.Change{Path: f.Path, Delete: f.Delete, Executable: f.Executable}
 		switch {
@@ -245,6 +249,12 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 		if !a.can(r.Context(), c, act, p) {
 			a.deny(w, r, c, act, "project", p.ID.String())
 			return
+		}
+		if a.prop.Props != nil { // antes de leer el cuerpo: la propuesta no se podría abrir
+			if err := a.prop.Props.TakesNew(r.Context(), p); err != nil {
+				a.failProp(w, err)
+				return
+			}
 		}
 		if r, good = a.gateWrite(w, r, c, p, community.ActPropose); !good {
 			return
@@ -378,6 +388,7 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 		a.failJD(w, err)
 		return
 	}
+	req.Rule = reglaclaves.For(ctx, a.t.JD, p.JigdProject).Since(escritura.Before(ctx, a.t.JD, p.JigdProject, req.Base))
 	if err := req.Check(escritura.LimitsFor(limits, direct)); err != nil {
 		a.failCommit(w, r, c, p, in.BaseTx, direct, err)
 		return
@@ -397,7 +408,7 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 		return
 	}
 	out := commitOut{BaseTx: req.Base, Files: len(req.Changes), Tx: res.Tx, PendingApproval: res.Pending, Approval: res.Approval,
-		Proposal: res.Proposal, CheckSkipped: res.CheckSkipped, Warnings: res.Warnings}
+		Proposal: res.Proposal, AlreadyOpen: res.AlreadyOpen, CheckSkipped: res.CheckSkipped, Warnings: res.Warnings}
 	paths := make([]string, 0, min(len(req.Changes), commitListed))
 	deleted := 0
 	for _, ch := range req.Changes {

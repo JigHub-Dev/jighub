@@ -50,6 +50,7 @@ func (c *Client) callMedido(ctx context.Context, op string, args map[string]any,
 	callDuration.Observe(op, time.Since(start))
 	if err != nil {
 		callErrors.Inc(op, errorType(err))
+		noteUnanswered(ctx, err)
 	}
 	return err
 }

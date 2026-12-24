@@ -77,7 +77,7 @@ templ SanctionPageView(vm SanctionVM) {
 								<details class="editor">
 									<summary class="btn btn-secundario btn-pequeno">@ui.Icon("gavel")<span>Apelar</span></summary>
 									<form class="mod-form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/sancion/" + r.ID + "/apelar") }>
-										@ui.TextArea(ui.FieldProps{ID: "ap-" + r.ID, Name: "texto", Label: "Tu versión", Rows: 5, Required: true, Hint: "Cuenta qué pasó y por qué no debería seguir. Se puede apelar una vez por sanción y la lee otra persona, no quien la puso."})
+										@ui.TextArea(ui.FieldProps{ID: "ap-" + r.ID, Name: "texto", Label: "Tu versión", Rows: 5, MaxLength: 2000, Required: true, Hint: "Cuenta qué pasó y por qué no debería seguir. Se puede apelar una vez por sanción y la lee otra persona, no quien la puso."})
 										<div class="form-acciones">
 											@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Enviar la apelación", Type: "submit"})
 										</div>

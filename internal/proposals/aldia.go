@@ -52,7 +52,8 @@ func PullResolve(to uint64) string {
 	return fmt.Sprintf("Tu derivado no se tocó. Para resolverlo con jig en tu máquina: en una carpeta de tu derivado («jig start»), "+
 		"guarda aparte tu versión de esos archivos, déjalos como quedan en el @%d del original (en una copia del original hecha con "+
 		"«jig clone», «jig cat @%d RUTA»; los que allí no existan, bórralos) y entra con «jig land». Después trae hasta @%d y vuelve a "+
-		"aplicar tus cambios encima.", to, to, to)
+		"aplicar tus cambios encima. Si no tienes rol en el original, «jig clone» solo lo trae si al autorizar «jig login» marcaste "+
+		"ese proyecto: «Todos en los que tengas un rol» no lo incluye.", to, to, to)
 }
 
 // pullClash es el choque al traer: a diferencia del de una propuesta, dice los pasos.

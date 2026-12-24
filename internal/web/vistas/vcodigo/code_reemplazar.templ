@@ -84,7 +84,7 @@ templ replaceResults(vm ReplaceVM) {
 		<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>Lista incompleta, no se puede aplicar: { vm.Incomplete }</span></p>
 	}
 	if len(vm.Skipped) > 0 {
-		<ul class="ges-lista" role="list" aria-label="Archivos con coincidencias que no se cambian" tabindex="0">
+		<ul class="ges-lista" role="list" aria-label="Archivos que no se miraron o no se cambian" tabindex="0">
 			for _, x := range vm.Skipped {
 				<li><span class="mono">{ x.Path }</span> { x.Why }</li>
 			}

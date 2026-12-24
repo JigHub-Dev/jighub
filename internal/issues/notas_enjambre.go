@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -147,13 +148,24 @@ func SwarmNotePath(s string) (string, error) {
 	return s, nil
 }
 
-// swarmLine es un texto como se guarda: una línea sin caracteres ocultos.
+// swarmLine es un texto como se guarda: una línea sin caracteres ocultos ni claves a la vista.
 func swarmLine(s string, max int) (string, bool, bool) {
 	if utf8.RuneCountInString(s) > 4*max { // antes de limpiarlo: no se trabaja sobre un texto enorme
 		return "", false, false
 	}
 	clean, hidden := VisibleLine(s)
-	return clean, hidden, utf8.RuneCountInString(clean) <= max
+	fits := utf8.RuneCountInString(clean) <= max // el tope cuenta lo escrito, no la marca de lo tapado
+	return redactCap(clean, max), hidden, fits
+}
+
+// redactCap tapa las claves de un texto de una línea sin pasarse de max: la marca puede ser más larga que lo que tapa, y la
+// columna tiene el mismo tope que lo escrito.
+func redactCap(s string, max int) string {
+	out := claves.Redact(s)
+	if r := []rune(out); len(r) > max {
+		return string(r[:max])
+	}
+	return out
 }
 
 func lockSwarmNotes(ctx context.Context, q *store.Queries, p conv.Project) error {
@@ -222,9 +234,9 @@ func swarmNoteRows(ctx context.Context, q store.Querier, p conv.Project, id *uui
 	}
 	out := make([]SwarmNote, len(rows))
 	for k, r := range rows {
-		out[k] = SwarmNote{ID: r.ID, Path: r.Path, Text: r.Body, Hidden: r.Hidden, Agent: r.Agent, By: r.AuthorName, Author: r.Author,
+		out[k] = SwarmNote{ID: r.ID, Path: r.Path, Text: claves.Redact(r.Body), Hidden: r.Hidden, Agent: r.Agent, By: r.AuthorName, Author: r.Author,
 			Pinned: r.Pinned, PinnedBy: r.PinnedHandle, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time,
-			RetiredAt: r.ObsoleteAt.Time, RetiredBy: r.RetiredHandle, RetiredWhy: r.ObsoleteWhy}
+			RetiredAt: r.ObsoleteAt.Time, RetiredBy: r.RetiredHandle, RetiredWhy: claves.Redact(r.ObsoleteWhy)}
 	}
 	return out, nil
 }

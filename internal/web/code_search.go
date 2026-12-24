@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"path"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"jighub/internal/autoria"
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
@@ -258,14 +260,33 @@ func (s *Server) search(ctx context.Context, ref vbase.ProjectRef, st vbase.Stat
 				res.Code = res.Code[:code]
 			}
 			// los cambios que jig halló por significado se suman a los del índice
-			res.Changes = s.mergeJigChanges(res.Changes, sr.Changes, q, tf, changes, ref)
+			res.Changes = s.mergeJigChanges(res.Changes, sr.Changes, q, s.proposedBy(ctx, ref.Project, q.Agent), tf, changes, ref)
 		}
 	}
+	s.markDeclaredHits(ctx, p, res.Changes)
 	s.titleMotives(ctx, p.ID, motiveFields(res.Changes, func(h *vcodigo.ChangeHit) *string { return &h.Motive })...)
+	autoria.Firmar(ctx, s.q, p.ID, res.Changes, func(h *vcodigo.ChangeHit) uint64 { return h.Tx },
+		func(h *vcodigo.ChangeHit, f autoria.Firma) { h.Agent, h.Aparte = f.Autor, f.Aparte() })
 	for i := range res.Code {
 		res.Code[i].Href = vbase.CodeLinks{Base: ref.Base(), Tx: st.Tip}.PermaFile(res.Code[i].Path) + "#" + lineRange(res.Code[i].Start, res.Code[i].End)
 	}
 	return res
+}
+
+// markDeclaredHits marca lo subido con jig; lo que halló jig no lo dice, así que se mira en el índice.
+func (s *Server) markDeclaredHits(ctx context.Context, p store.Project, hits []vcodigo.ChangeHit) {
+	txs := make([]int64, len(hits))
+	for i, h := range hits {
+		txs[i] = int64(h.Tx)
+	}
+	recs, err := s.records(ctx, p, txs)
+	if err != nil {
+		slog.WarnContext(ctx, "web: sin marcar lo declarado de la búsqueda", "error", err)
+		return
+	}
+	for i, h := range hits {
+		hits[i].Declared = recs[int64(h.Tx)].DeclaredAt.Valid
+	}
 }
 
 func lineRange(a, b int) string {
@@ -286,7 +307,8 @@ func containsAll(s string, terms []string) bool {
 }
 
 func (s *Server) searchChanges(ctx context.Context, ref vbase.ProjectRef, q vcodigo.Query, tf tagFilterResult, limit int) ([]vcodigo.ChangeHit, error) {
-	rows, err := s.q.SearchChanges(ctx, store.SearchChangesParams{ProjectID: ref.Project.ID, Agent: q.Agent, Task: q.Task, Q: q.Text, Restrict: tf.On, Txs: tf.list(), Lim: int32(limit), AfterTx: int64(q.AfterTx)})
+	rows, err := s.q.SearchChanges(ctx, store.SearchChangesParams{ProjectID: ref.Project.ID, Agent: q.Agent, Task: q.Task, Q: q.Text, Restrict: tf.On, Txs: tf.list(), Lim: int32(limit), AfterTx: int64(q.AfterTx),
+		Proposed: autoria.EnLista(s.proposedBy(ctx, ref.Project, q.Agent))})
 	if err != nil {
 		return nil, err
 	}
@@ -297,12 +319,12 @@ func (s *Server) searchChanges(ctx context.Context, ref vbase.ProjectRef, q vcod
 	return out, nil
 }
 
-func (s *Server) mergeJigChanges(have []vcodigo.ChangeHit, found []jigd.SearchChange, q vcodigo.Query, tf tagFilterResult, limit int, ref vbase.ProjectRef) []vcodigo.ChangeHit {
+func (s *Server) mergeJigChanges(have []vcodigo.ChangeHit, found []jigd.SearchChange, q vcodigo.Query, proposed map[uint64]bool, tf tagFilterResult, limit int, ref vbase.ProjectRef) []vcodigo.ChangeHit {
 	seen := map[uint64]bool{}
 	var out []vcodigo.ChangeHit
 	// primero lo que jig considera más parecido
 	for _, c := range found {
-		if q.Agent != "" && !strings.EqualFold(c.Agent, q.Agent) {
+		if q.Agent != "" && !strings.EqualFold(c.Agent, q.Agent) && !proposed[c.Tx] {
 			continue
 		}
 		if q.Task != "" && !strings.Contains(strings.ToLower(c.Task), strings.ToLower(q.Task)) {
@@ -355,8 +377,18 @@ func (s *Server) lastOf(ctx context.Context, p store.Project, tx uint64, paths [
 	return out, nil
 }
 
-func lastMatches(rec store.TrunkIndex, q vcodigo.Query, tf tagFilterResult) bool {
-	if q.Agent != "" && !strings.EqualFold(rec.Agent, q.Agent) {
+// proposedBy son los @N que agent propuso y entraron: el filtro por agente los cuenta como suyos. Si no se puede leer, se queda
+// con lo que anota jig.
+func (s *Server) proposedBy(ctx context.Context, p store.Project, agent string) map[uint64]bool {
+	proposed, err := autoria.Propuestos(ctx, s.q, p.ID, agent)
+	if err != nil {
+		slog.WarnContext(ctx, "web: no se pudo leer qué propuso el agente filtrado", "error", err)
+	}
+	return proposed
+}
+
+func lastMatches(rec store.TrunkIndex, q vcodigo.Query, proposed map[uint64]bool, tf tagFilterResult) bool {
+	if q.Agent != "" && !strings.EqualFold(rec.Agent, q.Agent) && !proposed[uint64(rec.Tx)] {
 		return false
 	}
 	if q.Task != "" && !strings.Contains(strings.ToLower(rec.Task), strings.ToLower(q.Task)) {
@@ -416,14 +448,20 @@ func (s *Server) filterFilesByLast(ctx context.Context, p store.Project, tip uin
 	if err != nil {
 		return nil, err
 	}
+	proposed := s.proposedBy(ctx, p, q.Agent)
 	var out []vcodigo.FileHit
 	for _, f := range in {
-		if rec, ok := last[f.Path]; ok && lastMatches(rec, q, tf) {
+		if rec, ok := last[f.Path]; ok && lastMatches(rec, q, proposed, tf) {
 			f.Last = &vbase.LastChange{Tx: uint64(rec.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
 			out = append(out, f)
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(out, func(f *vcodigo.FileHit) *string { return &f.Last.Motive })...)
+	lasts := make([]*vbase.LastChange, len(out))
+	for i := range out {
+		lasts[i] = out[i].Last
+	}
+	s.signLast(ctx, p.ID, lasts...)
 	return out, nil
 }
 
@@ -436,14 +474,20 @@ func (s *Server) filterCodeByLast(ctx context.Context, p store.Project, tip uint
 	if err != nil {
 		return nil, err
 	}
+	proposed := s.proposedBy(ctx, p, q.Agent)
 	var out []vcodigo.CodeHit
 	for _, c := range in {
-		if rec, ok := last[c.Path]; ok && lastMatches(rec, q, tf) {
+		if rec, ok := last[c.Path]; ok && lastMatches(rec, q, proposed, tf) {
 			c.Last = &vbase.LastChange{Tx: uint64(rec.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
 			out = append(out, c)
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(out, func(c *vcodigo.CodeHit) *string { return &c.Last.Motive })...)
+	lasts := make([]*vbase.LastChange, len(out))
+	for i := range out {
+		lasts[i] = out[i].Last
+	}
+	s.signLast(ctx, p.ID, lasts...)
 	return out, nil
 }
 

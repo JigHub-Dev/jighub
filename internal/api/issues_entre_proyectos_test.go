@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,18 @@ func TestIssueTransferAPI(t *testing.T) {
 	// quien no lee el destino no ve a dónde fue
 	if code, anon, _ := f.send("GET", src+"/issues/1", "", ""); code != 200 || anon["moved_to"] != nil {
 		t.Fatalf("moved_to no debe revelar un proyecto privado: %d %v", code, anon)
+	}
+	// un comentario en el viejo no se publica donde nadie lo verá: dice dónde comentar
+	if code, obj, _ := f.send("POST", src+"/issues/1/comments", maint, `{"body":"tarde"}`); code != 409 || !strings.Contains(fmt.Sprint(obj), "cerrado#1") {
+		t.Fatalf("comentar el movido: %d %v", code, obj)
+	}
+	// ni acompañando una reapertura (MCP update_issue): no se publica nada ni se reabre
+	if code, obj, _ := f.send("PATCH", src+"/issues/1", maint, `{"state":"open","comment":"tarde"}`); code != 409 || !strings.Contains(fmt.Sprint(obj), "cerrado#1") {
+		t.Fatalf("reabrir el movido con comentario: %d %v", code, obj)
+	}
+	code, viejo, _ = f.send("GET", src+"/issues/1", maint, "")
+	if code != 200 || viejo["state"] != "closed" || strings.Contains(fmt.Sprint(viejo["thread"]), "tarde") {
+		t.Fatalf("el movido no se toca: %d %v", code, viejo)
 	}
 	// un issue ya transferido no se transfiere otra vez; el otro sigue donde estaba
 	if code, obj, _ := f.send("POST", src+"/issues/1/transfer", maint, `{"project":"cerrado"}`); code != 409 || errCode(obj) != "conflict" {

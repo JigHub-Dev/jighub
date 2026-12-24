@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/horario"
 	"jighub/internal/store"
@@ -439,6 +440,9 @@ func (s *Service) Take(ctx context.Context, p conv.Project, t Taker) (*Taken, er
 		return nil, err
 	}
 	if err := s.expireQueue(ctx, p); err != nil {
+		return nil, err
+	}
+	if err := s.freeStranded(ctx, p); err != nil {
 		return nil, err
 	}
 	// Solo sirve para avisar de lo que nadie puede tomar: si no se anota, se reparte igual.
@@ -975,7 +979,7 @@ func queueItems(rows []store.QueueListRow, limits QueueLimits) []QueueItem {
 		out[k] = QueueItem{Number: int(r.Number), Title: r.Title, Priority: int(r.Priority), Needs: r.Needs, Folders: r.Folders, Size: int(r.Size), Level: int(r.Level),
 			Labels: r.Labels, Tries: int(r.Tries), MaxTries: limits.Tries, Paused: limits.Pause.On(), AddedBy: r.AddedByHandle, AddedAt: r.AddedAt.Time,
 			Holder: r.Holder, HolderUser: r.HolderUser, HolderOwner: r.HolderOwner, TakenAt: r.TakenAt.Time, ExpiresAt: r.ExpiresAt.Time,
-			Blocked: r.Blocked, Awaiting: r.Awaiting, Changed: r.Changed, Others: r.Others, PartsQueued: r.PartsQueued, PartAgents: r.PartAgents, Asking: r.Asking, NoAccess: splitNames(r.NoAccess), Saved: WorkState{Done: r.ProgressDone, Remaining: r.ProgressRemaining, Where: r.ProgressWhere, At: r.ProgressAt.Time}, ReleasedBy: r.ReleasedBy, ReleaseReason: r.ReleaseReason, clashSince: r.ClashSince.Time}
+			Blocked: r.Blocked, Awaiting: r.Awaiting, Changed: r.Changed, Others: r.Others, PartsQueued: r.PartsQueued, PartAgents: r.PartAgents, Asking: r.Asking, NoAccess: splitNames(r.NoAccess), Saved: WorkState{Done: claves.Redact(r.ProgressDone), Remaining: claves.Redact(r.ProgressRemaining), Where: claves.Redact(r.ProgressWhere), At: r.ProgressAt.Time}, ReleasedBy: r.ReleasedBy, ReleaseReason: claves.Redact(r.ReleaseReason), clashSince: r.ClashSince.Time}
 	}
 	return out
 }
@@ -1007,5 +1011,5 @@ func (s *Service) Queued(ctx context.Context, issue uuid.UUID) (QueueState, erro
 	if err != nil {
 		return QueueState{}, err
 	}
-	return QueueState{In: true, Priority: int(r.Priority), Holder: r.Holder, Needs: r.Needs, Folders: r.Folders, Size: int(r.Size), Level: int(r.Level), Tries: int(r.Tries), MaxTries: int(r.MaxTries), Reason: r.ReleaseReason}, nil
+	return QueueState{In: true, Priority: int(r.Priority), Holder: r.Holder, Needs: r.Needs, Folders: r.Folders, Size: int(r.Size), Level: int(r.Level), Tries: int(r.Tries), MaxTries: int(r.MaxTries), Reason: claves.Redact(r.ReleaseReason)}, nil
 }

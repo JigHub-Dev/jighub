@@ -9,6 +9,40 @@ import (
 )
 
 // La cola de todos los proyectos sale de uno en uno, por prioridad, y solo de donde quien llama podría tomar pidiéndolo allí.
+func TestQueueAcrossProjectsSaysWhy(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.projectRole(t, f.priv, f.bot, "contributor")
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment)
+	const priv, next = "/api/v1/projects/acme/cerrado", "/api/v1/user/queue/next"
+	if code, obj, _ := f.send("POST", priv+"/issues", ana, `{"title":"Tarea"}`); code != 201 {
+		t.Fatalf("crear: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PUT", priv+"/issues/1/queue", ana, `{"priority":"normal"}`); code != 204 {
+		t.Fatalf("poner: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", next, bot, ""); code != 200 || obj["taken"] != true {
+		t.Fatalf("tomar: %d %v", code, obj)
+	}
+	// Mientras la tiene no hay nada libre que explicar.
+	if code, obj, _ := f.send("POST", next, bot, ""); code != 200 || obj["taken"] != false || obj["skipped"] != nil {
+		t.Fatalf("con ella tomada: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("POST", priv+"/issues/1/queue/release", bot, `{"reason":"no sale","tried":"mirarlo"}`); code != 204 {
+		t.Fatalf("soltar: %d %v", code, obj)
+	}
+	code, obj, _ := f.send("POST", next, bot, "")
+	skipped, _ := obj["skipped"].([]any)
+	if code != 200 || obj["taken"] != false || len(skipped) != 1 {
+		t.Fatalf("soltada: %d %v", code, obj)
+	}
+	why := skipped[0].(map[string]any)
+	if why["project"] != "cerrado" || why["code"] != "not_for_you" || why["reason"] != "1 los soltaste tú (#1)" {
+		t.Errorf("motivo: %v", why)
+	}
+}
+
 func TestQueueAcrossProjects(t *testing.T) {
 	f := setup(t)
 	f.withIssues()

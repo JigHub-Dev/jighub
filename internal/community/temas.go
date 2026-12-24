@@ -19,8 +19,16 @@ const TopicFollowsMax = 50
 // ErrTooManyTopics: la cuenta ya sigue el máximo.
 var ErrTooManyTopics = errors.New("ya sigues 50 temas: deja de seguir alguno")
 
-// FollowTopic apunta el tema (ya limpio). Repetirlo no hace nada.
+// ErrBadTopic: eso no puede ser el tema de ningún proyecto.
+const ErrBadTopic = userError("ese tema no vale: de 2 a 30 letras sin acentos, números, guion o punto, sin espacios")
+
+// FollowTopic apunta el tema, con la forma que tienen los de los proyectos. Repetirlo no hace nada.
 func (s *Service) FollowTopic(ctx context.Context, user uuid.UUID, topic string) error {
+	ts, err := NormalizeTopics(topic)
+	if err != nil || len(ts) != 1 {
+		return ErrBadTopic
+	}
+	topic = ts[0]
 	followed, err := s.FollowedTopics(ctx, user)
 	if err != nil {
 		return err
@@ -39,7 +47,7 @@ func (s *Service) FollowTopic(ctx context.Context, user uuid.UUID, topic string)
 
 // UnfollowTopic lo quita; no pasa nada si no lo seguía.
 func (s *Service) UnfollowTopic(ctx context.Context, user uuid.UUID, topic string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM topic_follows WHERE user_id = $1 AND topic = $2`, user, topic)
+	_, err := s.pool.Exec(ctx, `DELETE FROM topic_follows WHERE user_id = $1 AND (topic = $2 OR topic = lower($2))`, user, topic)
 	return err
 }
 

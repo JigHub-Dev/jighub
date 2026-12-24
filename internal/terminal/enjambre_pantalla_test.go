@@ -47,7 +47,7 @@ func TestEnjambreDeUnVistazo(t *testing.T) {
 		t.Fatalf("%d %s%s", code, out, errs)
 	}
 	for _, quiero := range []string{"@43, rojo desde ", "(último verde @40)", "Atasco  7", "jh pregunta ver o/p 6f1c  (se contesta en la web)",
-		"Trabajando (1)", "@bot  arreglar el cobro  sin latido", "1 tomadas, 1 libres, 1 en espera, 1 sin agente, 1 por choque",
+		"Trabajando (1)", "@bot  arreglar el cobro  sin latido", "1 tomada, 1 libre, 1 en espera, 1 sin agente, 1 por choque",
 		"#4  nadie sabe rust  Cuatro", "#5  otro tiene #1 en internal/api  Cinco", "jh enjambre parar o/p", "jh cola poner o/p <número>"} {
 		if !strings.Contains(out, quiero) {
 			t.Errorf("falta %q:\n%s", quiero, out)

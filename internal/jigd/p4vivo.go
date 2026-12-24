@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"jighub/internal/tapado"
 )
 
 // Operaciones de P4.3 (cola de land), P4.5 (corridas y pruebas) y P4.6 (zonas y aprobaciones). Formas de docs/PROTOCOLO.md de jig.
@@ -308,6 +310,7 @@ func LandOutcomeWhy(outcome string) string {
 func (c *Client) Queue(ctx context.Context, project string) (Queue, error) {
 	var out Queue
 	err := c.Call(ctx, "queue", map[string]any{"project": project}, &out)
+	tapado.Campos(&out, nil, "task")
 	return out, err
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"jighub/internal/auth"
+	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
@@ -85,6 +86,8 @@ const formNotSaved = "No pudimos guardar. Es un fallo nuestro; inténtalo de nue
 func (s *Server) ceremonyFail(w http.ResponseWriter, r *http.Request, status int, err error, ours string) {
 	msg := ""
 	switch {
+	case errors.Is(err, auth.ErrSinPasskeys):
+		status, msg = http.StatusConflict, auth.ErrSinPasskeys.Error()
 	case errors.Is(err, auth.ErrPasskey): // lo que añade la biblioteca es técnico
 		slog.InfoContext(r.Context(), "passkey no verificada", "error", err)
 		msg = auth.ErrPasskey.Error()
@@ -129,6 +132,14 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, head, de
 	if code >= http.StatusInternalServerError && clientGone(r.Context()) {
 		w.WriteHeader(statusClientGone)
 		return
+	}
+	// Un 500 porque jigd se cortó o no contesta no es «un fallo de jighub»: se dice qué pasó y si pudo quedar hecho.
+	if lost := jigd.Unanswered(r.Context()); lost != nil && (code == http.StatusInternalServerError || code == http.StatusBadGateway) {
+		slog.ErrorContext(r.Context(), "página de error por jigd sin respuesta", "titular", head, "detalle", detail, "error", lost)
+		code, head, detail = http.StatusServiceUnavailable, "El proyecto no responde ahora", jigd.Plain(lost)
+		if jigd.MaybeDone(lost) {
+			head = "No sabemos si se hizo"
+		}
 	}
 	tech := ""
 	if code == http.StatusInternalServerError || code == http.StatusBadGateway {

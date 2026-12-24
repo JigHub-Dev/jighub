@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jighub/internal/jigd"
+	"jighub/internal/store"
 )
 
 // Lo que se dice tras borrar según lo que contesta `project_delete`. Sea cual sea la forma, se lee sin error: el proyecto ya está
@@ -32,5 +33,15 @@ func TestElAvisoDeBorradoDiceQueQuedo(t *testing.T) {
 		if !strings.Contains(got, c.want) || strings.Contains(got, c.not) {
 			t.Errorf("%s: %q", c.name, got)
 		}
+	}
+}
+
+// Un derivado lleva el título de su original: el aviso lo nombra por su dirección, para que no parezca que se borró el otro.
+func TestElAvisoDeBorradoNoConfundeElDerivadoConElOriginal(t *testing.T) {
+	if got := deletedName("fuera", store.Project{Name: "Casa", Slug: "casa-ana"}); got != "fuera/casa-ana" {
+		t.Errorf("derivado: %q", got)
+	}
+	if got := deletedName("equipo", store.Project{Name: "casa", Slug: "casa"}); got != "casa" {
+		t.Errorf("sin título propio: %q", got)
 	}
 }

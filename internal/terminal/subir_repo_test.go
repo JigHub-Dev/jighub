@@ -122,8 +122,26 @@ func TestSubirCreaPrivadoYSube(t *testing.T) {
 	if len(jig) != 2 || !strings.HasPrefix(jig[1], "--server https://jig.example.com git upload ") || !strings.HasSuffix(jig[1], " --project tienda --json") {
 		t.Errorf("jig: %v", jig)
 	}
-	if !strings.Contains(out, "Aviso: Se quedarán fuera") || !strings.Contains(out, "Archivos de claves en la historia: .env") || !strings.Contains(out, "cámbiala") || !strings.Contains(out, "@3") {
+	if !strings.Contains(out, "Aviso: Archivos de claves en la historia: .env") || !strings.Contains(out, "Pueden entrar en el proyecto") || !strings.Contains(out, "cámbiala") || !strings.Contains(out, "@3") {
 		t.Errorf("salida: %s", out)
+	}
+}
+
+// En un proyecto nuevo el total de la historia no tiene tope, y «--estado» dice lo que sí impide subir.
+func TestSubirNuevoSinTopeDelTotal(t *testing.T) {
+	repo := repoDeEjemplo(t)
+	const topes = `{"jig_remote":"https://jig.example.com","personal_org":"ana","max_upload_bytes":10,"max_file_bytes":1024,"leaves_out":true}`
+	if code, out, errs, _, _ := subirCon(t, topes, "subir", repo); code != 0 {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	const estrecho = `{"jig_remote":"https://jig.example.com","personal_org":"ana","max_files":2,"max_file_bytes":1024,"leaves_out":true}`
+	code, out, errs, pedidos, _ := subirCon(t, estrecho, "subir", repo, "--estado")
+	if code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+	contiene(t, out, "No cabe", "3 archivos", "datos grandes.bin")
+	if strings.Contains(out, "mandaría") || slices.ContainsFunc(pedidos, func(p string) bool { return strings.HasPrefix(p, "POST") }) {
+		t.Errorf("el ensayo: %s %v", out, pedidos)
 	}
 }
 
@@ -209,5 +227,11 @@ func TestLineasDeLoQueQuedoFuera(t *testing.T) {
 	}
 	if len(l) != len(fuera)+3 || strings.ContainsRune(todo, '\x1b') || strings.Count(todo, "cámbiala") != 1 {
 		t.Errorf("%d líneas: %q", len(l), todo)
+	}
+}
+
+func TestEnlaceEnLaHistoria(t *testing.T) {
+	if got := enlaceEnLaHistoria("/repo", "fuera"); !strings.Contains(got, "filter-repo") || !strings.Contains(got, "fuera") {
+		t.Errorf("sin la orden para quitarlo: %q", got)
 	}
 }

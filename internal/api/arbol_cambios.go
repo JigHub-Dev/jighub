@@ -7,6 +7,8 @@ package api
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"jighub/internal/claves"
@@ -19,12 +21,13 @@ import (
 const maxEntryMotive = 200
 
 type entryChangeJSON struct {
-	Tx     uint64     `json:"tx"`
-	Kind   string     `json:"kind"` // import | land | revert
-	Agent  string     `json:"agent"`
-	Human  string     `json:"human,omitempty"`
-	Motive string     `json:"motive"`
-	At     *time.Time `json:"at,omitempty"`
+	Tx         uint64     `json:"tx"`
+	Kind       string     `json:"kind"` // import | land | revert
+	Agent      string     `json:"agent"`
+	Human      string     `json:"human,omitempty"`
+	Motive     string     `json:"motive"`
+	At         *time.Time `json:"at,omitempty"`
+	signedJSON            // en lo unido desde una propuesta (firma.go)
 }
 
 // addLastChanges pone a cada entrada el cambio que la tocó por última vez. Lo que el índice todavía no tiene se queda sin él
@@ -70,6 +73,9 @@ func (a *API) addLastChanges(ctx context.Context, p store.Project, entries []ent
 		}
 		byTx[c.Tx] = c
 	}
+	signRows(ctx, a, p.ID, slices.Collect(maps.Values(byTx)), func(c **entryChangeJSON) shown {
+		return shown{(*c).Tx, &(*c).Agent, &(*c).Motive, &(*c).signedJSON}
+	})
 	for i := range entries {
 		entries[i].LastChange = byTx[entries[i].LastTx]
 	}

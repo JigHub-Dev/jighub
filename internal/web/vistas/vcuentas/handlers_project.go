@@ -12,6 +12,9 @@ type ProjectsVM struct {
 	Error string
 	// NeedsOrg: en la nube, la cuenta todavía no tiene organización donde crear proyectos.
 	NeedsOrg bool
+	// NoOrg: la cuenta no está en ninguna organización, no puede crear una y no ve más que lo público. CantCreate: no tiene
+	// dónde crear un proyecto ni organización que crear.
+	NoOrg, CantCreate bool
 	// VariasOrgs: la lista mezcla organizaciones, así que cada nombre lleva la suya delante (dos «app» no se distinguen solos).
 	VariasOrgs bool
 	// StrongAuth son las organizaciones cerradas para la cuenta por falta de un segundo factor (dospasos.go).

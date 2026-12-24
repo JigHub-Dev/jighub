@@ -1,13 +1,16 @@
 package vbase
 
-import "jighub/internal/onboarding"
+import (
+	"jighub/internal/onboarding"
+	"jighub/internal/store"
+)
 
-// fromYourMachine es lo que la nube dice sobre trabajar fuera de la web: una línea mientras jigd no está expuesto y, cuando lo está,
+// fromYourMachine es lo que la nube dice sobre trabajar fuera de la web: una línea mientras falta la dirección de jig para la red y, cuando la hay,
 // las órdenes para trabajar desde otra máquina. En la instalación propia no pinta nada.
-templ FromYourMachine(page, jigdProject string) {
+templ FromYourMachine(u *store.User, page, jigdProject string) {
 	if !JigFolders(ctx) {
 		if jigRemote(ctx) == "" {
-			<p class="mut desde-maquina">Trabajar desde tu máquina con <span class="mono">jig</span> llegará pronto.</p>
+			<p class="mut desde-maquina">{ NoJigAddress(u) }</p>
 		} else {
 			<section class="seccion desde-maquina" aria-labelledby="maquina-t">
 				<h2 id="maquina-t">Desde tu máquina</h2>

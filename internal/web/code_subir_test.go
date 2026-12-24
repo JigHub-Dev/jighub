@@ -488,3 +488,25 @@ func TestSubirPropuestaNoGastaElEspacioDelProyecto(t *testing.T) {
 	}
 	e.noLeftovers(t)
 }
+
+// Lo que una regla [scan] en warn marcó se dice, con ruta, línea y clase, en la página del cambio a la que se llega al subir y al guardar.
+func TestAvisosDelLandSeVenEnElCambio(t *testing.T) {
+	e := newSubEnv(t)
+	e.toy.warnings = []any{map[string]any{"code": "scan_warn", "path": "docs/nuevo.md", "type": "email", "line": 1, "message": "no se copia"}}
+	seen := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("no entró: %d %.600s", w.Code, body(w))
+		}
+		r := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+w.Header().Get("Location"), nil)
+		r.AddCookie(e.cookie)
+		for _, c := range w.Result().Cookies() {
+			r.AddCookie(c)
+		}
+		page := httptest.NewRecorder()
+		e.h.ServeHTTP(page, r)
+		expect(t, page, 200, "docs/nuevo.md:1: correo, regla [scan] en warn")
+	}
+	seen(e.upload(t, subForm("trae los documentos"), nil, subFile{"docs/nuevo.md", "# Nuevo\n"}))
+	seen(e.postForm(t, "/equipo/jig/editar", edForm("guardar", 3, "", "", "docs/guia.md", "# Guía\n", "Añade la guía")))
+}

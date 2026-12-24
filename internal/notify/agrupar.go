@@ -47,7 +47,7 @@ var groupNames = map[Kind]string{
 	KindStuck:      "atascos en la cola de land",
 	KindStall:      "alertas de que el enjambre se atasca",
 	KindAgentStuck: "agentes dicen que están atascados",
-	KindAgentLimit: "paradas de agentes por un tope",
+	KindAgentLimit: "paradas de agentes",
 	KindBudget:     "avisos de presupuesto",
 	KindQueue:      "avisos de la cola de agentes",
 	KindTaskHold:   "avisos de tareas y su aprobación",

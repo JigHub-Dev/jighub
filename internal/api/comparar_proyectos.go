@@ -265,6 +265,9 @@ func (a *API) proposeHint(r *http.Request, c caller, pair comparar.Pair) *propos
 	if !may(authz.ProjectPropose, base.Project) || !may(authz.ProjectLand, head.Project) {
 		return nil
 	}
+	if a.prop.Props != nil && a.prop.Props.TakesNew(r.Context(), base.Project) != nil { // solo recibe: no hay a dónde proponer
+		return nil
+	}
 	return &proposeHintJSON{Project: base.Path(), Source: head.Path(),
 		URL: strings.TrimRight(a.d.BaseURL, "/") + "/" + base.Path() + "/propuestas/nueva?derivado=" + head.Path()}
 }

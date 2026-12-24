@@ -35,6 +35,7 @@ func (s *session) machines(ctx context.Context, in machinesInput) (string, error
 			CanRun         bool      `json:"can_run"`
 			SecretsAllowed bool      `json:"secrets_allowed"`
 			Labels         []string  `json:"labels"`
+			Revoked        bool      `json:"revoked"`
 		} `json:"machines"`
 		Live        bool `json:"live"`
 		OtherOnline int  `json:"other_online"`
@@ -55,12 +56,15 @@ func (s *session) machines(ctx context.Context, in machinesInput) (string, error
 			case m.Online:
 				state = "conectada"
 			}
+			if m.Revoked {
+				state = "Revocado"
+			}
 			if !m.LastSeenAt.IsZero() {
 				state += ", última señal " + day(m.LastSeenAt) + " UTC"
 			} else {
 				state += ", nunca dio señales"
 			}
-			if !m.CanRun {
+			if !m.CanRun && !m.Revoked {
 				state += ", ya no puede correr este proyecto"
 			}
 			if m.SecretsAllowed {

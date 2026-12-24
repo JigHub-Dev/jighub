@@ -23,6 +23,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
@@ -62,6 +63,10 @@ type Request struct {
 	Task, Origin string
 	// Patch es el parche del que salieron Changes (parche.go): una propuesta se crea de él, para conservar sus renombres.
 	Patch string
+	// Rule es la regla de claves del proyecto (reglaclaves.For); sin ponerla, `today`.
+	Rule reglaclaves.Rule
+	// Moved son las rutas nuevas de algo que se mueve o duplica: su contenido ya estaba en el tronco y no se vuelve a mirar.
+	Moved []string
 }
 
 // Limits es cuánto admite un envío.
@@ -105,6 +110,8 @@ func (req *Request) Check(lim Limits) error {
 	switch {
 	case req.Base == 0:
 		return refuse(http.StatusUnprocessableEntity, "base_required", "Falta base_tx: el @N sobre el que escribiste los archivos. Es el `tx` que viene al leerlos (la punta: GET …/changes?limit=1). No se escribió nada.")
+	case strings.ContainsRune(req.Motive+req.Notes, 0):
+		return refuse(http.StatusBadRequest, "invalid", "%s", jigd.NulRefused)
 	case req.Motive == "":
 		return refuse(http.StatusUnprocessableEntity, "invalid", "Falta motive: es el «por qué» que jig guarda con el cambio.")
 	case strings.ContainsAny(req.Motive, "\n\r"):
@@ -120,7 +127,7 @@ func (req *Request) Check(lim Limits) error {
 	}
 	var bad []Problem
 	var writes, all []string
-	var keyFiles bool
+	var keyFiles, scanned bool
 	seen := map[string]bool{}
 	for i := range req.Changes {
 		c := &req.Changes[i]
@@ -130,7 +137,7 @@ func (req *Request) Check(lim Limits) error {
 		case seen[c.Path]:
 			bad = append(bad, Problem{c.Path, "Aparece dos veces en el envío."})
 		case protected(c.Path):
-			bad = append(bad, Problem{c.Path, "jig.toml decide qué órdenes ejecuta el servidor y qué rutas están protegidas: cámbialo en el editor de la web o con jig."})
+			bad = append(bad, Problem{c.Path, "jig.toml decide qué órdenes ejecuta el servidor y qué rutas están protegidas: no se escribe directo. Propón el cambio (jh propuesta abrir; en MCP, propose_change) y únelo, o cámbialo en el editor de la web o con jig."})
 		case c.Delete:
 			// Borrar admite lo que subir deja fuera (un node_modules que se coló), pero no recorta la ruta.
 			clean, err := CheckPath(c.Path)
@@ -142,10 +149,11 @@ func (req *Request) Check(lim Limits) error {
 			case PathLimit(c.Path) != "":
 				bad = append(bad, Problem{c.Path, PathLimit(c.Path)})
 			}
-		case udiff.BlockedName(c.Path):
-			// Antes que la confirmación de secretos: jig lo rechaza siempre, así que no hay nada que confirmar.
-			bad = append(bad, Problem{c.Path, udiff.BlockedWhy(c.Path)})
-			keyFiles = true
+		case req.Rule.Blocks(c.Path):
+			// Antes que la confirmación de secretos: lo que frena la regla no hay forma de confirmarlo.
+			bad = append(bad, Problem{c.Path, req.Rule.Why(c.Path)})
+			keyFiles = keyFiles || !req.Rule.Listed(c.Path)
+			scanned = scanned || req.Rule.Written()
 		default:
 			writes = append(writes, c.Path)
 		}
@@ -156,16 +164,23 @@ func (req *Request) Check(lim Limits) error {
 	}
 	bad = append(bad, Clashes(writes)...)
 	if len(bad) > 0 {
-		msg := msgBadPaths
+		code, msg := "invalid_paths", msgBadPaths
 		if keyFiles {
 			msg = "Hay archivos de claves o contraseñas, que jig no deja entrar tampoco confirmándolo. No se escribió nada: quítalos del envío."
 		}
-		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "%s", msg)
+		if scanned { // el mismo código que cuando lo frena jig; la regla y cómo permitirlo van con cada archivo
+			code, msg = "refused", "No entró: lo frenan las reglas [scan] de jig.toml. No se escribió nada."
+			for _, x := range bad[:min(len(bad), 3)] {
+				msg += " " + x.Path + ": " + x.Why
+			}
+		}
+		no := refuse(http.StatusUnprocessableEntity, code, "%s", msg)
 		no.Problems = bad
 		return no
 	}
 	var total int64
 	var secrets, seenAt []string // las rutas que parecen guardar secretos y dónde está cada cosa, nunca el valor
+	rule := req.Rule.Confirm(req.AllowSecrets...)
 	for _, c := range req.Changes {
 		if c.Delete {
 			continue
@@ -177,10 +192,11 @@ func (req *Request) Check(lim Limits) error {
 			return no
 		}
 		total += size
-		if slices.Contains(req.AllowSecrets, c.Path) {
+		// De un parche ya se miró lo que añade (FromPatch).
+		if slices.Contains(req.Moved, c.Path) || req.Patch != "" && slices.Contains(req.AllowSecrets, c.Path) {
 			continue
 		}
-		if where := looksSecret(c.Path, c.Content); where != "" {
+		if where := looksSecret(rule, c.Path, c.Content); where != "" {
 			secrets, seenAt = append(secrets, c.Path), append(seenAt, where)
 		}
 	}
@@ -188,7 +204,7 @@ func (req *Request) Check(lim Limits) error {
 		return refuse(http.StatusRequestEntityTooLarge, "too_large", "Un envío admite hasta %d bytes de contenido y este lleva %d. No se escribió nada: repártelo en varios envíos.", lim.Bytes, total)
 	}
 	if len(secrets) > 0 {
-		return possibleSecret(secrets, seenAt)
+		return secretsRefusal(rule, secrets, seenAt)
 	}
 	return nil
 }
@@ -249,6 +265,7 @@ type Result struct {
 	Pending      bool
 	Approval     string
 	Proposal     int
+	AlreadyOpen  bool // la propuesta ya estaba abierta con esto
 	CheckSkipped string
 	Warnings     []string
 }
@@ -262,7 +279,7 @@ func (s Service) examine(ctx context.Context, project string, req Request) (stal
 	}
 	tip = lr.Tip
 	if req.Base > tip {
-		return nil, tip, refuse(http.StatusUnprocessableEntity, "invalid_base", "El @%d de base_tx no existe: el tronco va en @%d. Lee los archivos en la punta y repite con ese @N.", req.Base, tip)
+		return nil, tip, refuse(http.StatusUnprocessableEntity, "invalid_base", "El @%d de partida no existe: el tronco va en @%d. Lee los archivos en la punta y repite con ese @N.", req.Base, tip)
 	}
 	now := NewTree(s.JD, project, tip)
 	var before *Tree // el árbol de base, si la punta ya es otra
@@ -330,7 +347,7 @@ func conflict(tip uint64, clashes []proposals.Clash) *Refusal {
 	for _, c := range clashes[:min(len(clashes), 10)] {
 		paths = append(paths, c.Path)
 	}
-	no := refuse(http.StatusConflict, "conflict", "Cambiaron después del @N de base_tx: %s. No se escribió nada: vuelve a leerlos en la punta (@%d) y repite con ese @N.", strings.Join(paths, ", "), tip)
+	no := refuse(http.StatusConflict, "conflict", "Cambiaron después de tu @N de partida: %s. No se escribió nada: vuelve a leerlos en la punta (@%d) y repite con ese @N.", strings.Join(paths, ", "), tip)
 	no.Conflicts, no.Tip = clashes, tip
 	return no
 }
@@ -438,6 +455,9 @@ func (s Service) Land(ctx context.Context, p store.Project, u store.User, req Re
 // Propose crea una propuesta con los cambios sobre req.Base. counted es la petición ya contada en el ritmo de las propuestas
 // (proposals.Service.Admit).
 func (s Service) Propose(ctx context.Context, p store.Project, u store.User, req Request, counted proposals.Input) (Result, error) {
+	if err := s.Props.TakesNew(ctx, p); err != nil { // antes de leer nada de jig
+		return Result{}, err
+	}
 	stale, tip, err := s.examine(ctx, p.JigdProject, req)
 	if err != nil {
 		return Result{}, err
@@ -458,7 +478,7 @@ func (s Service) Propose(ctx context.Context, p store.Project, u store.User, req
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Proposal: pr.Number}, nil
+	return Result{Proposal: pr.Number, AlreadyOpen: pr.AlreadyOpen}, nil
 }
 
 // clobbered es el «no» ante una probable pisada. Paths es el `replace` con el que repetir: lo ya confirmado y lo que jig nombra
@@ -503,6 +523,14 @@ func explain(err error, tip uint64) error {
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return err
+	}
+	if found := filtro.Findings(err); len(found) > 0 {
+		msg, _ := filtro.Refusal(err)
+		no := refuse(http.StatusUnprocessableEntity, "refused", "%s", msg)
+		for _, x := range found {
+			no.Problems = append(no.Problems, Problem{x.Path, x.Why})
+		}
+		return no
 	}
 	if msg, ok := filtro.Refusal(err); ok {
 		if je.Code == "QuotaExceeded" {

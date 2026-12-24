@@ -221,7 +221,8 @@ func TestPropuestasEditarTituloYUnir(t *testing.T) {
 		}
 	}
 	// «Unir» lleva el título: en el formulario, en lo que decide si se repinta y en la confirmación.
-	expect(t, webAna.get(t, base+"/1"), http.StatusOK, `name="titulo" value="Arreglo cierra #3"`, `data-visto="`+base+`/1#0#Arreglo cierra #3"`, "¿Unir #1 «Arreglo cierra #3» al tronco?")
+	// Quien une desde la web no tiene que mandar ningún campo: el aviso del título no le habla solo de la API.
+	expect(t, webAna.get(t, base+"/1"), http.StatusOK, `name="titulo" value="Arreglo cierra #3"`, `data-visto="`+base+`/1#0#Arreglo cierra #3"`, "¿Unir #1 «Arreglo cierra #3» al tronco?", "Revisa el título antes de unir", "La web ya lo manda al unir")
 	expect(t, webAna.postSeen(t, base+"/1/unir", url.Values{"version": {"1"}, "titulo": {"Arreglo"}}), http.StatusUnprocessableEntity, "El título cambió")
 	if got := state(1); got != "Arreglo cierra #3|open|1" {
 		t.Fatalf("no debía unirse: %q", got)

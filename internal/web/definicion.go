@@ -167,6 +167,7 @@ func (s *Server) symDefOutResult(ctx context.Context, ref vbase.ProjectRef, vm v
 		if c := d.Change; c != nil {
 			row.Change = &vcodigo.SymWhy{Tx: c.Tx, Href: vbase.TxHref(base, c.Tx), Agent: c.Agent, Human: c.Human, Motive: c.Motive, At: c.At, WholeFile: c.WholeFile}
 			s.titleMotives(rls.WithOrg(ctx, d.OrgID), d.ID, &row.Change.Motive)
+			s.signWhy(rls.WithOrg(ctx, d.OrgID), d.ID, row.Change)
 		}
 		vm.Found = append(vm.Found, row)
 	}

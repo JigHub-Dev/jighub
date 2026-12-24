@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/firmado"
 )
 
 // path_authors: quién está en un archivo o una carpeta antes de tocarla, y a quién preguntar por ella. Es GET …/path-authors,
@@ -121,6 +123,7 @@ func (s *session) pathAuthors(ctx context.Context, in pathAuthorsInput) (string,
 			Agent  string    `json:"agent"`
 			Motive string    `json:"motive"`
 			At     time.Time `json:"landed_at"`
+			firmado.Otros
 		} `json:"recent"`
 		Proposals []struct {
 			Number int    `json:"number"`
@@ -191,7 +194,7 @@ func (s *session) pathAuthors(ctx context.Context, in pathAuthorsInput) (string,
 			if c.Kind == "revert" {
 				revert = " [reversión]"
 			}
-			t.line("@%d%s %s, %s: %s", c.Tx, revert, t.inline(c.Agent, 80), day(c.At), t.inline(c.Motive, 200))
+			t.line("@%d%s %s, %s: %s", c.Tx, revert, t.inline(c.Junto(c.Agent), 200), day(c.At), t.inline(c.Motive, 200))
 		}
 		t.close()
 	}

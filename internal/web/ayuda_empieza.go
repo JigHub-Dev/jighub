@@ -45,9 +45,10 @@ func helpJH(cfg config.Config) string {
 		"Instálalo y entra, además de jig (paso 3):\n\n" +
 		"```sh\ncurl -fsSL " + site + "/jh/install.sh | sh\n" + jh + " entrar " + site + "\n```\n\n" +
 		"Al aprobar en el navegador, marca **Todos los que puedes ver** y **Crear proyectos nuevos vacíos**: sin las dos, `" + jh + "` no puede crear el proyecto. " +
-		"Si al escribir `" + jh + "` sale `command not found`, el instalador dejó escrita la línea que falta. Después, desde la carpeta de tu repositorio:\n\n" +
+		"Si al escribir `" + jh + "` sale `command not found`, el instalador dejó escrita la línea que falta. Después, desde la carpeta de tu proyecto:\n\n" +
 		"```sh\n" + jh + " subir .\n```\n\n" +
-		"Crea un proyecto privado con el nombre de la carpeta, sube la rama en la que estás y dice cómo seguir. " +
+		"Crea un proyecto privado con el nombre de la carpeta. Con Git, sube la historia de la rama principal (para otra, `--rama`) y dice cómo seguir. " +
+		"Sin Git, la primera vez enseña qué va a subir y se repite con `--confirmar` y el id que da. " +
 		"Para invitar, `" + jh + " enlace crear mi-usuario/mi-proyecto contributor`; para un agente, `" + jh + " agente conectar`."
 }
 

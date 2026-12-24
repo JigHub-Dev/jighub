@@ -27,11 +27,12 @@ Las tres primeras se hacen una vez por computadora. Las de subida se ejecutan de
 Cambia `mi-organizacion.mi-proyecto` por el nombre que salga en tu proyecto y `ID` por el del informe. `jig login` te da un código que apruebas en [Conectar una máquina](/dispositivo); si allí eliges solo algunos proyectos, incluye este.
 
 - `--dry-run` no sube nada: dice qué va a salir.
-- Se sube todo, con su historia y los filtros fijos de claves.
+- Se sube todo, con su historia. Los archivos de claves (`.env` y parecidos) **pueden entrar**: solo se quedan fuera los que frenen las reglas `[scan]` del proyecto. Si no deben entrar, sácalos antes; si ya entraron, cambia esas claves.
 - Para subir cambios nuevos, la misma orden sin `--confirm`.
-- El proyecto de jighub queda enlazado: solo recibe lo que subas con `jig push`.
+- ¿Tu carpeta no usa ningún control de versiones? Dentro de ella, `jig init --project NOMBRE`, con el nombre que salga en las órdenes de tu proyecto, y sigue con las órdenes de subida. Si `jig` avisa de claves (`.env` y parecidos), anótalas antes en `.gitignore`.
+- El proyecto de jighub queda enlazado: solo recibe lo que subas con `jig push`. Para pasar a trabajar en jighub, quien es dueño lo desenlaza en Ajustes → Avanzado (desde jig 308). No tiene vuelta atrás.
 
-:::details ¿Vienes de Git?
+## ¿Vienes de Git?
 
 Si tu código está en un repositorio de git, puedes subirlo con su historia sin publicarlo antes en otro sitio. Hacen falta `git` y `jig`.
 
@@ -56,6 +57,7 @@ Qué sube y qué no, y lo que te va a decir si algo no encaja:
 - **Nombres:** dos rutas que solo cambian en mayúsculas o en la forma Unicode (NFC y NFD), las que no son UTF-8 y las que pasan por `.git` o `.jig` no entran. Las nombra y te da las órdenes para subir una rama nueva ya arreglada, sin tocar la tuya.
 - **Repositorio vacío, o una carpeta que no es repositorio:** te dice cómo hacer la primera confirmación. Dentro de un repositorio que está más arriba, no lo sube sin que lo nombres.
 - **Copias de trabajo** (`git worktree`): se sube su rama, al proyecto con el nombre del repositorio.
+- **Archivos de claves** (`.env` y parecidos) confirmados en git: **pueden entrar**, y `jig git upload` no los nombra. Solo se quedan fuera los que frenen las reglas `[scan]` del proyecto.
 
 ### Muchos repositorios de una vez
 
@@ -87,7 +89,7 @@ La historia subida no manda avisos ni webhooks por cada confirmación, ni cierra
 
 - {{topes}}
 - Todo se comprueba antes de que entre nada, y una subida entra entera o no entra. Si un solo cambio toca algo que pide la aprobación de una persona, se rechaza la subida entera.
-- Los archivos de claves (`.env` y sus variantes, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) no entran, pero no paran la subida: se quedan fuera y la orden los nombra. `.env.example` sí entra. Si alguna clave estuvo en git, cámbiala: dejarla fuera de jighub no la vuelve secreta.
+- Los archivos de claves (`.env` y sus variantes, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) se quedan fuera, sin parar la subida, cuando las reglas `[scan]` del proyecto o tu versión de jig no los admiten, y la orden los nombra. Si no, **entran**: un proyecto nuevo no frena nada mientras su `jig.toml` no tenga `[scan]`. `.env.example` entra siempre. Si alguna clave estuvo en git, cámbiala: dejarla fuera de jighub no la vuelve secreta.
 - No vale un clon superficial: trae antes su historia con `git fetch --unshallow`.
 
 Si la subida se corta, repite la misma orden: lo que ya enviaste se guarda 24 horas y solo va lo que falta.
@@ -96,9 +98,9 @@ Si la subida se corta, repite la misma orden: lo que ya enviaste se guarda 24 ho
 
 jighub no se entera de una subida rechazada: no entra nada y el motivo sale en tu terminal. Los [primeros pasos](/nuevo) de cada proyecto vacío listan estos casos con los topes de esta instalación.
 
-- **«quedaron fuera»** (no es un fallo): al subir a un proyecto vacío, según la versión de jig, los archivos grandes, los binarios compilados y `node_modules`, `target` y `.venv` no hacen fallar la subida: se quedan fuera y la orden los nombra.
+- **«quedaron fuera»** (no es un fallo): al subir a un proyecto vacío, los archivos grandes, los binarios compilados y `node_modules`, `target` y `.venv` no hacen fallar la subida: se quedan fuera y la orden los nombra.
 - **«el tope es»** o **«tope por archivo»**: un archivo demasiado grande. Quítalo de toda la historia (`git filter-repo --strip-blobs-bigger-than 10M`, con el tamaño que diga el mensaje; `git filter-repo` se instala aparte).
-- **«el máximo por subida es»**: la historia empaquetada no cabe. Quita lo grande, o sube una rama sin historia (`git checkout --orphan limpia && git commit -m inicio`) con `--branch limpia`.
+- **«el máximo por subida es»** (o, con `{{terminal}}`, «se manda en un solo paquete»): solo pasa al subir sobre cambios hechos en jighub. Súbelo por partes: `git branch parte` en una confirmación de en medio, sube `parte` y después tu rama. Una primera subida no tiene tope por el total.
 - **«un proyecto no admite más»**: demasiados archivos. Cuenta cualquier confirmación de la historia, no solo la última; los de ahora se cuentan con `git ls-files | wc -l`. Quita carpetas (`git filter-repo --invert-paths --path CARPETA`) o repártelo en varios proyectos.
 - **«entran como mucho»**: demasiadas confirmaciones de una vez. Sube primero una rama que apunte a una confirmación antigua y después la tuya, que manda solo lo que falta.
 - **«es un clon superficial»**: `git fetch --unshallow` y repite.
@@ -109,5 +111,3 @@ jighub no se entera de una subida rechazada: no entra nada y el motivo sale en t
 - **«pide la aprobación de una persona»**: sácalo de la historia y entra ese cambio después con `jig land`.
 - **«el contenido descomprimido pasa de»**: no cabe en el espacio que queda. Haz sitio en Ajustes, «Espacio», o quita lo grande de la historia.
 - **«ya se rechazó hace poco»**: repetiste la misma subida sin cambiarla. Cambia lo que subes.
-
-:::

@@ -171,6 +171,21 @@ func (a almacen) leerDelLlavero() (sesion, error) {
 	return sesion{Servidor: base}, fallo(salidaSesion, "La sesión de "+base+" está en el llavero del sistema y ahora no se puede leer. Desbloquéalo y repite la orden, o vuelve a entrar.")
 }
 
+// hayLlaveroMac dice si esta carpeta personal tiene llavero. Sin él (un servidor, un agente con otro HOME), pedirle a
+// `security` que guarde abre una ventana en la pantalla que ofrece restablecer los llaveros: no se le llama.
+func hayLlaveroMac() bool {
+	casa, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	for _, nombre := range []string{"login.keychain-db", "login.keychain"} {
+		if _, err := os.Stat(filepath.Join(casa, "Library", "Keychains", nombre)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // alLlavero guarda y comprueba que se puede volver a leer: `security -i` no dice por su salida si algo falló.
 func (a almacen) alLlavero(raw []byte) bool {
 	if !a.enLlavero() {
@@ -187,6 +202,9 @@ func (a almacen) alLlavero(raw []byte) bool {
 	var err error
 	switch runtime.GOOS {
 	case "darwin":
+		if !hayLlaveroMac() {
+			return false
+		}
 		orden := "add-generic-password -U -s " + terminalid.Nombre + " -a " + a.cuenta() + " -w " + secreto + "\n"
 		_, err = llaveroCorre(orden, "/usr/bin/security", "-i")
 	case "linux":
@@ -224,6 +242,9 @@ func (p *peticion) avisarSinLlavero(alm almacen) {
 		return
 	}
 	porque := "en Linux hacen falta secret-tool y un llavero abierto"
+	if runtime.GOOS == "darwin" {
+		porque = "este usuario no tiene un llavero abierto en esta máquina"
+	}
 	if llaveroNativo != nil {
 		porque = "en una sesión por red, como SSH, Windows no deja usar el Administrador de credenciales"
 	}

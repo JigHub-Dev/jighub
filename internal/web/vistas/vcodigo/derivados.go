@@ -25,4 +25,5 @@ type ForkFormVM struct {
 	Tx      string
 	Error   string
 	Private bool
+	NoPlace string // sobre uno público y sin ninguna organización donde dejar el derivado: qué le pasa y qué puede hacer
 }

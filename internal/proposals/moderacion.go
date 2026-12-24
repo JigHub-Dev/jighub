@@ -135,7 +135,8 @@ func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, nu
 	if cur, err = s.Get(ctx, p, number); err != nil {
 		return Proposal{}, err
 	}
-	if seen, ok := ctx.Value(seenTitleKey{}).(string); ok && cur.Title != seen {
+	// Mandar el título que ya tiene (un doble clic) no es un choque.
+	if seen, ok := ctx.Value(seenTitleKey{}).(string); ok && cur.Title != seen && (title == nil || cleanTitle(*title) != cur.Title) {
 		return Proposal{}, conv.ErrStale
 	}
 	sub, actor := Subject(s.cp(ctx, p), number), convActor(u)

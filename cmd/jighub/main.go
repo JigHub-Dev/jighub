@@ -167,6 +167,13 @@ func serve() error {
 	// jigd por el socket Unix (por defecto) o por HTTPS con tokens que emite jighub (JIGHUB_JIGD_URL).
 	jd := jigd.New(cfg.JigdSocket)
 	q := store.New(db.Joined{Pool: pool})
+	// Con una IP no hay passkeys: sin proveedor ni SSO nadie podría entrar, así que no se arranca.
+	if auth.IPAddress(cfg.BaseURL) {
+		if err := auth.CheckWayIn(ctx, q, cfg.BaseURL, cfg.GitHub.Enabled(), cfg.Google.Enabled(), cfg.Mode == config.ModeCloud); err != nil {
+			return err
+		}
+		slog.Warn(auth.AvisoSinPasskeys, "url", cfg.BaseURL)
+	}
 	var issuer *jigdauth.Issuer
 	if cfg.JigdURL != "" {
 		issuer = &jigdauth.Issuer{Iss: cfg.BaseURL, Aud: cfg.JigdAudiences[0], Accounts: q, Authz: authz.New(q)}
@@ -539,6 +546,10 @@ func admin(args []string) error {
 // ownerNextSteps es lo que sigue al enlace de «crear-dueno»: quien instala no tiene todavía ninguna pantalla que se lo diga.
 func ownerNextSteps(base string) string {
 	base = strings.TrimRight(base, "/")
+	if auth.IPAddress(base) {
+		return "Con una dirección IP no hay passkeys: para volver a entrar usa GitHub o SSO, o saca otro enlace con «jighub admin enlace <usuario>». " +
+			"Activa la verificación en dos pasos en " + base + "/ajustes/seguridad y sigue en " + base + "/bienvenida para el primer proyecto y tu equipo."
+	}
 	return "Después: añade una passkey en " + base + "/ajustes/seguridad (sin ella no hay cómo volver a entrar sin otro enlace) y sigue en " +
 		base + "/bienvenida para el primer proyecto y tu equipo."
 }

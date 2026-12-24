@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
+	"jighub/internal/rls"
 	"jighub/internal/tope"
 )
 
@@ -56,10 +58,11 @@ type codeSearchFileJSON struct {
 }
 
 type codeSearchLastJSON struct {
-	Tx     uint64    `json:"tx"`
-	Agent  string    `json:"agent"`
-	Motive string    `json:"motive"` // la primera línea
-	At     time.Time `json:"at"`
+	Tx         uint64    `json:"tx"`
+	Agent      string    `json:"agent"`
+	Motive     string    `json:"motive"` // la primera línea
+	At         time.Time `json:"at"`
+	signedJSON           // en lo unido desde una propuesta (firma.go)
 }
 
 type codeSearchLineJSON struct {
@@ -153,6 +156,16 @@ func (a *API) codeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	out := codeSearchView(res)
 	for i := range out.Projects {
 		out.Projects[i].Trunk = in.Trunk
+		h := res.Hits[i].Project // codeSearchView pone uno por acierto, en su orden
+		var last []*codeSearchLastJSON
+		for _, f := range out.Projects[i].Files {
+			if f.Last != nil {
+				last = append(last, f.Last)
+			}
+		}
+		signRows(jigd.WithTrunk(rls.WithOrg(r.Context(), h.OrgID), in.Trunk), a, h.ID, last, func(c **codeSearchLastJSON) shown {
+			return shown{(*c).Tx, &(*c).Agent, &(*c).Motive, &(*c).signedJSON}
+		})
 	}
 	if out.Matches == 0 {
 		out.Hint = codesearch.ForeignFilterHint(codesearch.HintCode, r.URL.Query().Get("q"))

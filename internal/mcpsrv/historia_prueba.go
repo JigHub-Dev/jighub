@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"jighub/internal/enclaro"
 )
 
 type testHistoryInput struct {
@@ -64,6 +66,10 @@ func (s *session) testHistory(ctx context.Context, in testHistoryInput) (string,
 		Held []struct {
 			Tx       uint64 `json:"tx"`
 			StillRed bool   `json:"still_red"`
+			// Solo en lo revertido que volvió en parte.
+			RevertedBy uint64   `json:"reverted_by"`
+			BackBy     uint64   `json:"back_by"`
+			BackPaths  []string `json:"back_paths"`
 		} `json:"held"`
 		Claim *struct {
 			IncidentID int64  `json:"incident_id"`
@@ -124,7 +130,11 @@ func (s *session) testHistory(ctx context.Context, in testHistoryInput) (string,
 		if h.StillRed {
 			red = ", sigue en rojo"
 		}
-		t.line("Sospecha sin revertir sobre @%d%s.", h.Tx, red)
+		if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { return t.inline(s, 200) }); back != "" {
+			t.line("Sospecha sobre @%d%s: %s.", h.Tx, red, back)
+		} else {
+			t.line("Sospecha sin revertir sobre @%d%s.", h.Tx, red)
+		}
 	}
 	switch {
 	case out.Claim != nil:

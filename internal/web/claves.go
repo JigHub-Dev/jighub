@@ -14,6 +14,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 	"jighub/internal/web/ui"
@@ -120,6 +121,9 @@ func (s *Server) secretsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer los hallazgos", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
 		return
+	}
+	if (vm.Hold || vm.CanManage) && vm.Flash == "" && !reglaclaves.For(ctx, s.jd, ref.Project.JigdProject).Holds() {
+		vm.FlashKind, vm.Flash = "aviso", "En este proyecto la retención de claves no se aplica: la sustituyen las reglas [scan] de jig.toml."
 	}
 	w.Header().Set("Cache-Control", "no-store") // dice dónde hay claves: que no quede guardado
 	s.render(w, r, http.StatusOK, vcodigo.SecretsView(vm))

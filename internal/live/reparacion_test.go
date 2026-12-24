@@ -22,7 +22,8 @@ import (
 // dobleAvisos es un jigd de juguete con una reversión y los avisos de reparación de P16 que se le pongan; con list nil es un jigd
 // que todavía no conoce `notices`.
 type dobleAvisos struct {
-	aMano bool // la reversión @4 la pidió alguien: no hay informe del verificador que la nombre
+	aMano bool  // la reversión @4 la pidió alguien: no hay informe del verificador que la nombre
+	held  []any // lo que el verificador sospecha y no revierte solo
 	mu    sync.Mutex
 	list  []map[string]any
 }
@@ -49,7 +50,7 @@ func (d *dobleAvisos) serve(t *testing.T) *jigd.Client {
 			res = map[string]any{"project": "jig", "tip": 4, "folders": []any{}, "trunk": map[string]any{"tip": 4, "green": 1}}
 		case "verify_status":
 			res = map[string]any{"enabled": true, "tip": 4, "incident": nil, "reverts": []any{
-				map[string]any{"tx": 3, "revert_tx": 4, "agent": "robot", "motive": "rompe", "summary": "falló", "tests": []string{}, "time_ms": time.Now().UnixMilli()}}}
+				map[string]any{"tx": 3, "revert_tx": 4, "agent": "robot", "motive": "rompe", "summary": "falló", "tests": []string{}, "time_ms": time.Now().UnixMilli()}}, "held": d.held}
 		case "board":
 			res = map[string]any{"approvals": map[string]any{"pending": 0}, "concerns": []any{}, "folders": []any{}}
 		case "log":
@@ -60,6 +61,8 @@ func (d *dobleAvisos) serve(t *testing.T) *jigd.Client {
 				sh["report"] = map[string]any{"revert": 4, "time_ms": 7}
 			}
 			res = sh
+		case "diff": // lo que hizo la reversión @4: quitar un archivo
+			res = map[string]any{"files": []any{map[string]any{"path": "nuevo.go", "op": "delete"}}}
 		case "notices":
 			if d.list == nil {
 				return map[string]any{"ok": false, "error": map[string]any{"code": "InvalidArgument", "message": "operación desconocida: notices"}}
@@ -122,7 +125,8 @@ func TestRepairNoticeIsOneInboxItem(t *testing.T) {
 	}
 	got := step()
 	if len(got) != 1 || !strings.Contains(got[0].Title, "@3 rompió el tronco de equipo/jig: falta repararlo") || !strings.Contains(got[0].Body, "Le toca a robot") ||
-		!strings.Contains(got[0].Body, "caduca el ") || !strings.Contains(got[0].Body, "pkg::TestCobro") || got[0].Href != "/equipo/jig/cambio/4" {
+		!strings.Contains(got[0].Body, "caduca el ") || !strings.Contains(got[0].Body, "pkg::TestCobro") || got[0].Href != "/equipo/jig/cambio/4" ||
+		!strings.Contains(got[0].Body, "La reversión quitó 1 archivo.") {
 		t.Fatalf("al nacer: %+v", got)
 	}
 	if n := len(countKind(t, q, owner, "reversion")); n != 0 {
@@ -283,5 +287,27 @@ func TestAManualRevertIsNotAnnouncedAsTheServers(t *testing.T) {
 	}
 	if n := len(countKind(t, q, owner, "reversion")); n != 0 {
 		t.Fatalf("reversión a mano: %d avisos del servidor", n)
+	}
+}
+
+// Lo revertido a mano tiene su aviso de reparación, pero no se le acusa de haber roto el tronco.
+func TestRepairNoticeOfAManualRevertDoesNotBlame(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	org, _ := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "equipo", Name: "Equipo"})
+	p, _ := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "jig", Name: "jig", JigdProject: "jig", Visibility: "private"})
+	owner, _ := q.CreateUser(ctx, store.CreateUserParams{Handle: "ana", DisplayName: "Ana"})
+	if err := q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: org.ID, UserID: owner.ID, Role: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	d := &dobleAvisos{aMano: true, list: []map[string]any{aviso("pending", false)}}
+	w := &live.Watcher{Q: q, JD: d.serve(t), Hub: notify.New(q, nil, nil), OrgSlug: "equipo"}
+	if err := w.Step(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	got := countKind(t, q, owner, "reparacion")
+	if len(got) != 1 || !strings.Contains(got[0].Title, "@3 se revirtió en equipo/jig: falta repararlo") {
+		t.Fatalf("aviso: %+v", got)
 	}
 }

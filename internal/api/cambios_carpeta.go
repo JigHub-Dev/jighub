@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 
@@ -16,8 +17,8 @@ import (
 // maxDirTxs es cuántos cambios de una carpeta se traen del índice por petición; lo anterior se pide con el cursor.
 const maxDirTxs = 1000
 
-// folderPath dice si path es una carpeta: acaba en «/» (también una que ya no existe) o lo es en la punta. prefix es "carpeta/",
-// o "" si es la raíz.
+// folderPath dice si path es una carpeta: acaba en «/», lo es en la punta o ya no está y el índice tiene cambios debajo.
+// prefix es "carpeta/", o "" si es la raíz.
 func (a *API) folderPath(ctx context.Context, p store.Project, path string) (prefix string, isDir bool) {
 	clean, ok := cleanPath(path)
 	if !ok {
@@ -28,7 +29,13 @@ func (a *API) folderPath(ctx context.Context, p store.Project, path string) (pre
 	}
 	if !strings.HasSuffix(path, "/") {
 		info, err := a.t.JD.Cat(ctx, p.JigdProject, 0, clean)
-		if err != nil || info.Kind != "dir" {
+		switch {
+		case err != nil:
+			under, qerr := a.d.Q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: clean + "/", Tx: math.MaxInt64, Limit: 1})
+			if qerr != nil || len(under) == 0 {
+				return "", false
+			}
+		case info.Kind != "dir":
 			return "", false
 		}
 	}

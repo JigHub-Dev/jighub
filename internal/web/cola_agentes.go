@@ -82,8 +82,9 @@ func (s *Server) agentQueuePage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
 		return
 	}
-	vm := vrevision.AgentQueueVM{Page: pg, Base: ref.Base() + "/issues", Items: items, Triage: s.can(ctx, u, authz.ProjectLand, ref), Me: u.ID,
-		Hours: limits.Hours, Pause: limits.Pause, CanLimits: u.Kind != "agent" && s.can(ctx, u, authz.ProjectSettings, ref)}
+	open := !ref.Project.ArchivedAt.Valid
+	vm := vrevision.AgentQueueVM{Page: pg, Base: ref.Base() + "/issues", Items: items, Triage: open && s.can(ctx, u, authz.ProjectLand, ref), Me: u.ID,
+		Hours: limits.Hours, Pause: limits.Pause, CanLimits: open && u.Kind != "agent" && s.can(ctx, u, authz.ProjectSettings, ref)}
 	// Sin los motivos la página sigue sirviendo.
 	if vm.Why, err = s.whyNobody(ctx, ref, u, items); err != nil {
 		s.logErr(r, err)

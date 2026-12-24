@@ -73,9 +73,15 @@ func (s *session) orgWork(ctx context.Context, in orgWorkInput) (string, error) 
 	}
 	clean := func(v string) string { x, _ := issues.VisibleLine(v); return x }
 	n := strconv.Itoa
+	count := func(v int, one, many string) string {
+		if v == 1 {
+			return "1 " + one
+		}
+		return n(v) + " " + many
+	}
 	var lines []string
 	for _, p := range out.Projects {
-		l := p.Project + ": " + n(p.Taken) + " tomadas, " + n(p.Ready) + " libres, " + n(p.Stopped) + " paradas"
+		l := p.Project + ": " + count(p.Taken, "tomada", "tomadas") + ", " + count(p.Ready, "libre", "libres") + ", " + count(p.Stopped, "parada", "paradas")
 		if p.Halted {
 			l += "; ENJAMBRE PARADO"
 		}

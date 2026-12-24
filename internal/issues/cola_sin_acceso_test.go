@@ -155,3 +155,31 @@ func TestQueueUnmatchedIgnoresWhoCannotWorkThere(t *testing.T) {
 		t.Fatal("cuenta desactivada")
 	}
 }
+
+// Lo tomado por quien ya no puede trabajar en el proyecto no espera a caducar: al pedir otro lo recibe, sin gastar intento.
+func TestQueueFreesWhatSomeoneWhoCannotWorkThereHeld(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.queued(t, 1)
+	bot := e.taker(t, "robot")
+	bot.Actor.UserID = &e.bot.ID // lo toma con su propia cuenta
+	if got := e.takeWith(t, bot); got == nil {
+		t.Fatal("no se dio")
+	}
+	works := true
+	e.svc.QueueAccess = func(_ context.Context, user, _ uuid.UUID) (bool, bool) {
+		ok := user != e.bot.ID || works
+		return ok, ok
+	}
+	if got := e.take(t, "dos"); got != nil {
+		t.Fatalf("se dio lo que tiene quien sí puede trabajar: #%d", got.Issue.Number)
+	}
+	works = false
+	if got := e.take(t, "dos"); got == nil || got.Issue.Number != 1 {
+		t.Fatalf("no se dio: %+v", got)
+	}
+	items, err := e.svc.Queue(ctx, e.cp)
+	if err != nil || len(items) != 1 || items[0].Holder != "dos" || items[0].Tries != 0 {
+		t.Fatalf("cola = %+v %v", items, err)
+	}
+}

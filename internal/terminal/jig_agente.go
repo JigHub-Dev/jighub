@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -128,10 +129,22 @@ func (p *peticion) jigDeAgente() error {
 	err = cmd.Run()
 	var salio *exec.ExitError
 	if errors.As(err, &salio) {
-		return fallo(salidaOtro, fmt.Sprintf("jig salió con código %d: su mensaje está arriba.", salio.ExitCode()))
+		// Sale con el código de jig (3 choque, 5 reintentar, 7 nada que entrar): el agente decide por él. Con --json el «code»
+		// es «jig», porque esos números no son los de jh.
+		f := fallo(salidaOtro, fmt.Sprintf("jig salió con código %d: su mensaje está arriba.", salio.ExitCode()))
+		if c := salio.ExitCode(); c > 0 {
+			f.salida = c
+		}
+		f.json, _ = json.Marshal(map[string]any{"error": map[string]any{"code": "jig", "message": f.msg}})
+		return f
 	}
 	if err != nil {
 		return fallo(salidaOtro, "No se pudo arrancar jig.")
+	}
+	// Tras «clone» y «start» jig enseña cómo seguir con «jig …» a secas, que sin «jig login» no entra.
+	if p.args[1] == "clone" || p.args[1] == "start" {
+		jh := terminalid.Nombre + " jig " + p.args[0] + " -- "
+		fmt.Fprintln(p.err, "Con tu token sigue por aquí («jig» a secas pide «jig login»): "+jh+"start \"tarea\", y dentro de la carpeta que dé, "+jh+"land \"por qué\".")
 	}
 	return nil
 }

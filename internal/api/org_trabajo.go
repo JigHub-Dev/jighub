@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
@@ -258,7 +259,7 @@ func (g *orgWorkGather) note(what string, err error) {
 func (a *API) orgWorkQueue(ctx context.Context, g *orgWorkGather, cp conv.Project, p store.Project, row *orgProjectWorkJSON) {
 	switch halt, err := a.d.Q.GetProjectHalt(ctx, p.ID); {
 	case err == nil:
-		row.Halted, row.HaltReason = true, halt.Reason
+		row.Halted, row.HaltReason = true, claves.Redact(halt.Reason)
 	case !errors.Is(err, pgx.ErrNoRows):
 		g.note("la parada de "+p.Slug, err)
 	}

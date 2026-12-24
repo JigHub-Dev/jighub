@@ -66,6 +66,8 @@ func Refusal(err error) (string, bool) {
 		return "", false
 	}
 	switch d.Reason {
+	case "scan":
+		return scanRefusal(Findings(err)), true
 	case "not_source":
 		var parts []string
 		for _, f := range d.Files[:min(len(d.Files), listed)] {
@@ -102,6 +104,10 @@ func Warnings(raw json.RawMessage) []string {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Next    string `json:"next"`
+			Path    string `json:"path"`
+			Field   string `json:"field"`
+			Type    string `json:"type"`
+			Line    int    `json:"line"`
 		}
 		var brief string
 		if json.Unmarshal(item, &brief) == nil {
@@ -111,8 +117,17 @@ func Warnings(raw json.RawMessage) []string {
 				w.Code, w.Message = code, path+" parece contenido generado"
 			case ok && code == "allowed_path":
 				w.Code, w.Message = code, path+" no es código fuente"
+			case ok && (code == "public_secret" || code == "scan_warn"):
+				w.Code, w.Path = code, path
+				if field, text := strings.CutPrefix(path, "campo:"); text {
+					w.Path, w.Field = "", field
+				}
 			}
 		} else if json.Unmarshal(item, &w) != nil {
+			continue
+		}
+		if text, ok := scanWarning(w.Code, w.Path, w.Field, w.Type, w.Line); ok {
+			out = append(out, text+".")
 			continue
 		}
 		text := plain(w.Message)

@@ -88,19 +88,27 @@ templ errorExits(vm vbase.ErrVM) {
 templ LoginPage(vm vbase.AuthPage) {
 	@vbase.AuthLayout(vm.Title) {
 		<h1>Entrar a jighub</h1>
-		<p class="mut">Usa tu passkey: Touch ID, una llave de seguridad o el administrador de contraseñas de tu navegador. No hay contraseña que escribir.</p>
+		if vm.NoPasskeys {
+			<p class="mut">Aquí no hay passkeys: necesitan un nombre de dominio y a jighub se entra por una dirección IP. Pide un enlace de entrada a quien administra esta instalación.</p>
+		} else {
+			<p class="mut">Usa tu passkey: Touch ID, una llave de seguridad o el administrador de contraseñas de tu navegador. No hay contraseña que escribir.</p>
+		}
 		@ui.SignInNotice()
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
 		}
-		@ui.Form(ui.FormProps{Action: "/entrar/inicio", Attrs: templ.Attributes{"data-passkey": "entrada", "hx-boost": "false"}}) {
-			<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
-			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Entrar con passkey", Icon: "key-round", Type: "submit"})
-			</div>
+		if !vm.NoPasskeys {
+			@ui.Form(ui.FormProps{Action: "/entrar/inicio", Attrs: templ.Attributes{"data-passkey": "entrada", "hx-boost": "false"}}) {
+				<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Entrar con passkey", Icon: "key-round", Type: "submit"})
+				</div>
+			}
 		}
 		if len(vm.Providers) > 0 {
-			<p class="separador">o</p>
+			if !vm.NoPasskeys {
+				<p class="separador">o</p>
+			}
 			<div class="proveedores">
 				for _, p := range vm.Providers {
 					@vbase.ProviderButton(p, "Entrar con ", "secundario")
@@ -140,17 +148,23 @@ templ SocialAskPage(vm vcuentas.SocialAskVM) {
 templ SetupPage(vm vbase.AuthPage) {
 	@vbase.AuthLayout(vm.Title) {
 		<h1>Crea al dueño de esta instalación</h1>
-		<p class="mut">Es la primera vez que abres jighub. Elige tu usuario y registra una passkey: esta cuenta administra la instalación.</p>
+		if vm.NoPasskeys {
+			<p class="mut">A jighub se entra por una dirección IP y las passkeys necesitan un nombre de dominio, así que el dueño se crea desde una terminal del servidor: <code>jighub admin crear-dueno usuario</code>. Abre el enlace que imprime.</p>
+		} else {
+			<p class="mut">Es la primera vez que abres jighub. Elige tu usuario y registra una passkey: esta cuenta administra la instalación.</p>
+		}
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
 		}
-		@ui.Form(ui.FormProps{Action: "/registro/inicio", Attrs: templ.Attributes{"data-passkey": "registro", "hx-boost": "false"}}) {
-			@ui.TextInput(ui.FieldProps{ID: "handle", Name: "handle", Label: "Usuario", Hint: "De 2 a 39 letras minúsculas, números o guiones.", Autocomplete: "username", Required: true, AutoFocus: true})
-			@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Autocomplete: "name", Optional: true})
-			<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
-			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear passkey", Icon: "key-round", Type: "submit"})
-			</div>
+		if !vm.NoPasskeys {
+			@ui.Form(ui.FormProps{Action: "/registro/inicio", Attrs: templ.Attributes{"data-passkey": "registro", "hx-boost": "false"}}) {
+				@ui.TextInput(ui.FieldProps{ID: "handle", Name: "handle", Label: "Usuario", Hint: "De 2 a 39 letras minúsculas, números o guiones.", Autocomplete: "username", Required: true, AutoFocus: true})
+				@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Autocomplete: "name", Optional: true})
+				<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear passkey", Icon: "key-round", Type: "submit"})
+				</div>
+			}
 		}
 	}
 }
@@ -166,7 +180,7 @@ templ ProjectsPage(vm vcuentas.ProjectsVM) {
 				<div class="pagina-acciones">
 					if vbase.CodeClosed(ctx) {
 						@vbase.ClosedNote()
-					} else {
+					} else if !vm.CantCreate {
 						if vbase.CanBringGit(ctx) {
 							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Traer de git", Href: "/nuevo", Icon: "arrow-down"})
 						}
@@ -180,7 +194,14 @@ templ ProjectsPage(vm vcuentas.ProjectsVM) {
 			@vbase.InvitedNotice(vm.Invited)
 			@vbase.NoProjectAccess(vm.NoAccess)
 			@vbase.StrongAuthNotice(vm.StrongAuth)
-			if len(vm.Items) == 0 && vbase.CodeClosed(ctx) {
+			if vm.NoOrg && len(vm.Items) > 0 {
+				@ui.Flash("info", vbase.NoOrgTitle(vm.User.Handle) + ": aquí ves solo proyectos públicos. " + vbase.NoOrgHint)
+			}
+			if len(vm.Items) == 0 && vm.NoOrg {
+				@ui.EmptyState(vbase.NoOrgTitle(vm.User.Handle), vbase.NoOrgHint, nil)
+			} else if len(vm.Items) == 0 && vm.CantCreate && !vbase.CodeClosed(ctx) {
+				@ui.EmptyState("No ves ningún proyecto", "Los proyectos privados solo los ven quienes tienen acceso: pídelo a quien administra tu organización. " + vbase.SignedInAs(vm.User.Handle), nil)
+			} else if len(vm.Items) == 0 && vbase.CodeClosed(ctx) {
 				@ui.EmptyState("Todavía no hay proyectos", vbase.ClosedPhrase, nil)
 			} else if len(vm.Items) == 0 && vm.NeedsOrg {
 				@ui.EmptyState("Primero crea tu organización", "Los proyectos viven dentro de una organización. La tuya empieza en el plan Gratis.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Crear organización", Href: "/orgs", Icon: "plus"}))

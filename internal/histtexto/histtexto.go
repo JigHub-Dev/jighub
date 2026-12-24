@@ -126,11 +126,13 @@ type Query struct {
 	// Agent deja solo los cambios de ese agente; Since y Until (sin incluirlo), los de ese intervalo. Vacíos no filtran.
 	Agent        string
 	Since, Until time.Time
+	// Proposed son los @N que Agent propuso y se unieron (autoria.Propuestos): también son suyos, aunque jig anote a quien unió.
+	Proposed map[uint64]bool
 }
 
 // wants dice si el cambio entra en los filtros.
 func (q Query) wants(rec jigd.Record) bool {
-	return (q.Agent == "" || rec.Agent == q.Agent) && (q.Since.IsZero() || !rec.Time().Before(q.Since)) &&
+	return (q.Agent == "" || rec.Agent == q.Agent || q.Proposed[rec.Tx]) && (q.Since.IsZero() || !rec.Time().Before(q.Since)) &&
 		(q.Until.IsZero() || rec.Time().Before(q.Until))
 }
 
@@ -231,7 +233,9 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 		if q.File {
 			lq.Path = path // se piden todos: un renombre puede venir de un cambio que los filtros dejan fuera
 		} else {
-			lq.Agent = q.Agent
+			if len(q.Proposed) == 0 {
+				lq.Agent = q.Agent // con cambios propuestos, jig no puede filtrar: se cruza aquí (wants)
+			}
 			if !q.Since.IsZero() {
 				lq.Since = strconv.FormatInt(q.Since.UnixMilli()-1, 10) // jig da lo posterior
 			}

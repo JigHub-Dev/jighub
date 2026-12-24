@@ -45,7 +45,7 @@ var orgRenameBlockers = map[string]string{
 }
 
 var projectRenameBlockers = map[string]string{
-	"nombre":     "Ese nombre ya está ocupado en esta organización, o reservado por un proyecto que se llamó así.",
+	"nombre":     "Ese nombre no está disponible en esta organización. Elige otro.",
 	"moderacion": "La administración tiene cerrado el proyecto o su organización: no se cambia hasta que se levante.",
 	"paquetes":   "Tiene paquetes genéricos publicados. Su dirección de descarga lleva el nombre del proyecto y dejaría de existir.",
 	"importando": "Hay una importación o una migración sin terminar. Espera a que acabe o cancélala.",

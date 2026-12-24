@@ -24,3 +24,16 @@ func TestCambioVerFicha(t *testing.T) {
 		}
 	}
 }
+
+// Un verde posterior a la reversión probó el árbol sin el cambio: su ficha no lo da por verificado.
+func TestCambioVerRevertidoAntesDelVerde(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"tx":7,"kind":"land","server_saw":{"reverted_by":8,"verified":{"green_tx":8}},"links":{"in":[],"out":[]}}`)
+	}))
+	defer srv.Close()
+	_, out, _ := correr(conSesion(t, srv.URL), "cambio", "ver", "o/p", "@7")
+	if !strings.Contains(out, "Revertido por @8") || strings.Contains(out, "Verificado") || strings.Contains(out, "Sin verificar") {
+		t.Fatalf("ficha: %q", out)
+	}
+}

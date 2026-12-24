@@ -167,6 +167,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Rows, histMotive)...)
+	s.signHist(ctx, p.ID, vm.Rows)
 	vm.Total = len(vm.Rows)
 	if rel != "" && vm.IsDir {
 		txs := make([]int64, len(vm.Rows))
@@ -516,6 +517,7 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 		out = append(out, row)
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(out, trunkMotive)...)
+	s.signTrunk(ctx, p.ID, out)
 	return out, total, nil
 }
 

@@ -30,7 +30,9 @@ func (s *Server) trunkNews(r *http.Request, ref vbase.ProjectRef, u *store.User)
 		return nil
 	}
 	newest, oldest := got.Rows[0], got.Rows[len(got.Rows)-1]
-	return &vbase.TrunkNewsVM{Text: trunkNewsText(got.Rows, got.More),
+	shown := slices.Clone(got.Rows)
+	s.signIndex(r.Context(), ref.Project.ID, shown)
+	return &vbase.TrunkNewsVM{Text: trunkNewsText(shown, got.More),
 		CompareHref: ref.Base() + "/comparar/" + vbase.RangeSeg("", uint64(oldest.Parent), uint64(newest.Tx))}
 }
 

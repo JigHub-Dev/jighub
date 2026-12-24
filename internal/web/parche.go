@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"jighub/internal/jigd"
-	"jighub/internal/mensaje"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/tope"
@@ -58,17 +57,11 @@ func (s *Server) changePatch(w http.ResponseWriter, r *http.Request, ref vbase.P
 	defer release()
 	mail := ""
 	if ext == "patch" {
-		pr := proposals.Proposal{Title: "@" + strconv.FormatUint(tx, 10)}
-		if ref.Trunk == "" { // el índice de cambios es el de principal
-			rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: ref.Project.ID, Tx: int64(tx)})
-			if err == nil {
-				pr.Title, pr.CreatedAt, pr.Author.Handle = mensaje.Titulo(rec.Motive), rec.LandedAt.Time, rec.Agent
-				if rec.Human != nil && *rec.Human != "" {
-					pr.Author.Handle = *rec.Human
-				}
-			}
+		var rec *jigd.Record
+		if sh, err := s.jd.Show(ctx, ref.Project.JigdProject, tx); err == nil {
+			rec = &sh.Record
 		}
-		mail = proposals.PatchMail(pr)
+		mail = proposals.PatchMailOfChange(tx, rec)
 	}
 	rel, err := cleanPath(r.URL.Query().Get("ruta"))
 	if err != nil {

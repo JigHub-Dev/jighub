@@ -90,12 +90,19 @@ func dobleRespuestas(t *testing.T, real string, over map[string]func() any) stri
 func TestSwarmTellsWorkingStalledAndNoSignalApart(t *testing.T) {
 	jd := jigdtest.Start(t)
 	jd.Create("jig", map[string]string{"a.txt": "a\n"})
+	// Uno declara en su tarea y en una ruta un carácter que cambia el orden de lectura.
+	rows := func() []any {
+		out := filasPresencia()
+		row := out[3].(map[string]any)
+		row["task"], row["paths"] = "tarea \u202eactivo", []string{"nota\u202e.txt"}
+		return out
+	}
 	socket := dobleRespuestas(t, jd.Socket, map[string]func() any{
 		"folders": func() any {
-			return map[string]any{"project": "jig", "tip": 1, "folders": filasPresencia(), "trunk": map[string]any{"tip": 1, "green": 1}}
+			return map[string]any{"project": "jig", "tip": 1, "folders": rows(), "trunk": map[string]any{"tip": 1, "green": 1}}
 		},
 		"board": func() any {
-			return map[string]any{"project": "jig", "now_ms": time.Now().UnixMilli(), "folders": filasPresencia(), "approvals": map[string]any{"pending": 0}}
+			return map[string]any{"project": "jig", "now_ms": time.Now().UnixMilli(), "folders": rows(), "approvals": map[string]any{"pending": 0}}
 		},
 	})
 
@@ -115,7 +122,8 @@ func TestSwarmTellsWorkingStalledAndNoSignalApart(t *testing.T) {
 	b := body(e.get(t, "/equipo/jig/enjambre"))
 	// El que no da señal no cuenta como agente trabajando, pero sigue en la lista.
 	mustContain(t, "enjambre", b, "trabajando", "parado", "sin señal", "Comando en marcha desde", "Última actividad", "Último latido", "tarea de lejano", "archivos en el borrador: 3")
-	mustNotContain(t, "enjambre", b, "<dt>Carpeta</dt>", "Última foto", "Carpetas libres")
+	mustNotContain(t, "enjambre", b, "<dt>Carpeta</dt>", "Última foto", "Carpetas libres", "\u202e")
+	mustContain(t, "enjambre", b, "tarea ⟨U+202E⟩activo", "nota⟨U+202E⟩.txt")
 	f, err := jigd.New(socket).Folders(ctx, "jig")
 	if err != nil || f.Busy() != 3 {
 		t.Fatalf("ocupados: %d %v", f.Busy(), err)

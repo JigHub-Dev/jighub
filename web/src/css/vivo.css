@@ -39,10 +39,11 @@
 .tarjeta-recientes li { display: flex; align-items: baseline; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
 .reciente-motivo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2) }
 
-.lista-agentes { list-style: none; margin: 0; padding: 0; display: grid }
+.lista-agentes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) } /* un nombre largo no ensancha la columna */
 .lista-agentes > li { padding: var(--e3) 0 }
 .lista-agentes > li + li { border-top: 1px solid var(--borde) }
 .agente-fila { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); font-size: var(--t-pequeno) }
+.agente-fila .agente > span:last-child { white-space: normal; overflow-wrap: anywhere } /* entero: cortado no se sabe quién es */
 .agente-enlace { margin-left: auto }
 .lista-agentes .tarjeta-recientes { border-top: 0; padding: var(--e2) 0 0 }
 .panel-nota { font-size: var(--t-pequeno); margin-bottom: var(--e2) }

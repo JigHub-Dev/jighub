@@ -57,7 +57,7 @@ func TestEspaciosLimiteDeOrganizacionesGratis(t *testing.T) {
 		switch {
 		case err == nil:
 			ok++
-		case !strings.Contains(err.Error(), "máximo por persona"):
+		case !strings.Contains(err.Error(), "máximo por persona") || !strings.Contains(err.Error(), "borrarla"):
 			t.Errorf("error inesperado: %v", err)
 		}
 	}

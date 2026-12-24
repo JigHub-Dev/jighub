@@ -4,7 +4,7 @@ import "strconv"
 
 // duplicatesSlot es el hueco bajo el título: se llena al dejar de escribir.
 templ duplicatesSlot(url, input string) {
-	<div hx-get={ url } hx-trigger={ "input changed delay:600ms from:" + input } hx-include={ input } hx-target="this" hx-swap="innerHTML" hx-push-url="false" hx-select="unset" hx-sync="this:replace" aria-live="polite"></div>
+	<div hx-get={ url } hx-trigger={ "input changed delay:600ms from:" + input } hx-include={ input } hx-target="this" hx-swap="innerHTML" hx-push-url="false" hx-select="unset" hx-sync="this:replace" data-sin-aviso aria-live="polite"></div>
 }
 
 templ DuplicatesList(vm DuplicatesVM) {

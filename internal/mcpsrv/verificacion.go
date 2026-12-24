@@ -56,6 +56,10 @@ type heldRevert struct {
 	Tests    []string `json:"tests"`
 	Said     []string `json:"said"`
 	StillRed bool     `json:"still_red"`
+	// Solo en lo revertido que volvió en parte.
+	RevertedBy uint64   `json:"reverted_by"`
+	BackBy     uint64   `json:"back_by"`
+	BackPaths  []string `json:"back_paths"`
 }
 
 // heldRevertLines va siempre dentro de las marcas de texto ajeno.
@@ -64,7 +68,12 @@ func heldRevertLines(t *text, h heldRevert) {
 	if h.StillRed {
 		red = ", sigue en rojo"
 	}
-	t.line("Sospecha sin revertir sobre @%d, de %s%s: la decide quien puede entrar cambios (revertir o arreglar).", h.Tx, t.inline(h.Agent, 80), red)
+	back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { return t.inline(s, 200) })
+	if back != "" {
+		t.line("Sospecha sobre @%d, de %s%s: %s. La decide quien puede entrar cambios.", h.Tx, t.inline(h.Agent, 80), red, back)
+	} else {
+		t.line("Sospecha sin revertir sobre @%d, de %s%s: la decide quien puede entrar cambios (revertir o arreglar).", h.Tx, t.inline(h.Agent, 80), red)
+	}
 	if len(h.Tests) > 0 {
 		t.line("  Fallan: %s", t.inline(strings.Join(h.Tests, ", "), 400))
 	}

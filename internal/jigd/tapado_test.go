@@ -44,3 +44,30 @@ func TestElMotivoLeidoSeTapaAQuienNoEsMiembro(t *testing.T) {
 		t.Fatalf("la caché de quien no es miembro va aparte: %q", v)
 	}
 }
+
+// La tarea del enjambre en vivo se tapa también a los miembros, como los demás textos del enjambre.
+func TestLaTareaEnVivoSeTapaATodos(t *testing.T) {
+	const clave = "AKIA" + "Q7RXM2PL9KD4WZTN"
+	c := fakeJigd(t, func(string, map[string]any) (any, *Error) {
+		rows := []any{map[string]any{"id": "a-1", "folder": "a-1", "agent": "a", "task": "rotar " + clave, "subtask": "usar " + clave}}
+		return map[string]any{"folders": rows, "waiting": rows}, nil
+	})
+	if !tapado.Puesto() {
+		tapado.Registrar(func(s string) string { return strings.ReplaceAll(s, clave, "[clave tapada: x]") })
+		t.Cleanup(func() { tapado.Registrar(func(s string) string { return s }) })
+	}
+	ctx := context.Background()
+	folders, err := c.Folders(ctx, "p")
+	if err != nil || len(folders.Folders) != 1 || folders.Folders[0].Task == nil || strings.Contains(*folders.Folders[0].Task, clave) ||
+		folders.Folders[0].Subtask == nil || strings.Contains(*folders.Folders[0].Subtask, clave) {
+		t.Fatal("carpetas", err)
+	}
+	board, err := c.Board(ctx, "p")
+	if err != nil || len(board.Folders) != 1 || strings.Contains(board.Folders[0].Task, clave) {
+		t.Fatal("tablero", err)
+	}
+	queue, err := c.Queue(ctx, "p")
+	if err != nil || len(queue.Waiting) != 1 || strings.Contains(queue.Waiting[0].Task, clave) {
+		t.Fatal("cola", err)
+	}
+}

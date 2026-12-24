@@ -68,8 +68,9 @@ func (p *peticion) reemplazar() error {
 			Path string `json:"path"`
 			Why  string `json:"why"`
 		} `json:"skipped"`
-		Incomplete string `json:"incomplete"`
-		AsProposal bool   `json:"as_proposal"`
+		MoreSkipped int    `json:"more_skipped"`
+		Incomplete  string `json:"incomplete"`
+		AsProposal  bool   `json:"as_proposal"`
 	}) {
 		p.di("No se escribió nada. En @%d cambiarían %d coincidencias en %d archivos.", x.BaseTx, x.Matches, len(x.Files))
 		for _, f := range x.Files {
@@ -85,6 +86,9 @@ func (p *peticion) reemplazar() error {
 		}
 		for _, s := range x.Skipped {
 			p.di("No cambia %s: %s", linea(s.Path), linea(s.Why))
+		}
+		if x.MoreSkipped > 0 {
+			p.di("Y %d más que tampoco se cambian.", x.MoreSkipped)
 		}
 		switch {
 		case x.Incomplete != "":

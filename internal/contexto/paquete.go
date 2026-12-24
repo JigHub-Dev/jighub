@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"jighub/internal/firmado"
 	"jighub/internal/resumenrev"
 	"jighub/internal/symbols"
 )
@@ -30,11 +31,12 @@ const (
 
 // Change es un cambio del tronco: quién lo hizo y por qué.
 type Change struct {
-	Tx     uint64    `json:"tx"`
-	Agent  string    `json:"agent"`
-	Human  string    `json:"human,omitempty"`
-	Motive string    `json:"motive"`
-	At     time.Time `json:"at"`
+	Tx            uint64    `json:"tx"`
+	Agent         string    `json:"agent"`
+	Human         string    `json:"human,omitempty"`
+	Motive        string    `json:"motive"`
+	At            time.Time `json:"at"`
+	firmado.Otros           // en lo unido desde una propuesta Agent es quien la propuso; aquí, los demás
 }
 
 // Def es una definición de un archivo; Match, que su nombre casa con algo de la tarea.

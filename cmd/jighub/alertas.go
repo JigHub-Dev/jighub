@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -29,6 +30,11 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 			return salud.Respaldo{Known: vm.Known, Last: vm.Last, Late: vm.Late, Failed: vm.Failed, RestoreFailed: vm.RestoreFailed,
 				OffsiteFailed: vm.OffsiteFailed, Room: vm.Room}
 		}}
+	// El instalador deja ese archivo junto a la marca de disco lleno cuando jigd.toml se quedó sin ella.
+	if cfg.DiskFullFile != "" {
+		marca := filepath.Join(filepath.Dir(cfg.DiskFullFile), "jigd-sin-freno")
+		v.JigSinFreno = func() bool { _, err := os.Stat(marca); return err == nil }
+	}
 	// Con tope de instalación el correo del disco lo manda internal/espacio, una vez y aunque no haya correo («Para mirar»).
 	if srv.Space().Total > 0 && !watched {
 		srv.Space().DiskUsed = disk

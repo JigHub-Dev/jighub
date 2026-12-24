@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -94,7 +95,19 @@ var colorRE = regexp.MustCompile(`^[0-9a-f]{6}$`)
 // La coma separa listas (búsqueda, formularios, filtros de webhooks): por eso no puede ir dentro de un nombre.
 func ValidName(name string) bool {
 	n := utf8.RuneCountInString(name)
-	return n >= 1 && n <= 50 && !strings.ContainsAny(name, "\",\r\n\t")
+	return n >= 1 && n <= 50 && !strings.ContainsAny(name, "\",\r\n\t") && HasVisible(name)
+}
+
+// HasVisible dice si en s hay algo que se pinte: letra, número, signo o símbolo que no sea un relleno en blanco. Un nombre o un
+// título sin nada de eso deja una fila vacía en cada lista.
+func HasVisible(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		switch r {
+		case 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800:
+			return false
+		}
+		return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
+	}) >= 0
 }
 
 // Input es lo que se escribe al crear o cambiar una etiqueta.

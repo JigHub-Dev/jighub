@@ -69,6 +69,10 @@ func ComputeFacets(files []community.FileSize, read func(name string) ([]byte, e
 		}
 	}
 	b, err := read(name)
+	if jigd.IsUnsupportedFile(err) { // una licencia que es un enlace no se sigue
+		f.License = LicenseOther
+		return f, nil
+	}
 	if err != nil {
 		return f, fmt.Errorf("leyendo %s: %w", name, err)
 	}

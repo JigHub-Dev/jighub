@@ -44,6 +44,10 @@ templ ContribPage(vm ContribVM) {
 			</header>
 			<section class="caja contrib-caso" aria-labelledby="caso-t">
 				<div class="caja-cuerpo">
+					if vbase.ReceiveOnly(ctx) {
+						<h2 id="caso-t">Aquí no se abren propuestas</h2>
+						@vbase.ReceiveOnlyProposalNote(vm.Base)
+					} else {
 					<h2 id="caso-t">{ contribRoleTitle(vm.Role) }</h2>
 					switch vm.Role {
 						case "miembro":
@@ -79,6 +83,7 @@ templ ContribPage(vm ContribVM) {
 							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Proponer a " + vm.OriginName, Href: vm.OriginHref, Icon: "git-fork"})
 						}
 					</div>
+					}
 				</div>
 			</section>
 			if vm.AsksHelp {
@@ -154,7 +159,7 @@ templ ContribPage(vm ContribVM) {
 					<li><a href={ templ.SafeURL(vm.Base) }>El código</a> del tronco. Cada archivo tiene un enlace permanente a su <span class="mono">{ "@N" }</span>, y la autoría por línea dice qué cambio la escribió y por qué.</li>
 					<li><a href={ templ.SafeURL(vm.Base + "/tronco") }>La historia</a>: cada cambio guarda su motivo, quién lo entró y si el tronco siguió verde.</li>
 					<li>Para llevarte archivos: «Crudo» en cada archivo, y las <a href={ templ.SafeURL(vm.Base + "/versiones") }>versiones publicadas</a> en <span class="mono">.tar.gz</span> y <span class="mono">.zip</span> con su suma SHA-256.</li>
-					if !vbase.CodeClosed(ctx) && vm.Role != "anonimo" {
+					if !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) && vm.Role != "anonimo" {
 						<li>
 							Para trabajar en una copia propia, <a href={ templ.SafeURL(vm.Base + "/derivar") }>deriva el proyecto</a>: es tu copia dentro de jighub, y desde ella propones el rango de cambios que hiciste.
 						</li>
@@ -168,11 +173,12 @@ templ ContribPage(vm ContribVM) {
 						<p class="mut">Con <span class="mono">jig</span> trabajas en la máquina donde corre <span class="mono">jigd</span>: sigue ahí los <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>primeros pasos</a>. Esta instalación no da una dirección para usarlo desde otra máquina.</p>
 					}
 				} else if vbase.JigUnreachable(ctx) {
-					<p class="mut">Trabajar desde tu máquina con <span class="mono">jig</span> llegará pronto.</p>
+					<p class="mut">{ vbase.NoJigAddress(vm.User) }</p>
 				} else {
 					<p class="mut">Para traerlo a tu máquina con <span class="mono">jig clone</span>, sigue los <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>primeros pasos</a>.</p>
 				}
 			</section>
+			if !vbase.ReceiveOnly(ctx) {
 			<section class="seccion contrib-sec" aria-labelledby="cuenta-t">
 				<h2 id="cuenta-t">Cuenta o token</h2>
 				<p>Una persona entra con su cuenta. Un programa, un agente o un script usa un <strong>token</strong>: lleva solo los permisos y los proyectos que marques, vence y se revoca cuando quieras. Nunca puede más que quien lo creó.</p>
@@ -269,6 +275,7 @@ templ ContribPage(vm ContribVM) {
 					</p>
 				}
 			</section>
+			}
 			<section class="seccion contrib-sec" aria-labelledby="primeras-t">
 				<h2 id="primeras-t">Primeras contribuciones</h2>
 				if vbase.IssuesOn(vm.Page) {

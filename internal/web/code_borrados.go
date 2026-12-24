@@ -76,6 +76,8 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return s.jd.DiffStat(ctx, p.JigdProject, tx)
 	})
 	s.titleMotives(ctx, p.ID, motiveFields(files, func(f *autoria.DeletedFile) *string { return &f.Motive })...)
+	autoria.Firmar(ctx, s.q, p.ID, files, func(f *autoria.DeletedFile) uint64 { return f.Tx },
+		func(f *autoria.DeletedFile, x autoria.Firma) { f.Agent = x.Autor })
 	for i := range files {
 		files[i].Motive = claves.Redact(files[i].Motive)
 	}

@@ -171,6 +171,7 @@ type MilestonesVM struct {
 	Milestones []issues.Milestone
 	Edit       *issues.Milestone
 	Draft      *issues.MilestoneInput // lo escrito en un envío que no pasó
+	Seen       *[2]string             // tras un envío que no pasó, el título y la descripción sobre los que se escribió
 	Now        time.Time
 	Base       string
 	OpenTotal  int

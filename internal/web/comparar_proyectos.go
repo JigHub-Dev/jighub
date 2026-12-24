@@ -223,7 +223,7 @@ func (s *Server) compareProjects(w http.ResponseWriter, r *http.Request, ref vba
 	_, at := inTrunk(ctx, ref, pair.Head.Trunk)
 	vm.View = vbase.ViewAt(&at, pair.Head.Tx)
 	vm.SwapHref = vm.WithHref + "/comparar-con?" + comparisonQuery(ref.Org.Slug+"/"+ref.Project.Slug, pair.Base, pair.Head)
-	if pair.Derived() && pair.OnPrincipal() && !pair.Base.Project.ArchivedAt.Valid && s.canWriteThere(ctx, pair.Head.Project, u) &&
+	if pair.Derived() && pair.OnPrincipal() && !pair.Base.Project.ArchivedAt.Valid && !s.jd.ReceiveOnly(ctx, pair.Base.Project.JigdProject) && s.canWriteThere(ctx, pair.Head.Project, u) &&
 		s.can(rls.WithOrg(ctx, pair.Base.Org.ID), u, authz.ProjectPropose, vbase.ProjectRef{Org: pair.Base.Org, Project: pair.Base.Project}) {
 		vm.ProposeHref = vm.WithHref + "/propuestas/nueva?derivado=" + url.QueryEscape(ref.Org.Slug+"/"+ref.Project.Slug)
 	}

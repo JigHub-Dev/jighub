@@ -194,7 +194,7 @@ func auditDetail(raw []byte) string {
 		case []any:
 			items := make([]string, len(v))
 			for i, it := range v {
-				items[i] = fmt.Sprint(it)
+				items[i] = auditNested(it)
 			}
 			label += ": " + strings.Join(items, ", ")
 		case float64:
@@ -205,11 +205,47 @@ func auditDetail(raw []byte) string {
 		case string:
 			label += ": " + auditValue(k, v)
 		default:
-			label += fmt.Sprintf(": %v", v)
+			label += ": " + auditNested(v)
 		}
 		parts = append(parts, label)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// auditNested escribe un valor compuesto como «clave: valor», sin la forma interna de Go.
+func auditNested(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return "ninguno"
+	case bool:
+		if v {
+			return "sí"
+		}
+		return "no"
+	case []any:
+		items := make([]string, len(v))
+		for i, it := range v {
+			items[i] = auditNested(it)
+		}
+		return strings.Join(items, ", ")
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		items := make([]string, len(keys))
+		for i, k := range keys {
+			label := strings.ReplaceAll(k, "_", " ")
+			if l := auditDetailKeys[k]; l != "" {
+				label = l
+			}
+			items[i] = label + ": " + auditNested(v[k])
+		}
+		return "(" + strings.Join(items, ", ") + ")"
+	default:
+		return fmt.Sprint(v)
+	}
 }
 
 var auditDetailKeys = map[string]string{

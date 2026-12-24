@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/autoria"
 	"jighub/internal/hechos"
 	"jighub/internal/tapado"
 )
@@ -437,7 +438,7 @@ func (s *Service) feedAnnouncements(ctx context.Context, in FeedInput, before ti
 func (s *Service) feedWork(ctx context.Context, in FeedInput, acct []string, orgProjects, watched []uuid.UUID, who []string, before time.Time, useFollowed, useWatched bool) ([]FeedItem, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH mine AS (
-		    SELECT t.project_id, t.tx, t.task, t.agent, t.motive, t.landed_at,
+		    SELECT t.project_id, t.tx, t.task, `+autoria.AgenteSQL("t")+` AS agent, t.motive, t.landed_at,
 		           EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = t.project_id AND r.kind = 'revert' AND r.of_tx = t.tx) AS rv,
 		           `+authored+`$1)) AS by_acct,
 		           coalesce(t.project_id = ANY($2), false) AS in_org,

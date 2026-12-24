@@ -1,6 +1,7 @@
 package udiff_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -28,5 +29,21 @@ func TestParcheDeUnCambio(t *testing.T) {
 	}
 	if strings.Count(out, "--- a/d.txt") != 1 {
 		t.Errorf("cabecera repetida:\n%s", out)
+	}
+}
+
+// Un archivo vacío no lleva la línea de binario (git no la aplica) y uno que no está en UTF-8 no se aplica a medias.
+func TestParcheDeUnVacioYDeUnLatin1(t *testing.T) {
+	var vacio jigd.FileDiff
+	in := `{"path":"e.py","op":"add","note":"sin diferencias de contenido (solo cambió el permiso de ejecución)"}`
+	if err := json.Unmarshal([]byte(in), &vacio); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(udiff.GitPatch([]jigd.FileDiff{vacio})), "diff --git a/e.py b/e.py\nnew file mode 100644\n"; got != want {
+		t.Errorf("vacío: %q, quería %q", got, want)
+	}
+	out := string(udiff.GitPatch([]jigd.FileDiff{{Path: "l.txt", Op: "modify", Diff: "@@ -1 +1 @@\n-a\uFFFDo\n+x\n"}}))
+	if strings.Contains(out, "\uFFFD") || !strings.Contains(out, "(no está en UTF-8)") || !strings.Contains(out, "Binary files a/l.txt and b/l.txt differ") {
+		t.Errorf("latin-1:\n%s", out)
 	}
 }

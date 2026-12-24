@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { confirmaEnvio, confirmaHtmx } from '../src/js/confirmar.js'
+import { opcionesDelBoton } from '../src/js/pregunta.js'
 
 function envio(atributos) {
   const e = {
@@ -77,4 +78,10 @@ test('la petición de htmx con pregunta espera la respuesta; sin pregunta sigue 
   const nada = pide(null)
   await confirmaHtmx(nada, () => assert.fail('no debía preguntar'))
   assert.equal(nada.parado, false)
+})
+
+test('el botón de aceptar dice lo que se va a hacer, no el estado que enseña el botón', () => {
+  const estrella = { textContent: ' Destacado  1 ', getAttribute: (a) => (a === 'data-aceptar' ? 'Quitar la estrella' : null) }
+  assert.equal(opcionesDelBoton(estrella).aceptar, 'Quitar la estrella')
+  assert.equal(opcionesDelBoton({ textContent: ' Borrar  la lista ', getAttribute: () => null }).aceptar, 'Borrar la lista')
 })

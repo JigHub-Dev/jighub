@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/index"
 	"jighub/internal/jobs"
 	"jighub/internal/notify"
 	"jighub/internal/store"
@@ -58,7 +59,9 @@ const (
 	CertificadoJigd   = "certificado_jigd"
 	CertificadoSitios = "certificado_sitios"
 	Trabajos          = "trabajos"
+	Indice            = "indice"
 	RespaldoSitio     = "respaldo_sitio"
+	FrenoDeJig        = "freno_de_jig" // solo se enseña: no está en las que avisan
 )
 
 // backupNever guarda desde cuándo no consta ningún respaldo: una instalación recién hecha aún no ha tenido ocasión.
@@ -126,6 +129,8 @@ type Vigia struct {
 	ColaViva  func() bool // el supervisor de la cola
 	Respaldos func(now time.Time) Respaldo
 	Disco     func() (int, error) // % ocupado
+	// JigSinFreno: la instalación avisa de que jigd.toml no trae disk_full_file; nil: no se sabe.
+	JigSinFreno func() bool
 	// DiscoAjeno: el correo del disco lo manda internal/espacio; aquí se enseña y va solo al webhook.
 	DiscoAjeno  bool
 	Memoria     func() (int, error)                          // % disponible
@@ -180,6 +185,7 @@ type hallazgo struct {
 	subject, body string
 	noMail        bool
 	noWebhook     bool
+	soloPanel     bool        // se enseña y no se avisa
 	para          []uuid.UUID // elegidos para el correo; vacío: todos los que administran
 }
 
@@ -257,6 +263,13 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 		add(al)
 	}
 
+	if al, err := v.setAside(ctx, now); err != nil {
+		failed = append(failed, err)
+		add(unknown(Indice, "Índice del código"))
+	} else {
+		add(al)
+	}
+
 	var b Respaldo
 	if v.Respaldos != nil {
 		b = v.Respaldos(now)
@@ -291,6 +304,12 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 			}
 			add(h)
 		}
+	}
+
+	if v.JigSinFreno != nil && v.JigSinFreno() {
+		add(hallazgo{Senal: Senal{Clave: FrenoDeJig, Nombre: "Freno de disco de jig", Estado: Mal,
+			Detalle: "jigd.toml no trae disk_full_file: con el disco lleno jig sigue aceptando subidas directas.",
+			Remedio: "Actualiza con un paquete con jig 309 o más: el instalador lo añade."}, soloPanel: true})
 	}
 
 	if v.Memoria != nil {
@@ -467,6 +486,23 @@ func backupRoom(b Respaldo) hallazgo {
 	return h
 }
 
+// setAside cuenta los cambios que el índice apartó en el último día (index.SetAside). El proyecto y el @N están en el registro.
+func (v *Vigia) setAside(ctx context.Context, now time.Time) (hallazgo, error) {
+	al := hallazgo{Senal: Senal{Clave: Indice, Nombre: "Índice del código", Estado: Bien, Detalle: "Ningún cambio apartado en las últimas 24 horas."},
+		subject: "hay cambios que no se pudieron indexar"}
+	var n int64
+	if err := v.Pool.QueryRow(ctx, `SELECT count(*) FROM instance_settings WHERE starts_with(key, $1) AND updated_at > $2`,
+		index.PrefijoApartado, now.Add(-24*time.Hour)).Scan(&n); err != nil {
+		return al, err
+	}
+	if n > 0 {
+		al.Estado, al.Remedio = Mal, "Busca «cambio apartado» en el registro de jighub: dice el proyecto y el @N."
+		al.Detalle = fmt.Sprintf("Cambios que no se pudieron indexar en las últimas 24 horas: %d.", n)
+		al.body = al.Detalle + " El resto del índice sigue al día."
+	}
+	return al, nil
+}
+
 // discarded cuenta por tipo lo descartado en el último día. Las entregas de webhooks fallan por culpa de quien las recibe. No
 // lleva argumentos ni errores: pueden nombrar a personas.
 func (v *Vigia) discarded(ctx context.Context, now time.Time) (hallazgo, error) {
@@ -520,7 +556,7 @@ func (v *Vigia) Revisar(ctx context.Context) error {
 		}
 	}
 	for _, h := range found {
-		if h.Estado == SinDato {
+		if h.Estado == SinDato || h.soloPanel {
 			continue
 		}
 		h = h.segun(v.prefs[h.Clave], now)
@@ -650,7 +686,7 @@ func (v *Vigia) tell(ctx context.Context, now time.Time, h hallazgo, open bool) 
 		tag, err := v.Pool.Exec(ctx, `UPDATE instance_settings SET value = '' WHERE key = $1 AND value <> ''`, key)
 		// El contador del correo vuelve a cero al reiniciar y lo descartado caduca solo: que dejen de salir no dice que se
 		// haya arreglado.
-		if err != nil || tag.RowsAffected() == 0 || h.Clave == Correo || h.Clave == Trabajos {
+		if err != nil || tag.RowsAffected() == 0 || h.Clave == Correo || h.Clave == Trabajos || h.Clave == Indice {
 			return err
 		}
 		return v.tellRecovered(ctx, h, key)

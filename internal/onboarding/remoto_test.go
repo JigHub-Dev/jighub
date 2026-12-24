@@ -30,11 +30,11 @@ func TestRemoteSteps(t *testing.T) {
 	}
 }
 
-// Lo que se enseña en una instalación con jigd en el mismo origen que jighub, como jighub.dev.
+// También con jigd en el mismo origen que jighub, como jighub.dev, va el nombre: así un proyecto recién creado se clona.
 func TestCloneTarget(t *testing.T) {
 	for server, want := range map[string]string{
-		"https://jighub.dev":      "jig clone https://jighub.dev/luz/web",
-		"https://JigHub.dev:443":  "jig clone https://JigHub.dev:443/luz/web",
+		"https://jighub.dev":      "jig clone https://jighub.dev/luz.web",
+		"https://JigHub.dev:443":  "jig clone https://JigHub.dev:443/luz.web",
 		"https://jighub.dev:844":  "jig clone https://jighub.dev:844/luz.web",
 		"https://jigd.jighub.dev": "jig clone https://jigd.jighub.dev/luz.web",
 	} {

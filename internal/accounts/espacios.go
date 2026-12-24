@@ -44,9 +44,10 @@ func (s *Service) checkNewOrg(ctx context.Context, q *store.Queries, actor authz
 	}
 	if int(n) >= s.FreeOrgs {
 		if s.FreeOrgs == 1 {
-			return conflict("Ya tienes una organización gratis, que es el máximo por persona además de tu espacio personal. No es cuestión de esperar; las de pago no cuentan.")
+			// Cuenta aunque ya no sea suya: sin decirlo, quien la traspasó lee que tiene una que no ve.
+			return conflict("Ya creaste una organización gratis, que es el máximo por persona además de tu espacio personal; sigue contando aunque ahora la lleve otra persona. No es cuestión de esperar: para crear otra, un dueño tiene que borrarla (en la web, pestaña Nombre) o quien administra esta instalación, pasarla a un plan de pago.")
 		}
-		return conflict("Ya tienes %d organizaciones gratis, que es el máximo por persona además de tu espacio personal. No es cuestión de esperar; las de pago no cuentan.", s.FreeOrgs)
+		return conflict("Ya creaste %d organizaciones gratis, que es el máximo por persona además de tu espacio personal; siguen contando aunque ahora las lleve otra persona. No es cuestión de esperar: para crear otra, un dueño tiene que borrar una (en la web, pestaña Nombre) o quien administra esta instalación, pasarla a un plan de pago.", s.FreeOrgs)
 	}
 	return nil
 }

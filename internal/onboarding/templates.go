@@ -271,6 +271,9 @@ func Readme(n Names, description string, t Template, hasJigToml bool) string {
 		b.WriteString("Cada cambio entra al tronco como @N, con su motivo: abre un archivo en la web y pulsa Editar.\n")
 	} else {
 		b.WriteString("El ciclo es:\n\n```sh\njig start \"qué vas a hacer\" --project " + n.Jigd + "   # te da una carpeta propia\n# edita ahí\njig land \"por qué\"                                       # entra como @N\n```\n")
+		if n.Net {
+			b.WriteString("\nDesde otra computadora las órdenes llevan la dirección de esta instalación y antes hay que entrar y traer el proyecto: cópialas de «Primeros pasos», en la web.\n")
+		}
 	}
 	if t.files != nil {
 		b.WriteString("\n## Desarrollo\n\nLenguaje: " + LangLabel(t.Lang) + ". Para correrlo y probarlo:\n\n```sh\n" + strings.Join(t.dev(n), "\n") + "\n```\n")

@@ -9,14 +9,15 @@ import (
 // NewProjectVM es el formulario «Nuevo proyecto». Val trae los valores que el formulario ya tenía (si falló).
 type NewProjectVM struct {
 	vbase.Page
-	Orgs      []vbase.OrgChoice
-	Val       map[string]string
-	Checked   map[string]bool
-	Vis       []vbase.VisOpt
-	Templates []onboarding.Template
-	Lic       []onboarding.License
-	Error     string
-	CanUpload bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
+	Orgs         []vbase.OrgChoice
+	Val          map[string]string
+	Checked      map[string]bool
+	Vis          []vbase.VisOpt
+	Templates    []onboarding.Template
+	Lic          []onboarding.License
+	Error        string
+	CanUpload    bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
+	CanCreateOrg bool
 }
 
 // FirstStepsVM es la página «Primeros pasos» de un proyecto.
@@ -46,4 +47,6 @@ type AdvancedVM struct {
 	Lands     int
 	// IsTemplate: está marcado como plantilla (se puede crear proyectos a partir de él).
 	IsTemplate bool
+	// Unlinkable: solo recibe lo de `jig push` y jig sabe desenlazarlo (lo decide quien es dueño, como archivar).
+	Unlinkable bool
 }

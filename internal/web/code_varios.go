@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -16,6 +15,7 @@ import (
 	"jighub/internal/escritura"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
@@ -361,7 +361,7 @@ func (s *Server) variosSave(ctx context.Context, p store.Project, u store.User, 
 		if err != nil {
 			return editOutcome{}, err
 		}
-		return editOutcome{Proposal: pr.Number}, nil
+		return editOutcome{Proposal: pr.Number, Already: pr.AlreadyOpen}, nil
 	}
 	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: u.Handle})
 	agent, human := s.webIdentity(ctx, u)
@@ -462,6 +462,11 @@ func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	paths, seen, err := s.variosClaves(ctx, ref.Project.JigdProject, send, r.PostFormValue("claves"))
+	var refused *escritura.Refusal
+	if errors.As(err, &refused) {
+		fail(refused.Status, refused.Msg)
+		return
+	}
 	if err != nil {
 		handle(err)
 		return
@@ -516,12 +521,13 @@ func (s *Server) variosPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 func (s *Server) variosClaves(ctx context.Context, project string, items []variosItem, confirmed string) (paths, seen []string, err error) {
 	var ok []string
 	_ = json.Unmarshal([]byte(confirmed), &ok) // sin lista, nada está confirmado
+	rule := reglaclaves.For(ctx, s.jd, project).Confirm(ok...)
 	for _, it := range items {
-		if it.del || slices.Contains(ok, it.rel) {
+		if it.del {
 			continue
 		}
 		now := []byte(it.f.Content)
-		if escritura.AddedSecret(it.rel, nil, now, it.f.Orig != it.rel) == "" {
+		if escritura.AddedSecret(rule, it.rel, nil, now, it.f.Orig != it.rel) == "" {
 			continue
 		}
 		var old []byte
@@ -532,9 +538,12 @@ func (s *Server) variosClaves(ctx context.Context, project string, items []vario
 			}
 			old = []byte(vbase.ToLF(string(b)))
 		}
-		if where := escritura.AddedSecret(it.rel, old, now, it.f.Orig != it.rel); where != "" {
+		if where := escritura.AddedSecret(rule, it.rel, old, now, it.f.Orig != it.rel); where != "" {
 			paths, seen = append(paths, it.rel), append(seen, where)
 		}
+	}
+	if no := escritura.Unconfirmable(rule, paths, seen); no != nil {
+		return nil, nil, no
 	}
 	return paths, seen, nil
 }
@@ -551,7 +560,7 @@ func (s *Server) variosDone(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	case out.Proposal != 0:
 		detail["via"], detail["proposal"] = "proposal", out.Proposal
 		href = ref.Base() + "/propuestas/" + strconv.Itoa(out.Proposal)
-		s.setFlash(w, "prop-creada")
+		s.setFlash(w, propFlash(out.Already))
 	case out.Pending:
 		detail["pending"], detail["approval"] = true, out.Approval
 		href = ref.Base() + "/aprobaciones"

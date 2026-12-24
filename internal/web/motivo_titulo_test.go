@@ -20,6 +20,11 @@ func (f *titlesStore) ListProposalTitles(context.Context, store.ListProposalTitl
 	return f.rows, nil
 }
 
+// Las marcas sin título preguntan si el proyecto es copia de otro: aquí no lo es.
+func (f *titlesStore) GetProjectByID(context.Context, uuid.UUID) (store.Project, error) {
+	return store.Project{}, nil
+}
+
 func TestTitleMotives(t *testing.T) {
 	a, b := uuid.New(), uuid.New()
 	q := &titlesStore{rows: []store.ListProposalTitlesRow{

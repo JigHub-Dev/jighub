@@ -188,6 +188,7 @@ func (s *Service) shipChanges(ctx context.Context, p store.Project, txs []uint64
 		}
 		out = append(out, Change{Tx: uint64(r.Tx), Motive: r.Motive, Agent: r.Agent, RevertedBy: by[uint64(r.Tx)]})
 	}
+	s.sign(ctx, p, out)
 	return out, nil
 }
 

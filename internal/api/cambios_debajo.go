@@ -205,6 +205,7 @@ func (a *API) underneath(w http.ResponseWriter, ctx context.Context, p store.Pro
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer el tronco.")
 		return out, false
 	}
+	debajo.Firmar(ctx, a.d.Q, p.ID, out.Changes)
 	return out, true
 }
 

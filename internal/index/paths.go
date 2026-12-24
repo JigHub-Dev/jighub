@@ -93,6 +93,9 @@ func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project
 				return done, upTo, err
 			}
 			if err := q.InsertPathTouches(ctx, store.InsertPathTouchesParams{ProjectID: project.ID, Tx: int64(tx), Touches: touches}); err != nil {
+				if SetAside(ctx, q, project, tx, err) {
+					break
+				}
 				return done, upTo, fmt.Errorf("índice de rutas de %s: guardando @%d: %w", project.Slug, tx, err)
 			}
 		}

@@ -62,6 +62,13 @@ func TestVersionBajarComprueba(t *testing.T) {
 }
 
 // Si a alguno le falta prepararse, se bajan los demás y no se sale con 0.
+func TestBajarConElNombreDeUnProyectoDiceLaOrden(t *testing.T) {
+	code, _, errs := correr(conSesion(t, "https://jighub.example.com"), "bajar", "no-hay-carpeta/web")
+	if code != salidaUso || !strings.Contains(errs, "jh bajar web --dueno no-hay-carpeta") {
+		t.Errorf("%d %s", code, errs)
+	}
+}
+
 func TestVersionBajarConUnoSinPreparar(t *testing.T) {
 	suma := sha256.Sum256([]byte("abc"))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

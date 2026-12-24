@@ -9,6 +9,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"jighub/internal/jigd"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 )
@@ -162,12 +163,12 @@ func (t *pathTree) check(ctx context.Context, p string) (why string, exists bool
 const maxDepth = 64
 
 // pathName es lo que no se admite en una ruta, haya lo que haya en el proyecto.
-func pathName(p string) string {
+func pathName(rule reglaclaves.Rule, p string) string {
 	if err := udiff.ValidPath(p); err != nil {
 		return err.Error()
 	}
-	if udiff.BlockedName(p) {
-		return udiff.BlockedWhy(p) // si no, la propuesta se crearía y fallaría al unirla
+	if rule.Blocks(p) {
+		return rule.Why(p) // si no, la propuesta se crearía y fallaría al unirla
 	}
 	return ""
 }
@@ -195,6 +196,7 @@ func newNames(segs []string, from int) string {
 // pathProblems comprueba, contra el árbol de @tx, las rutas que escriben los cambios.
 func (s *Service) pathProblems(ctx context.Context, project string, tx uint64, changes []Change, loaded int) ([]pathProblem, error) {
 	t := &pathTree{s: s, project: project, tx: tx, loaded: loaded, deleted: map[string]bool{}, dirs: map[string]*pathDir{}}
+	rule := reglaclaves.For(ctx, s.jig, project)
 	for _, c := range changes {
 		if c.Op == "delete" {
 			t.deleted[norm.NFC.String(c.Path)] = true
@@ -215,7 +217,7 @@ func (s *Service) pathProblems(ctx context.Context, project string, tx uint64, c
 			continue
 		}
 		p := norm.NFC.String(c.Path) // una versión guardada puede venir en NFD; jig y el árbol van en NFC
-		if why := pathName(p); why != "" {
+		if why := pathName(rule, p); why != "" {
 			out = append(out, pathProblem{c.Path, why})
 			continue
 		}

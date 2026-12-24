@@ -194,10 +194,14 @@ class AccountCloseAllInput(TypedDict, total=False):
     account: str
 
 
-class AccountClosed(TypedDict):
+class _AccountClosedRequired(TypedDict):
+    closed: int
+
+
+class AccountClosed(_AccountClosedRequired, total=False):
     """Esquema `AccountClosed` de la API."""
 
-    closed: int
+    note: str
 
 
 class AccountCredit(TypedDict):
@@ -1509,7 +1513,7 @@ class Blame(_BlameRequired, total=False):
 
 
 # Esquema `BlameRange` de la API.
-BlameRange = TypedDict("BlameRange", {"from": "int", "to": "int", "tx": "Optional[int]", "agent": "str", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "skipped": "Optional[int]", "moved_in": "Optional[int]", "moved_from": "str"}, total=False)
+BlameRange = TypedDict("BlameRange", {"from": "int", "to": "int", "tx": "Optional[int]", "agent": "str", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "skipped": "Optional[int]", "moved_in": "Optional[int]", "moved_from": "str", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
 
 
 class Block(TypedDict):
@@ -2104,6 +2108,9 @@ class Change(_ChangeRequired, total=False):
     declared_origin: Optional[DeclaredOrigin]
     omitted: List[str]
     unpublished: bool
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _ChangeAppliedRequired(TypedDict):
@@ -2168,6 +2175,9 @@ class ChangeDetail(_ChangeDetailRequired, total=False):
     declared_origin: Optional[DeclaredOrigin]
     omitted: List[str]
     unpublished: bool
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
     trunk: str
     description: Optional[str]
     jig_notes: List[JigNote]
@@ -2194,6 +2204,7 @@ class ChangeDetailServerSaw(TypedDict, total=False):
     reverted_by: Any
     approved_by: Any
     zones: Any
+    warnings: List[str]
 
 
 # Objeto dentro de `ChangeDetail`.
@@ -2220,6 +2231,10 @@ class ChangeMissing(_ChangeMissingRequired, total=False):
     green_tx: int
     revert_tx: int
     release: str
+    state: str
+    declared_origin: Optional[DeclaredOrigin]
+    omitted: List[str]
+    unpublished: bool
 
 
 class ChangeReviewRequest(TypedDict):
@@ -2280,6 +2295,13 @@ class ChangeSearchItem(_ChangeSearchItemRequired, total=False):
     task: str
     created_at: Optional[str]
     in_notes: bool
+    state: str
+    declared_origin: Optional[DeclaredOrigin]
+    omitted: List[str]
+    unpublished: bool
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _ChangeSearchProjectRequired(TypedDict):
@@ -2543,13 +2565,19 @@ class CodeSearchFile(_CodeSearchFileRequired, total=False):
     last: Optional[CodeSearchLast]
 
 
-class CodeSearchLast(TypedDict):
-    """Esquema `CodeSearchLast` de la API."""
-
+class _CodeSearchLastRequired(TypedDict):
     tx: int
     agent: str
     motive: str
     at: str
+
+
+class CodeSearchLast(_CodeSearchLastRequired, total=False):
+    """Esquema `CodeSearchLast` de la API."""
+
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _CodeSearchLineRequired(TypedDict):
@@ -2801,6 +2829,7 @@ class CommitOut(_CommitOutRequired, total=False):
     url: str
     approval: str
     proposal: int
+    already_open: bool
     check_skipped: str
     warnings: List[str]
     zones: List[str]
@@ -2988,6 +3017,8 @@ class ContextChange(_ContextChangeRequired, total=False):
     """Esquema `ContextChange` de la API."""
 
     human: str
+    merged_by: str
+    co_authors: List[str]
 
 
 # Esquema `ContribFile` de la API.
@@ -3373,6 +3404,9 @@ class DeletedFile(_DeletedFileRequired, total=False):
     human: str
     at: Optional[str]
     moved_to: str
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _DeletionRequired(TypedDict):
@@ -4180,6 +4214,9 @@ class EntryChange(_EntryChangeRequired, total=False):
 
     human: str
     at: Optional[str]
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _EnvironmentRequired(TypedDict):
@@ -4973,6 +5010,7 @@ class _GlobalPropRequired(TypedDict):
 class GlobalProp(_GlobalPropRequired, total=False):
     """Esquema `GlobalProp` de la API."""
 
+    already_open: bool
     hidden_text: bool
     merged_tx: int
     merged_by: str
@@ -5247,15 +5285,21 @@ class HeldRejectInput(TypedDict, total=False):
     note: str
 
 
-class HeldRevert(TypedDict):
-    """Esquema `HeldRevert` de la API."""
-
+class _HeldRevertRequired(TypedDict):
     tx: int
     agent: str
     tests: List[str]
     said: List[str]
     still_red: bool
     at: str
+
+
+class HeldRevert(_HeldRevertRequired, total=False):
+    """Esquema `HeldRevert` de la API."""
+
+    reverted_by: int
+    back_by: int
+    back_paths: List[str]
 
 
 class HeldSettingInput(TypedDict):
@@ -7080,6 +7124,8 @@ class Item(_ItemRequired, total=False):
     reverted: bool
     undone_by: int
     undone_by_trunk: str
+    declared: bool
+    at: Optional[str]
 
 
 class _IterationRequired(TypedDict):
@@ -7436,7 +7482,7 @@ class Line(TypedDict):
 
 
 # Esquema `LineChange` de la API.
-LineChange = TypedDict("LineChange", {"tx": "int", "agent": "str", "path": "str", "from": "int", "to": "int", "added": "int", "removed": "int", "born": "bool", "rows": "List[LineRow]", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "old_path": "str", "moved_from": "Optional[LineMoved]", "format_only": "bool", "more_rows": "int"}, total=False)
+LineChange = TypedDict("LineChange", {"tx": "int", "agent": "str", "path": "str", "from": "int", "to": "int", "added": "int", "removed": "int", "born": "bool", "rows": "List[LineRow]", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "old_path": "str", "moved_from": "Optional[LineMoved]", "format_only": "bool", "more_rows": "int", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
 
 
 # Esquema `LineHistory` de la API.
@@ -7547,6 +7593,7 @@ class Machine(_MachineRequired, total=False):
     busy: bool
     labels: List[str]
     cooldown_until: Optional[str]
+    revoked: bool
 
 
 class MachineList(TypedDict):
@@ -7745,6 +7792,7 @@ class _MergeOutRequired(TypedDict):
 class MergeOut(_MergeOutRequired, total=False):
     """Esquema `MergeOut` de la API."""
 
+    warnings: List[str]
     zones: List[str]
     next: str
     fixes_note: str
@@ -8013,6 +8061,7 @@ class MoveOut(_MoveOutRequired, total=False):
     url: str
     approval: str
     proposal: int
+    already_open: bool
     check_skipped: str
     warnings: List[str]
     zones: List[str]
@@ -9445,14 +9494,20 @@ class PathAuthors(_PathAuthorsRequired, total=False):
     incomplete: List[str]
 
 
-class PathChange(TypedDict):
-    """Esquema `PathChange` de la API."""
-
+class _PathChangeRequired(TypedDict):
     tx: int
     kind: str
     agent: str
     motive: str
     landed_at: str
+
+
+class PathChange(_PathChangeRequired, total=False):
+    """Esquema `PathChange` de la API."""
+
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _PathFailureChangeRequired(TypedDict):
@@ -10183,6 +10238,7 @@ class _PropRequired(TypedDict):
 class Prop(_PropRequired, total=False):
     """Esquema `Prop` de la API."""
 
+    already_open: bool
     hidden_text: bool
     merged_tx: int
     merged_by: str
@@ -11665,6 +11721,11 @@ class ReleaseBringsChange(_ReleaseBringsChangeRequired, total=False):
     reverted: bool
     undone_by: int
     undone_by_trunk: str
+    created_at: Optional[str]
+    state: str
+    declared_origin: Optional[DeclaredOrigin]
+    omitted: List[str]
+    unpublished: bool
 
 
 class _ReleaseBringsRefRequired(TypedDict):
@@ -12196,6 +12257,7 @@ class RestoreOut(_RestoreOutRequired, total=False):
     url: str
     approval: str
     proposal: int
+    already_open: bool
     check_skipped: str
     warnings: List[str]
     zones: List[str]
@@ -12535,6 +12597,7 @@ class RevertInput(TypedDict, total=False):
     motive: str
     dry_run: bool
     trunk: str
+    allow_mass_delete: bool
 
 
 class _RevertManyInputRequired(TypedDict):
@@ -12548,6 +12611,7 @@ class RevertManyInput(_RevertManyInputRequired, total=False):
     dry_run: bool
     seen: str
     trunk: str
+    allow_mass_delete: bool
 
 
 class _RevertManyOutRequired(TypedDict):
@@ -12583,6 +12647,7 @@ class RevertOut(_RevertOutRequired, total=False):
     conflicts: List[PropClash]
     zones: List[str]
     next: str
+    mass_delete_files: int
 
 
 class _RevertStepRequired(TypedDict):
@@ -12608,6 +12673,7 @@ class RevertStep(_RevertStepRequired, total=False):
     waits_for: int
     by: int
     reason: str
+    mass_delete_files: int
 
 
 class RevertStepFile(TypedDict):
@@ -13876,12 +13942,16 @@ class StandingStep(TypedDict):
     label: str
 
 
-class Star(TypedDict):
-    """Esquema `Star` de la API."""
-
+class _StarRequired(TypedDict):
     project: str
     starred: bool
     stars: int
+
+
+class Star(_StarRequired, total=False):
+    """Esquema `Star` de la API."""
+
+    removed_from_lists: List[str]
 
 
 class _StarredRefRequired(TypedDict):
@@ -14377,6 +14447,9 @@ class SymbolChange(_SymbolChangeRequired, total=False):
     """Esquema `SymbolChange` de la API."""
 
     human: str
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _SymbolDefinitionRequired(TypedDict):
@@ -14895,12 +14968,18 @@ class TestFlakyList(TypedDict):
     data: List[TestFlaky]
 
 
-class TestHeld(TypedDict):
-    """Esquema `TestHeld` de la API."""
-
+class _TestHeldRequired(TypedDict):
     tx: int
     agent: str
     still_red: bool
+
+
+class TestHeld(_TestHeldRequired, total=False):
+    """Esquema `TestHeld` de la API."""
+
+    reverted_by: int
+    back_by: int
+    back_paths: List[str]
 
 
 class _TestHistoryRequired(TypedDict):
@@ -15045,6 +15124,9 @@ class TextChange(_TextChangeRequired, total=False):
     motive: str
     created_at: Optional[str]
     more_files: int
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _TextFileRequired(TypedDict):
@@ -15660,6 +15742,9 @@ class UnderChange(_UnderChangeRequired, total=False):
     task: str
     created_at: Optional[str]
     more_files: int
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _UnderFileRequired(TypedDict):
@@ -15679,6 +15764,12 @@ class UnknownOwner(TypedDict):
 
     owner: str
     lines: List[int]
+
+
+class UnlinkInput(TypedDict):
+    """Esquema `UnlinkInput` de la API."""
+
+    confirm: str
 
 
 class UnlinkedName(TypedDict):
@@ -15738,12 +15829,18 @@ class UploadInfo(_UploadInfoRequired, total=False):
 Upstream = TypedDict("Upstream", {"origin": "str", "from": "int", "to": "int", "tip": "int", "behind": "int", "changes": "List[UpstreamChange]", "files": "List[UpstreamFile]", "clashes": "List[str]", "excluded": "List[str]", "left": "List[str]", "waiting": "str", "review_required": "bool", "omitted": "int", "resolve": "str"}, total=False)
 
 
-class UpstreamChange(TypedDict):
-    """Esquema `UpstreamChange` de la API."""
-
+class _UpstreamChangeRequired(TypedDict):
     tx: int
     agent: str
     motive: str
+
+
+class UpstreamChange(_UpstreamChangeRequired, total=False):
+    """Esquema `UpstreamChange` de la API."""
+
+    proposal: int
+    merged_by: str
+    co_authors: List[str]
 
 
 class _UpstreamFileRequired(TypedDict):

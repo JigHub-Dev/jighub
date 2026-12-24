@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/terminalid"
 )
 
@@ -158,6 +159,10 @@ func (p *peticion) proponer() error {
 	if tronco == "" {
 		tronco = "principal"
 	}
+	// Antes de preguntar nada: un destino que solo recibe no admite propuestas nuevas ni versiones.
+	if org, nombre, _ := strings.Cut(o.Destination, "/"); p.soloRecibe("/api/v1/projects/" + url.PathEscape(org) + "/" + url.PathEscape(nombre)) {
+		return fallo(salidaRechazo, "No se envió nada. "+authz.ReceiveOnlyProposalPhrase)
+	}
 	fmt.Fprintf(p.err, "De %s (%s) @%d..@%d a %s.\n", linea(o.Source), linea(tronco), o.From, o.To, linea(o.Destination))
 
 	// Solo se pregunta con una terminal delante; sin ella todo va por banderas.
@@ -224,9 +229,14 @@ func (p *peticion) proponer() error {
 		in["template"] = v
 	}
 	return hecho(p, http.MethodPost, ruta, nil, in, func(x propuesta) {
+		if x.AlreadyOpen {
+			p.di("Ya estaba abierta la propuesta #%d, versión %d, con esto mismo: no se abrió otra. %s", x.Number, x.Version, linea(x.URL))
+			p.sigueMiPropuesta(linea(o.Destination), x.Number)
+			return
+		}
 		p.di("Abierta la propuesta #%d, versión %d: %s", x.Number, x.Version, linea(x.URL))
 		p.sigueMiPropuesta(linea(o.Destination), x.Number)
 		defer p.paraDeshacer("propuesta cerrar", o.Destination, strconv.Itoa(x.Number))
-		p.di("Si piden cambios, entra lo corregido en tu derivado y sube otra versión; sin --propuesta se abriría otra:\n  %s proponer --derivado %s --propuesta %d --de %d", terminalid.Nombre, linea(o.Source), x.Number, x.Version)
+		p.di("Si piden cambios, entra lo corregido en tu derivado y sube otra versión; sin --propuesta no se sube:\n  %s proponer --derivado %s --propuesta %d --de %d", terminalid.Nombre, linea(o.Source), x.Number, x.Version)
 	})
 }

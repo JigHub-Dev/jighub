@@ -186,6 +186,7 @@ func (s *Server) signupView(w http.ResponseWriter, r *http.Request) {
 	s.rememberFrom(w, r)
 	vm := s.signupVM(r)
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
+	s.noticeNoPasskeys(&vm.AuthPage)
 	s.render(w, r, http.StatusOK, vbase.SignupPage(vm))
 }
 
@@ -505,6 +506,10 @@ func (s *Server) rechazo(r *http.Request, motivo string, attrs ...any) {
 
 // doorError contesta en JSON a las ceremonias de la puerta: lo que es culpa de lo pedido se dice; un fallo nuestro, no.
 func (s *Server) doorError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, auth.ErrSinPasskeys) {
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
 	reason := auth.DoorReason(err)
 	if reason == "" {
 		status := http.StatusInternalServerError
@@ -574,6 +579,7 @@ func (s *Server) recoverView(w http.ResponseWriter, r *http.Request) {
 	}
 	vm := s.recoverVM(r)
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
+	s.noticeNoPasskeys(&vm.AuthPage)
 	s.render(w, r, http.StatusOK, vbase.RecoverPage(vm))
 }
 

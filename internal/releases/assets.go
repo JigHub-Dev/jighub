@@ -202,7 +202,12 @@ func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]ent
 	var out []entry
 	var walkDir func(dir string) error
 	walkDir = func(dir string) error {
-		t, err := s.jig.Tree(ctx, project, tx, dir)
+		// Cada archivo es una pregunta a jig: al ritmo común de los trabajos masivos.
+		var t jigd.Tree
+		err := jigd.Paced(ctx, func() (err error) {
+			t, err = s.jig.Tree(ctx, project, tx, dir)
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -215,13 +220,21 @@ func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]ent
 					return err
 				}
 			case "symlink":
-				info, err := s.jig.Cat(ctx, project, tx, e.Path)
+				var info jigd.CatInfo
+				err := jigd.Paced(ctx, func() (err error) {
+					info, err = s.jig.Cat(ctx, project, tx, e.Path)
+					return err
+				})
 				if err != nil {
 					return err
 				}
 				out = append(out, entry{rel: e.Path, mode: 0o777, link: info.Target})
 			default:
-				info, err := s.jig.Cat(ctx, project, tx, e.Path)
+				var info jigd.CatInfo
+				err := jigd.Paced(ctx, func() (err error) {
+					info, err = s.jig.Cat(ctx, project, tx, e.Path)
+					return err
+				})
 				if err != nil {
 					return err
 				}
@@ -231,6 +244,9 @@ func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]ent
 				}
 				path := e.Path
 				out = append(out, entry{rel: path, mode: mode, size: e.Size, write: func(ctx context.Context, w io.Writer) error {
+					if err := jigd.Turn(ctx); err != nil {
+						return err
+					}
 					if sc, ok := s.jig.(contentStreamer); ok {
 						_, err := sc.StreamContent(ctx, project, tx, path, w)
 						return err

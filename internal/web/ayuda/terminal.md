@@ -17,9 +17,11 @@ curl -fsSL https://jighub.ejemplo.com/jh/install.sh | sh
 
 Deja `{{terminal}}` en `~/.local/bin`, sin sudo; si esa carpeta no está en tu `PATH`, el instalador dice la línea que falta. Se actualiza con `{{terminal}} actualizar`. Es para macOS y Linux; en Windows, dentro de WSL2 (`wsl --install`).
 
-Si esa dirección contesta 404, tu instalación no lo reparte: con el código de jighub y Go instalado, se compila desde su carpeta:
+Si esa dirección contesta 404, tu instalación no lo reparte: se compila desde el código de jighub, que es público, con Go instalado:
 
 ```sh
+git clone https://github.com/jighub-dev/jighub
+cd jighub
 go build -o {{terminal}} ./cmd/terminal
 ```
 

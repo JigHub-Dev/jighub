@@ -15,3 +15,15 @@ func TestDiffLeeElOrigenDeUnRenombre(t *testing.T) {
 		t.Fatalf("%+v", d.Files)
 	}
 }
+
+// El freno de borrado masivo de jig solo se salta si quien revierte lo confirmó.
+func TestRevertirSoloPasaElFrenoConfirmado(t *testing.T) {
+	in := RevertInput{Project: "p", Tx: 3, Motive: "m"}
+	if got, sent := in.args()["allow_mass_delete"]; sent {
+		t.Errorf("sin confirmar se manda allow_mass_delete = %v", got)
+	}
+	in.AllowMassDelete = true
+	if got := in.args()["allow_mass_delete"]; got != true {
+		t.Errorf("confirmado, allow_mass_delete = %v", got)
+	}
+}

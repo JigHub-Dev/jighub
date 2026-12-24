@@ -3,12 +3,13 @@
 #   deploy/actualizar.sh            construye jighub y backup desde este código (para un jigd nuevo, antes: deploy/construir-jigd.sh)
 #   JIGHUB_IMAGE=registro/jighub:1.2.0 JIGD_IMAGE=... deploy/actualizar.sh   usa imágenes publicadas (en .env o en el entorno)
 # Marcha atrás (las migraciones solo suben): antes de tocar nada guarda las imágenes en marcha como localhost/jighub/…:antes-<UTC> y
-# dice cómo volver a ellas; después se restaura el respaldo del principio con deploy/restaurar.sh <nombre> (docs/ACTUALIZAR.md).
+# dice cómo volver a ellas; después, con el código anterior, se restaura el respaldo del principio con deploy/restaurar.sh <nombre>.
 # Con JIGHUB_DEPLOY_URL, JIGHUB_DEPLOY_TOKEN y JIGHUB_DEPLOY_TX (el @N que se sube) en el entorno, lo cuenta en la pestaña Entornos
 # al empezar y al acabar (deploy/avisar-despliegue.sh); sin ellas no hace nada. Con ellas, antes de tocar nada se le pregunta: si
 # la niega, si falta el visto bueno o si no contesta y el entorno está protegido, no se actualiza.
 source "$(dirname "$0")/lib.sh"
 source "$ROOT/deploy/avisar-despliegue.sh"
+exigir_forma_de_entrar
 despliegue_empieza "${JIGHUB_DEPLOY_TX:-}"
 trap 'despliegue_termina $?' EXIT
 echo "== respaldo previo"
@@ -20,7 +21,12 @@ marca="antes-$(date -u +%Y%m%dT%H%M%SZ)"
 for s in jighub jigd backup; do
   cid="$(dc ps -aq "$s" | head -1)"
   [ -n "$cid" ] || continue
-  docker_cmd tag "$(docker_cmd inspect -f '{{.Image}}' "$cid")" "localhost/jighub/$s:$marca"
+  id="$(docker_cmd inspect -f '{{.Image}}' "$cid")"
+  if ! docker_cmd image inspect "$id" >/dev/null 2>&1; then
+    echo "   $s: la imagen con la que corre ya no está (se construyó otra encima): de ella no queda cómo volver" >&2
+    continue
+  fi
+  docker_cmd tag "$id" "localhost/jighub/$s:$marca"
   nombre="$(docker_cmd inspect -f '{{.Config.Image}}' "$cid")"
   case "$nombre" in
     *@*) echo "   $s: pon otra vez en .env $nombre" ;;
@@ -29,6 +35,7 @@ for s in jighub jigd backup; do
 done
 echo "   (si cambiaste nombres de imagen en .env, pon además los de antes)"
 echo "== imágenes"
+poner_arranque_de_jigd
 # `backup` lleva el binario `jig` de la imagen de jigd: si es local se reconstruye también, para que no quede con uno viejo.
 preparar_imagenes siempre
 echo "== recreando (jighub migra la base al arrancar; PostgreSQL, S3 y los volúmenes no se tocan)"

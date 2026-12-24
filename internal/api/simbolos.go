@@ -93,12 +93,13 @@ type symbolImportJSON struct {
 }
 
 type symbolChangeJSON struct {
-	Tx        uint64    `json:"tx"`
-	Agent     string    `json:"agent"`
-	Human     string    `json:"human,omitempty"`
-	Motive    string    `json:"motive"`
-	At        time.Time `json:"at"`
-	WholeFile bool      `json:"whole_file"` // es el último cambio del archivo, no el de las líneas de la definición
+	Tx         uint64    `json:"tx"`
+	Agent      string    `json:"agent"`
+	Human      string    `json:"human,omitempty"`
+	Motive     string    `json:"motive"`
+	At         time.Time `json:"at"`
+	WholeFile  bool      `json:"whole_file"` // es el último cambio del archivo, no el de las líneas de la definición
+	signedJSON           // en lo unido desde una propuesta (firma.go)
 }
 
 type symbolCandidateJSON struct {
@@ -506,5 +507,15 @@ func (a *API) symbolDefinition(w http.ResponseWriter, r *http.Request, c caller)
 		}
 		out.References = rj
 	}
+	var last []*symbolChangeJSON
+	for _, x := range out.Candidates {
+		last = append(last, x.LastChange)
+	}
+	if out.References != nil {
+		for _, x := range out.References.Files {
+			last = append(last, x.LastChange)
+		}
+	}
+	a.signSymbols(ctx, s.p.ID, last...)
 	ok(w, out)
 }

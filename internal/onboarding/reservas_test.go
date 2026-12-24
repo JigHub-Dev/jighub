@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -184,8 +185,9 @@ func TestAtaqueReintentarSobreElProyectoDeOtro(t *testing.T) {
 	}
 }
 
-// Ataque: otra organización conserva la fila de un nombre que jig ya no tiene; volver a crearlo enseñaría el código nuevo en esa
-// fila. Con la seguridad por filas puesta la fila ajena no se ve, así que se mira en toda la instalación.
+// Otra organización conserva la fila de un nombre de jig que jig ya no tiene; escribir otra vez ese nombre enseñaría el código
+// nuevo en esa fila. Con la seguridad por filas puesta la fila ajena no se ve, así que se mira en toda la instalación y se usa
+// otro nombre de jig, sin decir nada.
 func TestAtaqueRecrearUnNombreQueOtraOrganizacionConserva(t *testing.T) {
 	e := newRLSEnv(t)
 	otra, err := e.q.UpsertOrg(context.Background(), store.UpsertOrgParams{Slug: "otra", Name: "Otra"})
@@ -195,11 +197,12 @@ func TestAtaqueRecrearUnNombreQueOtraOrganizacionConserva(t *testing.T) {
 	if _, err := e.q.CreateProject(context.Background(), store.CreateProjectParams{OrgID: otra.ID, Slug: "viejo", Name: "Viejo", JigdProject: "acme.uno", Visibility: "public"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.create("uno"); accounts.KindOf(err) != accounts.KindConflict {
-		t.Fatalf("nombre registrado en otra organización: %v", err)
+	p, err := e.create("uno")
+	if err != nil || p.Slug != "uno" || p.JigdProject == "acme.uno" || !strings.HasPrefix(p.JigdProject, "acme.uno-") {
+		t.Fatalf("nombre registrado en otra organización: %+v %v", p, err)
 	}
-	if e.jig.writes != 0 {
-		t.Error("no se escribe en jig")
+	if !slices.Equal(e.jig.names, []string{p.JigdProject}) {
+		t.Errorf("escrito en jig: %v", e.jig.names)
 	}
 }
 

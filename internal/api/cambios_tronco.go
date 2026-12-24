@@ -65,6 +65,7 @@ func (a *API) trunkChanges(w http.ResponseWriter, r *http.Request, org store.Org
 		pg.Data = append(pg.Data, j)
 	}
 	a.markDeclared(r.Context(), p, pg.Data)
+	a.signChanges(r.Context(), p.ID, pg.Data)
 	if resume > 0 {
 		enc := encodeCursor(strconv.FormatInt(resume, 10))
 		pg.NextCursor = &enc

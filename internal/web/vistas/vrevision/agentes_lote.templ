@@ -124,7 +124,7 @@ templ agentBatchFormView(vm AgentBatchVM) {
 				}
 			</select>
 		}
-		@ui.TextInput(ui.FieldProps{ID: "lote-hora", Name: "por_hora", Label: "Cambios por hora de cada uno", Type: "number", Value: vm.Form.PerHour, Optional: true})
+		@ui.TextInput(ui.FieldProps{ID: "lote-hora", Name: "por_hora", Label: "Cambios por hora de cada uno", Type: "number", Value: vm.Form.PerHour, Optional: true, Hint: "Con jig land directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra."})
 		@ui.TextInput(ui.FieldProps{ID: "lote-archivos", Name: "archivos", Label: "Archivos por cambio", Type: "number", Value: vm.Form.MaxFiles, Optional: true})
 		<fieldset class="opciones">
 			<legend>Token de cada uno</legend>

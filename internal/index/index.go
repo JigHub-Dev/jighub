@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/autoria"
+	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
@@ -29,7 +31,7 @@ func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project stor
 		return 0, 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
 	}
 	tip = head.Tip
-	done, err := indexedTip(ctx, q, project)
+	done, err := usableTip(ctx, q, jd, project, head)
 	if err != nil {
 		return 0, tip, err
 	}
@@ -41,7 +43,7 @@ func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project stor
 		if err := waitTurn(ctx, turn); err != nil {
 			return 0, tip, fmt.Errorf("índice de %s: %w", project.Slug, err)
 		}
-		if done, err = indexedTip(ctx, q, project); err != nil || int64(tip) <= done { // lo hizo quien tenía el turno
+		if done, err = usableTip(ctx, q, jd, project, head); err != nil || int64(tip) <= done { // lo hizo quien tenía el turno
 			<-turn
 			return 0, tip, err
 		}
@@ -81,6 +83,32 @@ func indexedTip(ctx context.Context, q store.Querier, project store.Project) (in
 	return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
 }
 
+// usableTip es indexedTip, salvo que lo indexado sea solo un @1 que ya no es el del servidor: `jig push` sustituye el del
+// proyecto recién creado por el primero de la historia que sube, y la punta puede seguir siendo 1. Entonces es 0 (rutas incluidas).
+func usableTip(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project, head jigd.LogResult) (int64, error) {
+	done, err := indexedTip(ctx, q, project)
+	if err != nil || done != 1 {
+		return done, err
+	}
+	if head.Tip != 1 {
+		if head, err = jd.Log(ctx, project.JigdProject, 1, 1, 1); err != nil {
+			return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+		}
+	}
+	row, err := q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: project.ID, Tx: 1})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+	}
+	if err != nil || len(head.Records) == 0 || row.LandedAt.Time.Equal(time.UnixMilli(head.Records[0].TimeUnixMs)) {
+		return done, nil
+	}
+	codesearch.Forget(project.JigdProject) // la lista de archivos del @1 de antes: la búsqueda no vería lo subido
+	if err := q.SetTouchTip(ctx, store.SetTouchTipParams{ProjectID: project.ID, TouchTip: 0}); err != nil {
+		return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+	}
+	return 0, nil
+}
+
 // indexRange guarda los registros de @from a @to y devuelve cuántos fueron. jig los da del más nuevo al más viejo.
 func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project store.Project, from, to uint64) (n int, err error) {
 	for {
@@ -104,17 +132,21 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 			return n, fmt.Errorf("índice de %s: historia traída: %w", project.Slug, err)
 		}
 		for _, r := range res.Records {
+			lowest = min(lowest, r.Tx)
 			if r.Motive, err = CleanMotive(ctx, q, project.ID, r.Motive, origin); err != nil {
 				return n, fmt.Errorf("índice de %s: %w", project.Slug, err)
 			}
 			if err := upsert(ctx, q, project.ID, r); err != nil {
+				if SetAside(ctx, q, project, r.Tx, err) {
+					noteSetAside(ctx, q, project, r)
+					continue
+				}
 				return n, err
 			}
-			if err := autoria.Observar(ctx, q, project.ID, r); err != nil {
+			if err := autoria.Observar(ctx, q, project.ID, r); err != nil && !SetAside(ctx, q, project, r.Tx, err) {
 				return n, fmt.Errorf("autoría de %s: %w", project.Slug, err)
 			}
 			n++
-			lowest = min(lowest, r.Tx)
 		}
 		if lowest <= from {
 			return n, nil
@@ -124,10 +156,15 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 }
 
 // markUploaded apunta, como la importación desde git (internal/onboarding/confirmaciones.go), qué @N es cada confirmación de
-// la historia subida con `jig git upload`. Sin correo del autor, que `log` no trae, esos cambios no son de ninguna cuenta.
+// la historia subida con `jig git upload`, y el correo de su autor: con él el cambio es de la cuenta que lo tenga verificado.
 func markUploaded(ctx context.Context, q store.Querier, project uuid.UUID, records []jigd.Record) error {
 	p := store.AddSourceCommitsParams{ProjectID: project}
+	var txs []int64
+	var emails []string
 	for _, r := range records {
+		if _, email := r.GitAuthor(); strings.Contains(email, "@") {
+			txs, emails = append(txs, int64(r.Tx)), append(emails, email)
+		}
 		if r.Uploaded() && r.OriginCommit != nil { // lo subido con jig no trae confirmación de git
 			p.Shas, p.Txs, p.Exacts = append(p.Shas, *r.OriginCommit), append(p.Txs, int64(r.Tx)), append(p.Exacts, true)
 		}
@@ -135,7 +172,10 @@ func markUploaded(ctx context.Context, q store.Querier, project uuid.UUID, recor
 	if len(p.Shas) == 0 {
 		return nil
 	}
-	return q.AddSourceCommits(ctx, p)
+	if err := q.AddSourceCommits(ctx, p); err != nil {
+		return err
+	}
+	return autoria.RegistrarImportados(ctx, q, project, txs, emails)
 }
 
 func upsert(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Record) error {

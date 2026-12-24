@@ -30,7 +30,7 @@ templ SavedFilterBar(vm IssueListVM) {
 				</ul>
 			</nav>
 		}
-		if vm.User != nil && vm.QText != "" && !savedAs(vm.Saved, vm.QText) {
+		if vm.User != nil && !vm.ProjectArchived() && vm.QText != "" && !savedAs(vm.Saved, vm.QText) {
 			<details class="iss-menu iss-menu-der iss-guardar">
 				<summary class="btn btn-fantasma btn-pequeno">
 					@ui.Icon("plus")
@@ -126,7 +126,7 @@ templ filterRow(vm FiltersVM, f issues.SavedFilter) {
 				<p class="filtros-nota">Te avisamos de lo nuevo.</p>
 			}
 		</div>
-		if vm.User != nil {
+		if vm.User != nil && !vm.ProjectArchived() {
 			<div class="filtros-acciones">
 				<form method="post" action={ templ.SafeURL(vm.Base + "/" + f.ID.String() + "/aviso") }>
 					if f.Alert {

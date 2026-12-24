@@ -9,9 +9,10 @@ import (
 )
 
 // MayHold deja de files los que pueden llevar el texto de m: los que el índice no descarta y los que no conoce (los minificados,
-// los grandes y los que aún no indexó). binary cuenta los que sabe que son binarios, que se apartan. Como en Search, un archivo
+// los grandes y los que aún no indexó). binary son los que aparta como binarios, que para el índice incluye el texto que no está en
+// UTF-8. Como en Search, un archivo
 // solo se descarta si estaba en el índice antes y después de preguntar. m nil no descarta más que los binarios.
-func MayHold(ctx context.Context, db DB, project uuid.UUID, files []File, m *Matcher) (keep []File, binary int, err error) {
+func MayHold(ctx context.Context, db DB, project uuid.UUID, files []File, m *Matcher) (keep, binary []File, err error) {
 	var need *Need
 	if m != nil {
 		need = m.Need
@@ -29,17 +30,17 @@ func MayHold(ctx context.Context, db DB, project uuid.UUID, files []File, m *Mat
 		}
 		before, err := indexed(ctx, db, project, hashes)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		var cands []string
 		if m != nil {
 			if cands, err = candidates(ctx, db, project, hashes, need); err != nil {
-				return nil, 0, err
+				return nil, nil, err
 			}
 		}
 		after, err := indexed(ctx, db, project, hashes)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		may := make(map[string]bool, len(cands))
 		for _, h := range cands {
@@ -52,7 +53,7 @@ func MayHold(ctx context.Context, db DB, project uuid.UUID, files []File, m *Mat
 			case f.Hash == "" || !was || !is || may[f.Hash]:
 				keep = append(keep, f)
 			case skip == SkipBinary:
-				binary++
+				binary = append(binary, f)
 			case skip != "" || m == nil:
 				keep = append(keep, f)
 			}

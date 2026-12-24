@@ -50,6 +50,7 @@ type lineChangeJSON struct {
 	FormatOnly bool          `json:"format_only,omitempty"`
 	Rows       []lineRowJSON `json:"rows"`
 	MoreRows   int           `json:"more_rows,omitempty"`
+	signedJSON               // en lo unido desde una propuesta (firma.go)
 }
 
 type lineMovedJSON struct {
@@ -159,6 +160,7 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out.Changes = append(out.Changes, j)
 	}
+	signRows(r.Context(), a, p.ID, out.Changes, func(c *lineChangeJSON) shown { return shown{c.Tx, &c.Agent, &c.Motive, &c.signedJSON} })
 	if n := res.Next; n != nil {
 		out.Next = &lineNextJSON{Ref: n.Tx, Path: n.Path, Lines: strconv.Itoa(n.From) + "-" + strconv.Itoa(n.To)}
 	}

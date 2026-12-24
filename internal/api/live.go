@@ -486,15 +486,19 @@ type heldRevertJSON struct {
 	// Said es lo que dijo jig.
 	Said []string `json:"said"`
 	// StillRed: ningún verde llega todavía al cambio.
-	StillRed bool      `json:"still_red"`
-	At       time.Time `json:"at"`
+	StillRed bool `json:"still_red"`
+	// Solo si se revirtió y un cambio posterior volvió a traer parte: quién lo revirtió, quién lo trajo y qué rutas.
+	RevertedBy uint64    `json:"reverted_by,omitempty"`
+	BackBy     uint64    `json:"back_by,omitempty"`
+	BackPaths  []string  `json:"back_paths,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 func heldRevertsOf(list []jigd.Held) []heldRevertJSON {
 	out := make([]heldRevertJSON, 0, len(list))
 	for _, h := range list {
 		out = append(out, heldRevertJSON{Tx: h.Tx, Agent: h.Agent, Tests: append([]string{}, h.Tests...), Said: append([]string{}, h.Said...),
-			StillRed: h.StillRed, At: time.UnixMilli(h.TimeMs).UTC()})
+			StillRed: h.StillRed, RevertedBy: h.RevertedBy, BackBy: h.BackBy, BackPaths: h.BackPaths, At: time.UnixMilli(h.TimeMs).UTC()})
 	}
 	return out
 }

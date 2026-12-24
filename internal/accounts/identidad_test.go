@@ -295,9 +295,7 @@ func TestPublicoEnUnaOrganizacionYCerradoEnJig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CreateProject(ctx, e.alta(e.admin), org, "web", "Web", "", "web", authz.VisPublic); err != nil {
-		t.Fatal(err)
-	}
+	e.segundaFila(t, org, authz.VisPublic)
 	if public, err := e.svc.JigPublic(ctx, "web"); err != nil || public || sink.public["web"] {
 		t.Fatalf("con la otra fila privada: %v %v %v", public, sink.public, err)
 	}
@@ -327,10 +325,7 @@ func TestNombreReutilizadoNoBloqueaALaFilaNueva(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.svc.CreateProject(ctx, e.alta(e.admin), org, "web", "Web", "", "web", authz.VisPrivate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := e.segundaFila(t, org, authz.VisPrivate)
 	_ = e.svc.CheckJigIdentity(ctx, "web") // puede que el alta ya la haya dejado en duda
 	a, _ := e.q.GetProjectByID(ctx, e.proj.ID)
 	b, _ = e.q.GetProjectByID(ctx, b.ID)
@@ -417,10 +412,7 @@ func TestCerrarSeEscribeEnJigAunqueNoSePuedaComprobar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := e.svc.CreateProject(ctx, e.alta(e.admin), org, "web", "Web", "", "web", authz.VisPublic)
-	if err != nil {
-		t.Fatal(err)
-	}
+	other := e.segundaFila(t, org, authz.VisPublic)
 	if _, err := e.svc.SetVisibility(ctx, e.caller(e.maint), e.proj, authz.VisPublic); err != nil || !sink.public["web"] {
 		t.Fatalf("abrir: %v %v", sink.public, err)
 	}
@@ -525,4 +517,26 @@ func TestLaHuellaDeJigNoCambia(t *testing.T) {
 	if err != nil || p.JigdProjectID == nil || *p.JigdProjectID != "uno" || p.JigdCreatedMs == nil || *p.JigdCreatedMs != 1000 {
 		t.Fatalf("la huella cambió: %+v %v", p, err)
 	}
+}
+
+// segundaFila es otra fila de «web» en org, como las de antes de que se rechazara registrar lo que ya tiene dueño, con lo que
+// hacía el alta: su dueño, la huella de jig y la visibilidad escrita.
+func (e *env) segundaFila(t *testing.T, org store.Organization, visibility string) store.Project {
+	t.Helper()
+	ctx := context.Background()
+	by := e.admin.ID
+	p, err := e.q.CreateProject(ctx, store.CreateProjectParams{OrgID: org.ID, Slug: "web", Name: "Web", JigdProject: "web", Visibility: visibility, CreatedBy: &by})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: p.ID, UserID: &by, Role: string(authz.RoleOwner), CreatedBy: &by}); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.ConfirmClosed(ctx, "web")
+	if visibility == authz.VisPublic {
+		if _, err := e.svc.ApplyVisibility(ctx, "", "web"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
 }

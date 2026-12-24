@@ -20,6 +20,8 @@ type revertManyIn struct {
 	Seen string `json:"seen,omitempty"`
 	// Trunk es el tronco de versión de esos @N; sin él, principal.
 	Trunk string `json:"trunk,omitempty"`
+	// AllowMassDelete confirma reversiones que jig frena por borrar mucho (409 `mass_delete`).
+	AllowMassDelete bool `json:"allow_mass_delete,omitempty"`
 }
 
 type revertStepFile struct {
@@ -58,6 +60,8 @@ type revertStep struct {
 	// By es el cambio que ya lo revirtió, con el que se anula o por el que no se intentó.
 	By     uint64 `json:"by,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// MassDeleteFiles va si jig frena esta reversión por borrar mucho: cuántos archivos borra. Confirmarla pide `allow_mass_delete`.
+	MassDeleteFiles int `json:"mass_delete_files,omitempty"`
 }
 
 type revertManyOut struct {
@@ -81,6 +85,9 @@ func (a *API) revertSteps(base string, b revert.Batch) []revertStep {
 			Conflicts: clashesJSON(s.Clashes), Unknown: s.Unknown, Zones: s.Zones, WaitsFor: s.Waits, By: s.By, Reason: s.Note}
 		if s.New != 0 {
 			st.URL = a.revertURL(base, b.Trunk, s.New)
+		}
+		if s.Mass != nil && s.State == revert.StepRevert {
+			st.MassDeleteFiles = s.Mass.Deleted
 		}
 		for _, f := range s.Files {
 			st.Files = append(st.Files, revertStepFile{Path: f.Path, Op: f.Op})
@@ -157,7 +164,7 @@ func (a *API) revertMany(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	averia.KeyProtects(w) // la clave va a jig
 	b, err := svc.ApplyMany(ctx, p, u, revert.ManyInput{
-		Txs: txs, Reason: reason, Key: r.Header.Get("Idempotency-Key"), Seen: in.Seen,
+		Txs: txs, Reason: reason, Key: r.Header.Get("Idempotency-Key"), Seen: in.Seen, AllowMassDelete: in.AllowMassDelete,
 		Done: func(s revert.Step) {
 			detail := map[string]any{"reverts": s.Tx, "origen": "api", "proyecto": p.Slug, "lote": len(txs)}
 			if trunk != "" {

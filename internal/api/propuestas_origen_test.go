@@ -98,6 +98,26 @@ func TestProponerDesdeUnDerivadoPrivadoPideConfirmarYSoloLeerYProponer(t *testin
 	}
 }
 
+// Repetir la del derivado devuelve la abierta; con cambios u otro título no se junta ni se abre otra.
+func TestRepetirLaPropuestaDelDerivadoNoAbreOtra(t *testing.T) {
+	f, jd := conDerivado(t, "private")
+	justo := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectPropose)
+	if code, o, _ := f.send("POST", rutaPropuestas, justo, confirmado); code != 201 {
+		t.Fatalf("la primera: %d %v", code, o)
+	}
+	if code, o, _ := f.send("POST", rutaPropuestas, justo, confirmado); code != 200 || o["already_open"] != true || o["number"].(float64) != 1 {
+		t.Fatalf("repetida: %d %v", code, o)
+	}
+	otroTitulo := strings.Replace(confirmado, "Del derivado", "Otro", 1)
+	if code, o, _ := f.send("POST", rutaPropuestas, justo, otroTitulo); code != 409 || errCode(o) != "proposal_exists" {
+		t.Errorf("otro título: %d %v", code, o)
+	}
+	jd.added = 2
+	if code, o, _ := f.send("POST", rutaPropuestas, justo, confirmado); code != 409 || errCode(o) != "proposal_exists" {
+		t.Errorf("otros cambios: %d %v", code, o)
+	}
+}
+
 func TestUnTokenConMenosAlcanceNoProponeDesdeElDerivado(t *testing.T) {
 	f, _ := conDerivado(t, "private")
 	soloLee := f.token(t, f.ana, f.ana, authz.ProjectRead)

@@ -7,11 +7,16 @@ import (
 	"io"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/cambiomotor"
 	"jighub/internal/config"
+	"jighub/internal/jobs"
+	"jighub/internal/rls"
 	"jighub/internal/web"
 )
 
@@ -38,7 +43,9 @@ func adminProyecto(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, a
 }
 
 func cambiarMotor(ctx context.Context, pool *pgxpool.Pool, jig cambiomotor.Jig, sink accounts.VisibilitySink, org, project, name string, confirm bool, out io.Writer) error {
-	plan, err := cambiomotor.Replace(ctx, pool, jig, sink, org, project, name, confirm)
+	plan, err := cambiomotor.Replace(ctx, pool, jig, sink, org, project, name, confirm, func(p cambiomotor.Plan) {
+		fmt.Fprintf(out, "ATENCIÓN: %s/%s es público y «%s» ya tiene contenido en jig (punta @%d). Toda esa historia queda pública SIN QUE NADIE LA HAYA REVISADO, tampoco en busca de claves. El repaso de claves se pone en cola al terminar: llega con la historia ya publicada.\n", p.Org, p.Project, p.New, p.Tip)
+	})
 	if errors.Is(err, cambiomotor.ErrBlocked) {
 		fmt.Fprintf(out, "%s/%s sigue en «%s». Atado a cambios de ese proyecto:\n", org, project, plan.Old)
 		contar(out, plan.Blocking)
@@ -75,13 +82,20 @@ func cambiarMotor(ctx context.Context, pool *pgxpool.Pool, jig cambiomotor.Jig, 
 	if plan.Mirrors > 0 {
 		fmt.Fprintf(out, "Espejos que quedan en pausa: %d.\n", plan.Mirrors)
 	}
-	if plan.Visibility == "public" {
-		fmt.Fprintln(out, "Es público: la historia nueva se verá sin que el escaneo de claves la haya mirado antes.")
+	if plan.Visibility == "public" && !plan.Exposed {
+		fmt.Fprintln(out, "Es público: lo que le subas se verá sin que el escaneo de claves lo haya mirado antes.")
 	}
 	fmt.Fprintf(out, "El proyecto «%s» no se borra de jig: queda apartado y privado.\n", plan.Old)
 	fmt.Fprintln(out, "No se cubre: lo que vive en jig (jig.toml, zonas, marcadores y etiquetas de las versiones, troncos, cuota, permiso de ejecución, espejo de jig), las carpetas de trabajo y los runners arrancados con el nombre anterior.")
 	for _, w := range plan.Warnings {
 		fmt.Fprintln(out, "Aviso:", w)
+	}
+	if plan.Done && plan.Exposed {
+		if err := encolarRepaso(ctx, pool, plan.ID); err != nil {
+			fmt.Fprintf(out, "Aviso: no se pudo poner en cola el repaso de claves de toda la historia (%v). El servidor solo repasará por su cuenta el tronco principal, y con la búsqueda encendida.\n", err)
+		} else {
+			fmt.Fprintln(out, "Repaso de claves de toda la historia y sus troncos: en cola.")
+		}
 	}
 	if plan.Done {
 		fmt.Fprintln(out, "Reinicia jighub para soltar lo que tiene en memoria.")
@@ -90,6 +104,16 @@ func cambiarMotor(ctx context.Context, pool *pgxpool.Pool, jig cambiomotor.Jig, 
 		fmt.Fprintf(out, "Para hacerlo: jighub admin proyecto motor %s/%s %s --confirmar\n", org, project, plan.New)
 	}
 	return nil
+}
+
+// encolarRepaso deja en la cola del servidor el repaso de claves entero (todos los troncos, también con la búsqueda apagada). El
+// reemplazo borró por dónde iba, así que empieza de cero.
+func encolarRepaso(ctx context.Context, pool *pgxpool.Pool, project uuid.UUID) error {
+	rc, err := river.NewClient(riverpgxv5.New(pool), &river.Config{}) // solo encola
+	if err != nil {
+		return err
+	}
+	return jobs.ReviewSecrets(rc)(rls.Maintenance(ctx, "claves: repaso tras cambiar el proyecto de jig"), project)
 }
 
 func contar(out io.Writer, list []cambiomotor.Count) {

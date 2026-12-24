@@ -1,6 +1,8 @@
 package vcodigo
 
 import (
+	"strings"
+
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
@@ -32,6 +34,9 @@ templ AutorDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 			@ui.AgenteDe(a.Autor.Handle)
 		}
 	}
+	if nombre, _ := r.GitAuthor(); nombre != "" {
+		<span title="Lo dice la confirmación de git; jighub no lo comprobó.">autor en git: { mensaje.SinCorreos(nombre) }</span>
+	}
 }
 
 // firmasDeCambio es quién más firma: quien lo unió y, sin cuenta enlazada, la persona que declaró el agente.
@@ -54,6 +59,9 @@ templ FirmasDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 		</span>
 	} else if a.Autor.Handle == "" && r.Human != nil && *r.Human != "" {
 		<span title="Declarado por el agente al entrar el cambio; no cuenta como aprobación">responsable: { mensaje.SinCorreos(*r.Human) }</span>
+	}
+	if len(a.Con) > 0 {
+		<span>con { "@" + strings.Join(a.Con, ", @") }</span>
 	}
 }
 

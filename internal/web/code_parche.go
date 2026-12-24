@@ -228,7 +228,7 @@ func (s *Server) patchPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.patchFail(w, r, ref, u, vm, err)
 		return
 	}
-	s.webChangeDone(w, r, ref, u, editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, SinCheck: res.CheckSkipped},
+	s.webChangeDone(w, r, ref, u, editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, Already: res.AlreadyOpen, SinCheck: res.CheckSkipped},
 		webChange{Action: "code.patch", What: req.Motive, Detail: map[string]any{"files": len(req.Changes)}, Flash: "edit-entro"})
 }
 

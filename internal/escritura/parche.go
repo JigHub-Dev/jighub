@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 )
 
@@ -43,7 +44,7 @@ func (s Service) FromPatch(ctx context.Context, p store.Project, patch string, b
 	if len(patch) > MaxPatch {
 		return out, refuse(http.StatusRequestEntityTooLarge, "too_large", "Un parche admite hasta %d MiB.", MaxPatch>>20)
 	}
-	if no := ProposalSecrets(nil, patch, allow); no != nil {
+	if no := ProposalSecrets(reglaclaves.For(ctx, s.JD, p.JigdProject), nil, patch, allow); no != nil {
 		return out, no
 	}
 	files, at, err := s.Props.Prepare(ctx, p, proposals.Input{BaseTx: base, Patch: patch, AllowSecrets: allow, Applying: true})

@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"jighub/internal/firmado"
 	"jighub/internal/issues"
 	"jighub/internal/md"
 	"jighub/internal/notebook"
@@ -477,6 +478,7 @@ func (s *session) listFiles(ctx context.Context, in listFilesInput) (string, err
 				Agent  string `json:"agent"`
 				Human  string `json:"human"`
 				Motive string `json:"motive"`
+				firmado.Otros
 			} `json:"last_change"`
 		} `json:"entries"`
 	}
@@ -517,11 +519,11 @@ func (s *session) listFiles(ctx context.Context, in listFilesInput) (string, err
 		e := tree.Entries[end]
 		why := ""
 		if c := e.Last; c != nil {
-			who := c.Agent
+			who := c.Junto(c.Agent)
 			if c.Human != "" && c.Human != c.Agent {
 				who += " de " + c.Human
 			}
-			why = ": " + t.inline(who, 80) + ", " + t.inline(c.Motive, 200)
+			why = ": " + t.inline(who, 200) + ", " + t.inline(c.Motive, 200)
 		}
 		if e.Kind == "dir" {
 			t.line("- %s/ (%d archivos, @%d)%s", t.path(e.Path), e.Files, e.LastTx, why)
@@ -571,7 +573,7 @@ type writeFilesInput struct {
 	// Patch y DryRun: ver parche_aplicar.go de la API.
 	Patch        string   `json:"patch,omitempty" jsonschema:"un diff unificado que aplicar en vez de files"`
 	DryRun       bool     `json:"dry_run,omitempty" jsonschema:"con patch: solo dice qué cambiaría, sin escribir"`
-	AllowSecrets []string `json:"allow_secrets,omitempty" jsonschema:"rutas tomadas por claves que no lo son; .env, .pem, .key y similares no entran"`
+	AllowSecrets []string `json:"allow_secrets,omitempty" jsonschema:"rutas tomadas por claves que no lo son; si .env, .pem, .key y similares entran lo decide la regla [scan] de jig.toml"`
 	// AllowMassDelete: ver move_files.
 	AllowMassDelete bool     `json:"allow_mass_delete,omitempty" jsonschema:"confirma un borrado que jig frenó por grande (mass_delete)"`
 	Replace         []string `json:"replace,omitempty" jsonschema:"rutas donde confirmas reemplazar casi todo lo que había (likely_clobber)"`
@@ -615,6 +617,7 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 		Pending      bool     `json:"pending_approval"`
 		Approval     string   `json:"approval"`
 		Proposal     int      `json:"proposal"`
+		Already      bool     `json:"already_open"`
 		Next         string   `json:"next"`
 		CheckSkipped string   `json:"check_skipped"`
 		Warnings     []string `json:"warnings"`
@@ -622,6 +625,12 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 		patchPreviewOut
 	}
 	if err := s.post(ctx, base+"/commits", body, &out); err != nil {
+		// La API nombra su campo y su ruta; aquí el parámetro es «base» y el @N se pide con herramientas.
+		var refused *apiError
+		if errors.As(err, &refused) && refused.Code == "base_required" {
+			return "", errors.New("No se escribió nada: falta «base», el @N en el que leíste los archivos. Lo dice read_file al leerlos («base=N»); " +
+				"si solo creas archivos nuevos, vale la punta: el primer @N de list_changes. Repite write_files con base.")
+		}
 		return "", writeFailure(ctx, err)
 	}
 	t := newText(ctx, textInput{})
@@ -631,6 +640,9 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 	}
 	switch {
 	case out.Proposal > 0:
+		if out.Already {
+			t.line("Ya estaba abierta con esto mismo: no se abrió otra.")
+		}
 		t.line("No entró al tronco: quedó como propuesta #%d. %s", out.Proposal, out.URL)
 		t.line("%s", proposalFollow(out.Proposal))
 	case out.Pending:
@@ -647,7 +659,7 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 	if out.CheckSkipped != "" || len(out.Warnings) > 0 {
 		t.open()
 		if out.CheckSkipped != "" {
-			t.line("Sin comprobación previa: %s", t.inline(out.CheckSkipped, 300))
+			t.line("Sin comprobación previa: %s", t.inline(sinCheck(out.CheckSkipped), 300))
 		}
 		for _, w := range out.Warnings {
 			t.line("Aviso: %s", t.inline(w, 300))
@@ -658,10 +670,23 @@ func (s *session) writeFiles(ctx context.Context, in writeFilesInput) (string, e
 	return t.finish(), nil
 }
 
-// proposalFollow dice qué hacer con la propuesta que salió de una herramienta que quería escribir: repetirla abriría otra.
+// sinCheck dice en palabras por qué entró sin comprobación previa; un motivo que no conoce sale tal cual.
+func sinCheck(reason string) string {
+	switch reason {
+	case "no_check_declared":
+		return "el proyecto no declara ningún check en su jig.toml."
+	case "host_only":
+		return "el servidor de esta instalación no ejecuta código."
+	case "server_exec_off":
+		return "la ejecución en el servidor está apagada para este proyecto."
+	}
+	return reason
+}
+
+// proposalFollow dice qué hacer con la propuesta que salió de una herramienta que quería escribir: repetirla igual devuelve la misma.
 func proposalFollow(number int) string {
 	n := strconv.Itoa(number)
-	return "Síguela con get_review (proposal=" + n + ", missing) o wait_for. Para cambiarla no repitas esta herramienta, que abriría otra: propose_change con proposal=" + n + ", version=1, base_tx y files (el cambio entero)."
+	return "Síguela con get_review (proposal=" + n + ", missing) o wait_for. Para cambiarla no repitas esta herramienta con otros cambios: usa propose_change con proposal=" + n + ", version=1, base_tx y files (el cambio entero)."
 }
 
 // writeFailure añade al fallo de una escritura qué archivos lo causaron y en qué punta está el tronco (error.details).
@@ -699,7 +724,11 @@ func writeFailure(ctx context.Context, err error) error {
 			if txs != "" {
 				txs = " (lo cambió" + txs + ")"
 			}
-			t.line("- %s: %s%s", t.path(p.Path), t.inline(p.Why, 300), txs)
+			where := ""
+			if p.Path != "" { // lo hallado en el motivo, la tarea o las notas no es de ningún archivo
+				where = t.path(p.Path) + ": "
+			}
+			t.line("- %s%s%s", where, t.inline(p.Why, 300), txs)
 		}
 		for _, p := range d.Paths {
 			if t.b.Len() >= textHistoryOutput {

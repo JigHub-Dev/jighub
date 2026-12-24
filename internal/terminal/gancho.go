@@ -48,7 +48,7 @@ func (p *peticion) sitioDelGancho(carpeta string) (sitioGancho, error) {
 	}
 	comun, err := salidaGit(p.ctx, s.repo.raiz, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return s, noEsRepo(abs, citar(carpeta), err)
+		return s, noEsRepo(abs, citar(carpeta), "", err)
 	}
 	absoluta := func(ruta string) string { // git las da relativas a la carpeta en la que se pregunta
 		if filepath.IsAbs(ruta) {

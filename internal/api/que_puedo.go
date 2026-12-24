@@ -173,7 +173,7 @@ func (a *API) whatCanIDo(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 
-	recibe := p.JigdUnlinkedName == nil && a.t.JD.ReceiveOnly(ctx, p.JigdProject) // enlazado: su código solo entra desde el origen
+	recibe := p.JigdUnlinkedName == nil && a.t.JD.ReceiveOnlyNow(ctx, p.JigdProject) // enlazado: su código solo entra desde el origen
 	for _, act := range hereActions {
 		if denied, no := a.hereDenial(ctx, c, p, act, moderated.You, recibe); no {
 			out.Cannot = append(out.Cannot, denied)
@@ -215,6 +215,8 @@ func (a *API) hereDenial(ctx context.Context, c caller, p store.Project, act aut
 	switch {
 	case recibe && act == authz.ProjectLand: // proyecto enlazado: el cambio llega con la subida desde el origen
 		d.Reason, d.How = authz.ReceiveOnlyCode, authz.ReceiveOnlyPhrase
+	case recibe && act == authz.ProjectPropose: // ni se abren propuestas: nunca podrían unirse
+		d.Reason, d.How = authz.ReceiveOnlyCode, authz.ReceiveOnlyProposalPhrase
 	case c.actor.IsAnonymous() && (!allowed || act != authz.ProjectRead):
 		d.Reason, d.How = "account", "Sin cuenta solo se lee. Entra con un token."
 	case allowed && p.ArchivedAt.Valid && act != authz.ProjectRead:

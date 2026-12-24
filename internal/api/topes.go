@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,11 @@ const (
 func bounded(w http.ResponseWriter, r *http.Request) (*http.Request, context.CancelFunc, bool) {
 	if len(r.URL.RawQuery) > maxQuery {
 		fail(w, http.StatusRequestURITooLong, "invalid_request", "La consulta de la dirección es demasiado larga (máximo 4 KiB).")
+		return r, nil, false
+	}
+	// Ningún nombre, texto ni búsqueda lleva un NUL, y la base contesta a uno con un 500.
+	if strings.Contains(r.URL.RawQuery, "%00") || strings.Contains(r.URL.EscapedPath(), "%00") {
+		fail(w, http.StatusBadRequest, "invalid_request", "La dirección trae un carácter nulo (%00): quítalo y repite.")
 		return r, nil, false
 	}
 	d := writeDeadline

@@ -43,6 +43,15 @@ func (j *edToy) revert(args map[string]any) (any, *jigd.Error) {
 		}
 	}
 	nothing := len(conflicts) == 0 && len(j.changes(tx)) > 0 && edEqual(cur, next)
+	gone := 0
+	for path := range cur {
+		if _, stays := next[path]; !stays {
+			gone++
+		}
+	}
+	if j.brake > 0 && gone > j.brake && args["allow_mass_delete"] != true { // como jig, también en el ensayo
+		return nil, &jigd.Error{Code: "InvalidArgument", Message: "borrado masivo", Details: mustJSON(map[string]any{"reason": "mass_delete", "deleted": gone, "lost": gone, "base_files": len(cur)})}
+	}
 	if args["dry_run"] == true {
 		mine, later := map[string]bool{}, []any{}
 		for _, c := range j.changes(tx) {
@@ -225,5 +234,34 @@ func TestRevertirRetenidoSinPermisoYJigViejo(t *testing.T) {
 	edNoCambio(t, toy, 2)
 	if n := len(toy.revertsSent()); n != before {
 		t.Errorf("sin sesión llegó algo a jig: %d", n-before)
+	}
+}
+
+// Revertir lo que añadió muchos archivos: la página dice cuáles se borran y, confirmada así, entra aunque jig lo frene.
+func TestRevertirBorradoMasivo(t *testing.T) {
+	e, toy := newEdEnv(t)
+	toy.mu.Lock()
+	next := edClone(toy.trees[toy.tip()])
+	next["datos/a.csv"], next["datos/b.csv"], next["datos/c.csv"] = "1\n", "2\n", "3\n"
+	n := toy.push("eva", "sube los datos", next)
+	toy.brake = 1
+	toy.mu.Unlock()
+	page := "/equipo/jig/cambio/" + strconv.Itoa(n) + "/revertir"
+
+	expect(t, e.get(t, page), 200, "Archivos que se borran", "Confirmar borra 3 archivos", "datos/a.csv", "datos/c.csv", `name="borrado"`)
+	expect(t, e.get(t, "/equipo/jig/revertir-varios?cambios=%40"+strconv.Itoa(n)), 200, "Confirmar borra 3 archivos", `name="borrado"`)
+	// Un envío que no vio la lista no salta el freno de jig.
+	expect(t, e.postForm(t, page, revForm("sobran")), http.StatusConflict, "borra muchos archivos")
+	if sent := toy.revertsSent(); len(sent) != 0 {
+		t.Fatalf("sin confirmar no entra nada: %v", sent)
+	}
+	form := revForm("sobran")
+	form.Set("borrado", "si")
+	edRedirect(t, e.postForm(t, page, form), "/equipo/jig/cambio/"+strconv.Itoa(n+1))
+	if sent := toy.revertsSent(); len(sent) != 1 || sent[0]["allow_mass_delete"] != true {
+		t.Fatalf("lo mandado a jig: %v", sent)
+	}
+	if _, has := toy.file(n+1, "datos/a.csv"); has {
+		t.Error("datos/a.csv debía borrarse")
 	}
 }

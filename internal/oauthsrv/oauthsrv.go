@@ -69,6 +69,8 @@ type Service struct {
 	Issuer string
 	// Allow limita las peticiones por IP a los endpoints /oauth/*; nil no limita. Al negar dice qué tope es (over) y cuánto falta.
 	Allow func(ip string) (over string, retry time.Duration, ok bool)
+	// Granted apunta una concesión buena de esa cuenta: no cuenta contra la dirección. nil: no hace nada.
+	Granted func(ctx context.Context, ip, account string)
 	// DynamicForced es JIGHUB_OAUTH_DYNAMIC_REGISTRATION; nil deja la decisión al interruptor de /admin (ver
 	// DynamicRegistrationOpen).
 	DynamicForced  *bool
@@ -86,6 +88,8 @@ type Service struct {
 	au    *audit.Recorder
 	now   func() time.Time
 	fails *failLimiter
+	// idleTold son las sesiones de runner a las que ya se les dijo que no les queda ningún proyecto (dispositivo.go).
+	idleTold sync.Map
 }
 
 // New crea el servicio. issuer es JIGHUB_BASE_URL.
@@ -140,6 +144,8 @@ type Error struct {
 	Desc   string
 	// Retry, en un tope por tiempo: cuánto falta para que vuelva a caber (Retry-After).
 	Retry time.Duration
+	// commit: el fallo deja cambios que hay que guardar (un runner que jig revocó queda revocado también aquí).
+	commit bool
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Desc }

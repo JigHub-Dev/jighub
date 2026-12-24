@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/claves"
 	"jighub/internal/issues"
 	"jighub/internal/porrevisar"
 	"jighub/internal/store"
@@ -264,7 +265,7 @@ func (l *loader) waiting(ctx context.Context, user uuid.UUID, ids []uuid.UUID, a
 			continue
 		}
 		if project := l.name(ctx, x.ProjectID); project != "" {
-			out.Questions = append(out.Questions, Question{ID: x.ID, Project: project, Agent: x.Agent, Text: x.Question, Blocked: x.Blocked, At: x.CreatedAt.Time})
+			out.Questions = append(out.Questions, Question{ID: x.ID, Project: project, Agent: x.Agent, Text: claves.Redact(x.Question), Blocked: x.Blocked, At: x.CreatedAt.Time})
 		}
 	}
 	proposals, err := l.q.TodayProposals(ctx, store.TodayProposalsParams{UserID: user, Projects: ids, MaxRows: ListMax + 1})
@@ -306,8 +307,8 @@ func (l *loader) proceeded(ctx context.Context, user uuid.UUID, ids []uuid.UUID,
 	out.MoreProceeded = len(rows) > ListMax
 	for _, x := range rows[:min(len(rows), ListMax)] {
 		if project := l.name(ctx, x.ProjectID); project != "" {
-			out.Proceeded = append(out.Proceeded, Question{ID: x.ID, Project: project, Agent: x.Agent, Text: x.Question, Blocked: x.Blocked,
-				At: x.CreatedAt.Time, IfNoAnswer: x.Fallback, Closed: x.ClosedAt.Time})
+			out.Proceeded = append(out.Proceeded, Question{ID: x.ID, Project: project, Agent: x.Agent, Text: claves.Redact(x.Question), Blocked: x.Blocked,
+				At: x.CreatedAt.Time, IfNoAnswer: claves.Redact(x.Fallback), Closed: x.ClosedAt.Time})
 		}
 	}
 	return nil

@@ -13,6 +13,7 @@ import (
 	"jighub/internal/avisoref"
 	"jighub/internal/declarado"
 	"jighub/internal/enclaro"
+	"jighub/internal/firmado"
 	"jighub/internal/terminalid"
 )
 
@@ -225,6 +226,7 @@ type cambio struct {
 	} `json:"paths"`
 	PathsTotal       int `json:"paths_total"`
 	declarado.Campos     // solo en un cambio subido con jig
+	firmado.Otros        // en lo unido desde una propuesta
 }
 
 func (p *peticion) cambios() error {
@@ -255,7 +257,7 @@ func (p *peticion) cambios() error {
 		vacio += "\n" + pistaRuta(p.args[0], ruta)
 	}
 	return lista(p, base+"/changes", q, vacio, func(c cambio) {
-		p.di("%s", partes("@"+n10(c.Tx), fecha(c.CreatedAt), linea(c.Agent), linea(c.Motive), enClaraF(c.Review), deQueEs(c.Area), strings.TrimSpace(c.Marcas())))
+		p.di("%s", partes("@"+n10(c.Tx), fecha(c.CreatedAt), linea(c.Junto(c.Agent)), linea(c.Motive), enClaraF(c.Review), deQueEs(c.Area), strings.TrimSpace(c.Marcas())))
 		for _, f := range c.Paths {
 			p.di("  %s", partes(linea(f.Op), linea(f.Path)))
 		}

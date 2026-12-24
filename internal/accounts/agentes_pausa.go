@@ -62,6 +62,7 @@ func (s *Service) PauseAgent(ctx context.Context, c Caller, agent store.User, re
 	if utf8.RuneCountInString(reason) > MaxPauseReason {
 		return invalid("El motivo admite hasta %d caracteres.", MaxPauseReason)
 	}
+	reason = redactReason(reason)
 	if agent.DisabledAt.Valid {
 		return conflict("@%s está desactivado: ya no puede nada.", agent.Handle)
 	}

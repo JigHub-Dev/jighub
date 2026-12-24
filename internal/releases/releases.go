@@ -161,6 +161,20 @@ type Item struct {
 	// UndoneBy es el @N que lo dejó sin efecto dentro del rango (solo en Summary.Undone); UndoneByTrunk, su tronco si no es principal.
 	UndoneBy      uint64 `json:"undone_by,omitempty"`
 	UndoneByTrunk string `json:"undone_by_trunk,omitempty"`
+	// Declared: subido con jig desde otro jig; agente, motivo y At son los del origen y aquí no se comprobó nada.
+	Declared bool       `json:"declared,omitempty"`
+	At       *time.Time `json:"at,omitempty"` // solo de lo declarado
+}
+
+func (it *Item) declare(r store.TrunkIndex) {
+	if !r.DeclaredAt.Valid {
+		return
+	}
+	it.Declared = true
+	if r.LandedAt.Valid {
+		t := r.LandedAt.Time
+		it.At = &t
+	}
 }
 
 // TaskGroup son los cambios de una misma tarea.
@@ -198,7 +212,7 @@ type Summary struct {
 }
 
 // Summarize arma el resumen de los cambios (from, to] de principal. Excluye las reversiones, las propuestas de deshacer y los
-// imports. Lo deshecho dentro del rango va en `Undone`; en `Reverted` se cuenta lo revertido después del corte. Los cambios sin
+// imports; lo subido con jig cuenta, marcado como declarado. Lo deshecho dentro del rango va en `Undone`; en `Reverted` se cuenta lo revertido después del corte. Los cambios sin
 // tarea van al final.
 func (s *Service) Summarize(ctx context.Context, p store.Project, cp conv.Project, from, to uint64) (Summary, error) {
 	return s.summarize(ctx, p, cp, span{segments: []segment{{trunk: trunks.Principal, from: from, to: to}}}, from, to)
@@ -255,6 +269,7 @@ func (s *Service) summarize(ctx context.Context, p store.Project, cp conv.Projec
 				if r.Human != nil {
 					it.Human = *r.Human
 				}
+				it.declare(r)
 				sum.Undone = append(sum.Undone, it)
 			}
 			continue
@@ -288,6 +303,7 @@ func (s *Service) summarize(ctx context.Context, p store.Project, cp conv.Projec
 		if r.Human != nil {
 			it.Human = *r.Human
 		}
+		it.declare(r)
 		for _, l := range lbl[strconv.FormatInt(r.Tx, 10)] {
 			it.Labels = append(it.Labels, l.Name)
 			c := labelN[l.Name]
@@ -554,6 +570,10 @@ type Input struct {
 func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, tip uint64, in Input) (Release, error) {
 	tag := strings.TrimSpace(in.Tag)
 	if err := trunks.ValidMarkerName(tag); err != nil {
+		// «1.0.0» es lo que se suele escribir: se dice cómo, no solo la regla.
+		if tag != "" && tag[0] >= '0' && tag[0] <= '9' && trunks.ValidMarkerName("v"+tag) == nil {
+			return Release{}, bad(badTag, "la etiqueta de una versión empieza con una letra: prueba «v%s»", tag)
+		}
 		return Release{}, bad(badTag, "%v", err)
 	}
 	if reservedTags[tag] {
@@ -857,6 +877,9 @@ func (s *Service) edited(ctx context.Context, p store.Project, rel Release, who 
 	}
 }
 
+// publishedStays es la negativa a borrar una publicada, con lo que sí se puede hacer.
+const publishedStays = "Una versión publicada no se borra: su marcador fijo no se reutiliza. Si tiene un fallo grave, se retira (en jh, «jh version retirar»)."
+
 // DeleteDraft borra un borrador (una versión publicada no se borra: su marcador es para siempre).
 func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.Actor, tag string) error {
 	defer s.lockTag(p.ID, tag)() // no borra un borrador que se está publicando: su marcador quedaría suelto
@@ -877,7 +900,7 @@ func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.A
 		return s.trash(ctx, who, what, func(ctx context.Context, q *store.Queries) error {
 			n, err := q.DeleteDraftRelease(ctx, rel.ID)
 			if err == nil && n == 0 {
-				return fail("Una versión publicada no se borra: su marcador fijo no se reutiliza.")
+				return fail(publishedStays)
 			}
 			return err
 		})
@@ -887,7 +910,7 @@ func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.A
 		return err
 	}
 	if n == 0 {
-		return fail("Una versión publicada no se borra: su marcador fijo no se reutiliza.")
+		return fail(publishedStays)
 	}
 	_ = os.RemoveAll(filepath.Join(s.dir, "releases", p.ID.String(), rel.ID.String())) // adjuntos subidos al borrador
 	return nil

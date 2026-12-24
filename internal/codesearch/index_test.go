@@ -187,19 +187,19 @@ func caseIndexOmitsBinaryMinifiedAndReportsThem(t *testing.T, pool *pgxpool.Pool
 func caseIndexIsByContentAndIncremental(t *testing.T, pool *pgxpool.Pool) {
 	f := newFixture(t, pool)
 	f.index(t, 1)
-	before := f.fj.Calls("cat")
+	before := f.fj.Contents()
 	_, pr := f.index(t, 2)
 	if !pr.Done() {
 		t.Fatalf("%+v", pr)
 	}
 	// de @1 a @2 solo cambiaron a.go y nuevo.go: solo esos dos contenidos se piden a jigd
-	if got := f.fj.Calls("cat") - before; got != 2 {
+	if got := f.fj.Contents() - before; got != 2 {
 		t.Errorf("lecturas de contenido al pasar a @2 = %d, se esperaban 2", got)
 	}
 	// un tercer pase no lee nada
-	before = f.fj.Calls("cat")
+	before = f.fj.Contents()
 	f.index(t, 2)
-	if got := f.fj.Calls("cat") - before; got != 0 {
+	if got := f.fj.Contents() - before; got != 0 {
 		t.Errorf("un árbol ya indexado no debe leer nada, leyó %d", got)
 	}
 }
@@ -217,7 +217,7 @@ func caseIndexLargeFilesAreSkippedWithoutReading(t *testing.T, pool *pgxpool.Poo
 	if err != nil || !pr.Done() || pr.Omitted.Large != 1 {
 		t.Fatalf("%+v %v", pr, err)
 	}
-	if got := fj.Calls("cat"); got != 1 {
+	if got := fj.Contents(); got != 1 || fj.Calls("cat") != 0 {
 		t.Errorf("solo a.txt se lee: lecturas = %d", got)
 	}
 }

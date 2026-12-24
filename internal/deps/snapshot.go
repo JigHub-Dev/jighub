@@ -144,6 +144,10 @@ func (s *Service) Snapshot(ctx context.Context, read Lister, p store.Project, tr
 			continue
 		case jigd.IsNotFound(err):
 			continue
+		case jigd.IsUnsupportedFile(err):
+			file.Error = "No se puede leer: es un enlace simbólico o no es texto."
+			out.Files = append(out.Files, file)
+			continue
 		case err != nil:
 			return out, fmt.Errorf("dependencias de %s: %s en @%d: %w", p.Slug, f.path, f.tx, err)
 		}

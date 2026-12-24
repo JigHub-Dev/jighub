@@ -656,8 +656,12 @@ func (s *Service) trunkChecks(ctx context.Context, p store.Project, pr Proposal,
 		case have:
 			why = "Su tronco " + row.Name + " se cerró; al subir una versión se crea el siguiente."
 		}
-		why += alUnir(s.quienPrueba(ctx, p, ""))
-		return []Check{{Name: "verde", State: "pending", Title: "Verificación previa", Detail: why}}
+		quien, state := s.quienPrueba(ctx, p, ""), "pending"
+		// Recién abierta o en borrador, sin quien pruebe no hay resultado que esperar: como con el tronco ya creado.
+		if attempt == nil && (quien == jigd.PruebasNadie || quien == jigd.PruebasAMano || quien == jigd.PruebasAlConectar) {
+			state = "info"
+		}
+		return []Check{{Name: "verde", State: state, Title: "Verificación previa", Detail: why + alUnir(quien)}}
 	}
 	var out []Check
 	det, err := s.trunkDetail(ctx, p.JigdProject, row.Name)

@@ -118,6 +118,9 @@ func (s *Service) ResolveSource(ctx context.Context, p store.Project, u store.Us
 		return nil, fail("No se pudo leer el derivado ahora. Espera un momento y vuelve a enviarlo.")
 	}
 	src.To = lr.Tip
+	if ask.From == nil && src.To <= src.From {
+		return nil, fail("No hay nada que proponer: tu derivado no tiene cambios después de @%d. Entra tu cambio en él y vuelve a proponer.", src.From)
+	}
 	return src, nil
 }
 

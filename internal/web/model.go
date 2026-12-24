@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/autoria"
 	"jighub/internal/deployments"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
@@ -44,7 +45,19 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status,
 		st.Prueba = jigd.QuienPrueba(ctx, v, err, runners.TestersOf(s.q), p.ID)
 		if err == nil {
 			st.VerifyOn = v.Enabled
-			st.Held = len(v.Held)
+			for _, h := range v.Held {
+				if h.RevertedBy != 0 {
+					st.Back++
+				} else {
+					st.Held++
+				}
+				if h.StillRed {
+					if st.Red == nil {
+						st.Red = map[uint64]bool{}
+					}
+					st.Red[h.Tx] = true
+				}
+			}
 			st.VerifyMode = v.Mode
 			for _, r := range v.Reverts {
 				st.Reverts[r.Tx] = r.RevertTx
@@ -93,6 +106,12 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 	}
 	var rows []store.TrunkIndex
 	var err error
+	var proposed map[uint64]bool // lo que propuso el agente filtrado: también es suyo
+	if agent != "" {
+		if proposed, err = autoria.Propuestos(ctx, s.q, p.ID, agent); err != nil {
+			return vbase.TrunkPage{}, err
+		}
+	}
 	// Sin filtros las páginas son bloques alineados a múltiplos de trunkPageSize: un bloque por debajo de la punta no cambia nunca.
 	aligned := only == nil && agent == ""
 	from := ((to-1)/trunkPageSize)*trunkPageSize + 1
@@ -101,7 +120,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 	} else if only != nil {
 		rows, err = s.q.ListTrunkByTxs(ctx, store.ListTrunkByTxsParams{ProjectID: p.ID, Column2: only, Tx: int64(to), Limit: trunkPageSize + 1})
 	} else if agent != "" {
-		rows, err = s.q.ListTrunkByAgent(ctx, store.ListTrunkByAgentParams{ProjectID: p.ID, Tx: int64(to), Agent: agent, Limit: trunkPageSize + 1})
+		rows, err = s.q.ListTrunkByAgent(ctx, store.ListTrunkByAgentParams{ProjectID: p.ID, Tx: int64(to), Agent: agent, Proposed: autoria.EnLista(proposed), Limit: trunkPageSize + 1})
 	} else {
 		rows, err = s.q.ListTrunk(ctx, store.ListTrunkParams{ProjectID: p.ID, Tx: int64(to), Limit: trunkPageSize + 1})
 	}
@@ -109,6 +128,8 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		return vbase.TrunkPage{}, err
 	}
 	page := vbase.TrunkPage{Agent: agent}
+	// La lista por @N no mira el agente: se cruza aquí, contando a quien propuso y a quien unió.
+	byAgent := only != nil && agent != ""
 	if len(rows) > trunkPageSize {
 		page.NextTo = uint64(rows[trunkPageSize-1].Tx) - 1
 		rows = rows[:trunkPageSize]
@@ -126,6 +147,9 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		}
 	}
 	for _, r := range rows {
+		if byAgent && !strings.EqualFold(r.Agent, agent) && !proposed[uint64(r.Tx)] {
+			continue
+		}
 		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
 		row := vbase.TrunkRow{
 			Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
@@ -140,6 +164,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		page.Rows = append(page.Rows, row)
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(page.Rows, trunkMotive)...)
+	s.signTrunk(ctx, p.ID, page.Rows)
 	page.Total, _ = s.q.CountTrunk(ctx, p.ID)
 	return page, nil
 }
@@ -179,6 +204,7 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st vbase.Statu
 	}
 	c := vbase.Change{Show: show, State: st.StateOf(show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
 	c.LinksOut, c.LinksIn = slices.Clone(c.LinksOut), slices.Clone(c.LinksIn) // lo de jig está en la caché
+	c.LinksIn = sinLoteRepetido(c.LinksOut, c.LinksIn)
 	link := func(l *jigd.Link) *string { return &l.Motive }
 	c.Message = mensaje.Cuerpo(c.Show.Motive)
 	s.titleMotives(ctx, p.ID, append(append(motiveFields(c.LinksOut, link), motiveFields(c.LinksIn, link)...), &c.Show.Motive)...)
@@ -237,4 +263,12 @@ func compactJSON(raw json.RawMessage) string {
 		return ""
 	}
 	return s
+}
+
+// sinLoteRepetido quita de los que entran el «mismo lote» que ya está en los que salen: jig lo apunta en los dos
+// sentidos y se leería dos veces.
+func sinLoteRepetido(out, in []jigd.Link) []jigd.Link {
+	return slices.DeleteFunc(in, func(l jigd.Link) bool {
+		return l.Kind == "batch_with" && slices.ContainsFunc(out, func(o jigd.Link) bool { return o.Kind == l.Kind && o.Tx == l.Tx })
+	})
 }

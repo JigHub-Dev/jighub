@@ -45,5 +45,5 @@ func (c *Client) Vista(ctx context.Context, project string) string {
 
 // tapar marca las claves del motivo y la tarea de una respuesta, si quien mira no es miembro.
 func (c *Client) tapar(ctx context.Context, project string, out any) {
-	tapado.Campos(out, func() bool { return c.deFuera(ctx, project) }, "motive", "task", "lastmotive", "notes")
+	tapado.Campos(out, func() bool { return c.deFuera(ctx, project) }, "motive", "task", "lastmotive", "notes", "backpaths")
 }

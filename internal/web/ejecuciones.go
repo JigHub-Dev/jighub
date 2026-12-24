@@ -413,7 +413,7 @@ func (s *Server) taskOutboxError(w http.ResponseWriter, status int, msg string) 
 
 // taskBox comprueba el token del trabajo y la prueba DPoP, y que la clave sea la de la máquina que tiene ese trabajo. Si no, ya
 // respondió. done: la ejecución terminó y todo lo demás cuadraba con el token.
-func (s *Server) taskBox(w http.ResponseWriter, r *http.Request, askJig bool) (ctx context.Context, box tasks.Box, done, ok bool) {
+func (s *Server) taskBox(w http.ResponseWriter, r *http.Request) (ctx context.Context, box tasks.Box, done, ok bool) {
 	ctx = r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	runs := s.TaskRuns()
@@ -432,7 +432,7 @@ func (s *Server) taskBox(w http.ResponseWriter, r *http.Request, askJig bool) (c
 		return ctx, box, false, false
 	}
 	if err == nil {
-		ctx, box, err = runs.Open(ctx, id, jkt, askJig)
+		ctx, box, err = runs.Open(ctx, id, jkt)
 	}
 	switch {
 	case errors.Is(err, tasks.ErrNotYours):
@@ -449,8 +449,7 @@ func (s *Server) taskBox(w http.ResponseWriter, r *http.Request, askJig bool) (c
 }
 
 func (s *Server) taskOutboxSecrets(w http.ResponseWriter, r *http.Request) {
-	// Los secretos preguntan siempre a jig quién tiene el trabajo.
-	ctx, box, done, ok := s.taskBox(w, r, true)
+	ctx, box, done, ok := s.taskBox(w, r)
 	if done {
 		s.taskOutboxError(w, http.StatusConflict, "La ejecución ya terminó.")
 		return
@@ -474,7 +473,7 @@ func (s *Server) taskOutboxSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) taskOutboxLog(w http.ResponseWriter, r *http.Request) {
-	ctx, box, done, ok := s.taskBox(w, r, false)
+	ctx, box, done, ok := s.taskBox(w, r)
 	if done {
 		s.writeJSON(w, http.StatusOK, map[string]bool{"stop": true})
 		return
@@ -500,7 +499,7 @@ func (s *Server) taskOutboxLog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) taskOutboxFile(w http.ResponseWriter, r *http.Request) {
-	ctx, box, done, ok := s.taskBox(w, r, false)
+	ctx, box, done, ok := s.taskBox(w, r)
 	if done {
 		s.taskOutboxError(w, http.StatusConflict, "La ejecución ya terminó.")
 		return

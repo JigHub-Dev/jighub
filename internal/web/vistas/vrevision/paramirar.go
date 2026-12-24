@@ -204,8 +204,8 @@ func KindLabel(k string) (string, string) {
 		return "Recordatorio", "clock"
 	case "agente-atascado":
 		return "Agente atascado", "circle-pause"
-	case "tope-agente":
-		return "Agente parado por un tope", "circle-pause"
+	case "tope-agente": // el mismo tipo avisa de un tope, de una parada hecha por una persona y de una pausa
+		return "Parada de agentes", "circle-pause"
 	case "presupuesto":
 		return "Presupuesto de tokens", "chart-column"
 	case "version-nueva":

@@ -46,6 +46,9 @@ func (e shapeError) Error() string { return e.field + " es " + e.expected }
 
 var errExtraBody = errors.New("sobra algo después del cuerpo")
 
+// msgNUL es el «no» a un texto con U+0000: la base no lo guarda y sin esto la escritura acababa en un 500.
+const msgNUL = "El texto trae un carácter nulo (U+0000), que no se puede guardar: quítalo y repite. Suele colarse al pegar la salida de un programa o un archivo binario."
+
 // msgBadPath es el «no» a una ruta de archivo que cleanPath no admite, venga de donde venga.
 const msgBadPath = "path no es una ruta válida: va desde la raíz del proyecto, con «/» y sin tramos «.», «..» ni vacíos."
 
@@ -65,6 +68,10 @@ func decodeFrom(w http.ResponseWriter, r *http.Request, src io.Reader, v any, ru
 		dec.DisallowUnknownFields()
 	}
 	err := dec.Decode(v)
+	if err == nil && pos.nul {
+		fail(w, http.StatusUnprocessableEntity, "invalid", msgNUL)
+		return false
+	}
 	if err == nil || rules.optional && errors.Is(err, io.EOF) {
 		return true
 	}
@@ -315,6 +322,29 @@ type posReader struct {
 	lines  int   // saltos de línea en ellos
 	col    int   // bytes desde el último de esos saltos
 	window []byte
+
+	nul    bool // vino un \u0000 en algún texto
+	escape bool // el byte anterior abre una secuencia de escape
+	zeros  int  // ceros vistos de un \u, más uno; 0 fuera de él
+}
+
+// seekNUL busca el escape \u0000 (un NUL suelto ya es un JSON inválido), aunque llegue partido entre dos lecturas.
+func (p *posReader) seekNUL(b []byte) {
+	for _, c := range b {
+		switch {
+		case p.zeros > 0 && c == '0':
+			if p.zeros++; p.zeros == 5 {
+				p.nul, p.zeros = true, 0
+			}
+		case p.escape:
+			p.escape = false
+			if c == 'u' {
+				p.zeros = 1
+			}
+		default:
+			p.zeros, p.escape = 0, c == '\\'
+		}
+	}
 }
 
 const (
@@ -331,6 +361,7 @@ func (p *posReader) Read(b []byte) (int, error) {
 			p.window = p.window[:copy(p.window, p.window[drop:])]
 		}
 		p.window = append(p.window, b[:n]...)
+		p.seekNUL(b[:n])
 	}
 	return n, err
 }

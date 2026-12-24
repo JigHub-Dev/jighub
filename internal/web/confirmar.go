@@ -251,12 +251,16 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 // ---- con passkey ----
 
 func (s *Server) confirmPasskeyBegin(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	if s.rateLimited(w, r) {
+	if s.ownLimited(w, r, u) {
 		return
 	}
 	id, assertion, err := s.auth.BeginConfirmPasskey(r.Context(), u.ID, sessionToken(r))
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "No pudimos pedir tu passkey."})
+		msg := "No pudimos pedir tu passkey."
+		if errors.Is(err, auth.ErrSinPasskeys) {
+			msg = err.Error()
+		}
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 5*time.Minute)
@@ -264,7 +268,7 @@ func (s *Server) confirmPasskeyBegin(w http.ResponseWriter, r *http.Request, u s
 }
 
 func (s *Server) confirmPasskeyFinish(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if s.rateLimited(w, r) {
+	if s.ownLimited(w, r, u) {
 		return
 	}
 	id, err := s.ceremonyID(r)

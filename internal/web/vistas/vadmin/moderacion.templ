@@ -26,7 +26,7 @@ templ ReportPage(vm ReportFormVM) {
 						</label>
 					}
 				</fieldset>
-				@ui.TextArea(ui.FieldProps{ID: "detalle", Name: "detalle", Label: "Qué pasó", Optional: true, Rows: 5, Hint: "Una frase basta. Si es un secreto, no lo pegues aquí: di dónde está."})
+				@ui.TextArea(ui.FieldProps{ID: "detalle", Name: "detalle", Label: "Qué pasó", Optional: true, Rows: 5, MaxLength: 2000, Hint: "Una frase basta. Si es un secreto, no lo pegues aquí: di dónde está."})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Enviar el reporte", Icon: "flag", Type: "submit"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Back})
@@ -243,7 +243,7 @@ templ ModerationPage(vm vbase.ModerationVM) {
 								</label>
 								@durationSelect("plazo", "bl-plazo", community.LimitDurations)
 							</div>
-							@ui.TextArea(ui.FieldProps{ID: "bl-nota", Name: "nota", Label: "Nota para la persona", Rows: 3, Required: true, Hint: "Qué pasó y qué se espera de ahora en adelante. La lee la persona y puede apelar. El plazo solo vale para el límite."})
+							@ui.TextArea(ui.FieldProps{ID: "bl-nota", Name: "nota", Label: "Nota para la persona", Rows: 3, MaxLength: 1000, Required: true, Hint: "Qué pasó y qué se espera de ahora en adelante. La lee la persona y puede apelar. El plazo solo vale para el límite."})
 							<div class="form-acciones">
 								@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Aplicar la sanción", Icon: "gavel", Type: "submit"})
 							</div>

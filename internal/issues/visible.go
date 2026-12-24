@@ -121,7 +121,7 @@ var syntax = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)^[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[[ xX]\]`),
 	regexp.MustCompile(`(?m)^[ \t>]*\d{1,9}[.)](?:[ \t]|$)`),
 	regexp.MustCompile(`(?i)\[!(?:note|tip|important|warning|caution)\]`),
-	regexp.MustCompile("(?im)(?:```|~~~)[ \t]*(?:go|rust|js|javascript|jsx|ts|typescript|tsx|json|yaml|yml|toml|sh|bash|zsh|shell|console|text|txt|log|sql|html|css|diff|python|py|java|kotlin|swift|c|cpp|ruby|php|xml|markdown|md|dockerfile|makefile)[ \t\r]*$"),
+	regexp.MustCompile("(?im)(?:```|~~~)[ \t]*(?:go|rust|js|javascript|jsx|ts|typescript|tsx|json|yaml|yml|toml|sh|bash|zsh|shell|console|text|txt|log|sql|html|css|diff|python|py|java|kotlin|swift|c|cpp|ruby|php|xml|markdown|md|dockerfile|makefile|suggestion)[ \t\r]*$"),
 	regexp.MustCompile(`(?m)^[ \t>]*:::[ \t]*details\b`),
 	regexp.MustCompile(`(?i)</?(?:br|b|i|u|p|em|strong|sub|sup|kbd|del|ins|details|summary)[ \t]*/?>`),
 }
@@ -292,6 +292,12 @@ func shownText(page string, link func(b *bytes.Buffer, start int, href string) (
 			}
 			switch name {
 			case "code":
+				// La marca de una sugerencia dice que se puede aplicar.
+				if attr["class"] == "language-suggestion" && code == b.Len() && bytes.HasSuffix(b.Bytes(), []byte("```\n")) {
+					b.Truncate(b.Len() - 1)
+					b.WriteString("suggestion\n")
+					code = b.Len()
+				}
 				if mermaid = attr["class"] == "language-mermaid"; mermaid {
 					b.WriteString("[diagrama: ver la ficha]")
 					drawn = true

@@ -61,3 +61,15 @@ func TestOrdenContribuir(t *testing.T) {
 		t.Errorf("proyecto raro: %d %q", code, vista)
 	}
 }
+
+func TestContribuirDiceComoProponerSinDerivar(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"proposals_who":"abierto","route":"propose","files":[],"templates":[],"participation":{}}`)
+	}))
+	defer srv.Close()
+	code, out, errs := correr(conSesion(t, srv.URL), "contribuir", "o/p")
+	if code != salidaBien || !strings.Contains(out, "Sin ella: jh propuesta abrir o/p --titulo T") {
+		t.Errorf("contribuir sin poder entrar: %d %s %s", code, out, errs)
+	}
+}

@@ -26,7 +26,7 @@ creada=0
 listado=""
 limpiar() {
   if [ "$creada" = 1 ]; then
-    psql -d postgres -X -c "drop database if exists \"$prueba\" with (force)" >/dev/null 2>&1 || log "OJO: borra a mano la base «$prueba»"
+    psql -d postgres -X -c "drop database if exists \"$prueba\" with (force)" >/dev/null 2>&1 || log "OJO: borra a mano la base «${prueba}»"
   fi
   [ -z "$listado" ] || rm -f "$listado"
 }

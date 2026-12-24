@@ -47,6 +47,8 @@ type RevertManyVM struct {
 	AddAll                      string // la selección más todo lo posterior que choca o no se sabe
 	Zones                       []string
 	Reason, Key, Seen           string
+	// Deletes son los archivos que quita el lote: se enseñan antes de confirmar.
+	Deletes []string
 }
 
 // VariosDoneVM es lo que pasó al confirmar.

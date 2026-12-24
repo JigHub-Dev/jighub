@@ -169,7 +169,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	in.JigdName = s.jigdName(org, slug)
 	// Si jighub se reinició con esta copia a medias, su reserva sigue viva hasta que vence (reservas.TTL) y pedirla ya daría el
 	// nombre por ocupado. Se espera: vencida, se recupera lo que jig haya copiado.
-	mine, err := s.q.OwnCopyReservationLive(dest, store.OwnCopyReservationLiveParams{OrgID: org.ID, Slug: slug, JigdProject: in.JigdName, RequestedBy: &u.ID, OriginProjectID: &p.ID})
+	mine, err := s.q.OwnCopyReservationLive(dest, store.OwnCopyReservationLiveParams{OrgID: org.ID, Slug: slug, RequestedBy: &u.ID, OriginProjectID: &p.ID})
 	if err != nil {
 		return jobs.CopyResult{}, nil, err
 	}

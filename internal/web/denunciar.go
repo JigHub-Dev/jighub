@@ -65,7 +65,7 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vm := s.publicReportVM(r)
-	vm.Address, vm.Reason, vm.Detail, vm.Contact = formVal(r, "direccion"), formVal(r, "motivo"), formVal(r, "detalle"), vadmin.ClipStr(formVal(r, "contacto"), 200)
+	vm.Address, vm.Reason, vm.Detail, vm.Contact = formVal(r, "direccion"), formVal(r, "motivo"), strings.TrimSpace(formText(r, "detalle")), vadmin.ClipStr(formVal(r, "contacto"), 200)
 	again := func(msg string) {
 		vm.Error = msg
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.PublicReportPage(vm))

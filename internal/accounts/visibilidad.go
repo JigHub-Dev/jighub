@@ -121,8 +121,9 @@ func (s *Service) writeVisibility(ctx context.Context, actor, jigdProject string
 			return // no hay nada que cerrar, y abrir no se abre sin comprobar: jig se deja como está
 		}
 		public = reads && verified && allPublic(rows)
+		publicProject := s.publicProject(verified, doubt, rows)
 		sent, open = true, open || public
-		if err = s.sinkPublic(ctx, actor, jigdProject, public); err != nil {
+		if err = s.sinkAccess(ctx, actor, jigdProject, public, publicProject); err != nil {
 			return
 		}
 		open = public
@@ -132,7 +133,7 @@ func (s *Service) writeVisibility(ctx context.Context, actor, jigdProject string
 		if reads, err = politica.PublicReads(ctx, s.q); err != nil {
 			return
 		}
-		if public == (reads && verified && allPublic(rows)) {
+		if public == (reads && verified && allPublic(rows)) && (publicProject == nil || *publicProject == (verified && allPublic(rows))) {
 			err = s.q.DeletePendingClose(ctx, store.DeletePendingCloseParams{JigdProject: jigdProject, Version: seen})
 			return
 		}

@@ -45,7 +45,7 @@ func (s *Server) templateChoices(ctx context.Context, u store.User, actor authz.
 
 func (s *Server) renderFromTemplate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, val map[string]string, msg string, status int) {
 	ctx := r.Context()
-	vm := vbase.FromTemplateVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Error: msg}
+	vm := vbase.FromTemplateVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Error: msg, CanCreateOrg: s.canCreateOrg(u)}
 	vm.Vis = visOptions(val["visibilidad"])
 	var err error
 	if vm.Templates, err = s.templateChoices(ctx, u, c.Actor, val["desde"]); err != nil {

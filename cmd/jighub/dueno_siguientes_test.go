@@ -13,3 +13,10 @@ func TestElDuenoSabeComoSeguir(t *testing.T) {
 		}
 	}
 }
+
+func TestConUnaIPNoSeMandaRegistrarUnaPasskey(t *testing.T) {
+	s := ownerNextSteps("https://192.168.1.10")
+	if strings.Contains(s, "añade una passkey") || !strings.Contains(s, "jighub admin enlace") || !strings.Contains(s, "https://192.168.1.10/bienvenida") {
+		t.Errorf("siguientes pasos con una IP: %q", s)
+	}
+}

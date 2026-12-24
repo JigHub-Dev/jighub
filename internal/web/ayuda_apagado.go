@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/docs"
+	"jighub/internal/onboarding"
 	"jighub/internal/web/vistas/vcomunidad"
 )
 
@@ -19,11 +20,11 @@ type helpState struct {
 	Upload, UploadGit, caps           string
 }
 
-// uploadFromHere es lo que dicen las páginas sobre traer código; noRemote va en su lugar con jig cerrado por red.
+// uploadFromHere es lo que dicen las páginas sobre traer código; noRemote va en su lugar sin la dirección de jig para la red.
 const uploadFromHere = "El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. " +
 	"Abre [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo** y al crearlo salen las órdenes."
 
-const noRemote = "Traer un repositorio con su historia necesita que quien administra la instalación abra jig por red."
+const noRemote = "Traer un repositorio con su historia va por jig. " + onboarding.NoJigAddressAny
 
 const uploadWithout = " Mientras tanto, crea el proyecto y sube tu carpeta con «Subir archivos»: entra sin su historia."
 
@@ -102,7 +103,11 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 		if err != nil {
 			return nil, err
 		}
-		out = out.WithPage(page)
+		if out.BySlug[slug] == nil { // «solo: remoto» no viene montada en la instalación propia: WithPage no la añadiría
+			out = out.Adding(page)
+		} else {
+			out = out.WithPage(page)
+		}
 	}
 	if !st.migrateOpen {
 		raw, err := helpRaw("discusiones.md")
@@ -146,7 +151,7 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 	if st.Cloud {
 		notice := "> " + testsElsewhere + "\n"
 		if !st.Remote {
-			notice = "> " + testsElsewhere + " Trabajar desde tu máquina con `jig` llegará pronto.\n"
+			notice = "> " + testsElsewhere + " " + onboarding.NoJigAddressAny + "\n"
 		}
 		for _, slug := range []string{"tronco", "enjambre", "enjambre-de-noche", "orquestar-un-enjambre", "issues"} {
 			raw, err := helpRaw(slug + ".md")
@@ -236,7 +241,7 @@ func guideFor(guide string, st helpState) (string, error) {
 	if st.Cloud {
 		line("- **«Unir primero, probar después».**", "- **«Unir primero, probar después».** "+testsElsewhere)
 		line("| GitHub Actions |", "| GitHub Actions | `check`, `[verify]` y `@verde` | El servidor no ejecuta las pruebas. Ver [Pruebas de tu proyecto](/ayuda/pruebas-propias). |")
-		machine := "## Trabajar desde tu máquina\n\nTrabajar desde tu máquina con `jig` llegará pronto. Hoy los cambios entran desde la web: sube archivos o usa el editor.\n"
+		machine := "## Trabajar desde tu máquina\n\n" + onboarding.NoJigAddressAny + " Hoy los cambios entran desde la web: sube archivos o usa el editor.\n"
 		if st.Remote {
 			machine = "## Trabajar desde tu máquina\n\nSigue [Trabajar desde tu máquina, con tus agentes](/ayuda/tu-maquina): instala `jig`, entra con tu cuenta y haz el primer cambio.\n"
 		}

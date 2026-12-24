@@ -25,6 +25,7 @@ type maquinasResp struct {
 		CanRun         bool      `json:"can_run"`
 		SecretsAllowed bool      `json:"secrets_allowed"`
 		Labels         []string  `json:"labels"`
+		Revoked        bool      `json:"revoked"`
 	} `json:"machines"`
 	Live        bool `json:"live"`
 	OtherOnline int  `json:"other_online"`
@@ -47,12 +48,15 @@ func (p *peticion) maquinas() error {
 			case m.Online:
 				estado = "conectada"
 			}
+			if m.Revoked {
+				estado = "Revocado"
+			}
 			senal := "nunca dio señales"
 			if !m.LastSeenAt.IsZero() {
 				senal = "última señal " + m.LastSeenAt.UTC().Format("2006-01-02 15:04 UTC")
 			}
 			poder := ""
-			if !m.CanRun {
+			if !m.CanRun && !m.Revoked {
 				poder = "ya no puede correr este proyecto"
 			}
 			p.di("%s", partes(linea(m.Name), linea(m.OS), arroba(m.Owner), estado, senal, poder))

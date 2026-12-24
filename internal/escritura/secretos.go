@@ -3,32 +3,107 @@ package escritura
 // El freno de lo que parece una clave: el mismo para lo que se escribe (`Check`) y para lo que se propone.
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
+	"jighub/internal/reglaclaves"
 	"jighub/internal/secretos"
 	"jighub/internal/udiff"
 )
 
+// byName es lo que se dice de un archivo que solo se sospecha por cómo se llama.
+const byName = " (por su nombre)"
+
 // looksSecret dice dónde parece haber una clave en un archivo entero, sin su valor; vacío si no lo parece.
-func looksSecret(p string, content []byte) string {
-	if len(content) > SecretScanMax {
-		return p + " (" + Unscanned + ")"
+func looksSecret(rule reglaclaves.Rule, p string, content []byte) string {
+	if rule.AsksContent(p) {
+		if len(content) > SecretScanMax {
+			if !rule.Confirmed(p) {
+				return p + " (" + Unscanned + ")"
+			}
+		} else if where := KeyIn(rule, p, content); where != "" {
+			return where
+		}
 	}
-	if line, kind := SecretLine(p, content); line > 0 {
-		return secretAt(p, line, kind)
-	}
-	if SecretName(p) {
-		return p + " (por su nombre)"
+	if rule.AsksName(p) {
+		return p + byName
 	}
 	return ""
 }
 
-func secretAt(p string, line int, kind string) string {
+// KeyIn dice dónde está la clave escrita dentro de p que hay que frenar; vacío si ninguna. Sabiendo cómo estaba el archivo
+// (Rule.Since), solo cuenta la que se añade, como en el editor de la web y en los parches.
+func KeyIn(rule reglaclaves.Rule, p string, content []byte) string {
+	line, kind := SecretLine(p, content, rule.Except(p))
+	if line == 0 {
+		return ""
+	}
+	if old := rule.Old(p); old != nil {
+		found := secretos.Nuevos(p, old, content, rule.Except(p))
+		if len(found) == 0 {
+			return ""
+		}
+		line, kind = found[0].Linea, found[0].Parece()
+	}
+	return SecretAt(p, line, kind)
+}
+
+// Before lee cómo estaba un archivo en @base, para Rule.Since; nil si no estaba o no se pudo leer (entonces todo es nuevo).
+func Before(ctx context.Context, jd History, project string, base uint64) func(string) []byte {
+	return func(p string) []byte {
+		b, _, err := jd.ReadFile(ctx, project, base, p, SecretScanMax+1)
+		if err != nil {
+			return nil
+		}
+		return b
+	}
+}
+
+// SecretAt es cómo se dice dónde está una clave escrita dentro de un archivo.
+func SecretAt(p string, line int, kind string) string {
 	return fmt.Sprintf("%s, línea %d (parece %s)", p, line, kind)
+}
+
+// Unconfirmable es el rechazo cuando algo de lo hallado no admite confirmación: con [scan] keys = "block", una clave
+// escrita dentro de un archivo. paths y seenAt van a la par. nil si todo se puede confirmar.
+func Unconfirmable(rule reglaclaves.Rule, paths, seenAt []string) *Refusal {
+	if !rule.Strict() {
+		return nil
+	}
+	var found []string
+	var problems []Problem
+	for i, where := range seenAt {
+		if where == paths[i]+byName || where == paths[i]+" ("+Unscanned+")" {
+			continue
+		}
+		found = append(found, where)
+		problems = append(problems, Problem{paths[i], "Trae una clave escrita dentro: " + where + "."})
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	list := strings.Join(found[:min(len(found), secretsNamed)], "; ")
+	if more := len(found) - secretsNamed; more > 0 {
+		list += fmt.Sprintf("; y %d más", more)
+	}
+	no := refuse(http.StatusUnprocessableEntity, "refused", "%s", fmt.Sprintf("Con [scan] keys = \"block\" en jig.toml no entra una clave "+
+		"escrita dentro de un archivo, tampoco confirmándolo: %s. No se escribió nada: quítala (y, si es de verdad, revócala). Si es "+
+		"una falsa alarma, declárala en jig.toml con [[scan.allow]] (class = \"keys\", path = %q y reason = el porqué), haz "+
+		"entrar ese cambio y repite.", list, problems[0].Path)+rule.Note())
+	no.Problems = problems
+	return no
+}
+
+// secretsRefusal es la negativa por lo hallado: el rechazo, o lo que falta confirmar.
+func secretsRefusal(rule reglaclaves.Rule, paths, seenAt []string) *Refusal {
+	if no := Unconfirmable(rule, paths, seenAt); no != nil {
+		return no
+	}
+	return possibleSecret(paths, seenAt)
 }
 
 func possibleSecret(paths, seenAt []string) *Refusal {
@@ -38,19 +113,19 @@ func possibleSecret(paths, seenAt []string) *Refusal {
 }
 
 // ProposalSecrets es el freno de una propuesta, que llega en archivos enteros o en un parche: nil si no hay nada que confirmar.
-// Los nombres que jig no deja entrar de ninguna forma los rechaza la propuesta, con su propio porqué. Del parche solo se miran
+// Los nombres que la regla frena los rechaza la propuesta, con su propio porqué. Del parche solo se miran
 // las líneas que añade; un parche que no se lee lo rechaza también la propuesta.
-func ProposalSecrets(files []Change, patch string, allow []string) *Refusal {
+func ProposalSecrets(rule reglaclaves.Rule, files []Change, patch string, allow []string) *Refusal {
 	var paths, seenAt []string
+	rule = rule.Confirm(allow...)
 	note := func(p, where string) {
 		if where != "" && !slices.Contains(paths, p) {
 			paths, seenAt = append(paths, p), append(seenAt, where)
 		}
 	}
-	skip := func(p string) bool { return slices.Contains(allow, p) || udiff.BlockedName(p) }
 	for _, f := range files {
-		if !f.Delete && !skip(f.Path) {
-			note(f.Path, looksSecret(f.Path, f.Content))
+		if !f.Delete && !rule.Blocks(f.Path) {
+			note(f.Path, looksSecret(rule, f.Path, f.Content))
 		}
 	}
 	if patch != "" {
@@ -59,13 +134,15 @@ func ProposalSecrets(files []Change, patch string, allow []string) *Refusal {
 			parsed = nil
 		}
 		for _, f := range parsed {
-			if f.Op == "delete" || skip(f.Path) {
+			if f.Op == "delete" || rule.Blocks(f.Path) {
 				continue
 			}
-			note(f.Path, addedSecret(f.Path, f.Hunks))
+			if rule.AsksContent(f.Path) {
+				note(f.Path, addedSecret(f.Path, f.Hunks, rule.Except(f.Path)))
+			}
 			if f.Op == "add" || f.Op == "rename" {
-				if SecretName(f.Path) {
-					note(f.Path, f.Path+" (por su nombre)")
+				if rule.AsksName(f.Path) {
+					note(f.Path, f.Path+byName)
 				}
 			}
 		}
@@ -73,12 +150,12 @@ func ProposalSecrets(files []Change, patch string, allow []string) *Refusal {
 	if len(paths) == 0 {
 		return nil
 	}
-	return possibleSecret(paths, seenAt)
+	return secretsRefusal(rule, paths, seenAt)
 }
 
 // addedSecret busca una clave en las líneas que los tramos añaden, con el número de línea que tendrán. Cada tramo se mira
 // entero como queda (contexto y añadido), porque una clave privada ocupa varias líneas, y cuenta lo que toca una añadida.
-func addedSecret(p, hunks string) string {
+func addedSecret(p, hunks string, except func(string) bool) string {
 	var lines []string
 	var added []bool
 	first := 0 // la línea, en el archivo que queda, de la primera de lines
@@ -86,9 +163,9 @@ func addedSecret(p, hunks string) string {
 		if !slices.Contains(added, true) {
 			return ""
 		}
-		for _, h := range secretos.Detectar(p, []byte(strings.Join(lines, "\n"))) {
+		for _, h := range secretos.Detectar(p, []byte(strings.Join(lines, "\n")), except) {
 			if slices.Contains(added[h.Linea-1:min(h.Hasta, len(added))], true) {
-				return secretAt(p, first+h.Linea-1, h.Parece())
+				return SecretAt(p, first+h.Linea-1, h.Parece())
 			}
 		}
 		return ""

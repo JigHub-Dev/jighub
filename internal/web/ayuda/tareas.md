@@ -68,6 +68,7 @@ Una tarea con `on` o `at` **no corre sola hasta que alguien que administra acept
 - Como mucho 12 veces por hora llegan a correr por `land` o `green`: es el freno de una tarea que entra cambios y se vuelve a disparar.
 - `release` solo corre si la definición del `@N` de la versión es la misma que la de la punta.
 - En un proyecto archivado no corre nada. En un derivado, lo automático nace apagado.
+- Sin ninguna máquina registrada tampoco se lanza nada: **Tareas** lo dice, y `jh tareas` en cada tarea que corre sola.
 
 ## Límites y origen
 
@@ -110,7 +111,7 @@ Un derivado es otro proyecto: no ve los secretos ni las máquinas del original.
 
 ## La máquina
 
-Una máquina solo admite tareas si arranca con `jig runner --tasks`, y las que piden secretos, además, con `--secrets`. Las órdenes de una tarea todavía no se aíslan: hoy `--tasks` exige también `--tasks-unconfined`, así que usa una máquina o un usuario desechables. Las tareas con secretos empiezan siempre en una carpeta limpia, y toda orden recibe `JIG_PROJECT`, `JIG_TASK` y `JIG_TX`.
+Una máquina solo admite tareas si arranca con `jig runner --tasks`, y las que piden secretos, además, con `--secrets`. Las órdenes de una tarea no se aíslan: corren con todos los permisos del usuario del runner (por eso `--tasks` exige también `--tasks-unconfined`), así que usa una máquina dedicada. Las tareas con secretos empiezan siempre en una carpeta limpia, y toda orden recibe `JIG_PROJECT`, `JIG_TASK` y `JIG_TX`.
 
 La máquina envía el registro y los archivos, y pide los secretos, a la dirección de jighub. Con `https` en una dirección pública no hay que hacer nada más. En una instalación propia con dirección local o de red privada, **quien lleva la máquina** tiene que arrancarla además con `--allow-local-outbox`; `http` solo vale si jighub está en ese mismo equipo.
 

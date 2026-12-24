@@ -13,6 +13,7 @@ import (
 	"jighub/internal/escritura"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -177,16 +178,19 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	// Una versión de antes puede traer la clave que se quitó después: no vuelve sin confirmarlo.
-	if r.PostFormValue("secreto") != vm.Path {
-		var now []byte
-		if !vm.Recreates {
-			now = vm.Cur.Content
-		}
-		if where := escritura.AddedSecret(vm.Path, now, vm.Old.Content, vm.Recreates); where != "" {
-			vm.Secret = true
-			again(http.StatusUnprocessableEntity, "Todavía no se restauró: la versión de antes parece traer una clave, en "+where+". Si es de verdad, no la traigas de vuelta. Si no lo es, marca la casilla de abajo y vuelve a confirmar.")
+	var now []byte
+	if !vm.Recreates {
+		now = vm.Cur.Content
+	}
+	rule := reglaclaves.For(r.Context(), s.jd, ref.Project.JigdProject).Confirm(r.PostFormValue("secreto"))
+	if where := escritura.AddedSecret(rule, vm.Path, now, vm.Old.Content, vm.Recreates); where != "" {
+		if no := escritura.Unconfirmable(rule, []string{vm.Path}, []string{where}); no != nil {
+			again(no.Status, no.Msg)
 			return
 		}
+		vm.Secret = true
+		again(http.StatusUnprocessableEntity, "Todavía no se restauró: la versión de antes parece traer una clave, en "+where+". Si es de verdad, no la traigas de vuelta. Si no lo es, marca la casilla de abajo y vuelve a confirmar.")
+		return
 	}
 	plan := vm // quien puede entrar al tronco puede elegir proponer (accion=proponer)
 	plan.Direct = vm.Direct && r.PostFormValue("accion") != "proponer"
@@ -216,7 +220,7 @@ func (s *Server) restoreSave(ctx context.Context, ref vbase.ProjectRef, u store.
 		if err != nil {
 			return editOutcome{}, err
 		}
-		return editOutcome{Proposal: pr.Number}, nil
+		return editOutcome{Proposal: pr.Number, Already: pr.AlreadyOpen}, nil
 	}
 	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: u.Handle})
 	agent, human := s.webIdentity(ctx, u)

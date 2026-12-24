@@ -69,7 +69,7 @@ templ WelcomePage(vm WelcomeVM) {
 					</ol>
 				</section>
 			}
-			@vbase.FromYourMachine("", "")
+			@vbase.FromYourMachine(vm.User, "", "")
 			<section class="bienvenida-grupo" aria-labelledby="bg-conocer">
 				<h2 id="bg-conocer">Para conocer</h2>
 				<ul class="lista-conocer" role="list">

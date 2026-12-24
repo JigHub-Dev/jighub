@@ -114,7 +114,7 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	vm := vcomunidad.ContribVM{Page: pg, Base: ref.Base(), Quotas: community.QuotasFor(community.LevelNew)}
-	vm.CanPropose = s.can(ctx, u, authz.ProjectPropose, ref)
+	vm.CanPropose = s.can(ctx, u, authz.ProjectPropose, ref) && !vbase.ReceiveOnly(ctx)
 	switch {
 	case u == nil:
 		vm.Role = "anonimo"
@@ -148,7 +148,7 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		vm.OtherMachine = onboarding.RemoteSteps(s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)[2:4]
 	}
 	vm.TokenHref = "/ajustes/tokens?" + url.Values{"nombre": {"Propuestas a " + slug}, "permiso": {string(authz.ProjectRead), string(authz.ProjectPropose)}, "proyecto": {slug}}.Encode()
-	if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil {
+	if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil && !s.jd.ReceiveOnly(ctx, op.JigdProject) {
 		vm.OriginName = org.Slug + "/" + op.Slug
 		vm.OriginHref = vbase.ProjectRef{Org: *org, Project: *op}.Base() + "/propuestas/nueva?derivado=" + slug
 	}

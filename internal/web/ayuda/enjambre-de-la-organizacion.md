@@ -29,7 +29,7 @@ Solo aquellos de los que eres miembro. Ser dueño de la organización no añade 
 
 - Preguntas de agentes sin contestar.
 - Aprobaciones de zonas protegidas.
-- Cambios en rojo sin revertir.
+- Cambios en rojo retenidos.
 - Despliegues por aprobar.
 - Presupuestos agotados.
 - Tareas de la cola sin intentos o por volver a poner.

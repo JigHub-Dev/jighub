@@ -282,7 +282,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	if r.RequestedTokenType == TypeJWT {
 		issued = TypeJWT
 	}
-	return ExchangeResponse{AccessToken: signed, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope}, nil
+	return ExchangeResponse{AccessToken: signed, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, account: claims.UID}, nil
 }
 
 // ciHit es una política que casa y vale, con su agente y quien responde por él.

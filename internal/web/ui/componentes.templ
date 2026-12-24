@@ -392,6 +392,8 @@ type TrunkRowProps struct {
 	Tx     int
 	Agent  string
 	Motive string
+	// Aparte va junto al autor: en un cambio unido desde una propuesta, quién la unió y quién más aportó.
+	Aparte string
 	// MotiveRich, si no es nil, pinta el motivo en lugar de Motive (con sus referencias automáticas).
 	MotiveRich templ.Component
 	Href       string
@@ -481,6 +483,9 @@ templ TrunkRow(r TrunkRowProps) {
 			</div>
 			<div class="via-sub">
 				@Agent(r.Agent)
+				if r.Aparte != "" {
+					<span class="mut">{ r.Aparte }</span>
+				}
 				@TimeEl(r.When)
 				if r.Task != "" {
 					<span class="via-tarea" title="Tarea">{ r.Task }</span>
@@ -504,6 +509,8 @@ templ TrunkRow(r TrunkRowProps) {
 						@Pill("ok", "probado")
 					case "revertido":
 						@Pill("peligro", "revertido")
+					case "en-rojo":
+						@Pill("peligro", "en rojo")
 					case "reversion":
 						@PillIcon("neutro", "undo-2", "reversión de @"+itoa(r.RevertOf))
 					case "declarado":
@@ -674,6 +681,7 @@ type FieldProps struct {
 	Autocomplete string
 	List         string // id del <datalist> con sugerencias
 	Rows         int    // solo TextArea
+	MaxLength    int    // caracteres que admite el servidor; 0, sin tope en el campo
 	Required     bool
 	Optional     bool
 	Disabled     bool
@@ -699,6 +707,9 @@ func campoAttrs(p FieldProps) templ.Attributes {
 	}
 	if p.Disabled {
 		a["disabled"] = true
+	}
+	if p.MaxLength > 0 {
+		a["maxlength"] = itoa(p.MaxLength)
 	}
 	if p.AutoFocus {
 		a["autofocus"] = true

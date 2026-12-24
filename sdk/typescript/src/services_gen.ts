@@ -2927,7 +2927,7 @@ export class AccountService {
   /**
    * Tus topes de agente.
    *
-   * Los topes que te puso quien responde por ti (cambios por hora y archivos por cambio) y si ahora estás parado y por qué. Solo lectura: se cambian en la web. Si el token no es de un agente, todo a cero.
+   * Los topes que te puso quien responde por ti (cambios por hora y archivos por cambio) y si ahora estás parado y por qué. Solo lectura: se cambian en la web. Con `jig land` directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra. Si el token no es de un agente, todo a cero.
    *
    * GET /api/v1/user/limits.
    */
@@ -3037,7 +3037,7 @@ export class AccountService {
   /**
    * Cerrar todo lo de una cuenta.
    *
-   * Una persona ve lo suyo, lo de sus agentes y, si es dueña de una organización, lo de los agentes de esa organización; su token necesita `account.sessions`. El token de un agente no necesita permiso y solo alcanza lo del propio agente. Lo ajeno contesta 404, como lo que no existe. Nunca sale el valor de una credencial. Cierra sesiones, aplicaciones y tokens de tu cuenta, o del agente que digas en `account`, menos la credencial de esta petición. Los ejecutores no.
+   * Una persona ve lo suyo, lo de sus agentes y, si es dueña de una organización, lo de los agentes de esa organización; su token necesita `account.sessions`. El token de un agente no necesita permiso y solo alcanza lo del propio agente. Lo ajeno contesta 404, como lo que no existe. Nunca sale el valor de una credencial. Cierra sesiones, aplicaciones y tokens de tu cuenta, o del agente que digas en `account`, menos la credencial de esta petición. Los ejecutores no. Cerrar lo de tu cuenta no para a tus agentes: ellos y sus tokens siguen activos (se paran en /ajustes/agentes).
    *
    * POST /api/v1/user/sessions/close-all. Permiso del token: `account.sessions`.
    */
@@ -3962,7 +3962,7 @@ export class AccountService {
   /**
    * Cambiar un límite de peticiones.
    *
-   * `key` es `web`, `token`, `anonymous`, `org_agents`, `org` o `mcp`. Rige sin reiniciar (en los demás procesos, en unos 10 segundos). Pasado el límite se contesta 429 con `Retry-After`. Solo la persona que administra la instalación, con un token sin límite de proyectos ni de organizaciones, que lleve `instance.manage`.
+   * `key` es `web`, `token`, `anonymous`, `org_agents`, `org`, `mcp` o `account`. Rige sin reiniciar (en los demás procesos, en unos 10 segundos). Pasado el límite se contesta 429 con `Retry-After`. Solo la persona que administra la instalación, con un token sin límite de proyectos ni de organizaciones, que lleve `instance.manage`.
    *
    * PUT /api/v1/instance/limits/{key}. Permiso del token: `instance.manage`.
    */
@@ -5909,6 +5909,17 @@ export class ProjectsService {
   }
 
   /**
+   * Desenlazar un proyecto de su origen.
+   *
+   * Un proyecto con `receive_only` deja de recibir las subidas de `jig push` y admite cambios propios, con su historia y sus `@N`. No tiene vuelta atrás. `confirm` es el nombre del proyecto. Pide `project.archive`, marcado al crear el token o al aprobar `jh`, ser dueño y ser una persona: un agente recibe 403. Con un servidor de jig anterior a la 308, 409.
+   *
+   * POST /api/v1/projects/{org}/{project}/unlink. Permiso del token: `project.archive`.
+   */
+  async unlink(org: string, project: string, body: T.UnlinkInput, options?: RequestOptions): Promise<T.Project> {
+    return this.c.request("POST", expandPath("/api/v1/projects/{org}/{project}/unlink", { org, project }), { body }, options);
+  }
+
+  /**
    * Cambiar el nombre, la descripción o las secciones.
    *
    * `name`, `description` y `sections` (`issues`, `wiki`, `discussions`); lo que no mandes se queda como estaba. Apagar una sección no borra nada: sus rutas responden 404 `section_off` hasta que se enciende. Para `sections`, un agente necesita además `project.sections` marcado (él y quien responde por él) y no enciende una sección que guarde contenido: eso lo pide una persona.
@@ -6043,7 +6054,7 @@ export class ChangesService {
    *
    * Con `project.land` (y sin revisión exigida) entra al tronco: `tx`. Si no, con `project.propose`, queda como propuesta: `proposal`. Si una zona protegida lo retiene, 202 con `pending_approval`. Todo o nada: si algún archivo cambió después de `base_tx`, 409 `conflict` con los archivos en `error.details.conflicts` y no se escribe nada.
    *
-   * Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml`, `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Un archivo que parece guardar secretos da 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`. Un archivo de claves (`.env` y sus variantes salvo `.env.example`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) no entra tampoco así: 422 `invalid_paths` con lo que hay que hacer en `error.details.problems`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez. Si jig frena un borrado grande, 409 `mass_delete`: repite con `allow_mass_delete: true`. Si quita casi todo lo que había en un archivo que ya existía (más de 50 líneas, y queda menos del 20 %, salvo que el proyecto diga otra cosa), 409 `likely_clobber`: si es a propósito, repite con `replace` y las rutas de `error.details.set`. Para mover sin mandar el contenido, `/move`.
+   * Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml` (se cambia con una propuesta que se une), `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Un archivo que parece guardar secretos da 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`. Un archivo de claves (`.env` y sus variantes salvo `.env.example`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) se rige por `[scan]` de `jig.toml`: en un proyecto anterior a las reglas, o con `block`, no entra tampoco así (422 `invalid_paths` o `refused`, con cómo permitirlo en `error.details.problems`); con `warn` entra y sale en `warnings`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez. Si jig frena un borrado grande, 409 `mass_delete`: repite con `allow_mass_delete: true`. Si quita casi todo lo que había en un archivo que ya existía (más de 50 líneas, y queda menos del 20 %, salvo que el proyecto diga otra cosa), 409 `likely_clobber`: si es a propósito, repite con `replace` y las rutas de `error.details.set`. Para mover sin mandar el contenido, `/move`.
    *
    * En vez de `files`, `patch`: un diff unificado (el de `git diff`, o el de `…/changes/{tx}/patch`), de hasta 4 MiB y 1 MiB por archivo resultante, sin binarios. Se aplica sobre `base_tx` (sin él, la punta), buscando cada tramo cerca de su sitio; si no encaja, 422 y no se escribe nada. Las claves se piden solo por lo que el parche trae de nuevo. Con `dry_run: true` (solo con `patch`) no escribe: responde 200 con `preview` (`path`, `op`, `added`, `removed`, `diff`), `via` (`land` o `proposal`), `conflicts` y, a los miembros, `zones`.
    *
@@ -6287,7 +6298,7 @@ export class ChangesService {
   /**
    * Revertir un cambio.
    *
-   * Deshace `@tx` sobre la punta como un cambio nuevo; lo que entró después se conserva. `motive` es obligatorio (una línea) y queda en la historia del proyecto para siempre. Con `dry_run: true` no escribe: responde `clean` y, si choca, `conflicts`. Si choca de verdad, 409 `conflict` con los archivos en `error.details` y no entra nada; si la punta ya no contiene el cambio, 409 `nothing_to_revert`; el primer cambio, 422 `no_parent`. Una zona protegida lo retiene: `pending_approval`. La cabecera `Idempotency-Key` hace que repetir el envío no lo duplique. Con `trunk`, `@tx` es de ese tronco de versión y se revierte allí, con los mismos permisos, zonas, congelaciones y límites por tronco (la revisión exigida solo rige en principal); 404 si no es un tronco de versión abierto.
+   * Deshace `@tx` sobre la punta como un cambio nuevo; lo que entró después se conserva. `motive` es obligatorio (una línea) y queda en la historia del proyecto para siempre. Con `dry_run: true` no escribe: responde `clean` y, si choca, `conflicts`. Si choca de verdad, 409 `conflict` con los archivos en `error.details` y no entra nada; si la punta ya no contiene el cambio, 409 `nothing_to_revert`; el primer cambio, 422 `no_parent`. Una zona protegida lo retiene: `pending_approval`. La cabecera `Idempotency-Key` hace que repetir el envío no lo duplique. Con `trunk`, `@tx` es de ese tronco de versión y se revierte allí, con los mismos permisos, zonas, congelaciones y límites por tronco (la revisión exigida solo rige en principal); 404 si no es un tronco de versión abierto. Si la reversión borra tantos archivos que jig la frena, 409 `mass_delete` con la cifra en `error.details` y no entra nada: si es a propósito, repite con `allow_mass_delete: true`. Un ensayo no falla y la dice en `mass_delete_files`.
    *
    * POST /api/v1/projects/{org}/{project}/changes/{tx}/revert. Permiso del token: `project.land`.
    */
@@ -6298,7 +6309,7 @@ export class ChangesService {
   /**
    * Revertir varios cambios.
    *
-   * Revierte varios `@N` de principal (`changes`: «@12 @15 @20..@23», hasta 20), uno a uno y del más nuevo al más viejo; `motive` es obligatorio y el mismo para todos. Con `dry_run: true` no escribe: de cada cambio dice su `state`, sus archivos, los posteriores que tocan lo mismo (`later`), los choques seguros (`conflicts`) y las rutas de las que no se puede saber hasta revertir otros del lote (`unknown`); `blocker` dice por qué no se podría confirmar. Sin `dry_run`, 409 `batch_blocked` si hay un choque seguro y 409 `preview_changed` si mandas un `seen` que ya no vale: en los dos casos no se escribe nada. Si uno falla a mitad, la respuesta es 200 y `changes` dice cuáles quedaron `reverted`, cuál `failed` y cuáles `not_tried` (el que está `pending` lleva `approval`, `zones` y `next`, qué hacer); repetir el envío no revierte dos veces. Con `trunk`, los `@N` son de ese tronco de versión.
+   * Revierte varios `@N` de principal (`changes`: «@12 @15 @20..@23», hasta 20), uno a uno y del más nuevo al más viejo; `motive` es obligatorio y el mismo para todos. Con `dry_run: true` no escribe: de cada cambio dice su `state`, sus archivos, los posteriores que tocan lo mismo (`later`), los choques seguros (`conflicts`) y las rutas de las que no se puede saber hasta revertir otros del lote (`unknown`); `blocker` dice por qué no se podría confirmar. Sin `dry_run`, 409 `batch_blocked` si hay un choque seguro y 409 `preview_changed` si mandas un `seen` que ya no vale: en los dos casos no se escribe nada. Si uno falla a mitad, la respuesta es 200 y `changes` dice cuáles quedaron `reverted`, cuál `failed` y cuáles `not_tried` (el que está `pending` lleva `approval`, `zones` y `next`, qué hacer); repetir el envío no revierte dos veces. Con `trunk`, los `@N` son de ese tronco de versión. Si jig frena alguna por borrar mucho, 409 `mass_delete` con la cifra en `error.details` y no se escribe nada hasta repetir con `allow_mass_delete: true`; en un ensayo, cada cambio frenado la dice en `mass_delete_files`.
    *
    * POST /api/v1/projects/{org}/{project}/reverts. Permiso del token: `project.land`.
    */
@@ -8721,7 +8732,7 @@ export class ProposalsService {
   /**
    * Proponer un cambio.
    *
-   * El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`). Con `template` (una de las de `contributing`) y sin `body`, la descripción es el texto de esa plantilla; el `body` que se mande no se toca. Una que no existe: 422 `unknown_template`. Con `source` se propone desde un derivado: el token solo necesita leerlo y `project.propose` aquí, y no se mandan `files` ni `patch`. Si el derivado no es público y la propuesta la leería quien no lo ve, sin `source.confirm_private` contesta 422 `confirm_private_required` y no se envía nada.
+   * El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`). Con `template` (una de las de `contributing`) y sin `body`, la descripción es el texto de esa plantilla; el `body` que se mande no se toca. Una que no existe: 422 `unknown_template`. Con `source` se propone desde un derivado: el token solo necesita leerlo y `project.propose` aquí, y no se mandan `files` ni `patch`. Si el derivado no es público y la propuesta la leería quien no lo ve, sin `source.confirm_private` contesta 422 `confirm_private_required` y no se envía nada. Repetirlo no abre dos: si ya tienes una abierta del mismo origen (el mismo derivado, tronco y comienzo; con `files` o `patch`, el mismo título) con esos cambios, contesta 200 con ella y `already_open`; si los cambios, el título o la descripción son otros, o pides `draft` y la abierta ya está lista, 409 `proposal_exists` con `error.details.number` y no se guarda nada: sube una versión o edítala.
    *
    * POST /api/v1/projects/{org}/{project}/proposals. Permiso del token: `project.propose`.
    */
@@ -12825,7 +12836,7 @@ export class CommunityService {
   /**
    * Quitar la estrella.
    *
-   * Idempotente y nunca se frena.
+   * Idempotente y nunca se frena. Saca además el proyecto de tus listas; removed_from_lists dice de cuáles.
    *
    * DELETE /api/v1/projects/{org}/{project}/star. Permiso del token: `user.community`.
    */

@@ -34,8 +34,12 @@ func (a *API) propMissing(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		who.User, who.CanLand = u, a.can(r.Context(), c, authz.ProjectLand, p)
 	}
-	if who.CanLand && a.gate != nil {
-		if v := a.gate.PuedeEntrar(r.Context(), c.actor, p); v != nil {
+	if a.gate != nil {
+		v := a.gate.SoloRecibeVeto(r.Context(), p) // va para todos: nadie podrá unirla
+		if v == nil && who.CanLand {
+			v = a.gate.PuedeEntrar(r.Context(), c.actor, p)
+		}
+		if v != nil {
 			who.Gate = v.Motivo
 		}
 	}

@@ -96,16 +96,21 @@ SELECT * FROM runners WHERE id = $1;
 SELECT EXISTS (SELECT 1 FROM runners WHERE org_id = $1 AND lower(name) = lower(sqlc.arg(name)::text) AND revoked_at IS NULL);
 
 -- name: ListRunnersOfOwner :many
+-- Las vivas y, un mes, las que se revocaron en el servidor de jig (runners.RevokedInJig): su dueña no lo hizo aquí.
 SELECT r.*, o.slug AS org_slug, o.name AS org_name, u.handle AS owner_handle
 FROM runners r JOIN organizations o ON o.id = r.org_id JOIN users u ON u.id = r.owner_user_id
-WHERE r.owner_user_id = $1 AND r.revoked_at IS NULL ORDER BY r.name, r.id;
+WHERE r.owner_user_id = $1
+  AND (r.revoked_at IS NULL OR r.revoked_reason = 'revocado en el servidor de jig' AND r.revoked_at > now() - interval '30 days')
+ORDER BY r.name, r.id;
 
 -- Los runners de otras personas en organizaciones que la persona dirige: puede revocarlos (por ejemplo si quien lo registró se fue).
 -- name: ListRunnersOfMyOrgs :many
 SELECT r.*, o.slug AS org_slug, o.name AS org_name, u.handle AS owner_handle
 FROM runners r JOIN organizations o ON o.id = r.org_id JOIN users u ON u.id = r.owner_user_id
 JOIN org_members m ON m.org_id = r.org_id AND m.user_id = $1 AND m.role = 'owner'
-WHERE r.owner_user_id <> $1 AND r.revoked_at IS NULL ORDER BY o.slug, r.name, r.id;
+WHERE r.owner_user_id <> $1
+  AND (r.revoked_at IS NULL OR r.revoked_reason = 'revocado en el servidor de jig' AND r.revoked_at > now() - interval '30 days')
+ORDER BY o.slug, r.name, r.id;
 
 -- name: ListRunnerProjects :many
 SELECT p.*, o.slug AS org_slug FROM runner_projects rp
@@ -117,6 +122,15 @@ INSERT INTO runner_projects (runner_id, project_id, added_by) VALUES ($1, $2, $3
 
 -- name: RemoveRunnerProject :execrows
 DELETE FROM runner_projects WHERE runner_id = $1 AND project_id = $2;
+
+-- name: ListProjectRunnersRevokedByJig :many
+-- Las máquinas del proyecto revocadas en el servidor de jig este mes: se enseñan como «Revocado».
+SELECT r.id, r.name, r.machine_os, r.last_seen_at, u.handle AS owner_handle
+FROM runner_projects rp
+JOIN runners r ON r.id = rp.runner_id
+JOIN users u ON u.id = r.owner_user_id
+WHERE rp.project_id = $1 AND r.revoked_reason = 'revocado en el servidor de jig' AND r.revoked_at > now() - interval '30 days'
+ORDER BY r.name, r.id;
 
 -- name: TouchRunner :exec
 UPDATE runners SET last_seen_at = now(), last_seen_ip = $2 WHERE id = $1;

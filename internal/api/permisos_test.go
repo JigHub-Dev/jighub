@@ -119,6 +119,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"PUT /api/v1/projects/{org}/{project}/archive":                                           {"project.archive", "project.archive"},
 	"DELETE /api/v1/projects/{org}/{project}/archive":                                        {"project.archive", "project.archive"},
 	"DELETE /api/v1/projects/{org}/{project}/deletion":                                       {"project.archive", "project.archive"},
+	"POST /api/v1/projects/{org}/{project}/unlink":                                           {"project.archive", "project.archive"},
 	"PUT /api/v1/projects/{org}/{project}/template":                                          {"project.settings", "project.settings"},
 	"DELETE /api/v1/projects/{org}/{project}/template":                                       {"project.settings", "project.settings"},
 	"POST /api/v1/projects/{org}/{project}/push-mirror/retry":                                {"project.settings", "project.settings; reanudar uno parado, con la identidad confirmada"},

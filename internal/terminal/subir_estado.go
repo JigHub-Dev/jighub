@@ -267,8 +267,9 @@ func (c cambioJig) cual() string {
 	return c.Git[:min(len(c.Git), 7)]
 }
 
-// diEstado es --estado, y lo que dicen «subir» y «bajar» cuando no hay nada que mandar o traer.
-func (p *peticion) diEstado(r repoLocal, ya *proyectoSubido, s situacionGit, avisos []string) error {
+// diEstado es --estado, y lo que dicen «subir» y «bajar» cuando no hay nada que mandar o traer. impide es lo que haría que
+// la subida no entrara (revisarTopes).
+func (p *peticion) diEstado(r repoLocal, ya *proyectoSubido, s situacionGit, avisos, impide []string) error {
 	donde := "El proyecto"
 	if ya != nil {
 		donde = ya.Org + "/" + ya.Slug
@@ -281,13 +282,17 @@ func (p *peticion) diEstado(r repoLocal, ya *proyectoSubido, s situacionGit, avi
 		fmt.Sscan(n, &s.Pendientes)
 	}
 	rotulo, pasos := p.pasosParaJuntar(r, s)
+	if len(impide) > 0 {
+		pasos = nil // repetir «jh subir» sin arreglarlo no sube nada
+	}
 	if p.json() {
 		crudo, err := json.Marshal(struct {
 			situacionGit
 			Proyecto *proyectoSubido `json:"project"`
 			Pasos    []string        `json:"steps,omitempty"`
 			Avisos   []string        `json:"warnings,omitempty"`
-		}{s, ya, pasos, avisos})
+			Impide   []string        `json:"problems,omitempty"`
+		}{s, ya, pasos, avisos, impide})
 		if err != nil {
 			return err
 		}
@@ -297,7 +302,10 @@ func (p *peticion) diEstado(r repoLocal, ya *proyectoSubido, s situacionGit, avi
 	for _, a := range avisos {
 		p.di("Aviso: %s", limpiar(a))
 	}
-	if s.Estado == estadoSinSubir {
+	switch {
+	case len(impide) > 0:
+		p.di("No cabe: «jh subir» no subiría nada.\n- %s", limpiar(strings.Join(impide, "\n- ")))
+	case s.Estado == estadoSinSubir:
 		p.di("«jh subir» mandaría %d confirmaciones.", s.Pendientes)
 	}
 	if len(pasos) > 0 {

@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/deps/osv"
+	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
 
@@ -276,6 +277,9 @@ func (s *Service) ChangeSides(ctx context.Context, read Reader, p store.Project,
 			return nil, true, nil
 		}
 		data, _, err = read.ReadFile(ctx, p.JigdProject, uint64(lt.Tx), path, MaxReviewBytes)
+		if jigd.IsUnsupportedFile(err) { // un enlace o un binario: se cuenta como omitido
+			return nil, true, nil
+		}
 		return data, false, err
 	}
 	held := 0

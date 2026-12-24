@@ -15,11 +15,13 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/autoria"
 	"jighub/internal/campoerr"
 	"jighub/internal/checks"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/deployments"
+	"jighub/internal/filtro"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
@@ -261,6 +263,7 @@ type changeJSON struct {
 	DeclaredOrigin *declaredOriginJSON `json:"declared_origin,omitempty"`
 	Omitted        []string            `json:"omitted,omitempty"`     // lo que el origen no publicó
 	Unpublished    bool                `json:"unpublished,omitempty"` // llegó sin archivos publicados
+	signedJSON                         // en lo unido desde una propuesta (firma.go)
 }
 
 func (a *API) changeView(base string, r store.TrunkIndex) changeJSON {
@@ -508,6 +511,15 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 			labelled[tx] = true
 		}
 	}
+	// Un cambio es de `agent` si lo entró él o si lo propuso él y lo unió otro.
+	proposed, perr := autoria.Propuestos(ctx, a.d.Q, p.ID, agent)
+	if perr != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer el tronco.")
+		return
+	}
+	byAgent := func(rec store.TrunkIndex) bool {
+		return agent == "" || strings.EqualFold(rec.Agent, agent) || proposed[uint64(rec.Tx)]
+	}
 	// Los filtros se combinan: el que no va en la consulta se aplica aquí.
 	match := func(rec store.TrunkIndex) bool {
 		return (kind == "" || rec.Kind == kind) && (!narrowed || labelled[rec.Tx]) && (human == "" || rec.Human != nil && *rec.Human == human) && inTask(rec.Task)
@@ -527,6 +539,9 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		if task != "" { // la tarea también se cruza aquí
 			lq.Limit = jigLogPage
 		}
+		if len(proposed) > 0 { // jig no sabe quién propuso: el agente también se cruza aquí
+			lq.Agent, lq.Limit = "", jigLogPage
+		}
 		if rows, resume, err = a.trunkByJig(ctx, p, lq, labelled); err != nil {
 			a.failJD(w, err)
 			return
@@ -534,7 +549,7 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		if narrowed && resume <= slices.Min(txs) {
 			resume = 0 // por debajo del primero de la lista no queda nada
 		}
-		rows = slices.DeleteFunc(rows, func(rec store.TrunkIndex) bool { return !inTask(rec.Task) })
+		rows = slices.DeleteFunc(rows, func(rec store.TrunkIndex) bool { return !inTask(rec.Task) || len(proposed) > 0 && !byAgent(rec) })
 	default:
 		fetch := func(before int64, n int32) ([]store.TrunkIndex, error) {
 			return a.d.Q.ListTrunk(ctx, store.ListTrunkParams{ProjectID: p.ID, Tx: before, Limit: n})
@@ -548,7 +563,7 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 			filtered = filtered || agent != ""
 		case agent != "":
 			fetch = func(before int64, n int32) ([]store.TrunkIndex, error) {
-				return a.d.Q.ListTrunkByAgent(ctx, store.ListTrunkByAgentParams{ProjectID: p.ID, Tx: before, Agent: agent, Limit: n})
+				return a.d.Q.ListTrunkByAgent(ctx, store.ListTrunkByAgentParams{ProjectID: p.ID, Tx: before, Agent: agent, Proposed: autoria.EnLista(proposed), Limit: n})
 			}
 		}
 		batch := limit + 1
@@ -556,7 +571,7 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 			batch = 500
 		}
 		rows, resume, err = scanTrunk(before, batch, limit+1, func(rec store.TrunkIndex) bool {
-			return match(rec) && (agent == "" || strings.EqualFold(rec.Agent, agent))
+			return match(rec) && byAgent(rec)
 		}, fetch)
 	}
 	if err != nil {
@@ -581,6 +596,7 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 		setNextLink(w, r, enc)
 	}
 	a.markDeclared(ctx, p, pg.Data)
+	a.signChanges(ctx, p.ID, pg.Data)
 	a.enrich(ctx, cp, pg.Data, a.checkSight(ctx, c, p))
 	if q.Get("paths") == "true" {
 		if _, ready := a.pathIndexReady(w, ctx, p); !ready {
@@ -687,6 +703,7 @@ type changeDetailJSON struct {
 		RevertedBy json.RawMessage `json:"reverted_by,omitempty"`
 		ApprovedBy json.RawMessage `json:"approved_by,omitempty"`
 		Zones      json.RawMessage `json:"zones,omitempty"`
+		Warnings   []string        `json:"warnings,omitempty"` // avisos con que entró: ruta y clase, nunca el valor
 	} `json:"server_saw"`
 	Files      []jigd.Change `json:"changed_files"` // una página; `files` dice cuántos son
 	NextCursor *string       `json:"next_cursor"`   // para seguir con `changed_files`; null si no hay más
@@ -767,7 +784,7 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if trunk == "" { // las reversiones que jighub tiene apuntadas son de los @N de principal
 		out.ServerSaw.RevertedBy = a.revertedNow(r.Context(), p, tx, s.RevertedBy)
 	}
-	out.ServerSaw.Zones = rawOrNil(s.Zones)
+	out.ServerSaw.Zones, out.ServerSaw.Warnings = rawOrNil(s.Zones), filtro.Warnings(s.Warnings)
 	if a.member(r.Context(), c, p) { // quién aprobó es de los miembros
 		out.ServerSaw.ApprovedBy = rawOrNil(s.ApprovedBy)
 	} else { // y los correos que traiga el mensaje, también
@@ -779,6 +796,7 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if show.Declared() { // de un cambio subido con jig este servidor no vio comprobar nada: lo del origen va en declared_origin
 		out.declare(show.Record)
 		out.ServerSaw.Check, out.ServerSaw.BatchSize, out.ServerSaw.Verified, out.ServerSaw.ApprovedBy, out.ServerSaw.Zones = nil, 0, nil, nil, nil
+		out.ServerSaw.Warnings = nil
 	}
 	// `show` lista como mucho 1000 archivos: pasado eso hay que pedirlos todos.
 	files, total := show.Changes, max(show.Files, len(show.Changes))
@@ -806,6 +824,9 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out.Links.In, out.Links.Out = append([]jigd.Link{}, show.LinkSet.In...), append([]jigd.Link{}, show.LinkSet.Out...)
 	out.JigNotes = jigNotes(show.PostNotes) // notas_jig.go
+	signed := []changeJSON{out.changeJSON}
+	a.signChanges(r.Context(), p.ID, signed)
+	out.changeJSON = signed[0]
 	if trunk == "" {
 		one := []changeJSON{out.changeJSON}
 		a.enrich(r.Context(), cp, one, a.checkSight(r.Context(), c, p))

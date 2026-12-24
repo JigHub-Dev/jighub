@@ -102,7 +102,7 @@ func esRepoDeGit(dir string) bool {
 
 func (p *peticion) banderasDeDestino() string {
 	s := ""
-	for _, b := range []string{"dueno", "nombre"} {
+	for _, b := range []string{"dueno", "nombre", "visibilidad"} {
 		if v := p.valores[b]; v != "" {
 			s += " --" + b + " " + citar(v)
 		}
@@ -137,6 +137,12 @@ func (p *peticion) clonarProyecto(dir string) error {
 		return uso("«" + linea(p.args[0]) + "» todavía no existe. Para bajarlo:\n  jh bajar " + x + p.banderasDeDestino())
 	}
 	if st, err := os.Stat(filepath.Dir(dir)); err != nil || !st.IsDir() {
+		// «jh bajar org/proyecto», como las demás órdenes: aquí va una carpeta.
+		if reProyecto.MatchString(p.args[0]) && p.valores["dueno"] == "" && p.valores["nombre"] == "" {
+			org, nombre, _ := strings.Cut(p.args[0], "/")
+			return uso("«jh bajar» pide una carpeta, no un proyecto. Para bajar " + linea(p.args[0]) + " a la carpeta «" + linea(nombre) + "»:\n  jh bajar " +
+				citar(nombre) + " --dueno " + citar(org))
+		}
 		return uso("No existe la carpeta donde dejar «" + linea(p.args[0]) + "»: créala y repite.")
 	}
 	t, err := p.dondeRecibe()
@@ -148,7 +154,7 @@ func (p *peticion) clonarProyecto(dir string) error {
 		org = t.Personal
 	}
 	if org == "" {
-		return uso("No tienes espacio personal (un agente no lo tiene): di de dónde con --dueno <organización>.")
+		return uso(sinEspacioPersonal("de dónde"))
 	}
 	if nombre == "" {
 		nombre = filepath.Base(dir)

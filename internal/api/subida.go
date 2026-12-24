@@ -16,7 +16,8 @@ type uploadInfoJSON struct {
 	JigRemote string `json:"jig_remote"`
 	// PersonalOrg es el espacio personal de quien llama; un agente no tiene.
 	PersonalOrg string `json:"personal_org,omitempty"`
-	// Los topes; 0 es «no se sabe» o «sin tope».
+	// Los topes; 0 es «no se sabe» o «sin tope». MaxUploadBytes es el de un paquete de git (lo que va sobre cambios hechos en
+	// jighub), no el del total de una historia.
 	MaxUploadBytes int64 `json:"max_upload_bytes"`
 	MaxFileBytes   int64 `json:"max_file_bytes"`
 	MaxFiles       int64 `json:"max_files"`

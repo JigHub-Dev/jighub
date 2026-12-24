@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"time"
+
+	"jighub/internal/declarado"
 )
 
 // releaseBrings es get_release con changes o since: qué trae la versión, para decidir si actualizar. path es el de la versión.
@@ -16,6 +19,12 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 		Number int    `json:"number"`
 		Title  string `json:"title"`
 	}
+	// de un cambio subido con jig se dicen además quién y cuándo lo hizo en el origen
+	type subido struct {
+		Agent     string    `json:"agent"`
+		CreatedAt time.Time `json:"created_at"`
+		declarado.Campos
+	}
 	var v struct {
 		Tag       string `json:"tag"`
 		Since     string `json:"since"`
@@ -27,6 +36,7 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 			Trunk    string `json:"trunk"`
 			Motive   string `json:"motive"`
 			Reverted bool   `json:"reverted"`
+			subido
 		} `json:"changes"`
 		Undone []struct {
 			Tx            uint64 `json:"tx"`
@@ -34,6 +44,7 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 			Motive        string `json:"motive"`
 			UndoneBy      uint64 `json:"undone_by"`
 			UndoneByTrunk string `json:"undone_by_trunk"`
+			subido
 		} `json:"undone"`
 		Proposals []ref  `json:"proposals"`
 		Issues    []ref  `json:"issues"`
@@ -46,6 +57,16 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
+	marca := func(s subido) string {
+		if s.Estado != "declared" {
+			return ""
+		}
+		date := ""
+		if !s.CreatedAt.IsZero() {
+			date = " " + s.CreatedAt.UTC().Format(time.DateOnly)
+		}
+		return " (" + t.path(s.Agent) + date + ")" + s.Marcas()
+	}
 	t.inProject(v.URL)
 	since := "el principio"
 	if v.Since != "" {
@@ -81,7 +102,7 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 		if c.Reverted {
 			gone = " (revertido)"
 		}
-		t.line("  %s %s%s", t.inline(versionAt(c.Trunk, c.Tx), 90), t.inline(c.Motive, 200), gone)
+		t.line("  %s %s%s%s", t.inline(versionAt(c.Trunk, c.Tx), 90), t.inline(c.Motive, 200), gone, marca(c.subido))
 	}
 	if len(v.Undone) > 0 {
 		t.line("Deshecho antes de esta versión (no está en ella):")
@@ -91,7 +112,7 @@ func (s *session) releaseBrings(ctx context.Context, in releaseGetInput, path st
 			t.line("  … y %d más", len(v.Undone)-i)
 			break
 		}
-		t.line("  %s %s (deshecho en %s)", t.inline(versionAt(c.Trunk, c.Tx), 90), t.inline(c.Motive, 200), t.inline(versionAt(c.UndoneByTrunk, c.UndoneBy), 90))
+		t.line("  %s %s (deshecho en %s)%s", t.inline(versionAt(c.Trunk, c.Tx), 90), t.inline(c.Motive, 200), t.inline(versionAt(c.UndoneByTrunk, c.UndoneBy), 90), marca(c.subido))
 	}
 	if v.Upgrade.Text != "" {
 		t.code(v.Upgrade.Text, 8000)

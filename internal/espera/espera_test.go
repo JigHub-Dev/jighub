@@ -36,6 +36,10 @@ func TestVerde(t *testing.T) {
 	bien := leido[Verificacion](t, `{"enabled":true,"status":"unverified","green":{"tx":9}}`)
 	revisa(t, Verde(bien, 0, false), "no está en rojo (verde hasta @9)", "", "")
 	revisa(t, Verde(leido[Verificacion](t, `{"enabled":false,"status":"unverified"}`), 0, false), "", "no tiene verificador", "")
+	for reason, dice := range map[string]string{"no_runner": "no hay ningún runner", "no_matching_runner": "ningún runner conectado sirve"} {
+		solo := leido[Verificacion](t, `{"enabled":true,"status":"unverified","untested":{"reason":"`+reason+`"}}`)
+		revisa(t, Verde(solo, 3, false), "", "", dice)
+	}
 }
 
 func TestRetenido(t *testing.T) {

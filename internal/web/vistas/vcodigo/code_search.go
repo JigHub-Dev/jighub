@@ -62,6 +62,9 @@ type ChangeHit struct {
 	Task   string
 	At     time.Time
 	Href   string
+	// Declared: subido con jig desde otro jig; aquí no se probó.
+	Declared bool
+	Aparte   string // como en vbase.TrunkRow
 }
 
 // SearchResults reúne todo lo hallado.

@@ -34,11 +34,16 @@ export function pregunta(texto, { aceptar = 'Continuar', peligro = false } = {})
   })
 }
 
-// preguntaPorBoton toma del botón el rótulo y si es peligroso.
-export function preguntaPorBoton(texto, boton) {
-  const rotulo = boton?.textContent?.trim().replace(/\s+/g, ' ')
-  return pregunta(texto, {
+// opcionesDelBoton toma del botón el rótulo y si es peligroso. `data-aceptar` es para un botón cuyo texto dice el estado
+// («Destacado 1») y no lo que se va a hacer.
+export function opcionesDelBoton(boton) {
+  const rotulo = boton?.getAttribute?.('data-aceptar') || boton?.textContent?.trim().replace(/\s+/g, ' ')
+  return {
     aceptar: rotulo && rotulo.length <= 40 ? rotulo : 'Continuar',
     peligro: Boolean(boton?.classList?.contains('btn-peligro')),
-  })
+  }
+}
+
+export function preguntaPorBoton(texto, boton) {
+  return pregunta(texto, opcionesDelBoton(boton))
 }

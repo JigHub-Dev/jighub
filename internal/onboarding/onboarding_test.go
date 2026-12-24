@@ -275,12 +275,12 @@ func TestCreateProject(t *testing.T) {
 	if _, err := e.svc.Create(ctx, e.caller(e.reader), onboarding.NewProject{Org: e.org, Name: "otro", Visibility: authz.VisPrivate}); accounts.KindOf(err) != accounts.KindForbidden {
 		t.Errorf("un lector no crea proyectos: %v", err)
 	}
-	// Un nombre que existe en jigd pero no en jighub también se rechaza (lo ve en `projects`).
+	// Un nombre que existe en jigd pero no en jighub no se toma: el proyecto nace en jig con otro, sin decir nada.
 	if _, err := e.jd.client.ProjectCreate(ctx, "solo-en-jigd", map[string]string{"a.txt": "a\n"}, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Create(ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "solo-en-jigd", Visibility: authz.VisPrivate}); accounts.KindOf(err) != accounts.KindConflict {
-		t.Errorf("nombre solo en jigd: %v", err)
+	if p, err := e.svc.Create(ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "solo-en-jigd", Visibility: authz.VisPrivate}); err != nil || p.Slug != "solo-en-jigd" || p.JigdProject == "solo-en-jigd" {
+		t.Errorf("nombre solo en jigd: %+v %v", p, err)
 	}
 	// Sin ningún archivo inicial jig admite el proyecto vacío.
 	if _, err := e.svc.Create(ctx, e.caller(e.owner), onboarding.NewProject{Org: e.org, Name: "vacio", Visibility: authz.VisPublic}); err != nil {

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"jighub/internal/firmado"
 )
 
 type deriveInput struct {
@@ -79,6 +81,7 @@ type upstreamSheet struct {
 		Tx     uint64 `json:"tx"`
 		Agent  string `json:"agent"`
 		Motive string `json:"motive"`
+		firmado.Otros
 	} `json:"changes"`
 	Omitted int `json:"omitted"`
 	Files   []struct {
@@ -119,7 +122,7 @@ func (s *session) upstreamChanges(ctx context.Context, in upstreamInput) (string
 	t.line("De @%d a @%d: %d archivos.", v.From, v.To, len(v.Files))
 	t.open()
 	for _, c := range v.Changes {
-		t.line("  @%d %s: %s", c.Tx, t.inline(c.Agent, 60), t.inline(c.Motive, 200))
+		t.line("  @%d %s: %s", c.Tx, t.inline(c.Junto(c.Agent), 160), t.inline(c.Motive, 200))
 	}
 	for i, f := range v.Files {
 		if i == 200 {

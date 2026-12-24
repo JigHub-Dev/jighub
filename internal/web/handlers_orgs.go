@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -44,8 +45,10 @@ func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, 
 	for _, o := range rows {
 		n, _ := s.q.CountOrgProjects(ctx, o.ID)
 		f := mine[o.ID]
+		personal := s.isOwnSpace(ctx, u, o.ID)
+		vm.OwnSpace = vm.OwnSpace || personal
 		vm.Rows = append(vm.Rows, vcuentas.OrgRow{Org: store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name, CreatedAt: o.CreatedAt}, Role: authz.Role(o.Role), Projects: int(n),
-			Personal:  s.isOwnSpace(ctx, u, o.ID),
+			Personal:  personal,
 			OnProfile: f.OnProfile, OwnerOffered: f.OwnerOffered, OfferedBy: f.OfferedBy})
 	}
 	if vm.Invited, err = s.myInvites(ctx, u.ID); err != nil {
@@ -144,7 +147,6 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
 		return
 	}
-	registered := map[string]bool{}
 	var own []store.Project
 	for _, p := range visible {
 		if p.OrgID == org.ID {
@@ -164,16 +166,10 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 		vm.CanCopySettings = vm.CanCopySettings || several && pr.AtLeast(authz.RoleMaintainer)
 		vm.Projects = append(vm.Projects, vbase.OrgProjectRow{Jig: p.JigdProject, Name: p.Name, Href: "/" + org.Slug + "/" + p.Slug, Visibility: p.Visibility, Role: pr, Props: props[p.ID].Set, Missing: props[p.ID].Missing})
 	}
-	all, _ := s.q.ListProjects(ctx, org.ID)
-	for _, p := range all {
-		registered[p.JigdProject] = true
-	}
 	if s.authz.Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) && s.mayRegisterProjects(c) {
 		if names, err := s.jd.Projects(ctx); err == nil {
-			for _, n := range names {
-				if !registered[n] {
-					vm.Unregister = append(vm.Unregister, n)
-				}
+			if vm.Unregister, err = s.accounts.Registrable(ctx, org, names); err != nil {
+				s.logErr(r, err)
 			}
 			sort.Strings(vm.Unregister)
 		}
@@ -228,10 +224,10 @@ func (s *Server) orgMembers(w http.ResponseWriter, r *http.Request, u store.User
 	if !ok {
 		return
 	}
-	s.renderMembers(w, r, u, c, org, role, "")
+	s.renderMembers(w, r, u, c, org, role, "", "")
 }
 
-func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, newInvite string) {
+func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, newInvite, newValid string) {
 	ctx := r.Context()
 	vm := s.orgBase(w, r, u, c, org, role, "miembros", "Miembros")
 	rows, err := s.q.ListOrgMembers(ctx, org.ID)
@@ -274,7 +270,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 		vm.Invites = s.linkRows(ctx, org.ID, nil)
 		vm.LinkSignup = s.linkSignupNote(r.Context(), u)
 	}
-	vm.NewInvite = newInvite
+	vm.NewInvite, vm.NewValid = newInvite, newValid
 	if newInvite != "" {
 		noStore(w)
 	}
@@ -420,12 +416,12 @@ func (s *Server) orgInviteCreate(w http.ResponseWriter, r *http.Request, u store
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	token, _, err := s.accounts.CreateLink(r.Context(), c, org, nil, linkSpec(r, nil))
+	token, inv, err := s.accounts.CreateLink(r.Context(), c, org, nil, linkSpec(r, nil))
 	if err != nil {
 		s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "")
 		return
 	}
-	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token)
+	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(inv))
 }
 
 func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -458,12 +454,25 @@ func linkSpec(r *http.Request, until *time.Time) accounts.LinkSpec {
 		TTL: time.Duration(number("dias")) * 24 * time.Hour, AccessUntil: until}
 }
 
-// linkSignupNote dice a quien crea enlaces qué pasa con quien no tiene cuenta cuando el registro está cerrado: solo el de la
-// administración de la instalación la crea (auth.invitedAccount). Vacío, el registro no está cerrado.
+// linkValidity dice cuántas veces y hasta cuándo sirve el enlace recién creado: se elige al crearlo.
+func linkValidity(inv store.OrgInvitation) string {
+	uses := "una sola vez"
+	if inv.MaxUses > 1 {
+		uses = fmt.Sprintf("para %d usos", inv.MaxUses)
+	}
+	return "vale " + uses + " y vence el " + vbase.Fecha(inv.ExpiresAt.Time) + "."
+}
+
+// linkSignupNote dice a quien crea enlaces qué pasa con quien no tiene cuenta cuando su enlace no la crea como siempre: el de
+// la administración de la instalación la crea siempre; los demás, con el registro abierto y algo que pruebe el correo
+// (auth.invitedAccount). Vacío, el enlace la crea.
 func (s *Server) linkSignupNote(ctx context.Context, creator store.User) string {
-	switch policy := s.signupPolicy(ctx); {
-	case policy == auth.SignupInvite || policy == auth.SignupOpen:
+	policy := s.signupPolicy(ctx)
+	switch open := policy == auth.SignupInvite || policy == auth.SignupOpen; {
+	case open && (creator.IsInstanceAdmin || s.accessMail != nil || len(s.providerLinks("")) > 0):
 		return ""
+	case open:
+		return "Esta instalación no tiene cómo comprobar el correo de quien llega: este enlace no crea cuentas, solo sirve a quien ya tiene una."
 	case creator.IsInstanceAdmin:
 		return "El registro de esta instalación está cerrado, pero tú la administras: tu enlace sí crea la cuenta de quien no la tiene."
 	}

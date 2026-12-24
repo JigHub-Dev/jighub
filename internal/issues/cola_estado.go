@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -138,7 +139,7 @@ func SavedText(done, remaining, where string) string {
 	var b strings.Builder
 	for _, l := range [][2]string{{"Hiciste", done}, {"Falta", remaining}, {"Ibas en", where}} {
 		if l[1] != "" {
-			b.WriteString(l[0] + ": " + l[1] + "\n")
+			b.WriteString(l[0] + ": " + claves.Redact(l[1]) + "\n") // lo guardado antes de tapar al escribir se tapa aquí
 		}
 	}
 	if b.Len() == 0 {

@@ -23,14 +23,15 @@ import (
 const movedBudget = 3 * time.Second
 
 type deletedFileJSON struct {
-	Path    string     `json:"path"`
-	Tx      uint64     `json:"tx"`       // el cambio que lo borró
-	LastRef uint64     `json:"last_ref"` // el último @N en el que existía: va en `ref` de file
-	Agent   string     `json:"agent"`
-	Human   string     `json:"human,omitempty"`
-	Motive  string     `json:"motive"`
-	At      *time.Time `json:"at,omitempty"`
-	MovedTo string     `json:"moved_to,omitempty"`
+	Path       string     `json:"path"`
+	Tx         uint64     `json:"tx"`       // el cambio que lo borró
+	LastRef    uint64     `json:"last_ref"` // el último @N en el que existía: va en `ref` de file
+	Agent      string     `json:"agent"`
+	Human      string     `json:"human,omitempty"`
+	Motive     string     `json:"motive"`
+	At         *time.Time `json:"at,omitempty"`
+	MovedTo    string     `json:"moved_to,omitempty"`
+	signedJSON            // en lo unido desde una propuesta (firma.go)
 }
 
 type deletedFilesJSON struct {
@@ -114,6 +115,7 @@ func (a *API) deletedFiles(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out.Data = append(out.Data, j)
 	}
+	signRows(r.Context(), a, p.ID, out.Data, func(f *deletedFileJSON) shown { return shown{f.Tx, &f.Agent, &f.Motive, &f.signedJSON} })
 	if more && skip+len(files) <= autoria.MaxDeletedSkip {
 		enc := encodeCursor(strconv.FormatUint(upTo, 10) + ":" + strconv.Itoa(skip+len(files)))
 		out.NextCursor = &enc

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+
+	"jighub/internal/tapado"
 )
 
 func errorsAs(err error, target any) bool { return errors.As(err, target) }
@@ -87,6 +90,7 @@ func (c *Client) Board(ctx context.Context, project string) (Board, error) {
 		if b := &out.Folders[i]; b.Folder == "" {
 			b.Folder, b.BaseTx = b.ID, b.Base
 		}
+		out.Folders[i].Task = tapado.Texto(out.Folders[i].Task)
 	}
 	var notes struct {
 		Concerns []Concern `json:"concerns"`
@@ -234,7 +238,16 @@ func (c *Client) VerifyFull(ctx context.Context, project string) (VerifyFull, er
 	var out VerifyFull
 	err := c.Call(ctx, "verify_status", map[string]any{"project": project}, &out)
 	out.Incident = ParseIncident(out.IncidentRaw)
+	out.Held = porDecidir(out.Held, out.Reverts)
 	return out, err
+}
+
+// porDecidir quita de las sospechas lo que ya se revirtió: jig las sigue dando, en rojo, aunque no quede nada que decidir.
+// Se queda lo revertido del que un cambio posterior volvió a traer parte (RevertedBy): eso sí hay que decidirlo.
+func porDecidir(held []Held, reverts []Revert) []Held {
+	return slices.DeleteFunc(held, func(h Held) bool {
+		return h.RevertedBy == 0 && slices.ContainsFunc(reverts, func(r Revert) bool { return r.Tx == h.Tx })
+	})
 }
 
 // Event es una entrada del diario de eventos de jig (P4.1). El Watcher usa el diario como aviso de «algo cambió» y vuelve a leer

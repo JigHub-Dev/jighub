@@ -163,6 +163,22 @@ func (a *API) forkTargetsHint(ctx context.Context, c caller) string {
 	if err != nil {
 		return ""
 	}
+	// Un agente obra en las organizaciones de quien responde por él, sin ser miembro: también cuentan. Lo que puede lo dice Can.
+	if t := c.actor.Token; t != nil && t.Responsible != nil {
+		theirs, err := a.d.Q.ListOrgsForUser(rls.Maintenance(ctx, "derivar: las organizaciones de quien responde por el agente"), *t.Responsible)
+		if err != nil {
+			return ""
+		}
+		for _, o := range theirs {
+			if !slices.ContainsFunc(rows, func(r store.ListOrgsForUserRow) bool { return r.ID == o.ID }) {
+				rows = append(rows, o)
+			}
+		}
+	}
+	if len(rows) == 0 {
+		// No es cosa del token: no hay dónde dejarlo. Se dice cómo proponer sin derivar.
+		return "No eres miembro de ninguna organización, así que no tienes dónde dejar un derivado: pide que te inviten a una o propón sin derivar (en jh, «jh propuesta abrir» o «jh escribir»; en MCP, propose_change con files)."
+	}
 	var can []string
 	for _, o := range rows {
 		there := rls.WithOrg(ctx, o.ID)
@@ -233,6 +249,7 @@ type upstreamChange struct {
 	Tx     uint64 `json:"tx"`
 	Agent  string `json:"agent"`
 	Motive string `json:"motive"`
+	signedJSON
 }
 
 type upstreamFile struct {
@@ -331,6 +348,8 @@ func (a *API) upstreamGet(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, rec := range pull.Changes {
 		out.Changes = append(out.Changes, upstreamChange{Tx: rec.Tx, Agent: rec.Agent, Motive: mensaje.Titulo(rec.Motive)})
 	}
+	// Son cambios del original, que quien pide puede leer (pullable): se firman con sus propuestas.
+	signRows(rls.WithOrg(ctx, origin.OrgID), a, origin.ID, out.Changes, func(c *upstreamChange) shown { return shown{c.Tx, &c.Agent, &c.Motive, &c.signedJSON} })
 	for _, f := range pull.Files {
 		out.Files = append(out.Files, upstreamFile{Path: f.Path, Op: f.Op, OldPath: f.OldPath})
 	}

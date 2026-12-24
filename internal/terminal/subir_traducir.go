@@ -25,9 +25,15 @@ func (p *peticion) subidaDirecta(remoto, proyecto string, s situacionGit) (bool,
 	if s.linea[s.punta] {
 		return true, nil
 	}
+	origen, err := p.origenDePunta(remoto, proyecto)
+	return err == nil && s.linea[origen], err
+}
+
+// origenDePunta es la confirmación de git de la que salió la punta del proyecto; «» si el cambio se hizo en jighub o con jig.
+func (p *peticion) origenDePunta(remoto, proyecto string) (string, error) {
 	crudo, err := p.jigNeutro("--server", remoto, "--project", proyecto, "log", "-n", "1")
 	if err != nil {
-		return false, fallo(salidaOtro, "jig no dio la historia del proyecto: "+err.Error())
+		return "", fallo(salidaOtro, "jig no dio la historia del proyecto: "+err.Error())
 	}
 	var log struct {
 		Records []struct {
@@ -35,9 +41,12 @@ func (p *peticion) subidaDirecta(remoto, proyecto string, s situacionGit) (bool,
 		} `json:"records"`
 	}
 	if json.Unmarshal(crudo, &log) != nil {
-		return false, fallo(salidaOtro, "jig contestó algo que no se entiende.")
+		return "", fallo(salidaOtro, "jig contestó algo que no se entiende.")
 	}
-	return len(log.Records) > 0 && s.linea[log.Records[0].Origen], nil
+	if len(log.Records) == 0 {
+		return "", nil
+	}
+	return log.Records[0].Origen, nil
 }
 
 // arbolDe es lo que tiene una confirmación: ruta en NFC, como la guarda jig, → «modo blob». Los submódulos no cuentan.

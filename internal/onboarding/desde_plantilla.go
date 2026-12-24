@@ -257,7 +257,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	if visibilityRank[in.Visibility] > visibilityRank[src.Visibility] {
 		return out, campoerr.Con(invalid("El proyecto no puede ser más visible que la plantilla, que es %s.", visibilityName[src.Visibility]), badAboveTemplate)
 	}
-	slug, jigdName, err := s.checkFree(ctx, in.Org, in.Name)
+	slug, preferred, err := s.checkFree(ctx, in.Org, in.Name)
 	if err != nil {
 		return out, err
 	}
@@ -290,16 +290,17 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	if err := s.room(ctx, c, in.Org.ID, max(size, 1)); err != nil {
 		return out, err
 	}
-	res, err := reservas.Take(ctx, s.Pool, s.Quota, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: jigdName, By: c.Actor.ID})
+	res, err := s.take(ctx, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: preferred, By: c.Actor.ID})
 	if errors.Is(err, reservas.ErrCooling) {
 		return out, conflict("%s", err)
 	}
 	if errors.Is(err, reservas.ErrTaken) {
-		return out, conflict("Ya hay un proyecto llamado «%s» en %s (o se está creando uno con ese nombre).", slug, in.Org.Name)
+		return out, nameUnavailable(slug, in.Org)
 	}
 	if err != nil {
 		return out, s.quotaRefused(ctx, c, err)
 	}
+	jigdName := res.JigdProject
 	// Desde aquí, que la petición se cancele no corta el trabajo: o el proyecto queda registrado o no queda nada.
 	ctx = context.WithoutCancel(ctx)
 	write, err := s.noteTemplateWrite(ctx, in.Org.ID, jigdName, tpl.digest)
@@ -497,7 +498,12 @@ func walkTree(ctx context.Context, tj templateJigd, project string, tx uint64) (
 	var out []jigd.TreeEntry
 	dirs := []string{""}
 	for i := 0; i < len(dirs); i++ {
-		tree, err := tj.Tree(ctx, project, tx, dirs[i])
+		var tree jigd.Tree
+		// Copiar una plantilla lee hasta miles de archivos: a su turno, como todo trabajo masivo.
+		err := jigd.Paced(ctx, func() (err error) {
+			tree, err = tj.Tree(ctx, project, tx, dirs[i])
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -612,7 +618,11 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 		return out, err
 	}
 	for _, e := range keep {
-		data, _, err := tj.ReadFile(ctx, src.JigdProject, out.tx, e.Path, max(e.Size, 1))
+		var data []byte
+		err := jigd.Paced(ctx, func() (err error) {
+			data, _, err = tj.ReadFile(ctx, src.JigdProject, out.tx, e.Path, max(e.Size, 1))
+			return err
+		})
 		if err != nil {
 			return out, jigdFailure(err)
 		}

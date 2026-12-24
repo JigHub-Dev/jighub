@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/autoria"
 	"jighub/internal/tapado"
 )
 
@@ -54,8 +55,8 @@ const mineSet = `(t.project_id, t.tx) IN (
 	JOIN change_authors ca ON ca.project_id = k.project_id AND ca.tx = k.tx
 	JOIN u ON u.id = ca.author_id)`
 
-const landsOf = `
-	SELECT t.project_id, t.tx, t.task, t.agent, t.motive, t.landed_at,
+var landsOf = `
+	SELECT t.project_id, t.tx, t.task, ` + autoria.AgenteSQL("t") + ` AS agent, t.motive, t.landed_at,
 	       EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = t.project_id AND r.kind = 'revert' AND r.of_tx = t.tx) AS rv
 	FROM trunk_index t
 	WHERE t.kind = 'land' AND t.project_id = ANY($2) AND ` + mineSet

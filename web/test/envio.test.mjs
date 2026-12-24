@@ -1,7 +1,7 @@
 // Lo escrito no se pierde cuando un envío falla. Se corre con: node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PREFIJO, clave, explica, olvidaTodo } from '../src/js/envio.js'
+import { PREFIJO, clave, explica, olvidaTodo, repetidos, sinPedirlo } from '../src/js/envio.js'
 
 test('el motivo del servidor manda, y se dice que lo escrito sigue ahí', () => {
   const aviso = encodeURIComponent('La <b>conversación</b> está bloqueada.')
@@ -22,4 +22,30 @@ test('los borradores van por cuenta y se borran todos al salir', () => {
   const datos = new Map([[PREFIJO + 'x', '1'], ['jighub_tema', 'oscuro'], [PREFIJO + 'y', '2']])
   olvidaTodo({ get length() { return datos.size }, key: (i) => [...datos.keys()][i], removeItem: (k) => datos.delete(k) }, PREFIJO)
   assert.deepEqual([...datos.keys()], ['jighub_tema'])
+})
+
+test('un doble clic no manda dos veces lo mismo mientras el primero está en camino', () => {
+  let campos = [['body', 'hola']]
+  const freno = repetidos(() => campos)
+  const form = { matches: () => true }
+  const envia = () => {
+    let frenado = false
+    freno.envia({ target: form, preventDefault: () => (frenado = true), stopImmediatePropagation: () => {} })
+    if (!frenado) freno.sale({ detail: { elt: form, requestConfig: { verb: 'post' } } })
+    return !frenado
+  }
+  assert.equal(envia(), true)
+  assert.equal(envia(), false, 'el segundo igual no sale')
+  campos = [['body', 'otra cosa']]
+  assert.equal(envia(), true, 'con otros datos sí')
+  freno.vuelve({ detail: { elt: form } })
+  assert.equal(envia(), true, 'ya contestado, se puede repetir a propósito')
+})
+
+test('un refresco que llega solo no avisa de su fallo a quien está escribiendo', () => {
+  assert.ok(sinPedirlo({ verb: 'get', triggeringEvent: { type: 'jighub:vivo' } }))
+  assert.ok(!sinPedirlo({ verb: 'get', triggeringEvent: { type: 'click' } }))
+  assert.ok(!sinPedirlo(undefined))
+  assert.ok(sinPedirlo({ verb: 'get', elt: { hasAttribute: (a) => a === 'data-sin-aviso' } }))
+  assert.ok(!sinPedirlo({ verb: 'post', elt: { hasAttribute: () => false } }))
 })

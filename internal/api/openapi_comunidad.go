@@ -21,7 +21,7 @@ func init() {
 			Desc:  "Los proyectos que destacaste y todavía puedes leer, el más reciente primero."},
 		"PUT " + p + "/star": {Tag: tCommunity, Summary: "Destacar un proyecto", Perm: authz.UserCommunity, Resp: starJSON{},
 			Desc: "Idempotente. Pide además `project.read`. Pasa por la moderación del proyecto: 403 `blocked_in_project`, `blocked_in_org`, `interaction_limited` o `participation_closed`."},
-		"DELETE " + p + "/star": {Tag: tCommunity, Summary: "Quitar la estrella", Perm: authz.UserCommunity, Resp: starJSON{}, Desc: "Idempotente y nunca se frena."},
+		"DELETE " + p + "/star": {Tag: tCommunity, Summary: "Quitar la estrella", Perm: authz.UserCommunity, Resp: starJSON{}, Desc: "Idempotente y nunca se frena. Saca además el proyecto de tus listas; removed_from_lists dice de cuáles."},
 		"GET " + p + "/watch":   {Tag: tCommunity, Summary: "Cómo observas un proyecto", Perm: authz.UserRead, Resp: watchJSON{}},
 		"PUT " + p + "/watch": {Tag: tCommunity, Summary: "Observar un proyecto", Perm: authz.UserCommunity, Body: watchIn{}, Resp: watchJSON{},
 			Desc: "`level`: `todo` (además, un resumen por tarea), `excepciones` (lo importante) o `silencio` (solo menciones). Solo personas: un agente recibe 403."},

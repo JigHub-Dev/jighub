@@ -63,6 +63,13 @@ func TestTraerRepositorioSoloEnProyectoVacioYConJigPorRed(t *testing.T) {
 			if got := strings.Contains(b, title) && strings.Contains(b, command) && strings.Contains(b, push); got != c.offered {
 				t.Errorf("proyecto vacío: ofrecido=%v", got)
 			}
+			// Quien llega sin jig lo instala antes de entrar, y una carpeta sin historia tiene su orden.
+			if _, upload, ok := strings.Cut(b, `id="traer-repo"`); ok {
+				install, login := strings.Index(upload, "/install.sh"), strings.Index(upload, "jig login ")
+				if install < 0 || login < install || !strings.Contains(upload, "jig init --project vacio") {
+					t.Error("la subida no dice cómo instalar jig antes de entrar o qué hacer sin control de versiones")
+				}
+			}
 			if b := expect(t, e.get(t, "/equipo/demo/primeros-pasos"), 200, "Primeros pasos en demo"); strings.Contains(b, title) {
 				t.Error("con un README no se ofrece")
 			}

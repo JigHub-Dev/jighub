@@ -40,7 +40,7 @@ templ AgentLimitsSection(base string, vm vbase.AgentLimitsVM) {
 			<h3>Qué solo se avisa</h3>
 			<ul>
 				<li>Con <code>jig</code> directo, jighub ve el cambio cuando ya entró: el que pasa el tope de archivos no se deshace.</li>
-				<li>El permiso que el agente ya tenía dura hasta 5 minutos: en ese rato puede entrar algún cambio más.</li>
+				<li>Con <code>jig land</code> directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra.</li>
 				<li>Lo que entra desde la máquina donde corre <code>jig</code> no pasa por jighub: no se frena, solo llega el aviso.</li>
 				<li>Si el agente usa tu token en lugar del suyo, estos topes no le alcanzan.</li>
 			</ul>

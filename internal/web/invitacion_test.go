@@ -135,6 +135,25 @@ func TestInvitacionCorrienteSinComoCrearLaCuenta(t *testing.T) {
 	}
 }
 
+// Sin correo ni proveedores, a quien no administra la instalación se le dice que su enlace no crea cuentas.
+func TestEnlaceSinComoCrearLaCuentaSeAvisaAQuienInvita(t *testing.T) {
+	p := newPuerta(t, auth.SignupInvite, false, true)
+	invitacionDe(t, p, "duena", false)
+	ctx := context.Background()
+	u, err := p.q.(*store.Queries).GetUserByHandle(ctx, "duena")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := p.service.NewSession(ctx, u.ID, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.jar[auth.CookieName] = &http.Cookie{Name: auth.CookieName, Value: session}
+	if page := expect(t, p.visit(t, "/orgs/equipo/miembros"), 200, "este enlace no crea cuentas"); strings.Contains(page, "la crea desde el mismo enlace") {
+		t.Fatal("se promete un alta que no se puede hacer")
+	}
+}
+
 // La administración de la instalación invita como siempre: sin correo, con el registro cerrado y por encima del tope.
 func TestInvitacionDeLaAdministracionNoCambia(t *testing.T) {
 	p := newPuerta(t, auth.SignupClosed, false, true, func(c *config.Config) { c.MaxAccounts = 1 })

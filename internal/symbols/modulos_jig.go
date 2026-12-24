@@ -2,6 +2,7 @@ package symbols
 
 import (
 	"context"
+	"path"
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
@@ -19,22 +20,41 @@ func (s *Service) Imports(ctx context.Context, p store.Project, tx uint64, from 
 }
 
 // tree es el árbol de @tx (del tronco que diga ctx); en failed queda el último fallo de jig que no sea «no existe».
+// Lo que hay en una ruta se mira en la lista de su carpeta, pedida una vez: preguntando ruta por ruta, la primera vez que se
+// abría un archivo con muchas importaciones eran cientos de llamadas a jig (una por importación, y dos si es una carpeta).
 func (s *Service) tree(ctx context.Context, p store.Project, tx uint64, failed *error) Tree {
+	listed := map[string]map[string]string{}
+	list := func(dir string) map[string]string {
+		kinds, ok := listed[dir]
+		if ok {
+			return kinds
+		}
+		kinds = map[string]string{}
+		t, err := s.JD.Tree(ctx, p.JigdProject, tx, dir)
+		if err != nil && !jigd.IsNotFound(err) && !jigd.IsUnsupportedFile(err) {
+			*failed = err
+		}
+		for _, e := range t.Entries {
+			switch e.Kind { // un enlace simbólico no se sigue
+			case "dir":
+				kinds[e.Name] = StatDir
+			case "file":
+				kinds[e.Name] = StatFile
+			}
+		}
+		listed[dir] = kinds
+		return kinds
+	}
 	return Tree{
 		Stat: func(at string) string {
-			info, err := s.JD.Cat(ctx, p.JigdProject, tx, at)
-			switch {
-			case err != nil:
-				if !jigd.IsNotFound(err) {
-					*failed = err
-				}
-				return ""
-			case info.Kind == "dir":
+			if at == "" || at == "." {
 				return StatDir
-			case info.Target != "": // un enlace simbólico no se sigue
-				return ""
 			}
-			return StatFile
+			dir := path.Dir(at)
+			if dir == "." {
+				dir = ""
+			}
+			return list(dir)[path.Base(at)]
 		},
 		Read: func(at string) []byte {
 			b, _, err := s.JD.ReadFile(ctx, p.JigdProject, tx, at, maxGoMod)

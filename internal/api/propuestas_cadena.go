@@ -5,7 +5,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"strconv"
 
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
@@ -54,7 +53,7 @@ func (a *API) propUnstack(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	org, p, _, _ := a.projectFor(w, r, c)
 	if !a.can(r.Context(), c, authz.ProjectPropose, p) || !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if !a.gateBlocked(w, r, c, p) {
@@ -68,7 +67,7 @@ func (a *API) propUnstack(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if in.Version <= 0 {

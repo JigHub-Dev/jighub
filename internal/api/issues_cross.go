@@ -130,7 +130,7 @@ func (a *API) crossTarget(w http.ResponseWriter, r *http.Request, c caller, slug
 			campoerr.Dato{Field: "project", Expected: "el slug de otro proyecto de la organización"})
 		return cp, other, 0, false
 	}
-	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slug})
+	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slugInOrg(org.Slug, slug)})
 	if err != nil || !a.can(ctx, c, authz.ProjectRead, dest) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto en la organización o no tienes acceso.")
 		return cp, other, 0, false

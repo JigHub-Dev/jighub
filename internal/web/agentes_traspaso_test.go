@@ -62,7 +62,7 @@ func TestPasarUnAgenteAOtraPersona(t *testing.T) {
 		t.Fatal("la petición cambió")
 	}
 
-	// Sin confirmar quién es, Beto no acepta. A una cuenta sin ninguna forma de confirmar no se le pide nada: se le da una.
+	// Sin confirmar quién es, Beto no acepta. Se le da una passkey.
 	e.sql(t, `INSERT INTO webauthn_credentials (credential_id, user_id, name, credential) SELECT '\x08', id, 'llave', '{}' FROM users WHERE handle = 'beto'`)
 	e.cookie = e.sesionSinConfirmar(t, "beto")
 	expect(t, e.cpost(t, "/ajustes/traspasos-agentes/"+id+"/aceptar", nil), 200, pideConfirmar)

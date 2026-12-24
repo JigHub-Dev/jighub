@@ -175,20 +175,33 @@ type Change struct {
 	Task     string
 	At       time.Time
 	InNotes  bool // alguna palabra buscada no está en el motivo ni en la tarea: está en las notas largas
+	Declared bool // subido con jig desde otro jig: Kind dice si es cambio o reversión
 }
 
+// Lo subido con jig se guarda como `import`: se busca por lo que es, y su aviso de motivo sin publicar no cuenta como texto.
+const (
+	searchedKind   = `CASE WHEN declared_at IS NULL THEN kind WHEN of_tx IS NULL THEN 'land' ELSE 'revert' END`
+	searchedMotive = `CASE WHEN declared_at IS NOT NULL AND motive = 'motivo no publicado' THEN '' ELSE motive END`
+)
+
+// proposedBy son los @N unidos desde una propuesta de alguien de la lista que le sigue: agente: y -agente: cuentan a quien
+// propuso además de a quien unió.
+const proposedBy = `SELECT pr.merged_tx FROM proposals pr
+    WHERE pr.project_id = $1 AND pr.state = 'merged' AND pr.merged_tx IS NOT NULL AND lower(pr.author_name) = ANY`
+
 // Las listas van siempre como arreglos, nunca NULL: `LIKE ALL` de una vacía es cierto y `LIKE ANY`, falso.
-const changesSQL = `SELECT i.tx, kind, of_tx, agent, left(motive, $15), task, landed_at,
-  cardinality($9::text[]) > 0 AND NOT (translate(lower(motive || ' ' || task), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL($9::text[]))
+const changesSQL = `SELECT i.tx, ` + searchedKind + `, of_tx, agent, left(motive, $15), task, landed_at,
+  cardinality($9::text[]) > 0 AND NOT (translate(lower(` + searchedMotive + ` || ' ' || task), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL($9::text[])),
+  declared_at IS NOT NULL
 FROM trunk_index i LEFT JOIN trunk_notes n ON n.project_id = i.project_id AND n.tx = i.tx
 WHERE i.project_id = $1 AND i.tx > $2 AND i.tx < $3
-  AND ($4::text = '' OR kind = $4)
-  AND (cardinality($5::text[]) = 0 OR lower(agent) = ANY($5::text[]))
-  AND NOT (lower(agent) = ANY($6::text[]))
+  AND ($4::text = '' OR ` + searchedKind + ` = $4)
+  AND (cardinality($5::text[]) = 0 OR lower(agent) = ANY($5::text[]) OR (declared_at IS NULL AND i.tx IN (` + proposedBy + `($5::text[]))))
+  AND NOT (lower(agent) = ANY($6::text[]) OR (declared_at IS NULL AND i.tx IN (` + proposedBy + `($6::text[]))))
   AND ($7::timestamptz IS NULL OR landed_at >= $7)
   AND ($8::timestamptz IS NULL OR landed_at < $8)
-  AND translate(lower(motive || ' ' || task || ' ' || coalesce(n.notes, '')), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL($9::text[])
-  AND NOT (translate(lower(motive || ' ' || task || ' ' || coalesce(n.notes, '')), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ANY($10::text[]))
+  AND translate(lower(` + searchedMotive + ` || ' ' || task || ' ' || coalesce(n.notes, '')), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL($9::text[])
+  AND NOT (translate(lower(` + searchedMotive + ` || ' ' || task || ' ' || coalesce(n.notes, '')), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ANY($10::text[]))
   AND translate(lower(task), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE ALL($11::text[])
   AND (NOT $12::boolean OR i.tx = ANY($13::bigint[]))
   AND (cardinality($16::text[]) = 0 OR lower(coalesce(human, '')) = ANY($16::text[]))
@@ -234,7 +247,7 @@ func ProjectChanges(ctx context.Context, db DB, project uuid.UUID, f ChangeFilte
 	for rows.Next() {
 		var c Change
 		var at *time.Time
-		if err := rows.Scan(&c.Tx, &c.Kind, &c.RevertOf, &c.Agent, &c.Motive, &c.Task, &at, &c.InNotes); err != nil {
+		if err := rows.Scan(&c.Tx, &c.Kind, &c.RevertOf, &c.Agent, &c.Motive, &c.Task, &at, &c.InNotes, &c.Declared); err != nil {
 			return nil, err
 		}
 		if at != nil {

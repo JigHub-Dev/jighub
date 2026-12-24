@@ -36,7 +36,7 @@ func TestNombreDeProyectoConMayusculas(t *testing.T) {
 	}
 
 	// El mismo dueño no puede tener otro igual, tampoco por una carrera que se salte la comprobación.
-	if code, _, b := crear("equipo", "jighub"); code != 422 || !strings.Contains(b, "Ya hay un proyecto") {
+	if code, _, b := crear("equipo", "jighub"); code != 422 || !strings.Contains(b, "no está disponible") {
 		t.Errorf("repetido: %d %s", code, b[:min(len(b), 300)])
 	}
 	if _, err := e.q.CreateProject(context.Background(), store.CreateProjectParams{OrgID: e.equipo.ID, Slug: "JIGHUB", Name: "x", JigdProject: "equipo.otro", Visibility: "private"}); err == nil || !strings.Contains(err.Error(), "projects_org_clave_key") {

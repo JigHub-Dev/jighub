@@ -13,7 +13,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/enclaro"
 	"jighub/internal/incidentes"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vadmin"
@@ -138,7 +140,11 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	canAct := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
 	for _, h := range v.Held {
-		x := vcuentas.RetenidoVM{Held: h, At: time.UnixMilli(h.TimeMs), CanAct: canAct, RevertHref: s.revertHref(r, ref, u, h.Tx)}
+		x := vcuentas.RetenidoVM{Held: h, At: time.UnixMilli(h.TimeMs), CanAct: canAct}
+		x.Back = enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { s, _ = issues.VisibleLine(s); return s })
+		if x.Back == "" {
+			x.RevertHref = s.revertHref(r, ref, u, h.Tx)
+		}
 		if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(h.Tx)}); err == nil {
 			x.Motive = rec.Motive
 		}

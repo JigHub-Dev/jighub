@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"jighub/internal/firmado"
 )
 
 // Moverse por el código sin leer archivos enteros: dónde está definido un nombre, quién lo cambió y por qué, dónde se usa, y
@@ -127,6 +129,7 @@ type symbolLastChange struct {
 	Human     string `json:"human"`
 	Motive    string `json:"motive"`
 	WholeFile bool   `json:"whole_file"`
+	firmado.Otros
 }
 
 type symbolCover struct {
@@ -249,8 +252,8 @@ func (s *session) findSymbol(ctx context.Context, in findSymbolInput) (string, e
 	t := newText(ctx, in.textInput)
 	t.onTrunk(in.Trunk)
 	change := func(c *symbolLastChange) string {
-		who := t.inline(c.Agent, 80)
-		if c.Human != "" {
+		who := t.inline(c.Junto(c.Agent), 200)
+		if c.Human != "" && c.Human != c.Agent {
 			who += " (de " + t.inline(c.Human, 80) + ")"
 		}
 		return "@" + strconv.FormatUint(c.Tx, 10) + " por " + who + ": " + t.inline(c.Motive, 300)

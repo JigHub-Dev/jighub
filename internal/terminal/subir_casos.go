@@ -26,10 +26,13 @@ type repoLocal struct {
 	comun          string // la carpeta de git que comparten las copias de trabajo
 	desnudo        bool
 	superficial    bool
+	// repetir son las banderas de destino que hay que volver a escribir en cada «jh subir» que se proponga; dueno, solo las
+	// que valen para subir otra cosa (un submódulo, otra rama) al mismo sitio.
+	repetir, dueno string
 }
 
-func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
-	var r repoLocal
+func abrirRepo(ctx context.Context, carpeta, rama string, destino ...string) (repoLocal, error) {
+	r := repoLocal{repetir: strings.Join(destino, "")}
 	abs, err := filepath.Abs(carpeta)
 	if st, errSt := os.Stat(abs); err != nil || errSt != nil || !st.IsDir() {
 		return r, uso("«" + linea(carpeta) + "» no es una carpeta.")
@@ -40,7 +43,7 @@ func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
 	x := citar(carpeta)
 	r.raiz = abs
 	if _, err := salidaGit(ctx, abs, "rev-parse", "--git-dir"); err != nil {
-		return r, noEsRepo(abs, x, err)
+		return r, noEsRepo(abs, x, r.repetir, err)
 	}
 	bare, _ := salidaGit(ctx, abs, "rev-parse", "--is-bare-repository")
 	r.desnudo = bare == "true"
@@ -49,8 +52,8 @@ func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
 			if !mismaCarpeta(top, abs) {
 				// Dentro de otro repositorio (quizá el de la carpeta personal) se subiría todo aquel: eso se pide por su nombre.
 				return r, uso("«" + linea(carpeta) + "» está dentro del repositorio de «" + linea(top) + "»: se subiría ese entero.\n" +
-					"Si es lo que quieres:\n  jh subir " + citar(top) + "\n" +
-					"Si quieres solo esta carpeta, hazla un repositorio propio:\n  " + pasosDeRepoNuevo(x))
+					"Si es lo que quieres:\n  jh subir " + citar(top) + r.repetir + "\n" +
+					"Si quieres solo esta carpeta, hazla un repositorio propio:\n  " + pasosDeRepoNuevo(x, r.repetir))
 			}
 			r.raiz = top
 		}
@@ -68,7 +71,7 @@ func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
 		for _, medias := range []string{"rebase-merge", "rebase-apply", "BISECT_LOG"} {
 			if _, err := os.Stat(filepath.Join(gitDir, medias)); err == nil {
 				return r, uso("Hay un rebase o un bisect a medias y HEAD no es tu rama. Termínalo (git -C " + x + " rebase --continue), déjalo (git -C " +
-					x + " rebase --abort, o git -C " + x + " bisect reset) o di la rama: jh subir " + x + " --rama NOMBRE")
+					x + " rebase --abort, o git -C " + x + " bisect reset) o di la rama: jh subir " + x + " --rama NOMBRE" + r.repetir)
 			}
 		}
 	}
@@ -76,7 +79,7 @@ func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
 	r.superficial = err == nil && somero == "true"
 	if alguna, err := salidaGit(ctx, r.raiz, "rev-list", "-n", "1", "--all", "--"); err == nil && alguna == "" {
 		return r, uso("No hay confirmaciones que subir: el repositorio está vacío. Haz la primera y repite:\n  git -C " + x +
-			" add -A\n  git -C " + x + " commit -m 'Primera versión'\n  jh subir " + x)
+			" add -A\n  git -C " + x + " commit -m 'Primera versión'\n  jh subir " + x + r.repetir)
 	}
 	ramas, _ := salidaGit(ctx, r.raiz, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 	lista := strings.Fields(ramas)
@@ -94,8 +97,8 @@ func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
 				}
 			}
 			return r, uso("HEAD está suelto en " + linea(corto) + " (no estás en ninguna rama): di qué subir.\n" +
-				"Una de tus ramas:\n  jh subir " + x + " --rama " + citar(ejemplo) + "\n" +
-				"Justo lo que ves:\n  git -C " + x + " switch -c mi-rama\n  jh subir " + x + " --rama mi-rama")
+				"Una de tus ramas:\n  jh subir " + x + " --rama " + citar(ejemplo) + r.repetir + "\n" +
+				"Justo lo que ves:\n  git -C " + x + " switch -c mi-rama\n  jh subir " + x + " --rama mi-rama" + r.repetir)
 		}
 	}
 	r.rama = strings.TrimPrefix(r.ref, "refs/heads/")
@@ -104,13 +107,13 @@ func abrirRepo(ctx context.Context, carpeta, rama string) (repoLocal, error) {
 			return r, uso("No hay confirmaciones que subir: la rama «" + linea(r.rama) + "» está vacía y no hay otra.")
 		}
 		return r, uso("No hay confirmaciones que subir: la rama «" + linea(r.rama) + "» no existe o está vacía. Las que hay: " +
-			linea(algunas(lista, 10)) + ". Di cuál: jh subir " + x + " --rama " + citar(lista[0]))
+			linea(algunas(lista, 10)) + ". Di cuál: jh subir " + x + " --rama " + citar(lista[0]) + r.repetir)
 	}
 	r.principal = ramaPrincipal(ctx, r.raiz, lista)
 	return r, nil
 }
 
-func noEsRepo(abs, x string, err error) error {
+func noEsRepo(abs, x, repetir string, err error) error {
 	if errors.Is(err, exec.ErrNotFound) {
 		return fallo(salidaOtro, "Falta git en esta máquina: instálalo y repite.")
 	}
@@ -121,11 +124,11 @@ func noEsRepo(abs, x string, err error) error {
 	if errors.As(err, &sale) && strings.Contains(string(sale.Stderr), "dubious ownership") {
 		return uso("git no se fía de esta carpeta porque es de otro usuario. Si es tuya:\n  git config --global --add safe.directory " + citar(abs))
 	}
-	return uso("La carpeta no es un repositorio de git. Para subirla no hace falta:\n  jh subir " + x)
+	return uso("La carpeta no es un repositorio de git. Para subirla no hace falta:\n  jh subir " + x + repetir)
 }
 
-func pasosDeRepoNuevo(x string) string {
-	return "git -C " + x + " init\n  git -C " + x + " add -A\n  git -C " + x + " commit -m 'Primera versión'\n  jh subir " + x
+func pasosDeRepoNuevo(x, repetir string) string {
+	return "git -C " + x + " init\n  git -C " + x + " add -A\n  git -C " + x + " commit -m 'Primera versión'\n  jh subir " + x + repetir
 }
 
 func mismaCarpeta(a, b string) bool {
@@ -264,8 +267,8 @@ func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta) []string {
 	x := citar(r.raiz)
 	if fuera, err := salidaGit(ctx, r.raiz, "for-each-ref", "--no-merged="+r.sha, "--format=%(refname:short)", "refs/heads/"); err == nil && fuera != "" {
 		ramas := strings.Fields(fuera)
-		avisos = append(avisos, fmt.Sprintf("Solo se sube la rama %s. Quedan fuera ramas con trabajo propio: %s. Para meter una, júntala antes (git -C %s merge %s) y repite; o súbela aparte: jh subir %s --rama %s --nombre %s",
-			r.rama, algunas(ramas, 6), x, citar(ramas[0]), x, citar(ramas[0]), citar(nombreDeRepo(r)+"-rama")))
+		avisos = append(avisos, fmt.Sprintf("Solo se sube la rama %s. Quedan fuera ramas con trabajo propio: %s. Para meter una, júntala antes (git -C %s merge %s) y repite; o súbela aparte: jh subir %s --rama %s --nombre %s%s",
+			r.rama, algunas(ramas, 6), x, citar(ramas[0]), x, citar(ramas[0]), citar(nombreDeRepo(r)+"-rama"), r.dueno))
 	}
 	if etiquetas, err := salidaGit(ctx, r.raiz, "for-each-ref", "--count=1", "--format=%(refname:short)", "refs/tags/"); err == nil && etiquetas != "" {
 		avisos = append(avisos, "Las etiquetas de git no se suben. Las que tienen versión publicada en la otra forja llegan con «jh migrar … --piezas releases»; "+
@@ -279,8 +282,8 @@ func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta) []string {
 	}
 	if n := len(a.submodulos); n > 0 {
 		sub := citar(filepath.Join(r.raiz, a.submodulos[0])) // recién traído queda sin rama, por eso se le pone una
-		avisos = append(avisos, fmt.Sprintf("Submódulos (%d): jighub no tiene su contenido, siguen solo en tu git (%s). Para tener el código de uno, súbelo como proyecto aparte: git -C %s submodule update --init && git -C %s switch -c jighub && jh subir %s --rama jighub",
-			n, algunas(a.submodulos, 6), x, sub, sub))
+		avisos = append(avisos, fmt.Sprintf("Submódulos (%d): jighub no tiene su contenido, siguen solo en tu git (%s). Para tener el código de uno, súbelo como proyecto aparte: git -C %s submodule update --init && git -C %s switch -c jighub && jh subir %s --rama jighub%s",
+			n, algunas(a.submodulos, 6), x, sub, sub, r.dueno))
 	}
 	if n := len(a.lfs); n > 0 {
 		var patrones []string
@@ -295,8 +298,8 @@ func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta) []string {
 		if que == "" {
 			que = "PATRÓN (los de .gitattributes)"
 		}
-		avisos = append(avisos, fmt.Sprintf("Archivos de Git LFS (%d): se sube el puntero, no el contenido (%s). Para que jighub tenga el contenido, sin reescribir historia:\n    git -C %s lfs pull\n    git -C %s lfs untrack %s\n    git -C %s add --renormalize .\n    git -C %s commit -am 'Contenido fuera de LFS'\n    jh subir %s",
-			n, algunas(a.lfs, 6), x, x, que, x, x, x))
+		avisos = append(avisos, fmt.Sprintf("Archivos de Git LFS (%d): se sube el puntero, no el contenido (%s). Para que jighub tenga el contenido, sin reescribir historia:\n    git -C %s lfs pull\n    git -C %s lfs untrack %s\n    git -C %s add --renormalize .\n    git -C %s commit -am 'Contenido fuera de LFS'\n    jh subir %s%s",
+			n, algunas(a.lfs, 6), x, x, que, x, x, x, r.repetir))
 	}
 	return avisos
 }

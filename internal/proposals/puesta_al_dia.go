@@ -127,6 +127,10 @@ func (s *Service) restack(ctx context.Context, p store.Project, number int, last
 	if restackFailed(pr, low) != "" && (pr.restackAgain.IsZero() || s.now().Before(pr.restackAgain)) {
 		return nil
 	}
+	// En un proyecto que solo recibe no se sube nada ni se avisa de que falló: al desenlazarlo se vuelve a intentar.
+	if s.TakesNew(ctx, p) != nil {
+		return nil
+	}
 	row, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: p.ID, Number: int32(number)})
 	if err != nil {
 		return err

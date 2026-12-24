@@ -38,21 +38,21 @@ func TestTroncoDeHistoriaDeclarada(t *testing.T) {
 		case "log":
 			from, to, limit := int(num(args["from"])), int(num(args["to"])), int(num(args["limit"]))
 			out := []map[string]any{}
-			for tx := 5; tx >= 1; tx-- {
+			for tx := 6; tx >= 1; tx-- {
 				if (to == 0 || tx <= to) && tx >= from && (limit == 0 || len(out) < limit) {
 					out = append(out, record(tx))
 				}
 			}
-			return map[string]any{"project": "jig", "tip": 5, "records": out}, nil, true
+			return map[string]any{"project": "jig", "tip": 6, "records": out}, nil, true
 		case "folders":
-			return map[string]any{"project": "jig", "tip": 5, "folders": []any{},
-				"trunk": map[string]any{"tip": 5, "green": 3, "green_full": 3, "green_scope": "full", "incident": nil, "unfull": 2, "unverified": 2, "verifying": false}}, nil, true
+			return map[string]any{"project": "jig", "tip": 6, "folders": []any{},
+				"trunk": map[string]any{"tip": 6, "green": 3, "green_full": 3, "green_scope": "full", "incident": nil, "unfull": 2, "unverified": 2, "verifying": false}}, nil, true
 		}
 		return nil, nil, false
 	}
 	lastJigd.mu.Unlock()
 	e.login(t)
-	b := expect(t, e.get(t, "/equipo/jig/tronco"), http.StatusOK, "agente-de-origen", "declarado", "reversión de @4", "revertido en @5", "sin archivos publicados", "motivo no publicado")
+	b := expect(t, e.get(t, "/equipo/jig/tronco"), http.StatusOK, "agente-de-origen", "declarado", "reversión de @4", "revertido por @5", "sin archivos publicados", "motivo no publicado")
 	if strings.Contains(b, "2 sin probar") {
 		t.Error("lo declarado cuenta como sin probar")
 	}

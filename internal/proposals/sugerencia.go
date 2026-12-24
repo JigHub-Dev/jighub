@@ -24,6 +24,7 @@ import (
 	"jighub/internal/filtro"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
@@ -328,6 +329,9 @@ func wherePaths(paths []string) string {
 // miraba. Quién puede hacerlo lo decide la capa web. La versión nueva es otra para todo lo demás: lo que se pidió o miró de la
 // anterior (unirla, unirla cuando pase) no la cubre, y quien aplica queda entre quienes pusieron algo.
 func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.User, number, version int, sgs ...Suggestion) (Proposal, error) {
+	if err := s.TakesNew(ctx, p); err != nil {
+		return Proposal{}, err
+	}
 	paths, of, err := byPath(sgs)
 	if err != nil {
 		return Proposal{}, err
@@ -416,7 +420,7 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 		files = append(files, FileInput{Path: path, Content: next, Executable: f.exec})
 		edits = append(edits, SecretEdit{Path: path, Old: f.cur, New: next})
 	}
-	if err := brakeSecrets(ctx, edits); err != nil {
+	if err := brakeSecrets(ctx, reglaclaves.For(ctx, s.jig, p.JigdProject), edits); err != nil {
 		return Proposal{}, err
 	}
 	note := fmt.Sprintf("Sugerencia de @%s en %s", sgs[0].By, sgs[0].where())
@@ -495,7 +499,7 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		files = append(files, jigd.LandFile{Path: path, Content: next, Exec: info.Executable || mode&0o111 != 0})
 		edits = append(edits, SecretEdit{Path: path, Old: cur, New: next})
 	}
-	if err := brakeSecrets(ctx, edits); err != nil {
+	if err := brakeSecrets(ctx, reglaclaves.For(ctx, s.jig, p.JigdProject), edits); err != nil {
 		return AppliedChange{}, err
 	}
 	at := "@" + strconv.FormatUint(from, 10)

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"jighub/internal/auth"
 	"jighub/internal/config"
 	"jighub/internal/db"
 	"jighub/internal/notify"
@@ -83,6 +84,9 @@ func Ajustes(cfg config.Config, correo notify.MailConfig) []Resultado {
 	}
 	if cfg.Dev && !local {
 		add(Mal, "JIGHUB_DEV encendido en una dirección que no es local", "quita JIGHUB_DEV")
+	}
+	if !local && auth.IPAddress(cfg.BaseURL) {
+		add(Aviso, auth.AvisoSinPasskeys, "si quieres passkeys, publica jighub con un nombre de dominio")
 	}
 	sinOtraAlta := !cfg.GitHub.Enabled() && !cfg.Google.Enabled()
 	switch {
@@ -243,8 +247,8 @@ func Jigd(donde string, err error) Resultado {
 // nota hasta que alguien quiere subir su código. remota es config.JigdRemoteURL.
 func JigDesdeFuera(remota string) Resultado {
 	if remota == "" {
-		return Resultado{Aviso, "jig desde otras máquinas", "no está abierto: nadie puede usar jig ni subir su código desde su máquina",
-			"publica jigd por https con un nombre público (no una dirección interna) y ponlo en JIGD_PUBLIC_URL del .env (JIGHUB_JIGD_PUBLIC_URL); docs/DESPLIEGUE.md"}
+		return Resultado{Aviso, "jig desde otras máquinas", "falta su dirección para la red: nadie puede usar jig ni subir su código desde su máquina",
+			"publica jigd por https, con dirección pública o de tu red, y ponla en JIGD_PUBLIC_URL del .env (JIGHUB_JIGD_PUBLIC_URL); docs/DESPLIEGUE.md"}
 	}
 	return Resultado{Bien, "jig desde otras máquinas", "abierto en " + remota, ""}
 }

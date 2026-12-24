@@ -50,7 +50,7 @@ func (s *Server) SetOnboarding(o *onboarding.Service) {
 		s.rels.SweepFiles(ctx)
 		s.pkgs.SweepFiles(ctx)
 	}
-	o.ConfirmClosed = s.accounts.ConfirmClosed
+	o.ConfirmClosed, o.TellPublic = s.accounts.ConfirmClosed, s.accounts.TellPublic
 	o.Remote = s.cfg.JigdRemoteURL()
 	s.onb = o
 	o.OnPushPaused = s.bridge.PushMirrorPaused
@@ -71,6 +71,7 @@ func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/ajustes/avanzado", s.project(s.advancedSettings))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/archivar", s.project(s.archivePost))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/borrar", s.project(s.deletePost))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/desenlazar", s.project(s.unlinkPost))
 	p.HandleFunc("GET /{org}/{proj}/ajustes/traspasar", s.project(s.transferPage))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/traspasar", s.project(s.transferPost))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/plantilla", s.project(s.writer(authz.ProjectSettings, s.templateMarkPost)))
@@ -204,7 +205,7 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 	remote := s.cfg.JigdRemoteURL() != ""
 	vm := vcodigo.NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
 		Checked: map[string]bool{"subir_repo": remote, "readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
-		CanUpload: remote}
+		CanUpload: remote, CanCreateOrg: s.canCreateOrg(u)}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
 	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo"})
 	s.render(w, r, http.StatusOK, vcodigo.NewProjectPage(vm))
@@ -271,7 +272,7 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	val["url"] = address
 	redo := func(msg string, status int) {
-		vm := vcodigo.NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != ""}
+		vm := vcodigo.NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != "", CanCreateOrg: s.canCreateOrg(u)}
 		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo"})
 		s.render(w, r, status, vcodigo.NewProjectPage(vm))
 	}
@@ -317,7 +318,7 @@ func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User,
 		s.render(w, r, http.StatusOK, vbase.NameStatus("", ""))
 		return
 	}
-	if _, _, err := s.onb.CheckName(r.Context(), org, name); err != nil {
+	if err := s.onb.CheckName(r.Context(), org, name); err != nil {
 		msg, _ := s.userMessage(err)
 		s.render(w, r, http.StatusOK, vbase.NameStatus("peligro", msg))
 		return
@@ -369,6 +370,7 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	// Con jig abierto por red se trabaja desde otra máquina: ahí `git clone jig::` no sirve, y jh solo donde se reparte.
 	if remote := s.cfg.JigdRemoteURL(); remote != "" {
 		vm.GitByNet, vm.Guide.Git = true, nil
+		vm.Guide.ByNet(s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)
 		if jhDir() != "" {
 			vm.Guide.Git = onboarding.GitNetSteps(s.cfg.BaseURL, remote, ref.Org.Slug, ref.Project.Slug, ref.Project.Visibility)
 		}
@@ -410,6 +412,7 @@ func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref vb
 	if vm.CanDelete {
 		vm.JigID = s.seenJigID(r.Context(), ref.Project)
 	}
+	vm.Unlinkable = ref.Project.JigdUnlinkedName == nil && s.jd.Unlinkable(r.Context(), ref.Project.JigdProject)
 	s.render(w, r, http.StatusOK, vcodigo.AdvancedPage(vm))
 }
 
@@ -425,6 +428,16 @@ func (s *Server) archivePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		msg = "Proyecto reabierto."
 	}
 	s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, msg)
+}
+
+// unlinkPost desenlaza el proyecto de su origen (`jig push`).
+func (s *Server) unlinkPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
+		return
+	}
+	err := s.onb.Unlink(r.Context(), c, ref.Project, formVal(r, "confirmar"))
+	s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "Proyecto desenlazado: ya no recibe subidas y sus cambios se entran aquí.")
 }
 
 func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -447,7 +460,7 @@ func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "")
 		return
 	}
-	s.avisoSet(w, "ok", deletedNotice(ref.Project.Name, res, s.recoverHow()...))
+	s.avisoSet(w, "ok", deletedNotice(deletedName(ref.Org.Slug, ref.Project), res, s.recoverHow()...))
 	http.Redirect(w, r, "/proyectos", http.StatusSeeOther)
 }
 
@@ -475,6 +488,15 @@ func (s *Server) recoverHow() []string {
 		who = "escribe a soporte: " + c + "."
 	}
 	return []string{"Para recuperarlo, " + who}
+}
+
+// deletedName es cómo se nombra lo borrado. Un derivado suele llevar el título de su original: con solo el título parecería
+// que se borró ese, así que cuando no coincide con la dirección se dice la dirección.
+func deletedName(org string, p store.Project) string {
+	if p.Name == p.Slug {
+		return p.Name
+	}
+	return org + "/" + p.Slug
 }
 
 // deletedNotice dice qué quedó tras borrar: con respaldo, o que no se puede recuperar.
@@ -528,12 +550,23 @@ var archivedWrites = []string{
 	"POST /{org}/{proj}/ajustes/espacio/liberar", // lo mismo, lo antiguo de golpe
 }
 
-// archivedRefuses dice si un proyecto archivado rechaza esta petición: todo lo que escribe, salvo archivedWrites. Decide la ruta que
-// casó, nunca la dirección: llega decodificada y un %2F dentro de un parámetro la hace acabar en lo que se quiera.
+// archivedForms son las pantallas que solo sirven para escribir: en un archivado no se pintan, que su envío se rechaza.
+var archivedForms = []string{
+	"GET /{org}/{proj}/issues/nuevo",
+	"GET /{org}/{proj}/issues/plan",
+	"GET /{org}/{proj}/issues/{n}/plan",
+	"GET /{org}/{proj}/issues/importar",
+	"GET /{org}/{proj}/issues/importar/csv",
+	"GET /{org}/{proj}/issues/importar-jighub",
+}
+
+// archivedRefuses dice si un proyecto archivado rechaza esta petición: todo lo que escribe, salvo archivedWrites, y las pantallas
+// de archivedForms. Decide la ruta que casó, nunca la dirección: llega decodificada y un %2F dentro de un parámetro la hace
+// acabar en lo que se quiera.
 func archivedRefuses(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return false
+		return slices.Contains(archivedForms, r.Pattern)
 	}
 	return !slices.Contains(archivedWrites, r.Pattern)
 }

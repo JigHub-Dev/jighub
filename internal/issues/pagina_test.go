@@ -38,6 +38,21 @@ func TestHiddenInRenderedPage(t *testing.T) {
 	}
 }
 
+// Un comentario que propone un cambio no lleva nada escondido, ni pintado como la caja de «Cambio sugerido» ni como código.
+func TestSuggestionIsNotHidden(t *testing.T) {
+	raw := "Mejor así:\n\n```suggestion\nimport \"os\" // entorno\n```\n"
+	for _, o := range []md.RichOptions{{}, {Suggest: &md.Suggest{Path: "config.go", Line: 3, Original: "import \"os\""}}} {
+		o.Ctx = context.Background()
+		page, err := md.RenderRichWith([]byte(raw), nil, o)
+		if err != nil {
+			t.Logf("%v", err)
+		}
+		if issues.HiddenInPage(raw, page) {
+			t.Errorf("avisa de algo escondido:\n%s", page)
+		}
+	}
+}
+
 // Un título con «<!--» es texto que la web enseña, y uno enorme no cuesta un bucle.
 func TestVisibleLineKeepsCommentMarks(t *testing.T) {
 	title := "Cómo escapar <!-- en una plantilla"

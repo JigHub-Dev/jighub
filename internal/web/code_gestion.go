@@ -20,9 +20,9 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
-	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -540,11 +540,12 @@ func (s *Server) gestionPost(kind string) writeFn {
 				s.gestionRender(w, r, vm, http.StatusConflict, why)
 				return
 			}
+			rule := reglaclaves.For(ctx, s.jd, project)
 			for _, file := range cur.Files {
 				to := vcodigo.MovedTo(file.Path, rel, dest)
 				_, err := vcodigo.CheckEditPath(to)
-				if err == nil && udiff.BlockedName(to) { // claves y contraseñas: jig no las deja entrar
-					err = errors.New(udiff.BlockedWhy(to))
+				if err == nil && rule.Blocks(to) { // claves y contraseñas
+					err = errors.New(rule.Why(to))
 				}
 				if err != nil {
 					s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, fmt.Sprintf("«%s» no puede quedar en «%s»: %s", file.Path, to, err.Error()))
@@ -759,7 +760,7 @@ func (s *Server) gestionPropose(ctx context.Context, p store.Project, u store.Us
 	if err != nil {
 		return editOutcome{}, err
 	}
-	return editOutcome{Proposal: pr.Number}, nil
+	return editOutcome{Proposal: pr.Number, Already: pr.AlreadyOpen}, nil
 }
 
 func (s *Server) gestionDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, f vcodigo.GestionForm, dest string, g gestionSnap, out editOutcome) {

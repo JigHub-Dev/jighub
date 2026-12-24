@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/mensaje"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -50,6 +51,7 @@ func (s *Server) globalChanges(w http.ResponseWriter, r *http.Request, u store.U
 	vm = globalChangesResult(vm, res, after)
 	refs := s.listRefs(ctx)
 	for i, h := range res.Hits { // vm.Projects va en el orden de res.Hits
+		s.signGlobal(rls.WithOrg(ctx, h.Project.OrgID), h.Project.ID, vm.Projects[i].Rows)
 		for j := range vm.Projects[i].Rows {
 			vm.Projects[i].Rows[j].Refs = refs.beside(h.Project, vm.Projects[i].Rows[j].Motive)
 		}
@@ -80,6 +82,9 @@ func globalChangesResult(vm vbase.GlobalChangesVM, res codesearch.ChangesAcross,
 				row.Kind = "reversión"
 			case "import":
 				row.Kind = "importación"
+			}
+			if c.Declared {
+				row.Kind = strings.TrimPrefix(row.Kind+" · declarado", " · ")
 			}
 			p.Rows = append(p.Rows, row)
 		}

@@ -33,6 +33,9 @@ func init() {
 		g.HandleFunc("POST "+vbase.DevicePath, s.acct(s.deviceLookup))
 		g.HandleFunc("POST "+vbase.DevicePath+"/aprobar", s.acct(s.deviceMarked(s.fresh(s.deviceApprove))))
 		g.HandleFunc("POST "+vbase.DevicePath+"/rechazar", s.acct(s.deviceDeny))
+		// Recargar, volver atrás o regresar de «Confirma que eres tú» pide estas direcciones con GET.
+		g.HandleFunc("GET "+vbase.DevicePath+"/aprobar", s.acct(s.deviceRestart))
+		g.HandleFunc("GET "+vbase.DevicePath+"/rechazar", s.acct(s.deviceRestart))
 
 		g.HandleFunc("GET "+vbase.MachinesPath, s.acct(s.machinesView))
 		g.HandleFunc("POST "+vbase.MachinesPath+"/sesiones/{id}/revocar", s.acct(s.machineRevoke))
@@ -61,6 +64,12 @@ func init() {
 func (s *Server) devicePage(w http.ResponseWriter, r *http.Request, u store.User, title string) vbase.Page {
 	noStore(w)
 	return s.pageFor(w, r, u, title, "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Máquinas", Href: vbase.MachinesPath}, vbase.Crumb{Label: "Conectar"})
+}
+
+// deviceRestart vuelve a la caja del código sin aprobar ni rechazar nada.
+func (s *Server) deviceRestart(w http.ResponseWriter, r *http.Request, _ store.User, _ accounts.Caller) {
+	noStore(w)
+	http.Redirect(w, r, vbase.DevicePath, http.StatusSeeOther)
 }
 
 // deviceForm solo enseña la caja del código: nada de lo que venga en la dirección se rellena ni se busca.
@@ -339,12 +348,14 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 			}
 			vm.Sessions = append(vm.Sessions, row)
 		}
+		s.syncRunners(ctx, u.ID) // lo que jig haya revocado sale ya como «Revocado»
 		mine, err := s.q.ListRunnersOfOwner(ctx, u.ID)
 		if err != nil {
 			return err
 		}
 		for _, x := range mine {
-			row := vcuentas.RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time}
+			row := vcuentas.RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time,
+				Revoked: x.RevokedAt.Valid}
 			if row.Projects, row.Waiting, err = s.runnerProjectList(r, x.OrgID, x.ID); err != nil {
 				return err
 			}
@@ -355,7 +366,8 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 			return err
 		}
 		for _, x := range others {
-			row := vcuentas.RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time}
+			row := vcuentas.RunnerRow{ID: x.ID, Name: x.Name, Org: x.OrgName, Owner: x.OwnerHandle, Created: x.CreatedAt.Time, LastOn: x.LastSeenAt.Time,
+				Revoked: x.RevokedAt.Valid}
 			if row.Projects, row.Waiting, err = s.runnerProjectList(r, x.OrgID, x.ID); err != nil {
 				return err
 			}
@@ -368,6 +380,28 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	s.render(w, r, http.StatusOK, vcuentas.MachinesPage(vm))
+}
+
+// syncRunners pregunta a jigd por los runners vivos que la persona ve en «Máquinas» (runners.Service.Sync).
+func (s *Server) syncRunners(ctx context.Context, user uuid.UUID) {
+	var ids []uuid.UUID
+	mine, err := s.q.ListRunnersOfOwner(ctx, user)
+	if err == nil {
+		for _, x := range mine {
+			if !x.RevokedAt.Valid {
+				ids = append(ids, x.ID)
+			}
+		}
+	}
+	others, err := s.q.ListRunnersOfMyOrgs(ctx, user)
+	if err == nil {
+		for _, x := range others {
+			if !x.RevokedAt.Valid {
+				ids = append(ids, x.ID)
+			}
+		}
+	}
+	s.runners.Sync(ctx, ids) // si una lectura falló, la de la lista lo dirá
 }
 
 func (s *Server) runnerProjectList(r *http.Request, org, id uuid.UUID) (projects, waiting string, err error) {
@@ -473,6 +507,10 @@ func (s *Server) runnerView(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	ctx := r.Context()
+	s.runners.Sync(ctx, []uuid.UUID{x.ID})
+	if x, ok = s.runnerVisible(w, r, c); !ok { // jig lo tenía revocado
+		return
+	}
 	vm := vcuentas.RunnerVM{Runner: x, Mine: x.OwnerUserID == u.ID, Fingerprint: oauthsrv.Fingerprint(x.Jkt),
 		Page: s.pageFor(w, r, u, x.Name, "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Máquinas", Href: vbase.MachinesPath}, vbase.Crumb{Label: x.Name})}
 	err := func() error {

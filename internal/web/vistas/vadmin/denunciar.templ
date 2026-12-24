@@ -32,7 +32,7 @@ templ PublicReportPage(vm PublicReportVM) {
 							</label>
 						}
 					</fieldset>
-					@ui.TextArea(ui.FieldProps{ID: "detalle", Label: "Qué pasó", Value: vm.Detail, Optional: true, Rows: 5, Hint: "Una frase basta. Si es una clave o un dato personal, no lo pegues aquí: di dónde está."})
+					@ui.TextArea(ui.FieldProps{ID: "detalle", Label: "Qué pasó", Value: vm.Detail, Optional: true, Rows: 5, MaxLength: 2000, Hint: "Una frase basta. Si es una clave o un dato personal, no lo pegues aquí: di dónde está."})
 					if vm.Anon {
 						@ui.TextInput(ui.FieldProps{ID: "contacto", Label: "Tu correo, si quieres respuesta", Type: "email", Value: vm.Contact, Optional: true, Autocomplete: "email"})
 					}

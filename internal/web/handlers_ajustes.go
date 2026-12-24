@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/social"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -157,7 +158,7 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 func (s *Server) passkeyBegin(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if s.rateLimited(w, r) {
+	if s.ownLimited(w, r, u) {
 		return
 	}
 	id, creation, err := s.auth.BeginAddPasskey(r.Context(), u.ID)
@@ -170,7 +171,7 @@ func (s *Server) passkeyBegin(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 func (s *Server) passkeyFinish(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	if s.rateLimited(w, r) {
+	if s.ownLimited(w, r, u) {
 		return
 	}
 	id, err := s.ceremonyID(r)
@@ -483,6 +484,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 		}
 	}
 	crumbs := []vbase.Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
+	a.HaltReason, a.PauseReason = claves.Redact(a.HaltReason), claves.Redact(a.PauseReason)
 	vm := vbase.AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID),
 		Queue: s.agentQueueRulesSummary(ctx, a.ID)}
 	switch {
@@ -697,7 +699,9 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		s.loginFailed(w, r, p.Label(), err)
+		if r.URL.Query().Get("code") == "" || !s.alreadyIn(w, r) {
+			s.loginFailed(w, r, p.Label(), err)
+		}
 		return
 	}
 	d, err := s.auth.TakeOAuth(ctx, id)
@@ -707,6 +711,9 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	if err != nil && q.Get("code") != "" && s.alreadyIn(w, r) {
+		return
+	}
 	switch {
 	case err != nil:
 		s.loginFailed(w, r, p.Label(), err)

@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -133,6 +134,10 @@ func (s *Service) proof(r *http.Request, htu string) (string, tokens.JWK, *Error
 	}
 	jkt, jwk, err := s.Devices.ProofKey(r.Context(), proofs[0], htu)
 	if err != nil {
+		if errors.Is(err, tokens.ErrDPoPHtu) {
+			// Lo habitual: se entró por un alias o por otra dirección que no es la de la instalación.
+			return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", err.Error()+". La dirección de esta instalación es "+s.Issuer+": entra con esa")
+		}
 		if errors.Is(err, tokens.ErrDPoP) {
 			return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", err.Error())
 		}
@@ -280,8 +285,11 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	}
 	in, end := db.WithTx(ctx, tx) // permisos y firma consultan por la conexión que ya tiene tomada la fila
 	defer end()
-	resp, e := s.issueMachine(in, q, app, grant, ip)
+	resp, e := s.issueMachine(in, q, app, grant, ip, false)
 	if e != nil {
+		if e.commit && tx.Commit(ctx) != nil {
+			return zero, serverErr()
+		}
 		return zero, e
 	}
 	if grant.RunnerID == nil && q.RevokeReplacedMachineGrants(ctx, store.RevokeReplacedMachineGrantsParams{Jkt: grant.Jkt, Keep: grant.ID}) != nil {
@@ -310,8 +318,11 @@ func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.Oauth
 	}
 	in, end := db.WithTx(ctx, tx)
 	defer end()
-	resp, e := s.issueMachine(in, q, app, grant, ip) // antes de consumir: si ya no hay derechos, no se gasta
+	resp, e := s.issueMachine(in, q, app, grant, ip, true) // antes de consumir: si ya no hay derechos, no se gasta
 	if e != nil {
+		if e.commit && tx.Commit(ctx) != nil {
+			return zero, serverErr()
+		}
 		return zero, e
 	}
 	if q.UseOAuthRefresh(ctx, row.TokenID) != nil || tx.Commit(ctx) != nil {
@@ -338,12 +349,13 @@ func (s *Service) issueTerminal(ctx context.Context, q *store.Queries, grant sto
 	if err := q.TouchOAuthGrant(ctx, store.TouchOAuthGrantParams{ID: grant.ID, LastUsedIp: &ip}); err != nil {
 		return zero, serverErr()
 	}
+	resp.account = grant.UserID.String()
 	return resp, nil
 }
 
 // issueMachine firma el token de acceso para jigd con el alcance de ahora mismo y crea el siguiente refresco. El programa de
 // terminal no usa jigd: recibe los tokens de la API.
-func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.OauthApp, grant store.OauthGrant, ip string) (TokenResponse, *Error) {
+func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.OauthApp, grant store.OauthGrant, ip string, renewing bool) (TokenResponse, *Error) {
 	var zero TokenResponse
 	if grant.RunnerID == nil { // con qué versión de jh o de jig entra la cuenta; un runner es una máquina, no cuenta
 		apiusage.IdentifyRenewal(ctx, grant.UserID)
@@ -365,6 +377,24 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 		scopes, err := s.Runners.SessionScopes(ctx, runner, grant.ID)
 		if err != nil {
 			return zero, invalidGrant(err.Error())
+		}
+		if e := s.stillAdmitted(ctx, q, runner); e != nil {
+			return zero, e
+		}
+		// A un token sin alcance jig le contesta «no tiene el alcance all:run», sin decir por qué y sin fin. Se dice aquí una
+		// vez, sin gastar el refresco; después recibe un alcance que no abre nada y espera callado a que le asignen uno.
+		if len(scopes) > 0 {
+			s.idleTold.Delete(grant.ID)
+		} else {
+			if renewing {
+				if _, told := s.idleTold.LoadOrStore(grant.ID, true); !told {
+					// `jig runner` solo escribe el campo `error`: la frase va ahí.
+					msg := "este runner no tiene ningún proyecto asignado (o quien lo registró ya no los administra): asígnale uno en " +
+						s.Issuer + "/ajustes/maquinas; no hace falta reiniciarlo"
+					return zero, oerr(http.StatusBadRequest, msg, msg)
+				}
+			}
+			scopes = tokens.IdleRunnerScopes()
 		}
 		if access, claims, err = s.Devices.RunnerToken(ctx, runner, app.ClientID, grant.Resource, scopes); err != nil {
 			return zero, serverErr()
@@ -397,7 +427,33 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 	if err := q.TouchOAuthGrant(ctx, store.TouchOAuthGrantParams{ID: grant.ID, LastUsedIp: &ip}); err != nil {
 		return zero, serverErr()
 	}
-	return TokenResponse{AccessToken: access, TokenType: "DPoP", ExpiresIn: int(claims.Exp - claims.Iat), RefreshToken: refresh, Scope: claims.Scope}, nil
+	return TokenResponse{AccessToken: access, TokenType: "DPoP", ExpiresIn: int(claims.Exp - claims.Iat), RefreshToken: refresh, Scope: claims.Scope, account: grant.UserID.String()}, nil
+}
+
+// admissionRetry es cuánto se pide esperar a un runner cuando jig no contesta.
+const admissionRetry = 30 * time.Second
+
+// stillAdmitted pregunta a jigd, antes de dar o renovar el token de un runner, que no lo tenga revocado (`jig runner revoke` no
+// pasa por jighub). Si lo tiene, queda revocado también aquí. Si jigd no contesta no se da nada y el refresco no se gasta:
+// no es invalid_grant, así que el runner lo vuelve a intentar.
+func (s *Service) stillAdmitted(ctx context.Context, q *store.Queries, runner store.Runner) *Error {
+	denied, err := s.Runners.Denied(ctx, runner)
+	if err != nil {
+		slog.WarnContext(ctx, "oauth: no se pudo comprobar en jigd si el runner sigue admitido", "runner", runner.ID, "error", err)
+		e := oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "no se pudo comprobar con jig que este runner siga admitido; vuelve a intentarlo")
+		e.Retry = admissionRetry
+		return e
+	}
+	if !denied {
+		return nil
+	}
+	if err := s.Runners.RecordDenied(ctx, q, runner); err != nil {
+		slog.ErrorContext(ctx, "oauth: no se pudo anotar un runner revocado en jig", "runner", runner.ID, "error", err)
+		return serverErr()
+	}
+	e := invalidGrant("este runner está revocado en el servidor de jig")
+	e.commit = true
+	return e
 }
 
 // machineScopes es el alcance de la sesión de una persona o de un agente: lo que la cuenta puede hoy, recortado a lo aprobado y,

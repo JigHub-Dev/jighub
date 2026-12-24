@@ -72,3 +72,13 @@ SELECT n.id, n.recipient_user_id, n.recipient_agent, n.project_id, n.kind, n.sub
        p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug
 FROM conv_notices n JOIN projects p ON p.id = n.project_id JOIN organizations o ON o.id = p.org_id
 WHERE n.recipient_user_id = $1 AND n.saved_at IS NOT NULL AND jighub_asunto_abierto(n.project_id, n.subject_kind);
+
+-- name: HeldRevertNoticeExists :one
+-- ¿Ya se le avisó de esta reversión retenida? Cuenta también lo que dio por hecho.
+SELECT EXISTS (SELECT 1 FROM notifications WHERE user_id = $1 AND project_id = $2 AND kind = $3 AND subject = $4);
+
+-- name: ResolveHeldRevertNotices :exec
+-- Cierra los avisos de reversiones retenidas que ya no esperan a nadie; los de las reversiones hechas no se tocan.
+UPDATE notifications SET state = 'hecha', done_at = now()
+WHERE project_id = sqlc.arg(project_id) AND kind = sqlc.arg(kind) AND state <> 'hecha' AND starts_with(subject, 'retenida ')
+  AND NOT (subject = ANY(sqlc.arg(subjects)::text[]));

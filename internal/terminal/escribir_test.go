@@ -61,6 +61,22 @@ func TestEscribirMandaUnSoloCambio(t *testing.T) {
 		t.Errorf("un archivo vacío lleva content vacío: %s", cuerpo)
 	}
 
+	// Un nombre con «=» o con «,» no se parte.
+	for _, nombre := range []string{"año=2024.csv", "a,b.txt"} {
+		if err := os.WriteFile(nombre, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, errs = correr(dir, "escribir", "o/p", "--base", "3", "--motivo", "m", "--poner", nombre)
+		if code != 0 || !strings.Contains(string(cuerpo), `"path":"`+nombre+`"`) {
+			t.Errorf("%s: %d %q %s", nombre, code, errs, cuerpo)
+		}
+	}
+
+	// Borrar un nombre con «,» que ya no está en la máquina: lo dice el proyecto.
+	if code, _, errs = correr(dir, "escribir", "o/p", "--base", "3", "--motivo", "m", "--borrar", "ya,no.txt"); code != 0 || !strings.Contains(string(cuerpo), `"path":"ya,no.txt"`) {
+		t.Errorf("borrar con coma: %d %q %s", code, errs, cuerpo)
+	}
+
 	antes := llamadas
 	for _, args := range [][]string{
 		{"--poner", "robado"},          // lleva el token de la sesión
@@ -83,6 +99,12 @@ func TestEscribirMandaUnSoloCambio(t *testing.T) {
 		t.Fatalf("algo llegó al servidor: %d", llamadas-antes)
 	}
 
+	// Por qué entró sin comprobar se dice en palabras, no con el nombre interno.
+	estado, respuesta = http.StatusCreated, `{"base_tx":3,"files":1,"tx":5,"check_skipped":"no_check_declared","url":"https://j/c/5"}`
+	if code, out, errs = correr(dir, "escribir", "o/p", "--base", "3", "--motivo", "m", "--borrar", "a"); code != 0 || !strings.Contains(out, "no declara ningún check") || strings.Contains(out, "no_check_declared") {
+		t.Errorf("sin comprobación: %d %q %q", code, out, errs)
+	}
+
 	estado, respuesta = http.StatusCreated, `{"base_tx":3,"files":1,"proposal":8,"url":"https://j/propuestas/8"}`
 	if code, out, errs = correr(dir, "escribir", "o/p", "--base", "3", "--motivo", "m", "--borrar", "a"); code != 0 || !strings.Contains(out, "propuesta #8") || !strings.Contains(out, "propuesta version o/p 8 --de 1") {
 		t.Errorf("propuesta: %d %q %q", code, out, errs)
@@ -93,6 +115,12 @@ func TestEscribirMandaUnSoloCambio(t *testing.T) {
 		t.Errorf("choque: %d %q", code, errs)
 	}
 	sinOrdenes(t, "choque", errs)
+
+	// Una ruta imposible trae la punta, pero releer no la arregla: no se manda.
+	estado, respuesta = http.StatusUnprocessableEntity, `{"error":{"code":"invalid_paths","message":"Rutas.","details":{"tip":9,"problems":[{"path":"a","why":"no hay nada que borrar"}]}}}`
+	if code, _, errs = correr(dir, "escribir", "o/p", "--base", "9", "--motivo", "m", "--borrar", "a"); code == 0 || !strings.Contains(errs, "no hay nada que borrar") || strings.Contains(errs, "lee otra vez") {
+		t.Errorf("ruta imposible: %d %q", code, errs)
+	}
 }
 
 func TestEscribirAplicaUnParche(t *testing.T) {

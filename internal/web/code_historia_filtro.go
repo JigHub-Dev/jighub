@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"jighub/internal/autoria"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -59,7 +60,8 @@ func parseHistFilter(q url.Values) (vcodigo.HistFilter, string) {
 func (s *Server) filteredFileHistory(ctx context.Context, p store.Project, rel string, upTo uint64, f vcodigo.HistFilter) ([]store.FileHistoryRow, error) {
 	since, until := f.Bounds()
 	rows, err := s.q.FileHistoryFiltered(ctx, store.FileHistoryFilteredParams{ProjectID: p.ID, Path: rel, Tx: int64(upTo),
-		Agent: f.Agente, Human: f.Persona, Since: since, Until: until, Lim: historyPage + 1})
+		Agent: f.Agente, Human: f.Persona, Since: since, Until: until, Lim: historyPage + 1,
+		Proposed: autoria.EnLista(s.proposedBy(ctx, p, f.Agente))})
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +76,8 @@ func (s *Server) filteredFileHistory(ctx context.Context, p store.Project, rel s
 func (s *Server) filteredDirHistory(ctx context.Context, p store.Project, prefix string, upTo uint64, f vcodigo.HistFilter) ([]store.DirHistoryRow, error) {
 	since, until := f.Bounds()
 	rows, err := s.q.DirHistoryFiltered(ctx, store.DirHistoryFilteredParams{ProjectID: p.ID, Prefix: prefix, Tx: int64(upTo),
-		Agent: f.Agente, Human: f.Persona, Since: since, Until: until, Lim: historyPage + 1})
+		Agent: f.Agente, Human: f.Persona, Since: since, Until: until, Lim: historyPage + 1,
+		Proposed: autoria.EnLista(s.proposedBy(ctx, p, f.Agente))})
 	if err != nil {
 		return nil, err
 	}

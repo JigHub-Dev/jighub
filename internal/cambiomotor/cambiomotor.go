@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,8 @@ import (
 type Jig interface {
 	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
 	ProjectCreate(ctx context.Context, project string, files map[string]string, human, agent string) (jigd.Created, error)
+	Tree(ctx context.Context, project string, tx uint64, path string) (jigd.Tree, error)
+	Trunks(ctx context.Context, project string) (jigd.TrunksResult, error)
 }
 
 // Count es cuánto hay de algo.
@@ -40,11 +43,13 @@ type Count struct {
 
 // Plan es lo que se haría, o lo que se hizo.
 type Plan struct {
+	ID                     uuid.UUID // la fila del proyecto
 	Org, Project, Old, New string
 	Exists                 bool   // el proyecto nuevo ya estaba en jig
 	Swap                   string // el proyecto de jighub que hoy tiene ese nombre y se queda con el anterior; "": ninguno
 	Tip                    uint64
 	Visibility             string
+	Exposed                bool    // es público y el proyecto de jig de destino ya trae contenido, que nadie ha revisado
 	Blocking               []Count // atado a un @N: si hay algo, no se cambia nada
 	Kept                   []Count // se conserva y sigue nombrando @N del proyecto anterior
 	Emptied                []Count
@@ -141,9 +146,24 @@ func (p *Plan) read(ctx context.Context, db querier, id uuid.UUID, other *store.
 		+ (SELECT count(*) FROM project_push_mirrors WHERE project_id = $1)`, id).Scan(&p.Mirrors)
 }
 
+// hasContent dice si en el proyecto de jig name hay algo que ver: más que el @1 en que nace, archivos en él o cambios en otro
+// tronco. Si jig no lo dice se da por hecho que sí: de esto solo cuelga un aviso, que no frena nada.
+func hasContent(ctx context.Context, jig Jig, name string, tip uint64) bool {
+	if tip > 1 {
+		return true
+	}
+	tree, err := jig.Tree(ctx, name, tip, "")
+	if err != nil || len(tree.Entries) > 0 {
+		return true
+	}
+	trunks, err := jig.Trunks(ctx, name)
+	return err != nil || slices.ContainsFunc(trunks.Trunks, func(t jigd.TrunkInfo) bool { return t.Name != jigd.Principal && t.Tip > 1 })
+}
+
 // Replace prepara (sin confirm) o hace (con confirm) el cambio de proyecto de jig de `org`/`project` a `name`. Sin confirm no
-// escribe ni en la base ni en jig. sink es por donde se escribe en jig la visibilidad de los dos.
-func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.VisibilitySink, org, project, name string, confirm bool) (Plan, error) {
+// escribe ni en la base ni en jig. sink es por donde se escribe en jig la visibilidad de los dos. Si el plan queda Exposed, con o
+// sin confirm se llama a warn antes de cambiar nada.
+func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.VisibilitySink, org, project, name string, confirm bool, warn func(Plan)) (Plan, error) {
 	ctx = authz.AsSystem(rls.Maintenance(ctx, "cambiar el proyecto de jig de un proyecto, desde la terminal del servidor"))
 	plan := Plan{Org: org, Project: project, New: name}
 	var id uuid.UUID
@@ -155,6 +175,7 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 	if err != nil {
 		return plan, err
 	}
+	plan.ID = id
 	q := store.New(pool)
 	p, err := q.GetProjectByID(ctx, id)
 	if err != nil {
@@ -204,6 +225,10 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 	}
 	if len(plan.Blocking) > 0 {
 		return plan, ErrBlocked
+	}
+	plan.Exposed = p.Visibility == authz.VisPublic && plan.Exists && hasContent(ctx, jig, name, plan.Tip)
+	if plan.Exposed {
+		warn(plan)
 	}
 	if !confirm {
 		return plan, nil

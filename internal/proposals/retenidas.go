@@ -58,7 +58,7 @@ func (s *Service) ApproveHeld(ctx context.Context, p store.Project, h conv.Held,
 	if err != nil {
 		return Proposal{}, err
 	}
-	in := Input{Title: h.Title, Body: h.Body, BaseTx: hp.BaseTx, On: hp.On, Draft: hp.Draft, Patch: hp.Patch, AllowSecrets: hp.AllowSecrets}
+	in := Input{Title: h.Title, Body: h.Body, BaseTx: hp.BaseTx, On: hp.On, Draft: hp.Draft, Patch: hp.Patch, AllowSecrets: hp.AllowSecrets, released: true}
 	for _, f := range hp.Files {
 		in.Files = append(in.Files, FileInput{Path: f.Path, Content: f.Content, Delete: f.Delete, Executable: f.Executable, SetMode: f.SetMode})
 	}

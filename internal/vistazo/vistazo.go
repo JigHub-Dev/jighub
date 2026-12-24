@@ -18,8 +18,10 @@ import (
 
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/deployments"
+	"jighub/internal/enclaro"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -96,6 +98,12 @@ type View struct {
 	// Said es en qué dice cada agente que va (docs/diseno/AVANCE-DE-AGENTES.md): su palabra, lo atascado primero.
 	Said    []issues.AgentLine
 	Missing []string
+	// Verify y Queue son lo que se leyó de jig para armarla, para quien las necesite enteras no las vuelva a pedir; nil si no
+	// se leyeron.
+	Verify *jigd.VerifyFull `json:"-"`
+	Queue  *jigd.Queue      `json:"-"`
+	// QueueFailed dice que la cola se pidió y no llegó: quien la quiera entera no la vuelve a pedir en la misma petición.
+	QueueFailed bool `json:"-"`
 }
 
 // Degraded dice que falta algo, para que quien guarde la vista no se quede con una a medias.
@@ -231,7 +239,7 @@ func (g *gather) stuck(i Item) {
 
 // line deja un texto en una línea y sin caracteres que no se ven: mucho de esto lo escribió un agente.
 func line(s string) string {
-	s, _ = issues.VisibleLine(s)
+	s, _ = issues.VisibleLine(claves.Redact(s)) // antes de recortar: media clave ya no se reconoce
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > titleRunes {
 		return string(r[:titleRunes-1]) + "…"
@@ -245,6 +253,7 @@ func (g *gather) verification() {
 		g.missing("la verificación", err)
 		return
 	}
+	g.view.Verify = &v
 	href := g.base + "/verificacion"
 	if in := v.Incident; in != nil {
 		i := Item{Kind: Red, ID: strconv.FormatInt(in.ID, 10), Title: cmp.Or(in.Summary, in.Reason, "las pruebas fallan"), Since: at(in.OpenedMs), Path: href}
@@ -255,6 +264,9 @@ func (g *gather) verification() {
 	}
 	for _, h := range v.Held {
 		title := "@" + strconv.FormatUint(h.Tx, 10) + " sin revertir: alguien decide si se deshace"
+		if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, line); back != "" {
+			title = "@" + strconv.FormatUint(h.Tx, 10) + " " + back + ": alguien decide qué hacer"
+		}
 		if len(h.Tests) > 0 {
 			title += ". Fallan: " + strings.Join(h.Tests, ", ")
 		}
@@ -303,8 +315,10 @@ func (g *gather) queue() {
 	q, err := g.JD.Queue(g.ctx, g.p.JigdProject)
 	if err != nil {
 		g.missing("la cola de land", err)
+		g.view.QueueFailed = true
 		return
 	}
+	g.view.Queue = &q
 	href := g.base + "/cola"
 	busy := map[string]jigd.Folder{}
 	for _, f := range g.folders {

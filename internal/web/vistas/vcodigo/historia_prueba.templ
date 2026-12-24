@@ -1,6 +1,8 @@
 package vcodigo
 
 import (
+	"jighub/internal/enclaro"
+	"jighub/internal/issues"
 	"strconv"
 	"time"
 
@@ -71,8 +73,12 @@ templ TestHistoryView(vm TestHistoryVM) {
 						}
 						for _, h := range vm.H.Retenidas {
 							<li>
-								@ui.PillIcon("aviso", "eye", "sin revertir")
-								<span class="reciente-motivo">Sospecha sobre <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a></span>
+								if h.RevertedBy != 0 {
+									@ui.PillIcon("aviso", "eye", "vuelve en parte")
+								} else {
+									@ui.PillIcon("aviso", "eye", "sin revertir")
+								}
+								<span class="reciente-motivo">Sospecha sobre <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a>{ volvio(h.RevertedBy, h.BackBy, h.BackPaths) }</span>
 								<span class="corrida-hora">@ui.TimeEl(time.UnixMilli(h.TimeMs))</span>
 							</li>
 						}
@@ -170,4 +176,13 @@ templ testFacts(vm TestHistoryVM) {
 			</dd>
 		</div>
 	</dl>
+}
+
+// volvio es lo que sigue al número de un retenido que ya se revirtió y volvió en parte.
+func volvio(revirtio, trajo uint64, rutas []string) string {
+	back := enclaro.Volvio(revirtio, trajo, rutas, func(s string) string { s, _ = issues.VisibleLine(s); return s })
+	if back == "" {
+		return ""
+	}
+	return ": " + back
 }

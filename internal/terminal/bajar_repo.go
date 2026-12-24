@@ -64,7 +64,7 @@ func (p *peticion) bajarRepo() error {
 		return err
 	}
 	if p.marcas["estado"] {
-		return p.diEstado(repo, ya, s, nil)
+		return p.diEstado(repo, ya, s, nil, nil)
 	}
 	if s.Estado == estadoSinRelacion {
 		return fallo(salidaChoque, linea(org+"/"+nombre)+" no salió de este repositorio: no comparten historia y no se toca nada.\n"+
@@ -74,7 +74,7 @@ func (p *peticion) bajarRepo() error {
 		return fallo(salidaChoque, "Estás en la rama "+linea(repo.rama)+" y lo que subiste salió de "+linea(rec.Rama)+":\n  git -C "+x+" switch "+citar(rec.Rama)+"\n  "+vuelve)
 	}
 	if s.Suyas == 0 {
-		return p.diEstado(repo, ya, s, nil)
+		return p.diEstado(repo, ya, s, nil, nil)
 	}
 	if cambiados, _ := sinConfirmar(p.ctx, repo.raiz); cambiados > 0 {
 		return fallo(salidaChoque, informeDeSubida(ya.Org+"/"+ya.Slug, s)+"\nTienes cambios sin confirmar y no se toca nada. Confírmalos, o apártalos:\n"+

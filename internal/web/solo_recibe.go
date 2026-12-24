@@ -26,15 +26,28 @@ func writesCode(pattern string) bool {
 	return codeWritePages[parts[0]]
 }
 
+// proposalWritePages son los formularios y envíos que abren una propuesta o le suben una versión.
+var proposalWritePages = map[string]bool{
+	"GET /{org}/{proj}/propuestas/nueva": true, "POST /{org}/{proj}/propuestas": true,
+	"GET /{org}/{proj}/propuestas/{n}/actualizar": true, "POST /{org}/{proj}/propuestas/{n}/actualizar": true,
+	"GET /{org}/{proj}/propuestas/{n}/repartir": true, "POST /{org}/{proj}/propuestas/{n}/repartir": true,
+	"GET /{org}/{proj}/propuestas/{n}/sugerencias": true, "POST /{org}/{proj}/propuestas/{n}/sugerencias": true,
+	"POST /{org}/{proj}/propuestas/{n}/sugerencia/{id}": true, "POST /{org}/{proj}/propuestas/{n}/desencadenar": true,
+}
+
 // refuseReceiveOnly responde en lugar de esas pantallas y dice si lo hizo: 200 al mirar, 409 al enviar.
 func (s *Server) refuseReceiveOnly(w http.ResponseWriter, r *http.Request) bool {
-	if !writesCode(r.Pattern) {
+	title, why := "Este proyecto solo recibe", authz.ReceiveOnlyPhrase
+	switch {
+	case proposalWritePages[r.Pattern]:
+		title, why = "Aquí no se abren ni se cambian propuestas", authz.ReceiveOnlyProposalPhrase
+	case !writesCode(r.Pattern):
 		return false
 	}
 	status := http.StatusOK
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		status = http.StatusConflict
 	}
-	s.fail(w, r, status, "Este proyecto solo recibe", authz.ReceiveOnlyPhrase)
+	s.fail(w, r, status, title, why)
 	return true
 }

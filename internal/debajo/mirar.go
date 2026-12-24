@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/claves"
+	"jighub/internal/firmado"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
@@ -63,6 +64,9 @@ type UnderChange struct {
 	CreatedAt *time.Time  `json:"created_at,omitempty"`
 	Files     []UnderFile `json:"files"`
 	MoreFiles int         `json:"more_files,omitempty"`
+	// Proposal y quién unió, si el cambio entró al unir una propuesta (Firmar).
+	Proposal int `json:"proposal,omitempty"`
+	firmado.Otros
 }
 
 // Under es la respuesta: lo que entró desde Since en lo vigilado.

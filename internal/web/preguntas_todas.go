@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/community"
 	"jighub/internal/issues"
 	"jighub/internal/secciones"
@@ -104,9 +105,9 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *vtraba
 	}
 	vm.More = len(rows) > vtrabajo.AllQuestionsMax
 	for _, x := range rows[:min(len(rows), vtrabajo.AllQuestionsMax)] {
-		q := issues.Question{ID: x.ID, Agent: x.Agent, Text: x.Question, Options: x.Options, Issue: int(x.Number), Path: x.Path,
+		q := issues.Question{ID: x.ID, Agent: x.Agent, Text: claves.Redact(x.Question), Options: issues.RedactAll(x.Options), Issue: int(x.Number), Path: x.Path,
 			Blocked: x.Blocked, Hidden: x.Hidden, State: issues.QuestionWaiting, Owner: x.Owner, CreatedAt: x.CreatedAt.Time,
-			ExpiresAt: x.ExpiresAt.Time, IfNoAnswer: x.Fallback}
+			ExpiresAt: x.ExpiresAt.Time, IfNoAnswer: claves.Redact(x.Fallback)}
 		if x.Mine {
 			vm.Mine = append(vm.Mine, row(x.ProjectID, q))
 		} else {
@@ -119,9 +120,9 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *vtraba
 		return err
 	}
 	for _, x := range gone {
-		vm.Proceeded = append(vm.Proceeded, row(x.ProjectID, issues.Question{ID: x.ID, Agent: x.Agent, Text: x.Question, Options: x.Options,
+		vm.Proceeded = append(vm.Proceeded, row(x.ProjectID, issues.Question{ID: x.ID, Agent: x.Agent, Text: claves.Redact(x.Question), Options: issues.RedactAll(x.Options),
 			Issue: int(x.Number), Path: x.Path, Blocked: x.Blocked, Hidden: x.Hidden, State: issues.QuestionExpired, Owner: x.Owner,
-			CreatedAt: x.CreatedAt.Time, ExpiresAt: x.ExpiresAt.Time, ClosedAt: x.ClosedAt.Time, IfNoAnswer: x.Fallback}))
+			CreatedAt: x.CreatedAt.Time, ExpiresAt: x.ExpiresAt.Time, ClosedAt: x.ClosedAt.Time, IfNoAnswer: claves.Redact(x.Fallback)}))
 	}
 	return nil
 }

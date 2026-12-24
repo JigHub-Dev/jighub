@@ -254,7 +254,7 @@ func TestEmisorDeUnaPersona(t *testing.T) {
 // El servicio lee, crea y administra; nunca escribe código, toca troncos, aprueba ni declara autores.
 func TestEmisorDelServicio(t *testing.T) {
 	e := newIssuerEnv(t)
-	for _, s := range []string{"all:read", "all:read all:create", "project:nuevo:create", "project:mio:admin", "project:mio:admin all:admin"} {
+	for _, s := range []string{"all:read", "all:read all:create", "project:nuevo:create", "project:mio:admin", "project:mio:admin all:admin", "all:runners"} {
 		c, err := e.ask(t, context.Background(), jigd.TokenRequest{Scope: s})
 		if err != nil || c.Sub != ServiceHandle || c.Human != "" || c.ActAs != "" || c.Scope != s {
 			t.Errorf("servicio %q: %+v %v", s, c, err)
@@ -262,7 +262,7 @@ func TestEmisorDelServicio(t *testing.T) {
 	}
 	for _, s := range []string{
 		"project:mio:land", "project:mio:trunk", "project:mio:approve", "project:mio:note", "project:mio:land all:read", "all:land",
-		"all:trunk", "all:admin", "all:create", "all:read all:admin", "project:mio:create all:admin", "project:mio:admin project:mio:land", "",
+		"all:trunk", "all:admin", "all:create", "all:runners all:admin", "all:runners all:read", "all:read all:admin", "project:mio:create all:admin", "project:mio:admin project:mio:land", "",
 		"project:nuevo:create project:mio:admin", "project:mio:create project:mio:land",
 		"project:nuevo:create project:nuevo:admin", "project:nuevo:create project:nuevo:admin all:admin",
 	} {

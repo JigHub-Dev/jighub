@@ -159,20 +159,27 @@ templ PropListView(vm vbase.PropListVM) {
 					}
 					if vm.CanPropose {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva propuesta", Href: vm.Base + "/nueva", Icon: "plus"})
-					} else if !vm.LoggedIn {
+					} else if !vm.LoggedIn && !vbase.ReceiveOnly(ctx) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entra para proponer", Href: "/entrar", Icon: "log-in"})
 					} else if vm.ProposeOff {
 						@ui.Pill("neutro", "Propuestas de fuera cerradas por ahora")
 					}
 				</div>
 			</header>
-			@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
+			if vm.Status != nil {
+				@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
+			}
 			if vm.HasGuide {
 				<p class="contrib-pista">@ui.Icon("book-open")<span>Este proyecto tiene una guía de contribución. <a href={ templ.SafeURL(vm.Proj.Base() + "/comunidad/guia") }>Léela antes de proponer</a>.</span></p>
 			}
 			@ui.Tabs(propFilterTabs(vm), propActiveTab(vm))
 			@propFilter(vm)
-			if !vm.AnyProposal {
+			if vm.AnyProposal && vbase.ReceiveOnly(ctx) {
+				@vbase.ReceiveOnlyProposalNote(vm.Proj.Base())
+			}
+			if !vm.AnyProposal && vbase.ReceiveOnly(ctx) {
+				@vbase.ReceiveOnlyProposalNote(vm.Proj.Base())
+			} else if !vm.AnyProposal {
 				@ui.EmptyState("Todavía no hay propuestas", propEmptyText(vm), vcomunidad.PropEmptyAction(vm))
 				<p class="mut"><a href="/ayuda/cambios">Cómo proponer y unir un cambio</a></p>
 			} else {
@@ -706,6 +713,7 @@ templ PropPageView(vm vbase.PropVM) {
 							<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Cambiar el título</span></summary>
 							<form class="form-com" method="post" action={ templ.SafeURL(vm.Base() + "/titulo") }>
 								<input type="hidden" name="volver" value={ vm.Base() }/>
+								<input type="hidden" name="titulo_antes" value={ vm.P.Title }/>
 								<label class="sr" for="prop-nuevo-titulo">Título</label>
 								<input class="entrada" id="prop-nuevo-titulo" name="titulo" type="text" value={ vm.P.Title } required maxlength="200"/>
 								<div class="form-acciones"><button class="btn btn-primario btn-pequeno" type="submit">Guardar título</button></div>

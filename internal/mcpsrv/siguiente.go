@@ -13,7 +13,7 @@ var swarmNext = []struct {
 }{
 	{[]string{"question"}, "preguntas: list_questions del proyecto; la contesta una persona en la web"},
 	{[]string{"approval", "approval_blocked"}, "cambios retenidos: held_change con el proyecto y el id; aprueba una persona (si el id es «tronco:A3», trunk=tronco e id=A3)"},
-	{[]string{"held_change"}, "cambios sin revertir: get_review con el @N; deshacerlo lo decide una persona"},
+	{[]string{"held_change"}, "cambios en rojo retenidos: get_review con el @N; deshacerlo lo decide una persona"},
 	{[]string{"deployment"}, "despliegues: get_deployment con el id; el visto bueno es de una persona, en la web"},
 	{[]string{"task"}, "tareas: list_tasks; las aprueba una persona en la web"},
 	{[]string{"limit", "stalled", "no_signal"}, "agentes: agent_activity dice qué hizo y pause_agent lo frena, si respondes por él"},

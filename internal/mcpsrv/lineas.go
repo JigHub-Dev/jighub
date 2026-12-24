@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // line_history: por qué cambios pasó un tramo de un archivo. Es GET …/line-history, con sus permisos y topes.
@@ -62,8 +64,9 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 				From int    `json:"from"`
 				To   int    `json:"to"`
 			} `json:"moved_from"`
-			FormatOnly bool `json:"format_only"`
-			Rows       []struct {
+			FormatOnly    bool `json:"format_only"`
+			firmado.Otros      // en lo unido desde una propuesta
+			Rows          []struct {
 				Kind string `json:"kind"`
 				Text string `json:"text"`
 			} `json:"rows"`
@@ -86,8 +89,8 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 			t.line("\nPor el tamaño de la respuesta faltan %d cambios: repite con change=%d y menos líneas.", len(d.Changes)-i, c.Tx)
 			break
 		}
-		who := t.inline(c.Agent, 80)
-		if c.Human != "" {
+		who := t.inline(c.Junto(c.Agent), 200)
+		if c.Human != "" && c.Human != c.Agent {
 			who += " (de " + t.inline(c.Human, 80) + ")"
 		}
 		born := ""
@@ -203,6 +206,7 @@ func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string,
 			Skipped *uint64 `json:"skipped"`
 			MovedIn *uint64 `json:"moved_in"`
 			Source  string  `json:"moved_from"`
+			firmado.Otros
 		} `json:"ranges"`
 		Authors []struct {
 			Agent string `json:"agent"`
@@ -245,8 +249,8 @@ func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string,
 		if r.Tx != nil {
 			change = "@" + strconv.FormatUint(*r.Tx, 10)
 		}
-		who := t.inline(r.Agent, 80)
-		if r.Human != "" {
+		who := t.inline(r.Junto(r.Agent), 200)
+		if r.Human != "" && r.Human != r.Agent {
 			who += " (de " + t.inline(r.Human, 80) + ")"
 		}
 		if r.Skipped != nil {

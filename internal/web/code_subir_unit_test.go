@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/web/vistas/vcodigo"
 	"os"
 	"path/filepath"
@@ -42,12 +43,12 @@ func TestSubirRutasInvalidas(t *testing.T) {
 
 func TestSubirSecretos(t *testing.T) {
 	for _, p := range []string{".env", "a/.env.local", "id_rsa", "k/servidor.pem", "c.key", "credentials.json"} {
-		if !secretName(p) {
+		if !reglaclaves.Today().AsksName(p) {
 			t.Errorf("%q no se marcó", p)
 		}
 	}
 	for _, p := range []string{"env.go", "README.md", "monkey.go", "keys.ts"} {
-		if secretName(p) {
+		if reglaclaves.Today().AsksName(p) {
 			t.Errorf("%q se marcó", p)
 		}
 	}

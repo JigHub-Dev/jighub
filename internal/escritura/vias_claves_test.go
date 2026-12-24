@@ -18,19 +18,21 @@ import (
 	"testing"
 
 	"jighub/internal/escritura"
+	"jighub/internal/reglaclaves"
 )
 
 // opsConContenido son las operaciones de jig que meten contenido en un proyecto.
 var opsConContenido = []string{"blob_put", "graft", "land", "project_copy", "project_create", "revert"}
 
-// opsSinContenido son las demás: leer, decidir sobre lo que ya está o administrar.
+// opsSinContenido son las demás: leer (también contenidos, como `cat` y `trunk_blobs`), decidir sobre lo que ya está o
+// administrar.
 var opsSinContenido = []string{
 	"approval", "approval_policy", "approvals", "approve", "blame", "blob_missing", "board", "cat", "concerns", "cuts",
 	"cuts_resolve", "derivatives", "diff", "events", "folders", "freeze_remove", "freeze_set", "freezes", "gc", "git_bundle",
 	"git_index", "git_mirror", "job_cancel", "job_status", "job_submit", "log", "mark_create", "mark_delete", "mark_move",
 	"markers", "note", "notices", "ping", "project_access", "project_delete", "project_group", "project_info", "project_quota",
-	"projects", "queue", "reject", "runner_list", "runner_revoke", "runs", "search", "show", "stats", "task_list", "tests",
-	"token_revoke", "tree", "trunk_close", "trunk_create", "trunks", "usage", "verify_cancel", "verify_status", "why", "zone_for",
+	"projects", "push_state", "push_unlink", "queue", "reject", "runner_list", "runner_revoke", "runner_revoked", "runs", "search", "show", "stats", "task_list", "tests",
+	"token_revoke", "tree", "trunk_blobs", "trunk_close", "trunk_create", "trunks", "usage", "verify_cancel", "verify_status", "why", "zone_for",
 }
 
 // embudos son las funciones de jighub por las que el contenido llega a las de arriba.
@@ -147,6 +149,7 @@ var vias = map[string]via{
 	"internal/reemplazo/plan.go:Changes":       exenta(soloArma),
 
 	// Proyectos nuevos, plantillas y derivados
+	"internal/cambiomotor/cambiomotor.go:Replace":               exenta("si el proyecto de jig no existe lo crea vacío, sin archivos: no manda contenido; la historia llega aparte, con jig push"),
 	"internal/onboarding/service.go:Create":                     conFreno(alCrear, "internal/onboarding/service.go:Create"),
 	"internal/onboarding/desde_plantilla.go:CreateFromTemplate": conFreno(dePlantilla, "internal/onboarding/desde_plantilla.go:readTemplate"),
 	"internal/onboarding/desde_plantilla.go:readTemplate":       conFreno(dePlantilla, "internal/onboarding/desde_plantilla.go:readTemplate"),
@@ -157,6 +160,7 @@ var vias = map[string]via{
 	"internal/proposals/aldia.go:planPull":                     exenta(yaEnElTron),
 	"internal/proposals/sugerencia.go:ApplySuggestion":         conFreno(sugeridas, frenoSugerencia),
 	"internal/proposals/sugerencia.go:ApplySuggestionToChange": conFreno(sugeridas, frenoSugerirEnN),
+	"internal/proposals/conservar.go:editsToKeep":              exenta("solo lee la versión actual para juntarla: lo escrito en la propuesta ya pasó el freno al escribirse y lo del derivado lo mira frenoDelDerivado"),
 	"internal/proposals/editor.go:keepUnshown":                 exenta("conserva lo que la versión anterior ya tenía, que pasó el freno; lo que envía el formulario lo mira inputFromForm"),
 	"internal/proposals/proposals.go:rebase":                   exenta(yaPropuesto),
 	"internal/proposals/merge.go:mergeByGraft":                 exenta(yaPropuesto),
@@ -171,11 +175,10 @@ var vias = map[string]via{
 	"internal/proposals/ensayo.go:DelegatesAuthor":             exenta(ensayo),
 
 	// Deshacer y llevar a troncos de versión
-	"internal/revert/revert.go:Apply":       exenta(yaEnElTron),
-	"internal/revert/revert.go:Rehearse":    exenta(ensayo),
-	"internal/revert/varios.go:PreviewMany": exenta(ensayo),
-	"internal/llevar/llevar.go:Apply":       exenta(yaEnElTron),
-	"internal/llevar/llevar.go:Rehearse":    exenta(ensayo),
+	"internal/revert/revert.go:Apply":    exenta(yaEnElTron),
+	"internal/revert/revert.go:rehearse": exenta(ensayo),
+	"internal/llevar/llevar.go:Apply":    exenta(yaEnElTron),
+	"internal/llevar/llevar.go:Rehearse": exenta(ensayo),
 
 	// Markdown
 	"internal/md/aparte.go:tableOf": exenta(noEscribe),
@@ -384,10 +387,10 @@ func TestViaClaveDespuesDe64K(t *testing.T) {
 	if line, kind := escritura.SecretLine("a.txt", late); line != 8001 || kind == "" {
 		t.Errorf("SecretLine: %d %q", line, kind)
 	}
-	if got := escritura.AddedSecret("a.txt", []byte(before), late, false); !strings.HasPrefix(got, "a.txt, línea 8001") || strings.Contains(got, key) {
+	if got := escritura.AddedSecret(reglaclaves.Rule{}, "a.txt", []byte(before), late, false); !strings.HasPrefix(got, "a.txt, línea 8001") || strings.Contains(got, key) {
 		t.Errorf("AddedSecret: %q", got)
 	}
-	if got := escritura.AddedSecret("a.txt", late, append([]byte("otra\n"), late...), false); got != "" {
+	if got := escritura.AddedSecret(reglaclaves.Rule{}, "a.txt", late, append([]byte("otra\n"), late...), false); got != "" {
 		t.Errorf("la que ya estaba no se vuelve a pedir: %q", got)
 	}
 	limits := escritura.Limits{Files: 1, Bytes: 2 * escritura.SecretScanMax, FileBytes: 2 * escritura.SecretScanMax}
@@ -399,10 +402,10 @@ func TestViaClaveDespuesDe64K(t *testing.T) {
 			t.Errorf("escribir, %s: %v", name, err)
 		}
 		files := []escritura.Change{{Path: "a.txt", Content: content}}
-		if escritura.ProposalSecrets(files, "", nil) == nil {
+		if escritura.ProposalSecrets(reglaclaves.Rule{}, files, "", nil) == nil {
 			t.Errorf("proponer, %s: entró sin confirmar", name)
 		}
-		if escritura.AddedSecret("a.txt", nil, content, false) == "" {
+		if escritura.AddedSecret(reglaclaves.Rule{}, "a.txt", nil, content, false) == "" {
 			t.Errorf("editar o sugerir, %s: entró sin confirmar", name)
 		}
 	}

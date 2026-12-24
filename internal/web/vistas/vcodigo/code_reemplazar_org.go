@@ -12,6 +12,7 @@ type ReplaceOrgProject struct {
 	Tx             uint64
 	Files, Matches int
 	Detail, Href   string
+	Note           string // lo que se salta; no impide proponer
 }
 
 // Ready dice que en este proyecto se puede abrir la propuesta.

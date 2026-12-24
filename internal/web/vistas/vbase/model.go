@@ -19,7 +19,9 @@ type Status struct {
 	Unverified int
 	Declared   int // cambios subidos con jig por encima del verde: ni probados aquí ni pendientes
 	Incident   bool
-	Held       int // cambios retenidos sin revertir (jigd.Held)
+	Held       int             // cambios retenidos sin revertir (jigd.Held)
+	Back       int             // retenidos ya revertidos de los que volvió parte
+	Red        map[uint64]bool // de los retenidos, los que siguen rompiendo las pruebas: no están «sin probar»
 	Verifying  bool
 	Busy       int
 	Folders    []jigd.Folder
@@ -77,7 +79,7 @@ func (st Status) porQueSigueSinProbar() string {
 
 // TxState dice dónde está un @N respecto al verde.
 type TxState struct {
-	Kind   string // probado, sin-probar, declarado, revertido, reversion, importado
+	Kind   string // probado, sin-probar, en-rojo, declarado, revertido, reversion, importado
 	Label  string
 	Detail string
 	// Declared: subido con jig, sea cual sea su estado; uno sin archivos se dice «sin archivos publicados».
@@ -106,6 +108,8 @@ func (st Status) stateOf(r jigd.Record) TxState {
 		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", st.Reverts[r.Tx]), Detail: detail}
 	case r.RevertedBy != nil && !st.Restored[r.Tx]:
 		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", *r.RevertedBy), Detail: fmt.Sprintf("Se deshizo con @%d.", *r.RevertedBy)}
+	case st.Red[r.Tx]:
+		return TxState{Kind: "en-rojo", Label: "en rojo", Detail: "Las pruebas fallan y señalan a este cambio, pero el servidor no lo revierte solo: decide una persona en Pruebas, Verificación."}
 	case r.Declared(): // antes que el verde: lo declarado nunca sale como probado
 		return TxState{Kind: "declarado", Label: "declarado", Detail: "Subido con jig: es lo que declara el origen. Este servidor no lo ha probado."}
 	case st.GreenFull != 0 && r.Tx <= st.GreenFull:
@@ -131,6 +135,8 @@ type TrunkRow struct {
 	IsTip    bool
 	RevertOf uint64
 	Chain    string // cadena de reversión: «@30 → revertido por @34 → arreglado por @42» (vivo.go)
+	// Aparte: en un cambio unido desde una propuesta, quién la unió y quién más aportó (Agent es quien propuso).
+	Aparte string
 }
 
 // TrunkPage es una página de la lista del Tronco.

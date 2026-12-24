@@ -105,7 +105,10 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 				actor, err = pr.Actor, e
 			}
 		}
-		if err != nil {
+		if err == nil {
+			tope.Proven(r.Context(), tope.ByHeader, actor.ID.String())
+		} else {
+			tope.Refused(r.Context(), tope.ByHeader)
 			if retry, allowed := s.api.BadToken(clientIP(r)); !allowed {
 				tope.SetRetryAfter(w.Header(), retry)
 				regError(w, &packages.Error{Status: http.StatusTooManyRequests, Msg: "Demasiados tokens no válidos desde tu dirección; espera " + tope.Wait(retry) + "."})

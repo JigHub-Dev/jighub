@@ -12,8 +12,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/autoria"
 	"jighub/internal/community"
 	"jighub/internal/mensaje"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -286,6 +288,7 @@ func (p *palette) start() {
 	base := ref.Base()
 	if rows, err := s.q.ListTrunk(ctx, store.ListTrunkParams{ProjectID: ref.Project.ID, Tx: int64(p.st.Tip), Limit: 5}); err == nil {
 		s.titleMotives(ctx, ref.Project.ID, motiveFields(rows, func(r *store.TrunkIndex) *string { return &r.Motive })...)
+		s.signIndex(ctx, ref.Project.ID, rows)
 		var items []PaletteItem
 		for _, r := range rows {
 			items = append(items, PaletteItem{T: "@" + strconv.FormatInt(r.Tx, 10), S: r.Agent + ": " + r.Motive, H: vbase.TxHref(base, uint64(r.Tx)), I: "tronco", M: true})
@@ -626,6 +629,12 @@ func (p *palette) Changes(refs []vbase.ProjectRef, tx int64, patterns []string) 
 		motives[i] = motiveIn{rows[i].ProjectID, &rows[i].Motive}
 	}
 	p.s.titleMotivesIn(p.ctx, motives)
+	for i := range rows { // son pocos y de varios proyectos, cada uno con su organización
+		one := rows[i : i+1]
+		autoria.Firmar(rls.WithOrg(p.ctx, by[rows[i].ProjectID].Org.ID), p.s.q, rows[i].ProjectID, one,
+			func(c *store.PaletteChangesAtRow) uint64 { return uint64(c.Tx) },
+			func(c *store.PaletteChangesAtRow, f autoria.Firma) { c.Agent = f.Autor })
+	}
 	title, score := p.elsewhere("Cambios", score)
 	var items []PaletteItem
 	for _, c := range rows {

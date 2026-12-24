@@ -6,7 +6,7 @@ orden: 0
 solo: remoto
 ---
 
-Sigue los pasos en orden. Necesitas un Mac con Apple Silicon (no con Intel) o Linux x86_64 con Ubuntu 24.04 o igual de nuevo; para subir algo tuyo, un proyecto de jig o, si vienes de Git, un repositorio y `git`.
+Sigue los pasos en orden. Necesitas un Mac con Apple Silicon (no con Intel) o Linux x86_64 con Ubuntu 24.04 o igual de nuevo; para subir algo tuyo, su carpeta: con Git (hace falta `git`), con jig o sin ningún control de versiones.
 
 En Windows, todo se hace dentro de WSL2: abre PowerShell como administrador, ejecuta `wsl --install`, reinicia, abre «Ubuntu» y sigue allí. Instala lo que falte con `sudo apt install git curl` y ten tu repositorio dentro de Ubuntu (en `/mnt/c` va mucho más lento).
 
@@ -57,7 +57,23 @@ Te da un código. Apruébalo en [Conectar una máquina](/dispositivo): elige **T
 
 ## 4. Sube tu proyecto
 
-Desde tu proyecto de jig, mira primero qué va a subir:
+Sube antes de entrar ningún cambio: un proyecto que ya tiene archivos no admite la subida. Sigue lo que corresponda a tu carpeta.
+
+### Si usa Git
+
+Ejecuta esto dentro de la carpeta de tu repositorio:
+
+```sh
+{{orden_subir}}
+```
+
+Sube la rama en la que estás, con su historia. Conserva tu repositorio de git, no lo borres. Sigue en el paso 5.
+
+### Si usa jig, o ningún control de versiones
+
+Sin control de versiones, primero, dentro de la carpeta: `jig init --project mi-usuario.mi-proyecto`.
+
+Desde la carpeta, mira qué va a subir:
 
 ```sh
 {{orden_ensayo}}
@@ -69,19 +85,7 @@ El informe da un id. Con él, súbelo, cambiando `ID` por ese:
 {{orden_push}}
 ```
 
-Sube todo, con su historia y los filtros fijos de claves. Hazlo antes de entrar ningún cambio: un proyecto que ya tiene archivos no admite la subida. Después, ese proyecto solo recibe lo que subas con `jig push`: sigue trabajando en tu jig y salta los pasos 5 y 6.
-
-:::details ¿Vienes de Git?
-
-Ejecuta esto dentro de la carpeta de tu repositorio:
-
-```sh
-{{orden_subir}}
-```
-
-Sube la rama en la que estás, con su historia. Conserva tu repositorio de git, no lo borres.
-
-:::
+Sube todo, con su historia: los archivos de claves (`.env` y parecidos) pueden entrar, solo se quedan fuera los que frenen las reglas `[scan]` del proyecto. Después, ese proyecto solo recibe lo que subas con `jig push`, así que salta los pasos 5 y 6. Para mandar lo nuevo, entra los cambios en tu jig (`jig start` te da la carpeta y `jig land` los entra; editar la carpeta original no cambia lo que se sube) y repite la orden sin `--confirm`.
 
 ## 5. Trae el proyecto
 
@@ -144,7 +148,7 @@ Con los planes de fábrica, la cuenta gratis admite 10 proyectos en tu espacio p
 - **Ya tenías jig:** el instalador no lo cambia. Actualízalo con `{{actualizar}}`.
 - **El token no tiene el alcance:** revisa que el nombre esté en minúsculas y ejecuta `jig login` otra vez.
 - **`non_fast_forward` al subir:** el proyecto ya tiene algo. Crea otro con la casilla del paso 2 marcada.
-- **Faltan archivos:** los de claves (`.env`, `*.pem`…), los demasiado grandes y lo generado no entran. La subida sigue sin ellos y la orden los nombra; si una clave estuvo en git, cámbiala.
+- **Faltan archivos:** los demasiado grandes y lo generado no entran, ni los de claves (`.env`, `*.pem`…) que las reglas `[scan]` del proyecto o tu versión de jig no admitan. La subida sigue sin ellos y la orden los nombra; si una clave estuvo en git, cámbiala.
 - **No sube nada:** un clon superficial (`--depth`) no sirve.
 - **La subida se corta:** repite la misma orden; lo ya enviado se guarda 24 horas.
 

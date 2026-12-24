@@ -15,7 +15,7 @@ import (
 func (s *Server) mcpHandler() http.Handler {
 	au := audit.New(s.q)
 	// averia: los 5xx de las llamadas de dentro salen completos y quedan en el registro.
-	inside := averia.Wrap(s.gate.Wrap(s.diskGate(s.scope(s.api))))
+	inside := averia.Wrap(s.gate.Wrap(s.diskGate(s.scope(s.liveAPI(s.api)))))
 	s.api.SetBatchDispatch(inside) // las lecturas juntas (GET /api/v1/batch) entran por lo mismo que las de /mcp
 	return mcpsrv.New(mcpsrv.Deps{
 		Authenticate:  s.tokens.AuthenticateMCP,

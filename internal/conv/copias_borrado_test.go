@@ -51,6 +51,8 @@ var purgeTriggers = map[string]string{
 
 // purgeLeaves son las tablas con texto escrito por personas que eliminar no alcanza, cada una con su porqué.
 var purgeLeaves = map[string]string{
+	"agent_land_scope":         "nombre del agente, proyecto y hora: dónde mirar para sus topes; nada de conversación, y se va con el proyecto",
+	"agent_unindexed_lands":    "nombre del agente, proyecto, @N, número de archivos y hora, para sus topes; nada de conversación, y se va con el proyecto",
 	"takedowns":                "motivo de la retirada, apelación y respuesta: de quien modera y de quien apela, no conversación; no copia el texto oculto y se va con la cuenta, el proyecto o la organización",
 	"help_offers":              "lo que alguien le escribió a quien mantiene para ofrecerse, y su respuesta: no es conversación ni se copia a ningún sitio, y se va con la cuenta o el proyecto",
 	"held_contributions":       "cola de primera contribución: lo que no llegó a publicarse, así que no está en la conversación ni se copió a ningún sitio; aprobado se vacía, y se va con la cuenta o el proyecto",

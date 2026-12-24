@@ -174,6 +174,15 @@ func TestProposalsAPI(t *testing.T) {
 	if code, o, _ := f.send("POST", base+"/1/reopen", owner, `{}`); code != 200 || o["state"] != "open" {
 		t.Fatalf("quien une la reabre: %d %v", code, o)
 	}
+	// A quien ya puede proponer no se le dice que le falta ese permiso: la propuesta no es suya.
+	ajena, err := f.q.CreateUser(context.Background(), store.CreateUserParams{Handle: "ajena", DisplayName: "Ajena"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.token(t, ajena, ajena, authz.ProjectRead, authz.ProjectPropose, authz.ProjectLand)
+	if code, o, _ := f.send("POST", base+"/1/draft", other, `{}`); code != 403 || !strings.Contains(fmt.Sprint(o), "no es tuya") || strings.Contains(fmt.Sprint(o), "(project.propose)") {
+		t.Fatalf("la propuesta de otra: %d %v", code, o)
+	}
 	// Un choque al unir llega como 409 con los archivos, el porqué y qué hacer.
 	jd.landErr = &jigd.Error{Op: "land", Code: "Conflict", Message: "choca", Details: json.RawMessage(`{"reason":"merge","tip":5,"conflicts":[{"path":"docs/guia.md","base_hash":"","mine_hash":"a","theirs_hash":"b","txs":[4]}]}`)}
 	// Sin decir qué versión se revisó, o diciendo una que ya no es, no se une.

@@ -14,6 +14,9 @@ import (
 	"strings"
 )
 
+// jigInstaller es el instalador publicado de jig: baja jig y jigd de sus versiones de GitHub.
+const jigInstaller = "https://raw.githubusercontent.com/jighub-dev/jig/main/tools/install.sh"
+
 var (
 	reJHVersion = regexp.MustCompile(`(?m)^JH_DEFAULT_VERSION='([0-9]+(?:-r[0-9]+)?)'$`)
 	reJHPaquete = regexp.MustCompile(`^jh-(macos|linux)-(arm64|x86_64)\.tar\.gz(\.sha256)?$`)
@@ -32,6 +35,12 @@ func jhDir() string {
 func serveJH(dir, base string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
+		// /install.sh es la orden de instalar jig que enseña la web. El paquete de Linux la contesta con Caddy antes de llegar
+		// aquí; en Docker y Kubernetes no la contesta nadie más, y se manda al instalador publicado de jig.
+		if p == "/install.sh" {
+			http.Redirect(w, r, jigInstaller, http.StatusFound)
+			return
+		}
 		if p != "/jh/install.sh" && p != "/jh/version.json" && !strings.HasPrefix(p, "/descargas/jh/") {
 			next.ServeHTTP(w, r)
 			return

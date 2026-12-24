@@ -526,3 +526,66 @@ func TestTraerPideConfirmarClavesSiLoVeMasGente(t *testing.T) {
 		t.Fatalf("confirmado: %+v %v", out, err)
 	}
 }
+
+// Subir otra versión desde el derivado no borra lo que se cambió en la propuesta (una sugerencia aplicada, una edición); si
+// choca con lo nuevo del derivado, no se sube nada y se dice dónde.
+func TestOtraVersionDesdeElDerivadoConservaLoCambiadoEnLaPropuesta(t *testing.T) {
+	e := newPullEnv(t)
+	n := 1
+	fork := func(files map[string]string) {
+		t.Helper()
+		n++
+		e.jig.seed("app-ana", files)
+		var diff []jigd.FileDiff
+		for path := range files {
+			diff = append(diff, jigd.FileDiff{Path: path, Op: "modify"})
+		}
+		slices.SortFunc(diff, func(a, b jigd.FileDiff) int { return strings.Compare(a.Path, b.Path) })
+		e.jig.diffs["app-ana"] = jigd.Diff{Files: diff}
+	}
+	from := func() *proposals.SourceInput {
+		return &proposals.SourceInput{Project: e.fork, From: 1, To: uint64(n)}
+	}
+	fork(map[string]string{"a": "1\n2\n3\n", "b": "mío\n"})
+	pr, err := e.svc.Create(e.ctx, e.orig, e.ana, proposals.Input{Title: "De vuelta", Source: from()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(in proposals.Input) error {
+		out, err := e.svc.AddRevision(e.ctx, e.orig, e.ana, pr.Number, in)
+		if err == nil {
+			pr = out
+		}
+		return err
+	}
+	const fixed = "corregido en la propuesta\n"
+	if err := update(proposals.Input{BaseTx: pr.BaseTx, Files: []proposals.FileInput{{Path: "b", Content: []byte(fixed)}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Dos veces seguidas: la segunda parte de una versión que ya traía lo conservado.
+	for _, extra := range []string{"c", "d"} {
+		files := map[string]string{"a": "1\n2\n3\n", "b": "mío\n", "c": "otro\n"}
+		files[extra] = "otro\n"
+		fork(files)
+		if err := update(proposals.Input{Source: from()}); err != nil {
+			t.Fatal(err)
+		}
+		got := hashes(t, e, pr)
+		if got["b"] != proposals.ContentHash([]byte(fixed)) || got[extra] != proposals.ContentHash([]byte("otro\n")) {
+			t.Fatalf("tras subir %s: %v", extra, got)
+		}
+	}
+	fork(map[string]string{"a": "1\n2\n3\n", "b": "otra cosa\n"})
+	rev := pr.Rev
+	if err := update(proposals.Input{Source: from()}); !proposals.IsUserError(err) || !strings.Contains(err.Error(), "chocan") || pr.Rev != rev {
+		t.Fatalf("debía chocar en b: %v", err)
+	}
+	// Con lo de la propuesta llevado al derivado, entra.
+	fork(map[string]string{"a": "1\n2\n3\n", "b": fixed})
+	if err := update(proposals.Input{Source: from()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := hashes(t, e, pr); got["b"] != proposals.ContentHash([]byte(fixed)) {
+		t.Fatalf("con lo llevado al derivado: %v", got)
+	}
+}

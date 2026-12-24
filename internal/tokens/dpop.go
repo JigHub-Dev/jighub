@@ -53,6 +53,9 @@ func NewDPoPVerifier(replay ReplayStore) *DPoPVerifier {
 // ErrDPoP es un fallo de una prueba DPoP.
 var ErrDPoP = errors.New("prueba DPoP no válida")
 
+// ErrDPoPHtu es el ErrDPoP de una prueba firmada para otra dirección: quien responde puede decir cuál es la suya.
+var ErrDPoPHtu = fmt.Errorf("%w: htu no coincide", ErrDPoP)
+
 func dpopErr(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrDPoP, fmt.Sprintf(format, a...))
 }
@@ -104,7 +107,7 @@ func (v *DPoPVerifier) VerifyKey(ctx context.Context, proof, method, htu string)
 		return "", none, dpopErr("htm no coincide")
 	}
 	if c.Htu != htu {
-		return "", none, dpopErr("htu no coincide")
+		return "", none, ErrDPoPHtu
 	}
 	now := v.now()
 	if d := now.Sub(time.Unix(c.Iat, 0)); d > dpopWindow || d < -dpopWindow {

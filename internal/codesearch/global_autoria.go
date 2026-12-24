@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/autoria"
 	"jighub/internal/tapado"
 )
 
@@ -42,18 +43,19 @@ func byAuthor(ctx context.Context, db DB, project uuid.UUID, filt Filters, files
 	}
 	mine := map[uint64]bool{}
 	for part := range slices.Chunk(txs, authorChunk) {
-		rows, err := db.Query(ctx, `SELECT tx, agent FROM trunk_index WHERE project_id = $1 AND tx = ANY($2::bigint[])`, project, part)
+		rows, err := db.Query(ctx, `SELECT t.tx, t.agent, `+autoria.AgenteSQL("t")+` FROM trunk_index t WHERE t.project_id = $1 AND t.tx = ANY($2::bigint[])`,
+			project, part)
 		if err != nil {
 			return nil, false, err
 		}
 		for rows.Next() {
 			var tx int64
-			var agent string
-			if err := rows.Scan(&tx, &agent); err != nil {
+			var agent, author string
+			if err := rows.Scan(&tx, &agent, &author); err != nil {
 				rows.Close()
 				return nil, false, err
 			}
-			mine[uint64(tx)] = filt.AuthorOK(agent)
+			mine[uint64(tx)] = filt.AuthorOK(agent, author)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {

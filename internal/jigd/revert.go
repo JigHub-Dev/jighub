@@ -22,10 +22,15 @@ type RevertInput struct {
 	Tx                  uint64
 	Motive, Task, Notes string
 	Agent, Human        string
+	// AllowMassDelete salta el freno de borrado masivo de jig: solo cuando quien revierte lo confirmó.
+	AllowMassDelete bool
 }
 
 func (in RevertInput) args() map[string]any {
 	args := map[string]any{"project": in.Project, "tx": in.Tx, "motive": in.Motive}
+	if in.AllowMassDelete {
+		args["allow_mass_delete"] = true
+	}
 	for k, v := range map[string]string{"task": in.Task, "notes": in.Notes, "agent": in.Agent, "human": in.Human} {
 		if v != "" {
 			args[k] = v

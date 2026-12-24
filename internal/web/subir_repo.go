@@ -42,11 +42,8 @@ func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *stor
 	if v := s.exch.PuedeEntrar(ctx, actorOf(u), p); v != nil {
 		return vcodigo.RepoUpload{Blocked: no + v.Motivo}
 	}
-	// En una instalación propia no se promete /install.sh: no la sirven todas.
+	// Instalar va primero: quien llega sube antes de leer «Trabajar con jig», y sin jig `jig login` no existe.
 	steps := onboarding.RemoteSteps(s.cfg.BaseURL, remote, "", "")
-	if s.jigFolders() {
-		steps = steps[2:]
-	}
 	topes := s.gitUploadTopes(ctx)
 	upload := onboarding.UploadStep(remote, p.JigdProject) // lo de quien viene de Git
 

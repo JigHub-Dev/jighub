@@ -140,7 +140,7 @@ func read(ctx context.Context, jd *jigd.Client, p store.Project, tip int64) (sum
 	}
 	src, _, err := jd.ReadFile(ctx, p.JigdProject, uint64(tip), name, maxReadmeBytes)
 	if err != nil {
-		if jigd.IsNotFound(err) {
+		if jigd.IsNotFound(err) || jigd.IsUnsupportedFile(err) { // un README que es un enlace no tiene portada
 			return "", "", nil
 		}
 		return "", "", fmt.Errorf("leyendo %s: %w", name, err)
@@ -165,7 +165,7 @@ func read(ctx context.Context, jd *jigd.Client, p store.Project, tip int64) (sum
 			return nil, errors.New("no sirve de portada")
 		}
 		b, _, err := jd.ReadFile(ctx, p.JigdProject, uint64(tip), file, MaxImageBytes)
-		if err != nil && !jigd.IsNotFound(err) {
+		if err != nil && !jigd.IsNotFound(err) && !jigd.IsUnsupportedFile(err) {
 			failed = fmt.Errorf("leyendo %s: %w", file, err)
 		}
 		return b, err

@@ -20,6 +20,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/bitacora"
 	"jighub/internal/conv"
+	"jighub/internal/enclaro"
 	"jighub/internal/issues"
 	"jighub/internal/mensaje"
 	"jighub/internal/secciones"
@@ -445,13 +446,17 @@ func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 		for _, h := range v.Held {
 			if mine(h.Agent) {
 				n := "@" + strconv.FormatUint(h.Tx, 10)
-				out.Held = append(out.Held, HeldWork{Ref: n, Title: "Las pruebas fallan y no se revirtió solo", State: "retenido: alguien decide si se deshace",
-					Since: time.UnixMilli(h.TimeMs).UTC()})
+				w := HeldWork{Ref: n, Title: "Las pruebas fallan y no se revirtió solo", State: "retenido: alguien decide si se deshace",
+					Since: time.UnixMilli(h.TimeMs).UTC()}
+				if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, Line); back != "" {
+					w.Title, w.State = "Las pruebas fallaron y "+back, "retenido: alguien decide qué hacer"
+				}
+				out.Held = append(out.Held, w)
 			}
 		}
 	}
 
-	g.clashes()
+	g.clashes(nil)
 	out.Clashes = g.out.Clashes
 }
 

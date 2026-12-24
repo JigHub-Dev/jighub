@@ -73,7 +73,13 @@ func (p *peticion) sesionCerrar() error {
 		}
 	}
 	ruta := rutaSesiones + "/" + url.PathEscape(clase) + "/" + url.PathEscape(id)
-	return hecho(p, http.MethodDelete, ruta, nil, nil, func(struct{}) { p.di("Cerrada.") })
+	return hecho(p, http.MethodDelete, ruta, nil, nil, func(struct{}) {
+		p.di("Cerrada.")
+		// A un agente no se le habla de «tus agentes»: solo cierra lo suyo.
+		if s, err := p.sesionVigente(""); err == nil && !strings.HasPrefix(s.Token, "jh_agt_") {
+			p.di("Eso no para a tus agentes: los tokens que no cierres siguen activos. Para pararlos: %s/ajustes/agentes", s.Servidor)
+		}
+	})
 }
 
 func (p *peticion) sesionCerrarTodas() error {
@@ -82,8 +88,12 @@ func (p *peticion) sesionCerrarTodas() error {
 		cuerpo["account"] = c
 	}
 	return hecho(p, http.MethodPost, rutaSesiones+"/close-all", nil, cuerpo, func(x struct {
-		Closed int `json:"closed"`
+		Closed int    `json:"closed"`
+		Note   string `json:"note"`
 	}) {
 		p.di("Cerradas: %d. La de esta orden sigue abierta.", x.Closed)
+		if x.Note != "" {
+			p.di("%s", linea(x.Note))
+		}
 	})
 }

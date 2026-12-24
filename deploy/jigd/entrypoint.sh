@@ -14,6 +14,11 @@
 #                      privadas). Si tienes un proxy delante de jigd, la suya tiene que estar.
 #   JIGHUB_LAND_MAX_MB   lo más que trae un cambio o una subida de git, en MB ([intake] land_max_mb; sin ella, el de jig).
 #                        jighub recibe la misma variable para decirlo en sus páginas.
+#   JIGD_DISK_FULL_FILE  archivo que, mientras exista, para las subidas a jigd ([intake] disk_full_file). Vacía: disco-lleno,
+#                        junto a jigd.toml, que pone este arranque desde el 80 % de ese disco y quita al bajar del 78 %. Otra
+#                        ruta: la marcas tú. off: sin freno.
+#   JIGD_HISTORY_PENDING_MB  lo que una cuenta puede tener a medio subir entre todos sus proyectos (por omisión 2048).
+#   JIGD_STAGING_SLACK_MB    lo que una subida puede pasar, como mínimo, de la cuota de su proyecto (por omisión 512).
 set -eu
 
 HOME_DIR="${JIG_HOME:-/data/home}"
@@ -34,7 +39,7 @@ fi
 : "${JIGD_PUBLIC_URL:?define JIGD_PUBLIC_URL}"
 : "${JIGHUB_BASE_URL:?define JIGHUB_BASE_URL}"
 HOST_ONLY="${JIGD_HOST_ONLY:-true}"
-case "$HOST_ONLY" in true | false) ;; *) echo "jigd: JIGD_HOST_ONLY es true o false, no «$HOST_ONLY»" >&2; exit 1 ;; esac
+case "$HOST_ONLY" in true | false) ;; *) echo "jigd: JIGD_HOST_ONLY es true o false, no «${HOST_ONLY}»" >&2; exit 1 ;; esac
 
 mkdir -p "$HOME_DIR" "$WORK_DIR"
 ISS=$(printf %s "$JIGHUB_BASE_URL" | sed 's:/*$::')
@@ -72,12 +77,18 @@ client_id = \"jighub-server\"
 sub = \"jighub\"
 requests = 96
 streams = 1024"
+  # jighub crea todos los proyectos con su identidad: sin esto jigd la deja en 20 (y en 200 GB) en toda la instalación.
+  if conoce projects_per_identity; then
+    NET_LIMITS="$NET_LIMITS
+projects_per_identity = 500
+projects_quota_gb = 2000"
+  fi
 fi
 # Solo para un jig con límites por identidad: el mismo que ya no escribe fuera de su almacén con un árbol con «../».
 INTAKE=""
 if conoce per_identity_requests; then
   LAND_MAX="${JIGHUB_LAND_MAX_MB:-}"
-  case "$LAND_MAX" in *[!0-9]* | 0*) echo "jigd: JIGHUB_LAND_MAX_MB es un número de MB mayor que 0, no «$LAND_MAX»" >&2; exit 1 ;; esac
+  case "$LAND_MAX" in *[!0-9]* | 0*) echo "jigd: JIGHUB_LAND_MAX_MB es un número de MB mayor que 0, no «${LAND_MAX}»" >&2; exit 1 ;; esac
   if [ -n "$LAND_MAX" ] && conoce land_max_mb; then
     INTAKE="
 [intake]
@@ -95,7 +106,7 @@ fi
 
 # Tope de archivos por proyecto (JIGHUB_MAX_FILES; sin ella, el de jig): jighub recibe el mismo valor y lo dice en la web.
 MAX_FILES="${JIGHUB_MAX_FILES:-}"
-case "$MAX_FILES" in *[!0-9]* | 0*) echo "jigd: JIGHUB_MAX_FILES es un número mayor que 0, no «$MAX_FILES»" >&2; exit 1 ;; esac
+case "$MAX_FILES" in *[!0-9]* | 0*) echo "jigd: JIGHUB_MAX_FILES es un número mayor que 0, no «${MAX_FILES}»" >&2; exit 1 ;; esac
 if [ -n "$MAX_FILES" ] && conoce files_per_project; then
   [ -n "$INTAKE" ] || INTAKE="
 [intake]"
@@ -104,6 +115,41 @@ entries_per_commit = $MAX_FILES
 
 [quota]
 files_per_project = $MAX_FILES"
+fi
+
+# Ajustes de jig 309. Uno anterior no arranca con ellos. Sin variable, lo que ya ponga jigd.toml se queda.
+puesto() { sed -n "/^[[:space:]]*$1[[:space:]]*=/{s/^[^=]*=[[:space:]]*//p;q;}" "$CONF" 2>/dev/null || true; }
+intake() { # clave valor
+  [ -n "$INTAKE" ] || INTAKE="
+[intake]"
+  INTAKE="$INTAKE
+$1 = $2"
+}
+mb() { # variable clave por_omisión
+  eval "v=\${$1:-}"
+  case "$v" in *[!0-9]* | 0?*) echo "jigd: $1 es un número de MB, no «${v}»" >&2; exit 1 ;; esac
+  [ -n "$v" ] || v=$(puesto "$2")
+  intake "$2" "${v:-$3}"
+}
+! conoce history_pending_per_identity_mb || mb JIGD_HISTORY_PENDING_MB history_pending_per_identity_mb 2048
+! conoce staging_slack_mb || mb JIGD_STAGING_SLACK_MB staging_slack_mb 512
+MARCA="$(dirname "$CONF")/disco-lleno"
+if conoce disk_full_file; then
+  DISK_FILE="${JIGD_DISK_FULL_FILE:-$(puesto disk_full_file | tr -d '"')}"
+  DISK_FILE="${DISK_FILE:-$MARCA}"
+  if [ "$DISK_FILE" != off ]; then
+    intake disk_full_file "\"$DISK_FILE\""
+    # Aquí no hay vigilante del servidor: la marca de jigd la pone y la quita este bucle, que acaba con jigd (su mismo pid).
+    if [ "$DISK_FILE" = "$MARCA" ]; then
+      (while kill -0 "$$" 2>/dev/null; do
+        uso=$(df -P "$HOME_DIR" | awk 'NR == 2 { sub("%", "", $5); print $5 }') || uso=0
+        if [ "${uso:-0}" -ge 80 ]; then : >"$MARCA"; elif [ "${uso:-0}" -lt 78 ]; then rm -f "$MARCA"; fi
+        sleep 60
+      done) >/dev/null 2>&1 &
+    fi
+  fi
+else
+  echo "jigd: este jig no conoce disk_full_file: con el disco lleno sigue aceptando subidas" >&2
 fi
 
 # Dos runners de la misma organización cuentan como dos ejecutores, como en el servidor Ubuntu. Un jigd anterior no

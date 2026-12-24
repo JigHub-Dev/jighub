@@ -41,7 +41,7 @@ func adminCerrarSesiones(ctx context.Context, cfg config.Config, pool *pgxpool.P
 	}
 	fmt.Fprintf(out, "Sesiones cerradas: %d\n", c.Sessions)
 	if !tokens {
-		fmt.Fprintln(out, "Los tokens de la API y las aplicaciones autorizadas siguen valiendo: para revocarlos, --con-tokens.")
+		fmt.Fprintln(out, "Los tokens de la API y las aplicaciones autorizadas siguen valiendo, y los agentes siguen activos: para revocarlos, --con-tokens.")
 		return nil
 	}
 	fmt.Fprintf(out, "Tokens de la API revocados: %d\nAutorizaciones de aplicaciones y terminales revocadas: %d\n", c.Tokens, c.Apps)

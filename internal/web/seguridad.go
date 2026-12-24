@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"jighub/internal/mcpsrv"
 	"jighub/internal/tope"
@@ -216,8 +217,8 @@ func routePath(u *url.URL) string {
 	return strings.Join(segs, "/")
 }
 
-// guard aplica el límite de uso por IP (la que dejó clientAddr, ip_cliente.go) y pone un tope al cuerpo de las
-// escrituras.
+// guard aplica el límite de uso y pone un tope al cuerpo de las escrituras. Por IP (la que dejó clientAddr, ip_cliente.go)
+// cuenta solo quien no se identifica; con sesión o token verificados se cuenta por cuenta (probadas.go).
 func (s *Server) guard(next http.Handler) http.Handler {
 	lim := newWindowLimiter(globalRatePerMinute, time.Minute)
 	lim.limit = func() int { return s.limits.Value(ritmo.Web, globalRatePerMinute) }
@@ -239,6 +240,22 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 		withToken = newWindowLimiter(s.cfg.OrgAgentsPerMinute, time.Minute)
 		withToken.limit = tokenTop
 	}
+	// Los cupos de quien ya se identificó, por cuenta: el de las pantallas y el de la API, /mcp y los paquetes, que no es
+	// menor que los suyos propios (esos se aplican después, con sus cabeceras).
+	proven := &provenCreds{}
+	bySession := newWindowLimiter(globalRatePerMinute, time.Minute)
+	bySession.limit = lim.top
+	byToken := newWindowLimiter(globalRatePerMinute, time.Minute)
+	byToken.limit = func() int {
+		return max(lim.top(), s.limits.Value(ritmo.OrgAgents, s.cfg.OrgAgentsPerMinute), s.limits.Value(ritmo.Token, ritmo.DefaultToken),
+			s.limits.Value(ritmo.Account, ritmo.DefaultAccount))
+	}
+	accountLimit := func(by string) *windowLimiter {
+		if by == tope.ByCookie {
+			return bySession
+		}
+		return byToken
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := routePath(r.URL)
 		if !unlimited(path) {
@@ -246,16 +263,43 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 			if withToken != nil && bearsToken(r) && withToken.top() > s.limits.Value(ritmo.Web, globalRatePerMinute) {
 				l = withToken
 			}
-			if ok, retry := l.allow(clientIP(r)); !ok {
+			ip := clientIP(r)
+			sum, by := credential(r)
+			account := ""
+			if by != "" {
+				account = proven.account(sum)
+			}
+			charged, key, scope, whose := l, ip, "address", "desde tu dirección"
+			if account != "" {
+				charged, key, scope, whose = accountLimit(by), account, "account", "de tu cuenta"
+			}
+			if ok, retry := charged.allow(key); !ok {
 				obs.CountRateLimited(obs.LimiterGlobal)
-				secs := int(retry/time.Second) + 1
-				w.Header().Set("Retry-After", strconv.Itoa(secs))
-				wait := strconv.Itoa(secs) + " s"
-				limit := fmt.Sprintf(" (el máximo es %d por minuto)", l.top())
-				refuseEarly(w, r, http.StatusTooManyRequests, "Demasiadas peticiones seguidas", "Llegaste al máximo de peticiones desde tu dirección"+limit+". Espera "+wait+", vuelve atrás y envía de nuevo.",
-					"Demasiadas peticiones desde tu dirección"+limit+". Espera "+wait+" y vuelve a intentar.")
+				tooMany(w, r, scope, whose, charged.top(), int(retry/time.Second)+1)
 				return
 			}
+			r = r.WithContext(tope.WatchIdentity(r.Context(), func(as, who string) {
+				if as != tope.ByBody {
+					if as != by {
+						return
+					}
+					proven.put(sum, who)
+				}
+				// Si la cuenta ya gastó su cupo, se queda también en el de la dirección.
+				if account == "" {
+					if ok, _ := accountLimit(as).allow(who); ok {
+						l.refund(ip)
+					}
+				}
+			}, func(as string) {
+				if as != by {
+					return
+				}
+				proven.drop(sum)
+				if account != "" { // entró por el cupo de su cuenta: el fallo cuenta contra la dirección
+					l.allow(ip)
+				}
+			}))
 		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -281,6 +325,25 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// tooMany es el 429 de la puerta: qué cupo fue y cuándo reintentar; a la API y a /mcp, en su forma de error.
+func tooMany(w http.ResponseWriter, r *http.Request, scope, whose string, top, secs int) {
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	wait := strconv.Itoa(secs) + " s"
+	limit := fmt.Sprintf(" (el máximo es %d por minuto)", top)
+	plain := "Demasiadas peticiones " + whose + limit + ". Espera " + wait + " y vuelve a intentar."
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "rate_limited", "message": plain,
+			"details": map[string]any{"scope": scope, "limit_per_minute": top, "remaining": 0, "retry_after_seconds": secs}}})
+		return
+	}
+	refuseEarly(w, r, http.StatusTooManyRequests, "Demasiadas peticiones seguidas",
+		"Llegaste al máximo de peticiones "+whose+limit+". Espera "+wait+", vuelve atrás y envía de nuevo.", plain)
 }
 
 // refuseEarly rechaza antes de atender: a un navegador, la página de error (sin consultar nada); a un programa, una línea.

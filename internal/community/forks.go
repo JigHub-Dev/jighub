@@ -32,7 +32,7 @@ const (
 	ViaCopy   = "copia"
 )
 
-// ValidateDerive comprueba el nombre del derivado antes de tocar nada: el nombre del proyecto de jig es global.
+// ValidateDerive comprueba el nombre del derivado antes de tocar nada: un nombre de jig que ya existe no se registra.
 func ValidateDerive(in DeriveInput) error {
 	if err := validateShape(in); err != nil {
 		return err
@@ -45,7 +45,7 @@ func ValidateDerive(in DeriveInput) error {
 
 var errStaysInOrg = userError("un proyecto que no es público solo se deriva dentro de su organización")
 
-var errJigTaken = userError("ya existe un proyecto de jig con ese nombre: elige otro para el derivado")
+var errJigTaken = userError("ese nombre no está disponible: elige otro para el derivado")
 
 func validateShape(in DeriveInput) error {
 	if !nombres.ValidProject(in.slug()) || nombres.ReservedProject(in.slug()) {
@@ -66,7 +66,8 @@ type DeriveInput struct {
 	Name       string
 	// OriginTx es el @N en que se corta; 0 = la punta cuando se copie.
 	OriginTx int64
-	// JigdName es el nombre del proyecto en jig; vacío usa el corto (en la nube lleva la organización delante).
+	// JigdName es el nombre en jig preferido; vacío usa el corto (en la nube lleva la organización delante). Si lo usa otro,
+	// Fork elige uno distinto.
 	JigdName string
 	// JigdProjects son los nombres que ya usa jigd: el nombre del proyecto de jig es global.
 	JigdProjects []string
@@ -123,17 +124,18 @@ func (s *Service) Fork(ctx context.Context, jc Copier, in DeriveInput, noNotes b
 	if in.Origin.Visibility != authz.VisPublic && in.Origin.OrgID != in.Target.ID {
 		return none, errStaysInOrg
 	}
-	name := in.jigName()
-	res, err := reservas.Take(ctx, s.pool, s.Quota, reservas.Request{Org: in.Target.ID, Slug: in.slug(), JigdProject: name, By: in.By, Origin: &in.Origin.ID})
+	res, err := reservas.TakeFree(ctx, s.pool, s.Quota, reservas.Request{Org: in.Target.ID, Slug: in.slug(), JigdProject: in.jigName(), By: in.By, Origin: &in.Origin.ID}, in.JigdProjects)
 	if errors.Is(err, reservas.ErrCooling) {
 		return none, userError(err.Error())
 	}
 	if errors.Is(err, reservas.ErrTaken) {
-		return none, userError("ese nombre ya lo usa un proyecto de esta instalación (o se está creando): elige otro para el derivado")
+		return none, errJigTaken
 	}
 	if err != nil {
 		return none, err
 	}
+	name := res.JigdProject
+	in.JigdName = name
 	work := context.WithoutCancel(rls.WithOrg(ctx, in.Target.ID))
 	// El sitio que va a ocupar se aparta antes de pedir la copia, como al importar: dos a la vez no se quedan con el mismo hueco.
 	// drop suelta la reserva tras una negativa. Si sustituía a un intento sin respuesta (Orphan), jig puede tener ya la copia (o
@@ -226,7 +228,7 @@ func (s *Service) Derive(ctx context.Context, in DeriveInput) (store.Project, er
 	if in.By != uuid.Nil {
 		by = &in.By
 	}
-	taken := userError("ya hay un proyecto con ese nombre en esa organización")
+	taken := userError("ese nombre no está disponible en esa organización: elige otro")
 	var out store.Project
 	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		// El cerrojo de acceso antes que nada: a quien pidió el derivado pueden estar sacándolo del destino.
@@ -248,7 +250,7 @@ func (s *Service) Derive(ctx context.Context, in DeriveInput) (store.Project, er
 			return err
 		}
 		if p.OriginProjectID != nil || p.ForkState != nil {
-			return userError("ya hay un derivado con ese nombre en esa organización")
+			return taken
 		}
 		if err := q.SetProjectOrigin(ctx, store.SetProjectOriginParams{ID: p.ID, OriginProjectID: &in.Origin.ID, OriginTx: txPtr(in.OriginTx), ForkState: ptr(ForkReady), ForkVia: ptr(ViaCopy)}); err != nil {
 			return err

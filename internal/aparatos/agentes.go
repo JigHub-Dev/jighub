@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/rls"
 )
 
@@ -106,6 +107,7 @@ func (s *Service) Summaries(ctx context.Context, viewer authz.Actor, ids []uuid.
 	var paused, halted pgtype.Timestamptz
 	if _, err := pgx.ForEachRow(rows, []any{&x.ID, &x.Handle, &x.DisplayName, &x.Responsible, &x.Org, &x.Disabled, &paused, &halted, &x.HaltReason}, func() error {
 		y := x
+		y.HaltReason = claves.Redact(y.HaltReason)
 		y.PausedAt = paused.Time
 		if !paused.Valid {
 			y.PausedAt = time.Time{}

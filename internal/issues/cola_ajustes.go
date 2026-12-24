@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -75,7 +76,7 @@ func queueLimits(ctx context.Context, q store.Querier, project uuid.UUID) (Queue
 	}
 	return QueueLimits{Hours: int(r.LeaseHours), PerAgent: int(r.PerAgent), PerOwner: int(r.PerOwner), PerProject: int(r.PerProject),
 		Max: int(r.MaxQueued), Tries: int(r.MaxTries), WaitOnClash: r.ClashWait,
-		Pause: QueuePause{At: r.PausedAt.Time, By: r.PausedHandle, Reason: r.PauseReason}}, nil
+		Pause: QueuePause{At: r.PausedAt.Time, By: r.PausedHandle, Reason: claves.Redact(r.PauseReason)}}, nil
 }
 
 // SetQueueLimits guarda los del proyecto. Lo ya tomado conserva su plazo y nadie pierde lo que tiene por bajar un tope.

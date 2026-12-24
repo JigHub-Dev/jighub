@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/auth"
 	"jighub/internal/comprobar"
 	"jighub/internal/config"
 	"jighub/internal/db"
@@ -163,6 +164,11 @@ func comprobarBase(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) [
 			return append(rs, mal("Sitios", err, "aplica las migraciones pendientes"))
 		}
 		rs = append(rs, comprobar.Sitios(cfg.SitesDomain, encendidos)...)
+	}
+	if err := auth.CheckWayIn(ctx, store.New(pool), cfg.BaseURL, cfg.GitHub.Enabled(), cfg.Google.Enabled(), cfg.Mode == config.ModeCloud); errors.Is(err, auth.ErrSinFormaDeEntrar) {
+		rs = append(rs, mal("Forma de entrar", err, "pon un nombre en JIGHUB_BASE_URL o configura GitHub: así jighub no arranca"))
+	} else if err != nil {
+		rs = append(rs, mal("Forma de entrar", err, "aplica las migraciones pendientes"))
 	}
 	cuentas, err := store.New(pool).CountUsers(ctx)
 	if err != nil {

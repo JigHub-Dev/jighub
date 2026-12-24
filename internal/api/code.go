@@ -284,8 +284,9 @@ type blameRangeJSON struct {
 	// Skipped: el cambio de solo formato que se saltó para llegar a tx (skip_formatting).
 	Skipped *uint64 `json:"skipped,omitempty"`
 	// MovedIn: el cambio que trajo estas líneas tal cual de moved_from; tx es quien las escribió (follow_moves).
-	MovedIn   *uint64 `json:"moved_in,omitempty"`
-	MovedFrom string  `json:"moved_from,omitempty"`
+	MovedIn    *uint64 `json:"moved_in,omitempty"`
+	MovedFrom  string  `json:"moved_from,omitempty"`
+	signedJSON         // en lo unido desde una propuesta (firma.go)
 }
 
 type blameJSON struct {
@@ -351,6 +352,12 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 	if moves && !a.followMovedLines(w, r, p, res, &out) {
 		return
 	}
+	signRows(r.Context(), a, p.ID, out.Ranges, func(g *blameRangeJSON) shown {
+		if g.Tx == nil {
+			return shown{}
+		}
+		return shown{*g.Tx, &g.Agent, &g.Motive, &g.signedJSON}
+	})
 	byAgent := map[string]int{}
 	for _, rg := range out.Ranges {
 		byAgent[rg.Agent] += rg.To - rg.From + 1

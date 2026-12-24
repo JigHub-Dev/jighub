@@ -15,8 +15,13 @@ SELECT count(*) FROM trunk_index WHERE project_id = $1 AND tx > $2 AND declared_
 SELECT * FROM trunk_index WHERE project_id = $1 AND tx <= $2 ORDER BY tx DESC LIMIT $3;
 
 -- name: ListTrunkByAgent :many
--- El agente no distingue mayúsculas, como al filtrar junto con texto o fechas.
-SELECT * FROM trunk_index WHERE project_id = sqlc.arg(project_id) AND tx <= sqlc.arg(tx) AND lower(agent) = lower(sqlc.arg(agent)::text)
+-- El agente no distingue mayúsculas, como al filtrar junto con texto o fechas. Lo unido desde una propuesta es de quien lo
+-- propuso y de quien lo unió (también en SearchChanges, FileHistoryFiltered y DirHistoryFiltered). proposed son los de
+-- autoria.Propuestos: en un derivado incluyen los copiados de su original, cuyas propuestas están allí.
+SELECT * FROM trunk_index WHERE trunk_index.project_id = sqlc.arg(project_id) AND trunk_index.tx <= sqlc.arg(tx) AND (lower(agent) = lower(sqlc.arg(agent)::text)
+  OR (declared_at IS NULL AND trunk_index.tx IN (SELECT pr.merged_tx FROM proposals pr
+        WHERE pr.project_id = sqlc.arg(project_id) AND pr.state = 'merged' AND pr.merged_tx IS NOT NULL AND lower(pr.author_name) = lower(sqlc.arg(agent)::text)))
+  OR trunk_index.tx = ANY(sqlc.arg(proposed)::bigint[]))
 ORDER BY tx DESC LIMIT sqlc.arg('limit');
 
 -- name: GetTrunkRecord :one

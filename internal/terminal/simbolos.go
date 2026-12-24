@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 func ordenesSimbolos() []orden {
@@ -201,11 +203,12 @@ type cambioDeSimbolo struct {
 	Human     string `json:"human"`
 	Motive    string `json:"motive"`
 	WholeFile bool   `json:"whole_file"`
+	firmado.Otros
 }
 
 func (c cambioDeSimbolo) texto() string {
-	quien := arroba(c.Agent)
-	if c.Human != "" {
+	quien := c.Junto(arroba(c.Agent))
+	if c.Human != "" && c.Human != c.Agent {
 		quien += " (de " + linea(c.Human) + ")"
 	}
 	return partes("@"+n10(c.Tx), quien, linea(c.Motive))

@@ -23,6 +23,7 @@ type HistRow struct {
 	RevertOf uint64
 	Git      string // confirmación Git del espejo (abreviada), vacía si todavía no la exportó
 	Human    string // la persona detrás del cambio, como la declaró jig
+	Aparte   string // como en vbase.TrunkRow
 }
 
 // CodeHistoryVM es el dato de la historia de una ruta.

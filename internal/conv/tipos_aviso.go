@@ -17,7 +17,7 @@ var NoticeTypes = []struct{ Key, Label string }{
 	{"regla-saltada", "Reglas saltadas"},
 	{"pase", "Pases"},
 	{"pregunta", "Preguntas"},
-	{"tope-agente", "Topes"},
+	{"tope-agente", "Paradas de agentes"}, // topes y también paradas y pausas de una persona
 	{"agente-atascado", "Agentes atascados"},
 	{"presupuesto", "Presupuesto"},
 	{"mencion", "Menciones"},

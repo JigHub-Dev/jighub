@@ -75,13 +75,16 @@ func (s *Server) ensurePaths(ctx context.Context, p store.Project, tx uint64) bo
 	if upToDate() {
 		return true
 	}
-	_ = s.refresh(ctx, p)
-	if _, err := memo(s.cache, "paths:"+s.llave(ctx, p), time.Second, func() (struct{}, error) {
-		cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		defer cancel()
-		_, _, err := index.RefreshPaths(cctx, s.q, s.jd, p, 80)
-		return struct{}{}, err
-	}); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+	if errors.Is(s.refresh(ctx, p), errIndexBehind) { // ya esperó lo suyo: las rutas van detrás del tronco
+		return upToDate()
+	}
+	key := "paths:" + s.llave(ctx, p)
+	if _, err := memo(s.cache, key, time.Second, func() (struct{}, error) {
+		return struct{}{}, s.catching.wait(ctx, key, pagePatience, refreshBudget, func(wctx context.Context) error {
+			_, _, err := index.RefreshPaths(wctx, s.q, s.jd, p, 80)
+			return err
+		})
+	}); err != nil && !errors.Is(err, errIndexBehind) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		slog.Warn("índice de rutas sin poner al día", "proyecto", p.Slug, "error", err) // la pantalla lo dice; el motivo queda aquí
 	}
 	return upToDate()
@@ -639,6 +642,7 @@ func (s *Server) fillAuthor(ctx context.Context, vm *vbase.FileVM, p store.Proje
 		if rec, ok := recs[lt.Tx]; ok {
 			vm.Author = &vbase.LastChange{Tx: uint64(lt.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
 			s.titleMotives(ctx, p.ID, &vm.Author.Motive)
+			s.signLast(ctx, p.ID, vm.Author)
 		}
 	}
 	h, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: vm.Path, Tx: int64(vm.Ref.Tx), Limit: vbase.MaxHistArchivo})
@@ -782,6 +786,7 @@ func attachBlame(vm *vbase.FileVM, s *Server, ctx context.Context, p store.Proje
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
+	s.signBlame(ctx, p.ID, lines)
 	vm.SetBlame(lines, res)
 }
 

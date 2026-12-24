@@ -18,6 +18,7 @@ func TestPrimerosPasosSegunDesdeDondeSeTrabaja(t *testing.T) {
 	}{
 		{api.JigAccess{}, "none", ""},
 		{api.JigAccess{Folders: true}, "server", "jig start"},
+		{api.JigAccess{Folders: true, Remote: "https://jig.example.com"}, "remote", "jig --server https://jig.example.com"},
 		{api.JigAccess{Remote: "https://jig.example.com"}, "remote", "jig login https://jig.example.com"},
 	} {
 		f.a.SetJigAccess(c.access)

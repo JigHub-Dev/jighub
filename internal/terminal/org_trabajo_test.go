@@ -27,7 +27,7 @@ func TestOrganizacionTrabajo(t *testing.T) {
 	if code != salidaBien {
 		t.Fatalf("%d %q %s", code, out, errs)
 	}
-	for _, quiero := range []string{"web: 1 tomadas, 0 libres, 1 paradas", "reparto pausado", "bot  (dice estar atascado)", "web#4 Uno", "1 bloqueados por otro issue", "web#5  [alta] Dos"} {
+	for _, quiero := range []string{"web: 1 tomada, 0 libres, 1 parada", "reparto pausado", "bot  (dice estar atascado)", "web#4 Uno", "1 bloqueados por otro issue", "web#5  [alta] Dos"} {
 		if !strings.Contains(out, quiero) {
 			t.Errorf("falta %q en %q", quiero, out)
 		}

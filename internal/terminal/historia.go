@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/declarado"
+	"jighub/internal/firmado"
 	"jighub/internal/terminalid"
 )
 
@@ -51,6 +53,7 @@ func (p *peticion) quienPuso() error {
 				Path string `json:"path"`
 			} `json:"files"`
 			MoreFiles int `json:"more_files"`
+			firmado.Otros
 		} `json:"changes"`
 		Why        string   `json:"why"`
 		Unread     []uint64 `json:"unread"`
@@ -61,7 +64,7 @@ func (p *peticion) quienPuso() error {
 		} `json:"next"`
 	}) {
 		for _, c := range x.Changes {
-			p.di("%s", partes("@"+n10(c.Tx), efectos[c.Effect], linea(c.Agent), linea(c.Motive)))
+			p.di("%s", partes("@"+n10(c.Tx), efectos[c.Effect], linea(c.Junto(c.Agent)), linea(c.Motive)))
 			for _, f := range c.Files {
 				p.di("  %s", linea(f.Path))
 			}
@@ -176,6 +179,7 @@ func (p *peticion) quienEsta() error {
 			Tx     uint64 `json:"tx"`
 			Agent  string `json:"agent"`
 			Motive string `json:"motive"`
+			firmado.Otros
 		} `json:"recent"`
 		Proposals []struct {
 			Number int    `json:"number"`
@@ -226,7 +230,7 @@ func (p *peticion) quienEsta() error {
 			p.di("Propuestas abiertas que la tocan: %d en total.", x.ProposalsTotal)
 		}
 		for _, c := range x.Recent {
-			p.di("Entró: %s", partes("@"+n10(c.Tx), linea(c.Agent), linea(c.Motive)))
+			p.di("Entró: %s", partes("@"+n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive)))
 		}
 		p.notasDeRuta(x.Notes, x.MoreNotes)
 		if len(x.Incomplete) > 0 {
@@ -400,6 +404,7 @@ func (p *peticion) lineas() error {
 			} `json:"rows"`
 			MoreRows   int  `json:"more_rows"`
 			FormatOnly bool `json:"format_only"`
+			firmado.Otros
 		} `json:"changes"`
 		Why  string `json:"why"`
 		Next *struct {
@@ -414,7 +419,7 @@ func (p *peticion) lineas() error {
 			if c.FormatOnly {
 				formato = "(solo formato)"
 			}
-			p.di("%s", partes("@"+n10(c.Tx), linea(c.Agent), linea(c.Motive), formato))
+			p.di("%s", partes("@"+n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive), formato))
 			p.di("  %s:%d-%d", linea(c.Path), c.From, c.To)
 			if m := c.Moved; m != nil {
 				p.di("  movidas tal cual desde %s:%d-%d", linea(m.Path), m.From, m.To)
@@ -449,10 +454,13 @@ func (p *peticion) buscarCambios() error {
 			Org     string `json:"org"`
 			Project string `json:"project"`
 			Changes []struct {
-				Tx      uint64 `json:"tx"`
-				Agent   string `json:"agent"`
-				Motive  string `json:"motive"`
-				InNotes bool   `json:"in_notes"`
+				Tx               uint64    `json:"tx"`
+				Agent            string    `json:"agent"`
+				Motive           string    `json:"motive"`
+				InNotes          bool      `json:"in_notes"`
+				CreatedAt        time.Time `json:"created_at"`
+				declarado.Campos           // solo en un cambio subido con jig
+				firmado.Otros
 			} `json:"changes"`
 			Older uint64 `json:"older"`
 		} `json:"projects"`
@@ -472,7 +480,11 @@ func (p *peticion) buscarCambios() error {
 				if c.InNotes {
 					notas = "(coincide en las notas)"
 				}
-				p.di("  %s", partes("@"+n10(c.Tx), linea(c.Agent), linea(c.Motive), notas))
+				dia := "" // de lo declarado, la fecha del origen
+				if c.Estado == "declared" {
+					dia = fecha(c.CreatedAt)
+				}
+				p.di("  %s", partes("@"+n10(c.Tx), dia, linea(c.Junto(c.Agent)), linea(c.Motive), notas, strings.TrimSpace(c.Marcas())))
 			}
 			if pr.Older > 0 {
 				p.di("  Más antiguos: añade proyecto:%s antes:@%s a la consulta", donde, n10(pr.Older))

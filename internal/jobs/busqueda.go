@@ -84,7 +84,7 @@ func (w *indexCodeWorker) Work(ctx context.Context, job *river.Job[IndexCodeArgs
 		if sweep, err = ix.SweepDue(ctx, p.ID, job.Args.Tx); err != nil {
 			return err
 		}
-		if st, err := codesearch.StateOf(ctx, w.db, p.ID); err == nil && st.Tx >= job.Args.Tx && !sweep {
+		if st, err := codesearch.StateOf(ctx, w.db, p.ID); err == nil && st.Tx >= job.Args.Tx && job.Args.Tx > 1 && !sweep { // @1 se vuelve a mirar: `jig push` lo sustituye
 			return nil
 		}
 	}

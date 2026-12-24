@@ -205,9 +205,26 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 	}
 	w := stepWeight(in.Level)
 	var out store.Sanction
+	var repeated bool
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		// Doble envío del formulario: una sanción igual recién puesta es la misma, sin restar reputación ni avisar otra vez.
+		if err := q.LockReportTarget(ctx, "sancion:"+in.ProjectID.String()+":"+root.String()); err != nil {
+			return err
+		}
+		prev, err := q.ListSanctionsOfUser(ctx, store.ListSanctionsOfUserParams{ProjectID: in.ProjectID, Roots: []uuid.UUID{root}})
+		if err != nil {
+			return err
+		}
+		for _, p := range prev {
+			if !p.LiftedAt.Valid && p.Level == in.Level && p.Note == note && p.CreatedBy != nil && *p.CreatedBy == in.By.ID &&
+				(p.ReportID == nil) == (in.ReportID == nil) && (p.ReportID == nil || *p.ReportID == *in.ReportID) &&
+				time.Since(p.CreatedAt.Time) < time.Minute && (expires == nil || (p.ExpiresAt.Valid && expires.Sub(p.ExpiresAt.Time).Abs() < time.Minute)) {
+				repeated = true
+				out, err = q.GetSanction(ctx, p.ID)
+				return err
+			}
+		}
 		var exp = pgNullTime(expires)
-		var err error
 		out, err = q.InsertSanction(ctx, store.InsertSanctionParams{ProjectID: in.ProjectID, UserID: root, Level: in.Level, Note: note, ReportID: in.ReportID, Weight: int32(w), ExpiresAt: exp, CreatedBy: &in.By.ID})
 		if err != nil {
 			return err
@@ -219,7 +236,7 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 		}
 		return q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: root, Kind: "reporte-confirmado", Weight: int32(w), ProjectID: &in.ProjectID, Ref: out.ID.String(), Note: "Sanción: " + strings.ToLower(StepLabel(in.Level)), CreatedBy: &in.By.ID})
 	})
-	if err != nil {
+	if err != nil || repeated {
 		return out, err
 	}
 	if _, err = s.RecomputeReputation(ctx, root); err != nil {

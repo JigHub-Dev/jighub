@@ -264,7 +264,14 @@ function Plantillas({ insertar }) {
 
 // Un formulario de una caja de texto con Enviar y Cancelar. accion(texto) devuelve una promesa.
 // extra = { boton, accion }: un segundo botón (secundario) que usa su propia acción, como «Empezar revisión».
-function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, accion, cierra, foco = true, extra }) {
+// La revisión sobre la que se empezó cada edición: lo que llegue en vivo mientras se escribe no la mueve.
+const bases = new Map()
+
+function Formulario({ borrador, inicial = '', rev, placeholder, etiqueta, boton, accion, cierra, foco = true, extra }) {
+  const [base] = useState(() => {
+    if (!bases.has(borrador)) bases.set(borrador, rev)
+    return bases.get(borrador)
+  })
   const [vuelve] = useState(() => borradores.has(borrador))
   const [t, setT] = useState(() => borradores.get(borrador) ?? inicial)
   const escribe = (v) => {
@@ -273,6 +280,7 @@ function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, acci
   }
   const cancela = () => {
     borradores.delete(borrador)
+    bases.delete(borrador)
     cierra()
   }
   const [ocupado, setOcupado] = useState(false)
@@ -284,7 +292,7 @@ function Formulario({ borrador, inicial = '', placeholder, etiqueta, boton, acci
     setOcupado(true)
     setErr('')
     try {
-      await acc(t)
+      await acc(t, base)
       cancela()
     } catch (e) {
       setErr(e.message)
@@ -439,9 +447,9 @@ function Comentario({ c, com, base, hilo, onCita }) {
           {c.canHistory && <> <a href={`${base}/comentarios/${c.id}/historial`} target="_blank" rel="noopener">Ver el texto en el historial</a></>}
         </p>
       ) : edita ? (
-        <Formulario borrador={'e:' + c.id} inicial={c.raw} etiqueta="Texto del comentario" boton="Guardar" cierra={() => setEdita(false)}
-          accion={async (t) => {
-            const h = await envia(`${base}/comentarios/${c.id}/editar`, { body: t })
+        <Formulario borrador={'e:' + c.id} inicial={c.raw} rev={c.rev} etiqueta="Texto del comentario" boton="Guardar" cierra={() => setEdita(false)}
+          accion={async (t, rev) => {
+            const h = await envia(`${base}/comentarios/${c.id}/editar`, { body: t, base: rev })
             visto.current = '' // lo que escribió quien mira se ve ya
             com.pon(h)
           }} />

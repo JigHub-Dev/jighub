@@ -7,14 +7,22 @@
 // bloquea el nombre; quien vuelve a pedirlo desde el mismo origen la recibe marcada como Orphan y puede registrar lo que jig
 // ya tiene sin copiarlo otra vez.
 //
-// Todo corre con el contexto de la organización destino (internal/rls). La única excepción es leer, antes de apartar, si
-// alguna organización ya registró el nombre de jig: sin eso, quien lo vuelve a escribir en jig quedaría enseñado en la fila ajena.
+// El nombre de un proyecto solo es único dentro de su dueño; el de jig lo es en toda la instalación. TakeFree elige uno que no
+// use nadie.
+//
+// Todo corre con el contexto de la organización destino (internal/rls). La única excepción es leer si el nombre de jig lo usa
+// alguna organización: sin eso, quien lo vuelve a escribir en jig quedaría enseñado en la fila ajena.
 package reservas
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,6 +77,8 @@ type Request struct {
 type Reservation struct {
 	ID  uuid.UUID
 	Org uuid.UUID
+	// JigdProject es el nombre en jig que quedó apartado.
+	JigdProject string
 	// Orphan: sustituye a una reserva vencida del mismo nombre y origen, o sea, un intento que se quedó a medias: jig puede
 	// tener ya el proyecto.
 	Orphan bool
@@ -76,11 +86,78 @@ type Reservation struct {
 	other *store.CreateReservationParams
 }
 
+// pickTries es cuántos nombres de jig se miran antes de dar el nombre por no disponible.
+const pickTries = 8
+
+// El intento a medias de este mismo nombre: jig puede tener ya el proyecto con el nombre que se le puso entonces.
+const ownStale = `SELECT jigd_project FROM project_reservations
+WHERE org_id = $1 AND jighub_clave(slug) = jighub_clave($2::text) AND expires_at <= now()`
+
+const nameHeld = `SELECT EXISTS (SELECT 1 FROM projects WHERE jighub_clave(jigd_project) = jighub_clave($1::text))
+    OR EXISTS (SELECT 1 FROM project_reservations WHERE jighub_clave(jigd_project) = jighub_clave($1::text) AND expires_at > now())`
+
+// Como justDeleted, pero solo si ninguno de esos borrados fue de la organización $4: la suya espera (ErrCooling).
+const deletedElsewhere = `SELECT count(*) > 0 AND NOT coalesce(bool_or(org_id = $4), false) FROM audit_events
+WHERE action = 'project.deleted' AND at > now() - make_interval(secs => $1::int)
+  AND detail ->> $2::text = 'true' AND jighub_clave(detail ->> 'jigd') = jighub_clave($3::text)`
+
+// TakeFree es Take con el nombre de jig que toque: r.JigdProject, el preferido, o, si lo usa otro, uno que no use nadie. inJig
+// son los que jigd ya tiene. Si otro se lo lleva entre elegirlo y apartarlo, se elige otra vez. Reservation.JigdProject dice
+// cuál quedó.
+func TakeFree(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request, inJig []string) (res Reservation, err error) {
+	preferred := r.JigdProject
+	for try := 0; try < 3; try++ {
+		r.JigdProject = preferred
+		if r.JigdProject, err = pick(ctx, pool, r, inJig); err != nil {
+			return Reservation{Org: r.Org}, err
+		}
+		if res, err = Take(ctx, pool, q, r); !errors.Is(err, ErrTaken) {
+			break
+		}
+	}
+	return res, err
+}
+
+func pick(ctx context.Context, pool *pgxpool.Pool, r Request, inJig []string) (string, error) {
+	all := rls.Maintenance(ctx, "reservas: si ese nombre de jig lo usa otro, en cualquier organización")
+	held := func(name string) (yes bool, err error) {
+		if err = pool.QueryRow(all, nameHeld, name).Scan(&yes); err != nil || yes {
+			return yes, err
+		}
+		err = pool.QueryRow(all, deletedElsewhere, int32(NameCooldown/time.Second), CoolingDetail, name, r.Org).Scan(&yes)
+		return yes, err
+	}
+	var mine string
+	err := pool.QueryRow(rls.WithOrg(ctx, r.Org), ownStale, r.Org, r.Slug).Scan(&mine)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if mine != "" {
+		if yes, err := held(mine); err != nil || !yes {
+			return mine, err
+		}
+	}
+	for n := range pickTries {
+		name := r.JigdProject
+		if n > 0 { // siempre el mismo para la misma organización y nombre
+			sum := sha256.Sum256([]byte("jighub/nombre-en-jig\x00" + r.Org.String() + "\x00" + nombres.Key(r.Slug) + "\x00" + strconv.Itoa(n)))
+			name += "-" + hex.EncodeToString(sum[:3])
+		}
+		if slices.ContainsFunc(inJig, func(x string) bool { return strings.EqualFold(x, name) }) {
+			continue
+		}
+		if yes, err := held(name); err != nil || !yes {
+			return name, err
+		}
+	}
+	return "", ErrTaken
+}
+
 // Take comprueba cuota y nombre libre en la organización destino y la aparta. Devuelve *quota.Exceeded, ErrTaken o ErrCooling
 // si no cabe.
 // q puede ser nil (nada se limita).
 func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) (Reservation, error) {
-	out := Reservation{Org: r.Org}
+	out := Reservation{Org: r.Org, JigdProject: r.JigdProject}
 	// Antes de abrir la transacción: no pide una segunda conexión del pool con la primera ocupada.
 	used, err := store.New(pool).JigdNameRegistered(rls.Maintenance(ctx, "reservas: el nombre de jig que registró cualquier organización"), r.JigdProject)
 	if err != nil {
@@ -146,7 +223,18 @@ func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) 
 	if err != nil {
 		return out, err
 	}
-	return out, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	// Otra organización pudo registrar ese nombre de jig entre la comprobación y la reserva.
+	used, err = store.New(pool).JigdNameRegistered(rls.Maintenance(ctx, "reservas: el nombre de jig que registró cualquier organización"), r.JigdProject)
+	if err == nil && used {
+		err = ErrTaken
+	}
+	if err != nil {
+		Release(ctx, pool, out)
+	}
+	return out, err
 }
 
 // Claim consume la reserva dentro de la transacción (con el contexto de su organización) que inserta el proyecto. Mientras la

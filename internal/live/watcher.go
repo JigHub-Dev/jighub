@@ -128,6 +128,7 @@ type projState struct {
 	lastTip    uint64
 	sig        string
 	indexed    bool // el índice del tronco se puso al día al armar este estado
+	pushed     bool // ya se vio enlazado por `jig push` con la punta en @1
 	incidentID int64
 	pending    map[string]bool // aprobaciones pendientes vistas
 	approvSet  bool            // ya se cerraron los avisos de aprobaciones que se decidieron antes de este arranque
@@ -136,16 +137,18 @@ type projState struct {
 	repairs        map[string]bool
 	covered        map[trunkTx]bool
 	byVerifier     map[trunkTx]bool // reversión -> la hizo el verificador (jigd.Show.ByVerifier); se pregunta una vez
+	removed        map[trunkTx]int  // reversión -> cuántos archivos quitó; se pregunta una vez
 	noRepairsUntil time.Time
 	stalled        map[string]bool // carpetas con aviso de agente parado abierto
 	stalledSet     bool            // ya se cerraron los avisos de paradas que terminaron antes de este arranque
 	stuck          stuckState      // avisos de cola atascada abiertos (atascado.go)
 	lastRunMs      int64
 	nextFull       time.Time
-	lider          bool   // con qué papel se armó este estado: al cambiar se empieza de cero
-	lastEvent      int64  // suplente: último evento durable repetido al Bus
-	link           string // el nombre de jig con el que se armó
-	incSet         bool   // ya se cerraron los avisos de incidentes que terminaron antes de este arranque
+	lider          bool    // con qué papel se armó este estado: al cambiar se empieza de cero
+	lastEvent      int64   // suplente: último evento durable repetido al Bus
+	link           string  // el nombre de jig con el que se armó
+	incSet         bool    // ya se cerraron los avisos de incidentes que terminaron antes de este arranque
+	held           *string // reversiones retenidas ya avisadas (retenida.go); nil: todavía sin mirar
 	// Incidentes de los demás troncos (congelado.go): el avisado de cada uno y si ya se leyeron.
 	trunkIncident map[string]int64
 	trunksRead    bool
@@ -599,6 +602,10 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 	var stepErr error // lo que falle de la base o del índice se devuelve al final: el bucle espera con retroceso y lo registra
 	// Sin lands avisados se sigue desde la punta y landEvents no corre: el índice (del que salen los `fixes`) se pone al día
 	// aquí, sin esperar a la pasada de refresco.
+	// `jig push` sustituye el @1 de un proyecto recién creado sin mover la punta: al verlo enlazado se vuelve a mirar el índice.
+	if f.Tip == 1 && !st.pushed && w.JD.ReceiveOnly(ctx, p.JigdProject) {
+		st.pushed, st.indexed = true, false
+	}
 	if !st.indexed {
 		if _, _, err := index.Refresh(ctx, w.Q, w.JD, p); err != nil {
 			stepErr = fmt.Errorf("índice: %w", err)
@@ -747,7 +754,7 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindLand, Tx: tx, Actor: r.Agent, Task: r.Task,
 			Title: "@" + strconv.FormatUint(tx, 10) + " " + mensaje.Titulo(r.Motive), Body: mensaje.Titulo(r.Motive),
 			Href: w.base(p) + "/cambio/" + strconv.FormatUint(tx, 10), Key: fmt.Sprintf("land:%s:%d", p.ID, tx),
-		}); err != nil {
+		}); err != nil && !index.SetAside(ctx, w.Q, p, tx, err) {
 			return fmt.Errorf("evento de land @%d: %w", tx, err) // st.lastTip no avanza: se reintenta, y la Key no repite los ya avisados
 		}
 		if w.OnLand != nil {
@@ -831,6 +838,7 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 		})
 	}
 	w.revertNotices(ctx, p, st, "", v.Reverts)
+	w.heldNotices(ctx, p, st, v.Held)
 	return nil
 }
 

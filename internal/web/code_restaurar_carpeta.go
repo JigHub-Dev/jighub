@@ -225,7 +225,7 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 		}
 		return
 	}
-	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, SinCheck: res.CheckSkipped}
+	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, Already: res.AlreadyOpen, SinCheck: res.CheckSkipped}
 	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.restore", What: "Restaurar " + rel,
 		Detail: map[string]any{"path": rel, "de": escritura.Point(from, de), "files": len(changes)}, Flash: "edit-entro", Back: vcodigo.ParentDir(rel)})
 }

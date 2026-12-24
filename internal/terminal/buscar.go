@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // Los proyectos que puedes ver y la búsqueda en el código de todos ellos.
@@ -87,6 +89,7 @@ func (p *peticion) buscar() error {
 					Tx     uint64 `json:"tx"`
 					Agent  string `json:"agent"`
 					Motive string `json:"motive"`
+					firmado.Otros
 				} `json:"last"`
 			} `json:"files"`
 			MoreFiles int `json:"more_files"`
@@ -111,7 +114,7 @@ func (p *peticion) buscar() error {
 					continue
 				}
 				if u := f.Last; u != nil {
-					p.di("  %s  %s", linea(f.Path), partes("último: @"+n10(u.Tx), linea(u.Agent), linea(u.Motive)))
+					p.di("  %s  %s", linea(f.Path), partes("último: @"+n10(u.Tx), linea(u.Junto(u.Agent)), linea(u.Motive)))
 				}
 				anterior := 0
 				for _, l := range f.Lines {

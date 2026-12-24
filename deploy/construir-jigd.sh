@@ -29,6 +29,8 @@ if [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
   "$JIG_BIN" export --skip-export-scan --project "${JIG_PROJECT:-jig}" ${JIG_REF:+"$JIG_REF"} "$SRC" >/dev/null
 fi
 
+guardar_jigd_anterior "$TAG"
+
 args=(-f deploy/jigd/Dockerfile --build-context "deploy=deploy/jigd" -t "$TAG")
 tx=$(printf '%s' "${JIG_REF:-}" | sed -n 's/^[@v]*\([0-9][0-9]*\).*/\1/p') # v<C>@<K> → C
 if [ -n "$tx" ]; then args+=(--build-arg "JIG_BUILD_TX=$tx"); fi

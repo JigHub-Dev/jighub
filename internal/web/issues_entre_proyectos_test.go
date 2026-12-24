@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -106,5 +107,50 @@ func TestIssueCrossProjectReferenceWeb(t *testing.T) {
 	}
 	if b := body(e.get(t, "/equipo/jig/issues/1")); !strings.Contains(b, `href="/equipo/otro/issues/1"`) {
 		t.Fatal("la referencia a otro#1 enlaza al otro proyecto")
+	}
+}
+
+// Una pestaña abierta antes de la transferencia sigue mandando a la ficha vieja, donde nadie vería lo escrito: comentar, comentar y
+// reabrir, y editar el título, la descripción o un comentario contestan 409 con dónde está ahora, y no se guarda nada.
+func TestIssueTransferStaleTabWeb(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ctx := context.Background()
+	org, err := e.q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.q.CreateProject(ctx, store.CreateProjectParams{OrgID: org.ID, Slug: "otro", Name: "Otro", JigdProject: "otro", Visibility: "public"}); err != nil {
+		t.Fatal(err)
+	}
+	src, dst := "/equipo/jig/issues", "/equipo/otro/issues"
+	expect(t, e.postForm(t, src, url.Values{"titulo": {"Se mueve"}, "body": {"Antes"}}), http.StatusSeeOther)
+	expect(t, e.postForm(t, src+"/1/comentarios", url.Values{"body": {"Ya estaba"}}), http.StatusSeeOther)
+	m := regexp.MustCompile(`action="(/equipo/jig/comentarios/[^/"]+/editar)"`).FindStringSubmatch(body(e.get(t, src+"/1")))
+	if m == nil {
+		t.Fatal("no hay formulario de edición")
+	}
+	expect(t, e.postForm(t, src+"/1/transferir", url.Values{"proyecto": {"otro"}}), http.StatusSeeOther)
+
+	for _, c := range []struct {
+		at   string
+		form url.Values
+	}{
+		{src + "/1/comentarios", url.Values{"body": {"tarde"}}},
+		{src + "/1/comentarios", url.Values{"body": {"tarde"}, "accion": {"reabrir"}}},
+		{src + "/1/titulo", url.Values{"titulo": {"tarde"}, "titulo_antes": {"Se mueve"}}},
+		{src + "/1/descripcion", url.Values{"body": {"tarde"}}},
+		{m[1], url.Values{"body": {"tarde"}}},
+	} {
+		w := e.post(t, c.at, c.form, map[string]string{"HX-Request": "true"})
+		notice, err := url.PathUnescape(w.Header().Get("X-Jighub-Aviso"))
+		if err != nil || w.Code != http.StatusConflict || !strings.Contains(notice, "otro#1") || w.Header().Get("X-Jighub-Destino") != dst+"/1" {
+			t.Errorf("%s %v: %d %q %q", c.at, c.form, w.Code, notice, w.Header().Get("X-Jighub-Destino"))
+		}
+	}
+	for _, at := range []string{src + "/1?original", dst + "/1"} {
+		if strings.Contains(body(e.get(t, at)), "tarde") {
+			t.Errorf("%s guardó lo mandado desde la pestaña vieja", at)
+		}
 	}
 }

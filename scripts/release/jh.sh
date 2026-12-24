@@ -2,7 +2,7 @@
 # jh de una versión, para la imagen y el paquete de Linux (share/jh): jh-{linux,macos}-{x86_64,arm64}.tar.gz (dentro, «jh»), sus .sha256 y el
 # instalador install-jh.sh con la versión escrita. No sube nada.
 #   bash scripts/release/jh.sh <versión: N o C-rK> <carpeta de salida>
-# La carpeta no lleva nada más: lo que sobre, quien publica lo rechaza. Lo llama cortar.sh.
+# La carpeta no lleva nada más: lo que sobre, quien publica lo rechaza. Lo llama deploy/linux/construir.sh.
 set -euo pipefail
 [[ $# == 2 ]] || { echo "uso: bash scripts/release/jh.sh <versión> <carpeta de salida>" >&2; exit 2; }
 VERSION=$1

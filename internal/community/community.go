@@ -153,9 +153,38 @@ func (s *Service) Star(ctx context.Context, u store.User, p store.Project) error
 	return s.q.StarProject(ctx, store.StarProjectParams{UserID: u.ID, ProjectID: p.ID})
 }
 
-// Unstar quita la estrella.
-func (s *Service) Unstar(ctx context.Context, u store.User, p store.Project) error {
-	return s.q.UnstarProject(ctx, store.UnstarProjectParams{UserID: u.ID, ProjectID: p.ID})
+// StarredLists son los nombres de las listas de la cuenta donde está el proyecto: de ahí sale al quitar la estrella.
+func (s *Service) StarredLists(ctx context.Context, userID, projectID uuid.UUID) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT l.name FROM project_lists l JOIN project_list_items i ON i.list_id = l.id
+		WHERE l.user_id = $1 AND i.project_id = $2 ORDER BY l.created_at, l.name`, userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Unstar quita la estrella y saca el proyecto de las listas de la cuenta, todo o nada: las listas son de lo que destacó. Devuelve
+// los nombres de las listas de donde salió; las listas se quedan, aunque vacías.
+func (s *Service) Unstar(ctx context.Context, u store.User, p store.Project) ([]string, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `WITH fuera AS (DELETE FROM project_list_items i USING project_lists l
+			WHERE i.list_id = l.id AND l.user_id = $1 AND i.project_id = $2 RETURNING l.name, l.created_at)
+		SELECT name FROM fuera ORDER BY created_at, name`, u.ID, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	lists, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if err := store.New(tx).UnstarProject(ctx, store.UnstarProjectParams{UserID: u.ID, ProjectID: p.ID}); err != nil {
+		return nil, err
+	}
+	return lists, tx.Commit(ctx)
 }
 
 // ---------- observar ----------

@@ -11,7 +11,7 @@ import (
 // ningún respaldo completo.
 func Respaldos(conocida bool, ultimo time.Time, atrasado, fallido, restauracionFallida bool) Resultado {
 	r := Resultado{Nombre: "Respaldos"}
-	const remedio = "mira la tarea de respaldo y su registro (docs/DESPLIEGUE.md, «Respaldos»)"
+	const remedio = "mira la tarea de respaldo y su registro (lanzar uno a mano con contenedores: deploy/respaldar.sh)"
 	cuando := ultimo.UTC().Format("2006-01-02 15:04") + " UTC"
 	switch {
 	case !conocida:
@@ -63,7 +63,7 @@ func Version(corre, publicada, notas string, hayNueva bool) Resultado {
 	switch {
 	case hayNueva:
 		r.Estado, r.Detalle = Aviso, "hay una versión nueva: "+publicada+" (corre "+corre+")"
-		r.Remedio = "actualiza (docs/ACTUALIZAR.md); notas: " + notas
+		r.Remedio = "actualiza (con contenedores, deploy/actualizar.sh); notas: " + notas
 	case publicada != "":
 		r.Detalle = corre + " (publicada: " + publicada + ")"
 	}

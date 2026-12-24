@@ -84,8 +84,9 @@ func (l *liveState) take(limits map[string]int) (func(), bool) {
 // streamSlot reserva sitio para un flujo en vivo; sin sitio responde 429. Quien lo recibe llama a release al cerrar.
 func (s *Server) streamSlot(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
 	limits := map[string]int{"ip:" + tope.OriginKey(clientIP(r)): liveStreamsPerIP}
-	if u, logged := s.sessionUser(r); logged {
-		limits["u:"+u.ID.String()] = liveStreamsPerUser
+	if u, logged := s.sessionUser(r); logged { // con sesión, por cuenta: un equipo tras una sola IP no comparte el cupo
+		tope.Proven(r.Context(), tope.ByCookie, u.ID.String())
+		limits = map[string]int{"u:" + u.ID.String(): liveStreamsPerUser}
 	}
 	if release, ok = s.streams.take(limits); !ok {
 		w.Header().Set("Retry-After", "60")

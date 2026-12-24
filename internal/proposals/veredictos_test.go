@@ -93,8 +93,8 @@ func TestRevisarQuienPusoAlgoNoApruebaPeroPideCambios(t *testing.T) {
 	bot := e.agent("claude-carmen", e.carmen)
 	e.push(e.carmen, "package main // de carmen\n")
 	for name, u := range map[string]store.User{"quien subió una versión": e.carmen, "su agente": bot} {
-		if _, err := e.review(u, 2, proposals.VerdictApprove, ""); !proposals.IsUserError(err) {
-			t.Fatalf("%s no da el visto bueno: %v", name, err)
+		if _, err := e.review(u, 2, proposals.VerdictApprove, ""); !proposals.IsUserError(err) || !strings.Contains(err.Error(), "--retirar") {
+			t.Fatalf("%s no da el visto bueno y se entera de cómo quitar lo que pidió: %v", name, err)
 		}
 	}
 	e.mustReview(e.carmen, 2, proposals.VerdictChanges, "falta una prueba")

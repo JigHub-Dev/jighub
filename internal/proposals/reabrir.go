@@ -78,6 +78,9 @@ func (s *Service) Reopening(ctx context.Context, p store.Project, actor authz.Ac
 	if pr.State != StateClosed {
 		return no("Solo se reabre una propuesta cerrada.")
 	}
+	if err := s.TakesNew(ctx, p); err != nil {
+		return no(err.Error())
+	}
 	if s.access == nil {
 		return Reopening{}, errors.New("proposals: faltan los permisos (SetAccess)")
 	}
@@ -151,6 +154,9 @@ func (s *Service) Reopening(ctx context.Context, p store.Project, actor authz.Ac
 
 // Reopen vuelve a abrir una propuesta cerrada (no una unida), si Reopening deja.
 func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor, number int) error {
+	if err := s.TakesNew(ctx, p); err != nil {
+		return err
+	}
 	if err := s.braked(ctx, p, actor.ID, actor.Kind); err != nil {
 		return err
 	}

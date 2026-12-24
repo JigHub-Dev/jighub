@@ -35,19 +35,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		// El aviso dice «el servidor revirtió»: lo que alguien pidió revertir no se le atribuye.
 		revert := trunkTx{trunk, r.RevertTx}
-		mine, known := st.byVerifier[revert]
-		if !known {
-			show, err := w.JD.Show(read, p.JigdProject, r.RevertTx)
-			if err != nil {
-				continue // se vuelve a preguntar en la próxima lectura
-			}
-			if st.byVerifier == nil {
-				st.byVerifier = map[trunkTx]bool{}
-			}
-			mine = show.ByVerifier()
-			st.byVerifier[revert] = mine
-		}
-		if !mine {
+		if mine, known := w.serverReverted(read, p, st, revert); !known || !mine {
 			continue
 		}
 		ref := trunkTx{trunk, r.Tx}.String()
@@ -65,7 +53,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		ok, _ := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindRevert, Tx: tx, Actor: r.Agent, Subject: ref,
-			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
+			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(w.removedText(read, p, st, revert)+mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
 			Href: href, Data: data, Key: key,
 		})
 		// Los resúmenes por tarea solo cuentan lands del principal.
@@ -75,4 +63,49 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 			}
 		}
 	}
+}
+
+// removedText dice cuántos archivos quitó la reversión, para su aviso (jig la entra aunque sean muchos); «» si no quitó ninguno
+// o no se pudo leer, y entonces se vuelve a preguntar. Se lee una vez, con ctx en su tronco.
+func (w *Watcher) removedText(ctx context.Context, p store.Project, st *projState, revert trunkTx) string {
+	n, known := st.removed[revert]
+	if !known {
+		diff, err := w.JD.DiffStat(ctx, p.JigdProject, revert.tx)
+		if err != nil {
+			return ""
+		}
+		for _, f := range diff.Files {
+			if f.Op == "delete" && f.Note != "carpeta vacía" {
+				n++
+			}
+		}
+		if st.removed == nil {
+			st.removed = map[trunkTx]int{}
+		}
+		st.removed[revert] = n
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "La reversión quitó 1 archivo.\n"
+	}
+	return fmt.Sprintf("La reversión quitó %d archivos.\n", n)
+}
+
+// serverReverted dice si la reversión la hizo el verificador y no alguien que la pidió; se pregunta una vez, con ctx en su
+// tronco. known falso: no se pudo leer y se vuelve a preguntar en la próxima lectura.
+func (w *Watcher) serverReverted(ctx context.Context, p store.Project, st *projState, revert trunkTx) (mine, known bool) {
+	if mine, known = st.byVerifier[revert]; known {
+		return mine, true
+	}
+	show, err := w.JD.Show(ctx, p.JigdProject, revert.tx)
+	if err != nil {
+		return false, false
+	}
+	if st.byVerifier == nil {
+		st.byVerifier = map[trunkTx]bool{}
+	}
+	st.byVerifier[revert] = show.ByVerifier()
+	return show.ByVerifier(), true
 }

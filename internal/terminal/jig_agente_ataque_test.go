@@ -5,6 +5,7 @@ package terminal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type agenteDePrueba struct {
@@ -27,6 +29,8 @@ type agenteDePrueba struct {
 	agente   bool   // jig_agent
 	rechaza  string // error de OAuth del canje
 	proyecto bool   // existe
+	orden    string // la de jig; vacía, «log»
+	dormir   func(context.Context, time.Duration) error
 }
 
 func nuevoAgenteDePrueba(t *testing.T) *agenteDePrueba {
@@ -78,8 +82,8 @@ func (a *agenteDePrueba) corre(token string, mas map[string]string) (int, string
 	// Como de verdad: el token también está en el entorno del proceso, que es el que hereda jig.
 	a.t.Setenv(variableToken, token)
 	var salida, errores bytes.Buffer
-	code := Ejecutar(context.Background(), Entorno{Args: []string{"jig", "acme/tienda", "--", "log"}, Entrada: strings.NewReader(""),
-		Salida: &salida, Errores: &errores, Var: func(k string) string { return entorno[k] }})
+	code := Ejecutar(context.Background(), Entorno{Args: []string{"jig", "acme/tienda", "--", cmp.Or(a.orden, "log")}, Entrada: strings.NewReader(""),
+		Salida: &salida, Errores: &errores, Var: func(k string) string { return entorno[k] }, Dormir: a.dormir})
 	todo := salida.String() + errores.String()
 	if strings.Contains(todo, token) || strings.Contains(todo, "token-corto-de-jigd") {
 		a.t.Fatalf("se imprimió un token: %s", todo)
@@ -127,6 +131,14 @@ func TestJhJigNoDejaElTokenLargoAlAlcanceDeJig(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(a.casa, ".jig")); !os.IsNotExist(err) {
 		t.Error("tocó el jig de la persona")
+	}
+}
+
+func TestJhJigDiceComoSeguirSinJigLogin(t *testing.T) {
+	a := nuevoAgenteDePrueba(t)
+	a.orden = "clone"
+	if code, todo := a.corre(tokenAgente, nil); code != salidaBien || !strings.Contains(todo, `jig acme/tienda -- start "tarea"`) {
+		t.Fatalf("%d %s", code, todo)
 	}
 }
 

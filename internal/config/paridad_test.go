@@ -87,7 +87,15 @@ func TestParidadDeAjustes(t *testing.T) {
 		}
 		return string(b)
 	}
-	guion := leer("deploy/linux/jighub-servidor.sh")
+	// Lo que no va en todos los árboles: si el archivo falta, no se compara con él.
+	opcional := func(ruta string) (string, bool) {
+		if _, err := os.Stat(filepath.Join("..", "..", filepath.FromSlash(ruta))); os.IsNotExist(err) {
+			t.Logf("este árbol no trae %s", ruta)
+			return "", false
+		}
+		return leer(ruta), true
+	}
+	guion, hayGuion := opcional("deploy/linux/jighub-servidor.sh")
 	var enListas []string
 	for _, m := range regexp.MustCompile(`(?ms)^AJUSTES_(?:APLICAR|ANOTAR|SECRETOS)\+?=\((.*?)\)`).FindAllStringSubmatch(guion, -1) {
 		enListas = append(enListas, strings.Fields(m[1])...)
@@ -102,6 +110,9 @@ func TestParidadDeAjustes(t *testing.T) {
 		enHelm:    {"deploy/helm/jighub (values.yaml o templates/jighub.yaml)", leer("deploy/helm/jighub/values.yaml") + leer("deploy/helm/jighub/templates/jighub.yaml")},
 		enEjemplo: {".env.example", leer(".env.example")},
 		enUbuntu:  {"las listas AJUSTES_* de deploy/linux/jighub-servidor.sh", strings.Join(enListas, "\n")},
+	}
+	if !hayGuion {
+		delete(textos, enUbuntu)
 	}
 	for _, v := range leidas {
 		palabra := regexp.MustCompile(`\b` + v + `\b`)
@@ -124,20 +135,22 @@ func TestParidadDeAjustes(t *testing.T) {
 	}
 
 	// Los interruptores de funciones salen además en la tabla de la guía.
-	_, tabla, ok := strings.Cut(leer("docs/DESPLIEGUE.md"), "## Qué hay en cada forma de instalar")
-	if !ok {
-		t.Fatal("docs/DESPLIEGUE.md no tiene «Qué hay en cada forma de instalar»")
-	}
-	tabla, _, _ = strings.Cut(tabla, "\n## ")
-	config := leer("internal/config/config.go")
-	interruptor := regexp.MustCompile(`getBool\("(JIGHUB_[A-Z0-9_]+)"|\{"(JIGHUB_[A-Z0-9_]+)", &c\.`)
-	for _, m := range interruptor.FindAllStringSubmatch(config, -1) {
-		v := m[1] + m[2]
-		if v == "JIGHUB_DEV" {
-			continue
+	if guia, hayGuia := opcional("docs/DESPLIEGUE.md"); hayGuia {
+		_, tabla, ok := strings.Cut(guia, "## Qué hay en cada forma de instalar")
+		if !ok {
+			t.Fatal("docs/DESPLIEGUE.md no tiene «Qué hay en cada forma de instalar»")
 		}
-		if !strings.Contains(tabla, v) {
-			t.Errorf("%s falta en la tabla «Qué hay en cada forma de instalar» de docs/DESPLIEGUE.md", v)
+		tabla, _, _ = strings.Cut(tabla, "\n## ")
+		config := leer("internal/config/config.go")
+		interruptor := regexp.MustCompile(`getBool\("(JIGHUB_[A-Z0-9_]+)"|\{"(JIGHUB_[A-Z0-9_]+)", &c\.`)
+		for _, m := range interruptor.FindAllStringSubmatch(config, -1) {
+			v := m[1] + m[2]
+			if v == "JIGHUB_DEV" {
+				continue
+			}
+			if !strings.Contains(tabla, v) {
+				t.Errorf("%s falta en la tabla «Qué hay en cada forma de instalar» de docs/DESPLIEGUE.md", v)
+			}
 		}
 	}
 

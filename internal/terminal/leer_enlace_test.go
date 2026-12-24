@@ -73,6 +73,11 @@ func TestLeerUnEnlaceDeLaWeb(t *testing.T) {
 	if pedido != "/api/v1/projects/o/p/file?path=a.go&ref=7" {
 		t.Errorf("pidió %q", pedido)
 	}
+	// Con el proyecto y la ruta, sin enlace, también lee el archivo.
+	code, out, errs = correr(dir, "leer", "o/p", "a.go", "--cambio", "@7")
+	if code != salidaBien || !strings.Contains(out, "tres") || pedido != "/api/v1/projects/o/p/file?path=a.go&ref=7" {
+		t.Errorf("leer proyecto y ruta: %d %q %q %q", code, out, errs, pedido)
+	}
 	pedido = ""
 	if code, _, errs := correr(dir, "leer", "https://otro.example.com/o/p/archivo/@7/a.go"); code != salidaUso || pedido != "" {
 		t.Errorf("otro servidor: %d %q %q", code, errs, pedido)

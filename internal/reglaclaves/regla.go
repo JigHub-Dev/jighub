@@ -1,0 +1,220 @@
+// Package reglaclaves es el único sitio que dice qué frena un proyecto por nombres de archivo y claves. La regla la junta
+// jig (`[scan]` de jig.toml en la punta o, sin él, el defecto del proyecto) y la da `project_info` en `scan`: jighub no lee
+// jig.toml. Sin ese dato, con `{error}` o si no se puede preguntar vale `today`, lo que más protege.
+//
+// Con `today`, lo de siempre: no entran los archivos de claves por su nombre, lo que parece una clave pide confirmarse y
+// vale la retención de ajustes. Con `jig.toml` manda lo escrito (solo `block` frena aquí; de `warn` avisa jig), la
+// retención no se aplica y con `keys = "block"` una clave escrita dentro de un archivo no se puede confirmar. Con `none`
+// nada frena, salvo la retención que alguien haya encendido en ajustes.
+package reglaclaves
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"jighub/internal/jigd"
+	"jighub/internal/rutaglob"
+	"jighub/internal/secretos"
+	"jighub/internal/udiff"
+)
+
+// Rule es la regla efectiva de un proyecto. El valor cero es `today`: quien no la pida queda protegido.
+type Rule struct {
+	quietEnv, quietKeys, quietContent, noHold, strict bool
+	out                                               []string
+	allow                                             []exception
+	unread                                            []int    // las [[scan.allow]] (desde 1) cuyo value no se entiende
+	confirmed                                         []string // las rutas que quien escribe confirmó
+	old                                               func(path string) []byte
+}
+
+// exception es un `[[scan.allow]]`. Sin value exime la ruta entera; con él, solo lo hallado que case.
+type exception struct {
+	class, path string
+	value       *regexp.Regexp
+}
+
+// Today es la regla de quien no tiene proyecto al que preguntar: la lista de jig y lo de siempre.
+func Today() Rule { return Rule{} }
+
+type projects interface {
+	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
+}
+
+// For es la regla efectiva del proyecto de jig. jd es el cliente de jigd; uno que no sepa dar la ficha deja `today`.
+func For(ctx context.Context, jd any, project string) Rule {
+	src, ok := jd.(projects)
+	if c, isClient := jd.(*jigd.Client); !ok || isClient && c == nil { // un cliente nulo dentro de `any` no es nil
+		return Today()
+	}
+	info, err := src.ProjectInfo(ctx, project)
+	if err != nil {
+		return Today()
+	}
+	return Parse(info.Scan)
+}
+
+// Parse lee el campo `scan` de `project_info`.
+func Parse(raw json.RawMessage) Rule {
+	var s struct {
+		Error       string   `json:"error"`
+		Source      string   `json:"source"`
+		Env         string   `json:"env"`
+		Keys        string   `json:"keys"`
+		KeysContent string   `json:"keys_content"`
+		Out         []string `json:"out"`
+		Allow       []struct {
+			Class string  `json:"class"`
+			Path  string  `json:"path"`
+			Value *string `json:"value"`
+		} `json:"allow"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil || s.Error != "" {
+		return Today()
+	}
+	// Una acción que no se conoce frena.
+	quiet := func(action string) bool { return action == "off" || action == "warn" }
+	switch s.Source {
+	case "none":
+		return Rule{quietEnv: true, quietKeys: true, quietContent: true}
+	case "jig.toml":
+		r := Rule{quietEnv: quiet(s.Env), quietKeys: quiet(s.Keys), quietContent: quiet(s.KeysContent), noHold: true, out: s.Out}
+		r.strict = !r.quietContent
+		for i, a := range s.Allow {
+			e := exception{class: a.Class, path: a.Path}
+			if a.Value != nil {
+				re, err := regexp.Compile(*a.Value)
+				if err != nil { // la excepción no aplica, y se dice al rechazar
+					r.unread = append(r.unread, i+1)
+					continue
+				}
+				e.value = re
+			}
+			r.allow = append(r.allow, e)
+		}
+		return r
+	}
+	return Today()
+}
+
+// Blocks dice si un archivo con esa ruta no entra: por su nombre de claves o por `[scan] out`.
+func (r Rule) Blocks(p string) bool {
+	return r.Listed(p) || udiff.BlockedName(p) && r.brakesName(p)
+}
+
+// Listed dice si la ruta está en `[scan] out`.
+func (r Rule) Listed(p string) bool {
+	return slices.ContainsFunc(r.out, func(pattern string) bool { return match(pattern, p) }) && !r.allowed("out", p)
+}
+
+// Written dice si la regla es la escrita en `[scan]` de jig.toml.
+func (r Rule) Written() bool { return r.noHold }
+
+// Why explica el rechazo de Blocks y qué hacer.
+func (r Rule) Why(p string) string {
+	if r.Listed(p) {
+		return "La regla [scan] out de jig.toml no deja entrar esta ruta. Quítalo o cambia la regla."
+	}
+	if r.noHold { // lo frena lo escrito en jig.toml, y ahí mismo se declara la excepción
+		class := classOf(p)
+		return fmt.Sprintf("La regla [scan] %s = \"block\" de jig.toml no deja entrar este archivo, tampoco confirmándolo. Quítalo o, si debe versionarse, haz entrar antes en jig.toml un [[scan.allow]] con class = %q, path = %q y reason = el porqué.", class, class, p)
+	}
+	return udiff.BlockedWhy(p)
+}
+
+// AsksName dice si el nombre del archivo es de los que suelen guardar secretos y por eso hay que confirmarlo.
+// `.env.example` no lo es, como para jig: está para decir qué variables hacen falta.
+func (r Rule) AsksName(p string) bool {
+	base := path.Base(p)
+	return !r.Confirmed(p) && udiff.FoldPath(base) != ".env.example" && secretos.NombreSensible(base) && r.brakesName(p)
+}
+
+// AsksContent dice si en ese archivo se busca lo que parece una clave antes de dejarlo entrar.
+func (r Rule) AsksContent(p string) bool {
+	return !r.quietContent && !r.allowed("keys", p) && (r.strict || !r.Confirmed(p))
+}
+
+// Confirm es la regla con las rutas que quien escribe confirmó: por su nombre ya no se preguntan, y lo de dentro tampoco
+// salvo con `keys = "block"`.
+func (r Rule) Confirm(paths ...string) Rule {
+	r.confirmed = paths
+	return r
+}
+
+// Confirmed dice si quien escribe confirmó esa ruta.
+func (r Rule) Confirmed(p string) bool { return slices.Contains(r.confirmed, p) }
+
+// Strict dice si lo hallado dentro de un archivo se rechaza sin poder confirmarlo.
+func (r Rule) Strict() bool { return r.strict }
+
+// Since es la regla sabiendo cómo estaban los archivos antes de lo que se escribe.
+func (r Rule) Since(old func(path string) []byte) Rule {
+	r.old = old
+	return r
+}
+
+// Old es cómo estaba ese archivo, o nil si no estaba o no se sabe: las claves que ya traía no se preguntan ni se rechazan.
+func (r Rule) Old(p string) []byte {
+	if r.old == nil {
+		return nil
+	}
+	return r.old(p)
+}
+
+// Except dice qué hallazgos de ese archivo exime un `[[scan.allow]]` con value; nil si ninguno.
+func (r Rule) Except(p string) func(value string) bool {
+	var exprs []*regexp.Regexp
+	for _, a := range r.allow {
+		if a.class == "keys" && a.value != nil && match(a.path, p) {
+			exprs = append(exprs, a.value)
+		}
+	}
+	if exprs == nil {
+		return nil
+	}
+	return func(value string) bool {
+		return slices.ContainsFunc(exprs, func(re *regexp.Regexp) bool { return re.MatchString(value) })
+	}
+}
+
+// Note avisa de las excepciones que no se aplicaron; vacío si no hay.
+func (r Rule) Note() string {
+	var out strings.Builder
+	for _, n := range r.unread {
+		fmt.Fprintf(&out, " Ojo: el value de [[scan.allow]] n.º %d no se puede leer y esa excepción no se aplicó.", n)
+	}
+	return out.String()
+}
+
+// Holds dice si vale la retención de claves que se enciende en ajustes.
+func (r Rule) Holds() bool { return !r.noHold }
+
+// brakesName dice si por su nombre la ruta se frena: `.env` va con `env` y lo demás con `keys`.
+func (r Rule) brakesName(p string) bool {
+	class, quiet := classOf(p), r.quietKeys
+	if class == "env" {
+		quiet = r.quietEnv
+	}
+	return !quiet && !r.allowed(class, p)
+}
+
+// classOf es la clase de `[scan]` de un archivo que se frena por su nombre.
+func classOf(p string) string {
+	if base := udiff.FoldPath(path.Base(p)); base == ".env" || strings.HasPrefix(base, ".env.") {
+		return "env"
+	}
+	return "keys"
+}
+
+func (r Rule) allowed(class, p string) bool {
+	return slices.ContainsFunc(r.allow, func(a exception) bool { return a.value == nil && a.class == class && match(a.path, p) })
+}
+
+func match(pattern, p string) bool {
+	return rutaglob.Match(strings.Split(pattern, "/"), strings.Split(p, "/"))
+}

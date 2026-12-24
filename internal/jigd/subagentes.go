@@ -1,6 +1,10 @@
 package jigd
 
-import "context"
+import (
+	"context"
+
+	"jighub/internal/tapado"
+)
 
 // RecentEvents recorre, del más viejo al más nuevo, los últimos n eventos del diario del tronco.
 func (c *Client) RecentEvents(ctx context.Context, project string, n int64, fn func(Event)) error {
@@ -14,6 +18,7 @@ func (c *Client) RecentEvents(ctx context.Context, project string, n int64, fn f
 			return err
 		}
 		for _, e := range res.Events {
+			e.Task, e.Subtask = tapado.Texto(e.Task), tapado.Texto(e.Subtask)
 			fn(e)
 		}
 		if !res.More || res.Cursor <= after {

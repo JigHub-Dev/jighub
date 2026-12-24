@@ -67,3 +67,17 @@ func TestEntrarDiceComoEntrarConJig(t *testing.T) {
 		}
 	}
 }
+
+// Donde la instalación no recibe repositorios, «subir» dice quién lo abre y cómo meter código mientras.
+func TestSubirSinRedDiceQueHacer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"jig_remote": ""})
+	}))
+	defer srv.Close()
+	code, out, errs := correr(conSesion(t, srv.URL), "subir", t.TempDir())
+	for _, quiere := range []string{"quien la administra", "jh proyecto crear", "jh escribir"} {
+		if code == 0 || !strings.Contains(errs, quiere) {
+			t.Fatalf("falta %q: %d %s %s", quiere, code, out, errs)
+		}
+	}
+}

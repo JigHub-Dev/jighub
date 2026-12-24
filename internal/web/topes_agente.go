@@ -51,8 +51,11 @@ func (s *Server) wireAgentLimits() {
 		s.bridge.AgentStopped(ctx, project, x)
 	}
 	s.exch.Frenos = append(s.exch.Frenos, s.agentLimits.Freno())
+	s.exch.OnMint = s.agentLimits.Signed
 	if s.jd != nil {
+		s.agentLimits.Jig = s.jd
 		s.jd.Guard = entryGuard{s: s, next: s.jd.Guard}
+		s.jd.Hold = s.holdAgentSlot
 	}
 	s.api.SetAgentLimits(s.agentLimits)
 }
@@ -92,6 +95,22 @@ func (g entryGuard) CheckGraft(ctx context.Context, in jigd.GraftInput) error {
 		return nil
 	}
 	return g.next.CheckGraft(ctx, in)
+}
+
+// holdAgentSlot es jigd.Client.Hold: aparta el sitio de un agente con tope mientras jig une su cambio.
+func (s *Server) holdAgentSlot(ctx context.Context, jigdProject string) (func(), error) {
+	actor, ok := authz.ActorFrom(ctx)
+	if !ok || actor.Kind != "agent" {
+		return func() {}, nil
+	}
+	release, why, err := s.agentLimits.Hold(ctx, actor.ID, actor.Handle, jigdProject)
+	if err != nil {
+		return nil, err
+	}
+	if why != "" {
+		return nil, &jigd.ClosedGate{Motivo: why}
+	}
+	return release, nil
 }
 
 // entryAllowed dice si quien escribe puede entrar `files` archivos en el tronco principal. Lo que va al tronco de una

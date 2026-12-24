@@ -19,6 +19,14 @@ type revertIn struct {
 	DryRun bool   `json:"dry_run,omitempty"`
 	// Trunk es el tronco de versión de `tx`; sin él, principal.
 	Trunk string `json:"trunk,omitempty"`
+	// AllowMassDelete confirma una reversión que jig frena por borrar mucho (409 `mass_delete`).
+	AllowMassDelete bool `json:"allow_mass_delete,omitempty"`
+}
+
+// revertBraked son los `error.details` de un 409 `mass_delete`: las cifras de jig y el campo que lo confirma.
+type revertBraked struct {
+	revert.MassDelete
+	Set map[string]any `json:"set"`
 }
 
 type revertOut struct {
@@ -38,6 +46,8 @@ type revertOut struct {
 	Zones []string `json:"zones,omitempty"`
 	// Next va con pending_approval: quién decide y qué hacer.
 	Next string `json:"next,omitempty"`
+	// MassDeleteFiles va en un ensayo que jig frena por borrar mucho: cuántos archivos borra. Confirmarlo pide `allow_mass_delete`.
+	MassDeleteFiles int `json:"mass_delete_files,omitempty"`
 }
 
 // changeRevert deshace un @N con el `revert` de jig (internal/revert), igual que la página «Revertir» de la web. La cabecera
@@ -90,12 +100,16 @@ func (a *API) changeRevert(w http.ResponseWriter, r *http.Request, c caller) {
 		case pre.Nothing:
 			a.failRevert(w, revert.Nothing(tx))
 		default:
-			ok(w, revertOut{Reverts: tx, Trunk: trunk, DryRun: true, Clean: len(pre.Clashes) == 0, Conflicts: clashesJSON(pre.Clashes), Zones: pre.Zones})
+			out := revertOut{Reverts: tx, Trunk: trunk, DryRun: true, Clean: len(pre.Clashes) == 0, Conflicts: clashesJSON(pre.Clashes), Zones: pre.Zones}
+			if pre.Mass != nil {
+				out.MassDeleteFiles = pre.Mass.Deleted
+			}
+			ok(w, out)
 		}
 		return
 	}
 	averia.KeyProtects(w) // la clave va a jig
-	done, err := svc.Apply(ctx, p, plan, u, reason, r.Header.Get("Idempotency-Key"))
+	done, err := svc.Apply(ctx, p, plan, u, reason, r.Header.Get("Idempotency-Key"), in.AllowMassDelete)
 	if err != nil {
 		a.failRevert(w, err)
 		return
@@ -144,6 +158,11 @@ func (a *API) failRevert(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, revert.ErrChanged) {
 		failConflict(w, revert.ErrChanged.Code, err)
+		return
+	}
+	var mass *revert.MassDeleteError
+	if errors.As(err, &mass) {
+		failDetails(w, http.StatusConflict, "mass_delete", mass.Error(), revertBraked{MassDelete: mass.MassDelete, Set: map[string]any{"allow_mass_delete": true}})
 		return
 	}
 	if e := revert.Explain(err); e != nil {

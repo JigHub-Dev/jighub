@@ -22,6 +22,9 @@ import (
 // Revertir un cambio desde su página (docs/CODIGO.md, «Revertir un cambio»). La regla está en internal/revert: aquí, quién puede,
 // la página que enseña qué se deshace y la confirmación con el motivo.
 
+// webMassDelete es lo que se le dice a quien envió sin haber visto qué se borra.
+const webMassDelete = "Esta reversión borra muchos archivos y no se escribió nada. Mira cuáles son y confirma otra vez."
+
 // maxRevertDiffs es cuántos archivos enseñan su diff en la página; del resto se dice qué les pasa.
 const maxRevertDiffs = 30
 
@@ -183,6 +186,9 @@ func (s *Server) revertPreview(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	vm.Reason, vm.Alert, vm.Nothing, vm.Zones = reason, alert, nothing, preview.Zones
 	if shown != nil {
+		vm.Deletes = preview.Deletes
+	}
+	if shown != nil {
 		var review *jigd.ReviewError
 		switch err := s.jd.CheckRevert(ctx, ref.Project.JigdProject, tx); {
 		case errors.As(err, &review):
@@ -240,11 +246,15 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.revertFail(w, r, err)
 		return
 	}
-	out, err := svc.Apply(ctx, ref.Project, plan, u, reason, r.PostFormValue("envio"))
+	// `borrado` solo lo manda el formulario que enseñó la lista de lo que se borra.
+	out, err := svc.Apply(ctx, ref.Project, plan, u, reason, r.PostFormValue("envio"), r.PostFormValue("borrado") == "si")
 	if err != nil {
 		var clash *revert.ClashError
 		var own *revert.Error
+		var mass *revert.MassDeleteError
 		switch {
+		case errors.As(err, &mass):
+			s.revertPreview(w, r, ref, u, tx, http.StatusConflict, reason, webMassDelete)
 		case errors.As(err, &clash):
 			vm, verr := s.revertVM(ctx, ref, u, tx, &plan)
 			if verr != nil {

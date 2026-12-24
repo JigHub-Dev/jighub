@@ -397,7 +397,9 @@ func (p *peticion) etiquetaBorrar() error {
 	if err != nil {
 		return err
 	}
-	return hecho(p, http.MethodDelete, ruta, nil, nil, func(struct{}) { p.di("Borrada la etiqueta.%s", p.siFueAgente()) })
+	return hecho(p, http.MethodDelete, ruta, nil, nil, func(struct{}) {
+		p.di("Borrada la etiqueta.%s (una etiqueta la ve y la devuelve quien cambia los ajustes del proyecto).", p.siFueAgente())
+	})
 }
 
 func (p *peticion) etiquetaFusionar() error {

@@ -18,10 +18,10 @@ import (
 	"jighub/internal/obs"
 )
 
-// Reader es lo que se necesita de jigd para indexar: recorrer el árbol y leer el contenido de un archivo en línea.
+// Reader es lo que se necesita de jigd para indexar: recorrer el árbol y leer contenidos por tandas.
 type Reader interface {
 	TreeReader
-	ReadFile(ctx context.Context, project string, tx uint64, path string, maxBytes int64) ([]byte, jigd.CatInfo, error)
+	Blobs(ctx context.Context, project string, tx uint64, hashes []string) (map[string][]byte, error)
 }
 
 // Progress es cómo va el índice de un @N.
@@ -165,10 +165,11 @@ func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject 
 		}
 		round := todo[:n]
 		todo = todo[n:]
-		for _, f := range round {
-			if ctx.Err() != nil {
-				break
-			}
+		// Por tandas.
+		for rest := round; len(rest) > 0 && ctx.Err() == nil; {
+			k := jigd.Tanda(len(rest), func(i int) int64 { return rest[i].Size })
+			batch := rest[:k]
+			rest = rest[k:]
 			sem <- struct{}{}
 			wg.Add(1)
 			go func() {
@@ -177,20 +178,36 @@ func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject 
 				var broke error
 				defer func() {
 					if broke != nil {
-						failed.Add(1)
+						failed.Add(int64(len(batch)))
 					}
 				}()
 				defer obs.Rescue("codesearch.indice", &broke)
-				skip, err := ix.one(ctx, projectID, jigdProject, snap.Tx, f)
+				hashes := make([]string, len(batch))
+				for i, f := range batch {
+					hashes[i] = f.Hash
+				}
+				data, err := ix.Jigd.Blobs(ctx, jigdProject, snap.Tx, hashes)
 				if err != nil {
 					if ctx.Err() == nil {
-						failed.Add(1)
+						failed.Add(int64(len(batch)))
 					}
 					return
 				}
-				mu.Lock()
-				known[f.Hash] = skip
-				mu.Unlock()
+				for _, f := range batch {
+					if ctx.Err() != nil {
+						return
+					}
+					skip, err := ix.one(ctx, projectID, f, data[f.Hash])
+					if err != nil {
+						if ctx.Err() == nil {
+							failed.Add(1)
+						}
+						continue
+					}
+					mu.Lock()
+					known[f.Hash] = skip
+					mu.Unlock()
+				}
 			}()
 		}
 		wg.Wait()
@@ -256,18 +273,11 @@ func (ix *Indexer) room(ctx context.Context, project uuid.UUID, hashes []string,
 	return ix.limit() - used, false, nil
 }
 
-// one lee, clasifica y guarda un contenido. Devuelve el motivo de omisión ("" si se indexó).
-func (ix *Indexer) one(ctx context.Context, projectID uuid.UUID, jigdProject string, tx uint64, f File) (string, error) {
-	data, info, err := ix.Jigd.ReadFile(ctx, jigdProject, tx, f.Path, MaxIndexBytes)
-	if err != nil {
-		if jigd.IsUnsupportedFile(err) { // jigd no entrega binarios ni archivos de más de 2 MiB en línea
-			return SkipBinary, save(ctx, ix.DB, projectID, f.Hash, nil, f.Size, SkipBinary)
-		}
-		return "", err
-	}
+// one clasifica y guarda un contenido. Devuelve el motivo de omisión ("" si se indexó).
+func (ix *Indexer) one(ctx context.Context, projectID uuid.UUID, f File, data []byte) (string, error) {
 	size := int64(len(data))
-	if info.Size > 0 {
-		size = info.Size
+	if size > MaxIndexBytes {
+		return SkipLarge, save(ctx, ix.DB, projectID, f.Hash, nil, size, SkipLarge)
 	}
 	if skip := Classify(data); skip != "" {
 		return skip, save(ctx, ix.DB, projectID, f.Hash, nil, size, skip)

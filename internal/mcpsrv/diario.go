@@ -22,7 +22,7 @@ func registerDaily(srv *mcp.Server, s *session) {
 	add(srv, "list_queue", "Ver la cola de trabajo", "La cola de agentes de un proyecto o de los tuyos, sin tomar nada (para tomar, take_issue).", true, s.listQueue)
 	add(srv, "describe_change", "Describir un cambio", "Escribe la descripción de un @N ya entrado y sustituye la que hubiera: léela antes con get_review. No cambia el motivo de la historia de jig. Pide project.land.", false, s.describeChange)
 	add(srv, "set_change_labels", "Etiquetas de un cambio", "Pone (add) y quita (remove) etiquetas del proyecto en un @N; las demás se quedan. Pide project.land.", false, s.setChangeLabels)
-	add(srv, "my_limits", "Tus topes de agente", "Topes por hora y por cambio de tu agente, cuánto llevas y si estás parado. Míralos si no te dejan entrar.", true, s.myLimits)
+	add(srv, "my_limits", "Tus topes de agente", "Topes por hora y por cambio de tu agente, cuánto llevas y si estás parado. Míralos si no te dejan entrar. Con `jig land` directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra.", true, s.myLimits)
 	add(srv, "list_subscriptions", "Lo que sigues", "Los issues, propuestas y discusiones que sigues o silencias, con el motivo; con projects=true, los proyectos que observas; con topics_of, las categorías de discusiones que sigues. Se cambia con set_subscription y watch_project.", true, s.listSubscriptions)
 }
 

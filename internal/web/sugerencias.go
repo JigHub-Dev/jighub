@@ -38,7 +38,7 @@ func (s *Server) propViewer(ctx context.Context, ref vbase.ProjectRef, u *store.
 	v := s.viewerOf(ctx, ref, u, s.can(ctx, u, authz.ProjectSettings, ref))
 	v.Version = pr.Rev
 	v.ProposalAuthor = u != nil && s.props.ActsForAuthor(ctx, u.ID, pr)
-	v.ApplySuggestions = u != nil && pr.State == proposals.StateOpen && pr.PendingApproval == "" && s.canEditProp(ctx, ref, *u, pr)
+	v.ApplySuggestions = u != nil && !vbase.ReceiveOnly(ctx) && pr.State == proposals.StateOpen && pr.PendingApproval == "" && s.canEditProp(ctx, ref, *u, pr)
 	return v
 }
 

@@ -4,6 +4,7 @@ package terminal
 // lo único que se hace desde aquí es anular una invitación sin contestar.
 
 import (
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"jighub/internal/terminalid"
 )
 
 func ordenesOrganizaciones() []orden {
@@ -41,12 +44,32 @@ func ordenesOrganizaciones() []orden {
 	}
 }
 
+// sinVerOrganizaciones: el token no lleva «org.read», así que no ver ninguna no dice que no estés en ninguna.
+func sinVerOrganizaciones(u cuenta) bool {
+	return len(u.Orgs) == 0 && u.Token != nil && !slices.Contains(u.Token.Permissions, "org.read")
+}
+
+func sinOrgRead(base string) string {
+	return "No se puede decir en qué organizaciones estás: esta sesión no lleva el permiso «org.read». Entra de nuevo («" +
+		terminalid.Nombre + " entrar " + base + "») y, en la página que aprueba, marca «Ver tus organizaciones y quiénes son sus miembros»."
+}
+
 func (p *peticion) organizaciones() error {
 	q, err := p.pagina()
 	if err != nil {
 		return err
 	}
-	return lista(p, "/api/v1/orgs", q, "No eres miembro de ninguna organización.", func(o struct {
+	vacio := "No eres miembro de ninguna organización."
+	// Sin «org.read» la lista llega vacía seas de las que seas: no se dice que no estás en ninguna.
+	if datos, err := p.api(http.MethodGet, "/api/v1/user", nil, nil); err == nil {
+		var u cuenta
+		if json.Unmarshal(datos, &u) == nil && sinVerOrganizaciones(u) {
+			if s, err := p.sesionVigente(""); err == nil {
+				vacio = sinOrgRead(s.Servidor)
+			}
+		}
+	}
+	return lista(p, "/api/v1/orgs", q, vacio, func(o struct {
 		Slug string `json:"slug"`
 		Name string `json:"name"`
 		Role string `json:"role"`

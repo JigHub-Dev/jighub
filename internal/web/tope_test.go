@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+// Sin ninguna tarjeta (proyecto sin issues, o un filtro sin coincidencias) la isla recibe una lista vacía, no null.
+func TestTableroDeIssuesVacio(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	for _, path := range []string{"/equipo/jig/issues/tablero", "/equipo/jig/issues/tablero?q=nada-con-esto"} {
+		if b := html.UnescapeString(body(e.get(t, path))); !strings.Contains(b, `"tarjetas":[]`) {
+			t.Errorf("%s: falta \"tarjetas\":[]", path)
+		}
+	}
+}
+
 // Con muchos issues el tablero pinta un tope por columna, dice cuántos faltan y deja verlos.
 func TestTableroDeIssuesConTope(t *testing.T) {
 	e := newEnv(t)

@@ -3,6 +3,7 @@ package salud
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -264,5 +265,23 @@ func TestAvisaDeUnPeriodicoParado(t *testing.T) {
 	*now = now.Add(jobs.PlazoPeriodico[kind] + time.Minute)
 	if s := cola(); s.Estado != Mal || !strings.Contains(s.Detalle, kind) {
 		t.Fatalf("pasado su plazo se dice cuál: %+v", s)
+	}
+}
+
+// El freno de disco que le falta a jig se enseña (en /admin y en la API) y no manda avisos.
+func TestJigSinFrenoDeDiscoSeEnseñaSinAvisar(t *testing.T) {
+	v, mail, now := nuevaVigia(t)
+	falta := true
+	v.JigSinFreno = func() bool { return falta }
+	visto := func() bool {
+		return slices.ContainsFunc(v.Mirar(context.Background()), func(s Senal) bool { return s.Clave == FrenoDeJig && s.Estado == Mal })
+	}
+	revisar(t, v, mail, now, 0, 0)
+	revisar(t, v, mail, now, 48*time.Hour, 0)
+	if !visto() {
+		t.Fatal("no se enseña")
+	}
+	if falta = false; visto() {
+		t.Fatal("sigue a la vista con el freno puesto")
 	}
 }

@@ -35,6 +35,8 @@ type machineJSON struct {
 	// Labels son las que anuncia ahora; faltan si no está conectada.
 	Labels        []string   `json:"labels,omitempty"`
 	CooldownUntil *time.Time `json:"cooldown_until,omitempty"` // jig no le da trabajo hasta entonces
+	// Revoked: se revocó en el servidor de jig. Ya no prueba nada ni se le da token; se enseña un mes.
+	Revoked bool `json:"revoked,omitempty"`
 }
 
 type machineListJSON struct {
@@ -80,6 +82,22 @@ func (a *API) registerMachines(b string) {
 	a.handle("GET "+b+"/machines", a.need(a.machineList))
 }
 
+// syncMachines pregunta a jigd por las máquinas del proyecto antes de enseñarlas (runners.Service.Sync).
+func (a *API) syncMachines(ctx context.Context, p store.Project) {
+	if a.d.Runners == nil {
+		return
+	}
+	rows, err := a.d.Q.ListTaskRunners(ctx, p.ID)
+	if err != nil {
+		return // la lectura de la lista lo dirá
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, m := range rows {
+		ids[i] = m.ID
+	}
+	a.d.Runners.Sync(ctx, ids)
+}
+
 func (a *API) machineList(w http.ResponseWriter, r *http.Request, c caller) {
 	_, p, _, good := a.projectFor(w, r, c)
 	if !good {
@@ -99,6 +117,7 @@ func (a *API) machineList(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		live, answered = list, err == nil
 	}
+	a.syncMachines(ctx, p)
 	fleet, err := runners.TestersOf(a.d.Q).Fleet(ctx, p, live, answered, time.Now())
 	if err != nil {
 		slog.ErrorContext(ctx, "api: máquinas", "proyecto", p.Slug, "error", err)
@@ -115,6 +134,16 @@ func (a *API) machineList(w http.ResponseWriter, r *http.Request, c caller) {
 	for k, m := range fleet.Machines {
 		out.Machines[k] = machineJSON{ID: m.ID, Name: m.Name, OS: m.OS, Owner: m.Owner, Online: m.Online, LastSeenAt: stamp(m.LastSeen),
 			Busy: m.Busy, CanRun: m.CanRun, SecretsAllowed: m.Secrets, Labels: m.Labels, CooldownUntil: stamp(m.Cooldown)}
+	}
+	revoked, err := a.d.Q.ListProjectRunnersRevokedByJig(ctx, p.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "api: máquinas revocadas", "proyecto", p.Slug, "error", err)
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las máquinas.")
+		return
+	}
+	for _, m := range revoked {
+		out.Machines = append(out.Machines, machineJSON{ID: m.ID.String(), Name: m.Name, OS: m.MachineOs, Owner: m.OwnerHandle,
+			LastSeenAt: stamp(m.LastSeenAt.Time), Revoked: true})
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	ok(w, out)

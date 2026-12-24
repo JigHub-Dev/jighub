@@ -116,7 +116,7 @@ func (a *API) movePaths(w http.ResponseWriter, r *http.Request, c caller) {
 		motive = modeMotive(from, *in.Executable)
 	}
 	out := commitFor(plan.Tip, motive, changes...)
-	out.Notes, out.AllowSecrets, out.AllowMassDelete, out.Replace = in.Notes, moved, in.AllowMassDelete, in.Replace
+	out.Notes, out.moved, out.AllowMassDelete, out.Replace = in.Notes, moved, in.AllowMassDelete, in.Replace
 	a.commitBuilt(w, r, c, out)
 }
 

@@ -85,6 +85,8 @@ type ExchangeResponse struct {
 	Scope           string `json:"scope"`
 	// Frenos es por qué ahora no va `land` en algún proyecto (puerta_motivos.go). Extensión de jighub: RFC 8693 deja añadirlas.
 	Frenos []Frenado `json:"jighub_frenos,omitempty"`
+	// account es de quién es el token emitido, para contar el canje.
+	account string
 }
 
 // Exchanger cambia un token largo por un JWT corto para un jigd concreto.
@@ -97,6 +99,8 @@ type Exchanger struct {
 	JigdProjects func(ctx context.Context) ([]string, error)
 	// Allow limita las peticiones por IP; nil no limita. Al negar dice qué tope es (over) y cuánto falta.
 	Allow func(ip string) (over string, retry time.Duration, ok bool)
+	// Granted apunta un canje bueno de esa cuenta: no cuenta contra la dirección. nil: no hace nada.
+	Granted func(ctx context.Context, ip, account string)
 	// Frenos pueden cerrar la entrada de cambios (PuedeEntrar): quien los tiene no recibe `land`.
 	Frenos []Freno
 	// SoloRecibe dice si el proyecto de jig está enlazado (SoloRecibeVeto). nil: ninguno.
@@ -111,6 +115,8 @@ type Exchanger struct {
 	JigTrunks func(ctx context.Context, jigdProject string) ([]string, error)
 	// Emitidos apunta qué alcanza cada token hacia jigd antes de entregarlo (registro.go). nil: no se apunta.
 	Emitidos Registro
+	// OnMint ve lo ya firmado antes de entregarlo; un error lo retiene. nil: nadie.
+	OnMint func(ctx context.Context, c Claims) error
 	// Outside dice si un agente está fuera de donde puede actuar (el de una organización privada, en otra): allí solo recibe
 	// alcance de lectura. nil: nadie.
 	Outside func(ctx context.Context, actor authz.Actor, org uuid.UUID) bool
@@ -641,7 +647,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if r.RequestedTokenType == TypeJWT {
 		issued = TypeJWT
 	}
-	return ExchangeResponse{AccessToken: tok, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, Frenos: append(stopped, limited...)}, nil
+	return ExchangeResponse{AccessToken: tok, IssuedTokenType: issued, TokenType: typ, ExpiresIn: int(claims.Exp - claims.Iat), Scope: claims.Scope, Frenos: append(stopped, limited...), account: owner.ID.String()}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any, cache string) {
@@ -699,6 +705,9 @@ func (e *Exchanger) HandleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, oe.Status, map[string]string{"error": oe.Code, "error_description": oe.Desc}, "no-store")
 		return
+	}
+	if e.Granted != nil && resp.account != "" {
+		e.Granted(r.Context(), ip, resp.account)
 	}
 	writeJSON(w, http.StatusOK, resp, "no-store")
 }

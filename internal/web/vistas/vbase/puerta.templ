@@ -201,7 +201,7 @@ templ RecoverPage(vm RecoverVM) {
 		</p>
 		if vm.Mail {
 			<h2 class="puerta-sub">Perdí mi passkey</h2>
-			<p class="mut">Te mandamos un código a tu correo y creas una passkey nueva. Se cerrarán tus otras sesiones. Si activaste los dos pasos, te pediremos además el código de tu app o uno de recuperación.</p>
+			<p class="mut">Te mandamos un código a tu correo y creas una passkey nueva. Se cerrarán tus otras sesiones. Si activaste los dos pasos, te pediremos además el código de tu app o uno de recuperación. Tus agentes y tokens siguen activos: una vez dentro, los paras en Ajustes → Agentes.</p>
 			@ui.Form(ui.FormProps{Action: "/recuperar/correo", Attrs: templ.Attributes{"hx-boost": "false"}}) {
 				@ui.TextInput(ui.FieldProps{ID: "email", Label: "Correo de tu cuenta", Type: "email", Value: vm.Email, Error: vm.EmailError, Autocomplete: "email", Required: true})
 				<div class="form-acciones">
@@ -235,7 +235,7 @@ templ RecoverLinkPage(token string, mail bool, account string) {
 		if mail {
 			<p class="mut">Si este enlace te lo mandó otra persona, no sigas: la passkey que crearas quedaría en su cuenta.</p>
 		}
-		<p class="mut">El enlace vale una sola vez: se gasta al pulsar el botón. Al recuperar la cuenta se cerrarán tus otras sesiones.</p>
+		<p class="mut">El enlace vale una sola vez: se gasta al pulsar el botón. Al recuperar la cuenta se cerrarán tus otras sesiones. Tus agentes y tokens siguen activos: una vez dentro, los paras en Ajustes → Agentes.</p>
 		@ui.Form(ui.FormProps{Action: "/recuperar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
 			<input type="hidden" name="t" value={ token }/>
 			<div class="form-acciones">
@@ -262,7 +262,7 @@ templ RecoverAccountsPage(vm RecoverAccountsVM) {
 templ RecoverPasskeyPage(vm RecoverPasskeyVM) {
 	@AuthLayout(vm.Title) {
 		<h1>Crea una passkey nueva</h1>
-		<p class="mut">Es para <b>{ "@" + vm.Handle }</b>. No borra las que ya tienes: revísalas después en Ajustes → Seguridad. Se cerrarán tus otras sesiones y te avisaremos de este cambio.</p>
+		<p class="mut">Es para <b>{ "@" + vm.Handle }</b>. No borra las que ya tienes: revísalas después en Ajustes → Seguridad. Se cerrarán tus otras sesiones y te avisaremos de este cambio. Tus agentes y tokens siguen activos: una vez dentro, los paras en Ajustes → Agentes.</p>
 		@ui.Form(ui.FormProps{Action: "/recuperar/passkey/inicio", Attrs: templ.Attributes{"data-passkey": "agregar", "data-inicio": "/recuperar/passkey/inicio", "data-fin": "/recuperar/passkey/fin", "hx-boost": "false"}}) {
 			<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
 			<div class="form-acciones">

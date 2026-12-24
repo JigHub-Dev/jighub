@@ -113,3 +113,20 @@ func TestDoctorDeUnProyectoDiceSiSeLeeYSeEscribe(t *testing.T) {
 		}
 	}
 }
+
+// Sin «entrar», con JH_TOKEN y JH_SERVIDOR: doctor mira ese token y no manda a entrar.
+func TestDoctorUsaElTokenDelEntorno(t *testing.T) {
+	srv, _ := jighubSano(t, "302")
+	_, out := correrConEntorno(map[string]string{variableConfig: filepath.Join(t.TempDir(), "cfg"), "HOME": t.TempDir(),
+		variableToken: tokenAgente, variableServidor: srv.URL}, "doctor")
+	if strings.Contains(out, "No has entrado") || !strings.Contains(out, "token del entorno") || !strings.Contains(out, "@ana") {
+		t.Errorf("doctor con el token del entorno: %s", out)
+	}
+}
+
+func TestEscribirUnArchivoQueNoEstaLoDice(t *testing.T) {
+	_, _, err := leerParaSubir(filepath.Join(t.TempDir(), "nohay.go"), 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "No existe") {
+		t.Errorf("%v", err)
+	}
+}

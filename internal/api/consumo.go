@@ -161,6 +161,9 @@ func (a *API) ownConsumption(r *http.Request, c caller) (lines []tope.Consumo, p
 	case win.Core.Limit > 0:
 		lines = append(lines, perMinute("requests_minute", "Peticiones por minuto", win.Core))
 	}
+	if c.token != nil && !c.payerOrg {
+		lines = append(lines, perMinute("requests_minute_account", "Peticiones por minuto de la cuenta, con todos sus tokens y agentes", a.window(rateKey(c.payer), a.accountLimit())))
+	}
 	if l, yes := a.commitUsage(c.payer); yes {
 		lines = append(lines, l)
 	}

@@ -358,10 +358,12 @@ var Global = []string{
 	"agent_backings",
 	"agent_grants",
 	"agent_hours",
+	"agent_land_scope",
 	"agent_limits",
 	"agent_queue_rules",
 	"agent_transfers",
 	"agent_trunks",
+	"agent_unindexed_lands",
 	"api_idempotency_keys",
 	"api_tokens",
 	"app_listings",
@@ -468,7 +470,7 @@ func VerifyRole(ctx context.Context, db Querier) error {
 		return fmt.Errorf("rls: leyendo el rol de la base: %w", err)
 	}
 	if super || bypass {
-		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud usa un rol sin esos atributos (docs/DESPLIEGUE.md)", user)
+		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud usa un rol sin esos atributos", user)
 	}
 	return nil
 }

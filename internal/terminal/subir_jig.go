@@ -6,10 +6,12 @@ package terminal
 // a su origen y solo recibe.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -143,6 +145,66 @@ func clavesEnLaCarpeta(raiz string) rutasVistas {
 	return v
 }
 
+// loQueJigNoLleva son los archivos de una carpeta sin historia que «jig init» deja fuera sin decirlo: los que pasan de tope
+// bytes y los enlaces simbólicos que salen de la carpeta.
+func loQueJigNoLleva(raiz string, tope int64) (grandes, enlaces rutasVistas) {
+	_ = filepath.WalkDir(raiz, func(ruta string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // lo que no se puede leer lo dirá jig
+		}
+		rel, errRel := filepath.Rel(raiz, ruta)
+		if errRel != nil {
+			return nil
+		}
+		switch {
+		case d.IsDir():
+			switch d.Name() {
+			case ".git", ".jig", "node_modules", "target", ".venv":
+				return filepath.SkipDir
+			}
+		case d.Type()&fs.ModeSymlink != 0:
+			a, err := os.Readlink(ruta)
+			if err == nil && (filepath.IsAbs(a) || !filepath.IsLocal(filepath.Join(filepath.Dir(rel), a))) {
+				enlaces.anota(filepath.ToSlash(rel))
+			}
+		default:
+			if info, err := d.Info(); err == nil && tope > 0 && info.Size() > tope {
+				grandes.anota(filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	return grandes, enlaces
+}
+
+// puntaDelInforme son las líneas de «## Punta» del informe que «jig push --dry-run» deja en disco: qué no puede salir.
+func puntaDelInforme(salida string) []string {
+	_, ruta, ok := strings.Cut(salida, "\nInforme: ")
+	if !ok {
+		return nil
+	}
+	ruta, _, _ = strings.Cut(ruta, "\n")
+	raw, err := os.ReadFile(strings.TrimSpace(ruta))
+	if err != nil {
+		return nil
+	}
+	_, punta, ok := strings.Cut(string(raw), "## Punta\n")
+	if !ok {
+		return nil
+	}
+	punta, _, _ = strings.Cut(punta, "\n## ")
+	var out []string
+	for l := range strings.Lines(punta) {
+		if l = strings.TrimSpace(l); l != "" && len(out) < 20 {
+			out = append(out, "  "+l)
+		}
+	}
+	if len(out) > 0 {
+		out = append([]string{"No puede salir:"}, out...)
+	}
+	return out
+}
+
 // jigTexto corre una orden de jig tal cual, para enseñar lo que escribe. Si falla, la repite con --json para saber por qué.
 func (p *peticion) jigTexto(dir string, args ...string) (string, error) {
 	salida, errJig := p.correrJig()(p.ctx, dir, args...)
@@ -150,7 +212,7 @@ func (p *peticion) jigTexto(dir string, args ...string) (string, error) {
 		return string(salida), nil
 	}
 	if _, err := p.jigEn(dir, args...); err != nil {
-		return "", err
+		return string(salida), err // un ensayo que dice que no trae su informe
 	}
 	return "", errors.New(linea(errJig.Error()))
 }
@@ -169,13 +231,14 @@ var pushEnClaro = map[string]string{
 	"no_path_rules":        "Este jig pide una lista de lo que puede salir (export-scan, en la carpeta de jig). Actualízalo («jig update»): sin lista sube todo con sus filtros de claves.",
 	"bad_rules":            "Una regla de tus archivos de export-scan está mal escrita.",
 	"path_collision":       "Dos archivos acabarían con el mismo nombre por un renombre de tu lista de export-scan.",
-	"tip_blocked":          "La versión actual tiene algo que no puede salir (una clave o un dato privado). Arréglalo con un cambio o con una excepción en export-scan; qué archivos: jh subir %s --estado.",
+	"tip_blocked":          "La versión actual tiene algo que no puede salir (una clave, un enlace simbólico o un dato privado). Quítalo con un cambio (jig start y jig land; borrarlo en tu carpeta no basta) o con una excepción en export-scan, y repite; qué archivos: jh subir %s --estado.",
 	"from_git":             "El destino vino de git y no recibe historia de jig: sube a un proyecto nuevo con --nombre.",
 	"not_linked_or_empty":  "El destino ya tiene historia propia: sube a un proyecto nuevo con --nombre.",
 	"origin_mismatch":      "El destino está enlazado a otro proyecto de jig, no a este: comprueba la carpeta o sube a uno nuevo con --nombre.",
 	"non_fast_forward":     "El destino va por delante de lo que hay aquí: comprueba que esta es la carpeta de donde salió, o sube a uno nuevo con --nombre.",
 	"server_exec_on":       "El destino puede correr comandos en el servidor y así no recibe historia: apágalo en sus ajustes o pídeselo a quien lo administra.",
 	"linked_receive_only":  "Ese proyecto está enlazado a su origen y solo recibe: los cambios entran en el origen y llegan con «jh subir».",
+	"unlinked":             "Ese proyecto se desenlazó de su origen y ya no admite subidas: los cambios se entran en él (jh bajar).",
 	"tx_not_contiguous":    "El servidor vio huecos en lo enviado. Actualiza jig («jig update») y repite.",
 	"impersonation_fields": "El servidor no admite lo que este jig dice de la autoría. Actualiza jig («jig update») y repite.",
 	"bad_ficha":            "El servidor no entendió la ficha de un cambio. Actualiza jig («jig update») y repite.",
@@ -200,6 +263,10 @@ func errorDePush(err error, x string) string {
 			return strings.ReplaceAll(claro, "%s", x) + "\njig dice: " + texto
 		}
 	}
+	if strings.Contains(texto, "haber leído el ensayo") {
+		return "Antes de esta subida hay que leer su informe: " + terminalid.Nombre + " subir " + x +
+			" --estado, y repetirla con --confirmar y el id que sale."
+	}
 	if strings.Contains(texto, "orden desconocida") || strings.Contains(texto, "uso: jig <") {
 		return "Tu jig todavía no sabe «jig push»: actualízalo con «jig update»."
 	}
@@ -223,8 +290,9 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		return err
 	}
 	org, nombre := p.valores["dueno"], p.valores["nombre"]
-	// Un clon de este mismo jighub ya tiene allí su proyecto: se le sube a él y no se crea otro.
-	if org == "" && nombre == "" && hay.trabajo && esClonDe(hay.hogar, t.Remoto) {
+	// Un clon de este mismo jighub ya tiene allí su proyecto: no se crea otro, tampoco con --dueno o --nombre (dentro de una
+	// copia jig no puede subir a ninguno).
+	if hay.trabajo && esClonDe(hay.hogar, t.Remoto) {
 		if err := p.entraJig(t); err != nil {
 			return err
 		}
@@ -242,7 +310,7 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		org = t.Personal
 	}
 	if org == "" {
-		return uso("No tienes espacio personal (un agente no lo tiene): di dónde con --dueno <organización>.")
+		return uso(sinEspacioPersonal("dónde"))
 	}
 	if nombre == "" {
 		nombre = hay.proyecto
@@ -274,12 +342,22 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 	switch {
 	case hay.clase == haySinHistoria:
 		if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 {
-			avisos = append(avisos, "Se quedarán fuera. Archivos de claves en la carpeta: "+claves.texto()+". jig no los deja entrar.")
+			avisos = append(avisos, "Archivos de claves en la carpeta: "+claves.texto()+". "+puedenEntrar)
+		}
+		grandes, enlaces := loQueJigNoLleva(hay.raiz, t.Archivo)
+		if len(grandes.orden) > 0 {
+			avisos = append(avisos, fmt.Sprintf("Se quedarán fuera. Archivos de más de %d MiB en la carpeta: %s.", t.Archivo>>20, grandes.texto()))
+		}
+		if len(enlaces.orden) > 0 {
+			avisos = append(avisos, "Se quedarán fuera. Enlaces que salen de la carpeta: "+enlaces.texto()+".")
 		}
 	case hay.trabajo:
 		avisos = append(avisos, "Se sube lo que ya entró con «jig land»; lo que esté sin entrar no va.")
 	default:
 		avisos = append(avisos, "Se sube lo que jig tiene de esta carpeta. Lo que cambiaste aquí después de «jig init» no está: los cambios entran desde una carpeta de «jig start».")
+		if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 {
+			avisos = append(avisos, "Archivos de claves en la carpeta: "+claves.texto()+". Si ya estaban al hacer «jig init», van en lo que se sube: solo se quedan fuera los que frenen sus reglas [scan].")
+		}
 	}
 	if p.soloRevisar {
 		return p.diRevision(ya, 0, avisos)
@@ -294,6 +372,11 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 	}
 	if hay.clase == haySinHistoria {
 		if _, err := p.jigEn(os.TempDir(), "init", hay.raiz, "--project", nombre); err != nil {
+			// jig lo dice en inglés: con claves en la carpeta se dice aquí qué hacer.
+			if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 && strings.Contains(err.Error(), "blocked by security rules") {
+				return fallo(salidaRechazo, "jig no abrió la historia: la carpeta tiene archivos de claves ("+claves.texto()+"). Nada salió de esta máquina.\n"+
+					"Escribe sus nombres, uno por línea, en un archivo .jigignore de la carpeta y repite la orden: la subida sigue sin ellos.")
+			}
 			return fallo(salidaRechazo, "jig no pudo abrirle historia a la carpeta; nada salió de esta máquina: "+err.Error()+
 				"\nSi ya tienes un proyecto de jig con ese nombre, repite con --nombre otro.")
 		}
@@ -328,8 +411,17 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		mas = []string{"--confirm", confirmar}
 	}
 	dir, args := ordenDePush(hay, t.Remoto, destino.JigProject, mas...)
-	resultado, err := p.conAvance("subiendo la historia", func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
+	sinEco := *p
+	sinEco.err = sinRenglonDeFallo{p.err}
+	resultado, err := sinEco.conAvance("subiendo la historia", func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
 	if err != nil {
+		// La orden que se enseña lleva el destino que se dijo: sin él, repetirla iría al nombre de la carpeta.
+		if p.valores["dueno"] != "" {
+			x += " --dueno " + citar(org)
+		}
+		if p.valores["nombre"] != "" {
+			x += " --nombre " + citar(nombre)
+		}
 		msg := "No se subió: " + errorDePush(err, x) + "\nEl proyecto " + linea(destino.Org+"/"+destino.Slug) + " existe y nada entra a medias."
 		if confirmar != "" {
 			msg += " Si algo cambió desde el informe, sácalo otra vez: jh subir " + x + " --estado"
@@ -382,7 +474,7 @@ func (p *peticion) subirClon(hay loQueHay, remoto string) error {
 		if p.jigSoloRecibe(hay.proyecto) {
 			return "Esta carpeta es un clon de un proyecto enlazado, que solo recibe. " + authz.ReceiveOnlyPhrase
 		}
-		return "Esta carpeta es un clon de ese proyecto: sus cambios entran con «jig land \"por qué\"»."
+		return "Esta carpeta es un clon de «" + linea(hay.proyecto) + "», que ya está aquí: sus cambios entran con «jig land \"por qué\"»."
 	}
 	if p.marcas["estado"] {
 		como := comoEntra()
@@ -397,8 +489,15 @@ func (p *peticion) subirClon(hay loQueHay, remoto string) error {
 		mas = []string{"--confirm", v}
 	}
 	dir, args := ordenDePush(hay, remoto, hay.proyecto, mas...)
-	resultado, err := p.conAvance("subiendo la historia", func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
+	callado := *p
+	callado.err = sinRenglonDeFallo{p.err} // con «no ha entrado» mentiría: aquí sí hay sesión
+	resultado, err := callado.conAvance("subiendo la historia", func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
 	if err != nil {
+		// Dentro de una copia jig busca la sesión en la carpeta de la copia y no la halla aunque exista (entraJig ya la comprobó):
+		// repetir «jig login» no cambia nada, y desde una copia no hay nada que subir.
+		if strings.Contains(err.Error(), "no ha entrado en") {
+			return fallo(salidaRechazo, "No se subió nada. "+comoEntra())
+		}
 		return fallo(salidaRechazo, "No se subió: "+errorDePush(err, x)+"\n"+comoEntra())
 	}
 	if p.json() {
@@ -417,6 +516,17 @@ func (p *peticion) subirClon(hay loQueHay, remoto string) error {
 	}
 	p.di("Subido %s; el tronco llega a @%d.", linea(hay.proyecto), subido.Hasta)
 	return nil
+}
+
+// sinRenglonDeFallo no repite el renglón con que jig cuenta su fallo: nombra órdenes de jig, y jh lo dice después con las
+// suyas (errorDePush).
+type sinRenglonDeFallo struct{ w io.Writer }
+
+func (s sinRenglonDeFallo) Write(b []byte) (int, error) {
+	if bytes.HasPrefix(b, []byte("jig push:")) {
+		return len(b), nil
+	}
+	return s.w.Write(b)
 }
 
 // soloRecibe dice si el proyecto de esa ruta de la API está enlazado (`jig push`): aquí no se le entran cambios. Sin
@@ -492,11 +602,14 @@ func (p *peticion) diInforme(dir string, args []string, destino proyectoSubido, 
 		return escribeJSON(p.e.Salida, p.ocultos, crudo)
 	}
 	informe, err := p.jigTexto(dir, args...)
-	if err != nil {
-		return noSale(err)
-	}
 	for l := range strings.Lines(informe) {
 		p.di("%s", limpiar(strings.TrimRight(l, "\r\n")))
+	}
+	if err != nil {
+		for _, l := range puntaDelInforme(informe) {
+			p.di("%s", limpiar(l))
+		}
+		return noSale(err)
 	}
 	orden := "jh subir " + x
 	for _, o := range []string{"dueno", "nombre", "visibilidad"} {

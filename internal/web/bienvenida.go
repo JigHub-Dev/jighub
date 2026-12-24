@@ -51,6 +51,9 @@ func welcomeGroups(w community.Welcome) []vcomunidad.WelcomeGroup {
 // de los pasos con la CLI van los que se hacen desde la web.
 func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Welcome) []vcomunidad.WelcomeGroup {
 	gs := welcomeGroups(w)
+	if !s.auth.Passkeys() { // el primer paso es registrar una, y aquí no se puede
+		gs[0].Steps = gs[0].Steps[1:]
+	}
 	closed := vbase.CodeClosed(ctx)
 	// Con las carpetas de jig no hay grupo «Tu primer proyecto»: el de quien es dueño lleva también ese paso.
 	team, owns := s.teamGroup(ctx, u, !closed && s.jigFolders())

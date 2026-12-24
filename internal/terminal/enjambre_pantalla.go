@@ -267,8 +267,8 @@ func (p *peticion) pintarColaDeTareas(cola []colaFila) {
 			libres++
 		}
 	}
-	p.di("\nCola de tareas: %d tomadas, %d libres, %d en espera, %d sin agente, %d por choque.",
-		len(tomadas), libres, len(espera), len(sinAgente), len(choque))
+	p.di("\nCola de tareas: %s, %s, %d en espera, %d sin agente, %d por choque.",
+		contadas(len(tomadas), "tomada", "tomadas"), contadas(libres, "libre", "libres"), len(espera), len(sinAgente), len(choque))
 	grupo := func(titulo string, filas []string) {
 		if len(filas) == 0 {
 			return

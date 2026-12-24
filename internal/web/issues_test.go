@@ -53,6 +53,12 @@ func TestIssuesWeb(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("comentar: %d", w.Code)
 	}
+	// Comentar y cerrar como duplicado de uno que no existe: no queda ni el comentario, o al reintentar saldría repetido.
+	e.post(t, base+"/1/comentarios", url.Values{"body": {"sobra"}, "accion": {"cerrar"}, "motivo": {"duplicado"}, "duplicado": {"999"}}, nil)
+	var sobran int
+	if err := e.pool(t).QueryRow(context.Background(), `SELECT count(*) FROM conv_comments WHERE body = 'sobra'`).Scan(&sobran); err != nil || sobran != 0 {
+		t.Fatalf("el comentario de un cierre rechazado no se guarda: %d %v", sobran, err)
+	}
 	w = e.post(t, base+"/1/estado", url.Values{"motivo": {"duplicado"}}, nil)
 	if w.Code != http.StatusSeeOther || !strings.Contains(body(e.get(t, base+"/1")), "Abierto") {
 		t.Fatalf("un duplicado sin original no cierra: %d", w.Code)

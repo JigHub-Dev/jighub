@@ -13,6 +13,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/store"
 )
 
 // jigSinCopias es un jig al que no debería llegar ninguna copia: todo lo de esta prueba se niega antes.
@@ -70,6 +71,17 @@ func TestAgenteNoDerivaNiTraeSinPermisoNiDeOtroDueno(t *testing.T) {
 	// Quien nombra una organización donde no puede se entera de dónde sí; aquí, en ninguna.
 	if _, o, _ := f.send("POST", cerrado+"/forks", masQueAna, `{"slug":"copia"}`); !strings.Contains(fmt.Sprint(o), "ninguna de tus organizaciones") {
 		t.Errorf("sin guía de destino: %v", o)
+	}
+	// Quien no está en ninguna organización no tiene un problema de token: no hay dónde dejar el derivado y se dice qué hacer.
+	sinOrg, err := f.q.CreateUser(context.Background(), store.CreateUserParams{Handle: "fuera", DisplayName: "Fuera"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	suelto := f.token(t, sinOrg, sinOrg, authz.ProjectRead, authz.ProjectCreate)
+	for _, body := range []string{`{"org":"fuera","slug":"copia"}`, `{"slug":"copia"}`} {
+		if _, o, _ := f.send("POST", abierto+"/forks", suelto, body); !strings.Contains(fmt.Sprint(o), "No eres miembro de ninguna organización") {
+			t.Errorf("sin organización %s: %v", body, o)
+		}
 	}
 	var n int
 	if err := f.pool.QueryRow(context.Background(), "SELECT count(*) FROM projects").Scan(&n); err != nil {

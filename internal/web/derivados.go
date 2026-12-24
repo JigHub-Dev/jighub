@@ -169,12 +169,16 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	vm := vcodigo.ForkFormVM{Ref: ref, Orgs: orgs, Slug: ref.Project.Slug, Name: ref.Project.Name}
 	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivar"})
-	if names, err := s.jd.Projects(ctx); err == nil {
-		for _, n := range names {
-			if n == s.jigdName(ref.Org, vm.Slug) {
-				vm.Slug = ref.Project.Slug + "-" + u.Handle // el nombre del proyecto de jig es global
-			}
+	// En la organización del original su nombre ya está ocupado: se propone otro.
+	if sel := slices.IndexFunc(orgs, func(o vbase.OrgChoice) bool { return o.Selected }); len(orgs) > 0 && orgs[max(sel, 0)].Slug == ref.Org.Slug {
+		vm.Slug = ref.Project.Slug + "-" + u.Handle
+	}
+	if len(orgs) == 0 && ref.Project.Visibility == authz.VisPublic {
+		how := " Para cambiar algo no hace falta derivar: puedes proponerlo directamente."
+		if vbase.ReceiveOnly(r.Context()) {
+			how = " " + authz.ReceiveOnlyProposalPhrase
 		}
+		vm.NoPlace = vbase.NoPlaceToCreate(u.Handle, s.canCreateOrg(*u)) + how
 	}
 	s.render(w, r, http.StatusOK, vcodigo.ForkFormView(vm))
 }

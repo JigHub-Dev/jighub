@@ -66,7 +66,10 @@ type Step struct {
 	Unknown []string
 	Zones   []string
 	// Waits es el @N posterior que se quedará esperando aprobación y del que este depende; 0 si ninguno.
-	Waits    uint64
+	Waits uint64
+	// Deletes son los archivos que quita su reversión; Mass, las cifras de jig si lo frena por grande.
+	Deletes  []string
+	Mass     *MassDelete
 	By       uint64 // ya revertido: en cuál; se anulan: el otro; sin intentar: dónde se paró o a cuál espera
 	New      uint64
 	Approval string
@@ -122,6 +125,35 @@ func (b Batch) Blocker() string {
 		return "No queda nada que revertir: el tronco ya no tiene lo que pusieron esos cambios."
 	}
 	return ""
+}
+
+// Deletes son los archivos que quita el lote, sin repetir.
+func (b Batch) Deletes() []string {
+	var out []string
+	for _, s := range b.Steps {
+		if s.State == StepRevert && s.Waits == 0 {
+			out = append(out, s.Deletes...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Braked suma lo que jig frenaría por borrar mucho si no se confirma; nil si nada.
+func (b Batch) Braked() *MassDeleteError {
+	var out *MassDeleteError
+	for _, s := range b.Steps {
+		if s.State != StepRevert || s.Waits != 0 || s.Mass == nil {
+			continue
+		}
+		if out == nil {
+			out = &MassDeleteError{MassDelete: MassDelete{BaseFiles: s.Mass.BaseFiles, Limit: s.Mass.Limit}}
+		}
+		out.Txs = append(out.Txs, s.Tx)
+		out.Deleted += s.Mass.Deleted
+		out.Lost += s.Mass.Lost
+	}
+	return out
 }
 
 // Seen resume lo que enseñó una vista previa: si al confirmar sale otra cosa, se vuelve a enseñar.
@@ -348,7 +380,7 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 				return Batch{}, err
 			}
 		}
-		r, err := s.JD.RevertDryRun(ctx, s.input(ctx, project, Plan{Tx: st.Tx}, u, "vista previa"))
+		r, mass, err := s.rehearse(ctx, project, Plan{Tx: st.Tx}, u)
 		if err != nil {
 			var je *jigd.Error
 			if errors.As(err, &je) && (je.Code == "InvalidArgument" || je.Code == "BlockedPath" || je.Code == "CaseCollision") {
@@ -358,7 +390,7 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 			return Batch{}, err
 		}
 		b.Tip = max(b.Tip, r.Tip)
-		st.Files, st.Zones = r.Files, r.Zones
+		st.Files, st.Zones, st.Mass = r.Files, r.Zones, mass
 		if st.State == StepPending {
 			continue
 		}
@@ -389,6 +421,10 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 		st.Clashes = clashes(certain)
 		if r.NothingToLand && len(st.Shared) == 0 {
 			st.State = StepAlready
+			continue
+		}
+		if st.Deletes, err = s.deletes(ctx, project, st.Tx, r.Files, st.Later); err != nil {
+			return Batch{}, err
 		}
 	}
 
@@ -439,6 +475,8 @@ type ManyInput struct {
 	Reason string
 	// Key identifica el envío, como en Apply; Seen, la vista previa que se confirma (vacío: no se compara).
 	Key, Seen string
+	// AllowMassDelete confirma que se borre mucho; sin él, si jig lo fuera a frenar no se empieza el lote.
+	AllowMassDelete bool
 	// Charge gasta un guardado del cupo de quien revierte; con false no se empieza otro. nil: sin cupo aparte.
 	Charge func() bool
 	// Done se llama tras cada reversión que jig aceptó (entró o quedó retenida), antes de seguir con la siguiente.
@@ -457,6 +495,9 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 	}
 	if msg := b.Blocker(); msg != "" {
 		return b, failf(http.StatusConflict, CodeBlocked, "%s No se revirtió nada.", msg)
+	}
+	if mass := b.Braked(); mass != nil && !in.AllowMassDelete {
+		return b, mass
 	}
 	ctx = context.WithoutCancel(ctx) // empezado el lote, se termina aunque quien lo pidió se vaya
 	start := time.Now()
@@ -490,13 +531,22 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 			st.State, st.By, st.Note = StepNotTried, stopped, why
 			continue
 		}
-		out, err := s.Apply(ctx, p, Plan{Tx: st.Tx}, u, in.Reason, in.Key)
+		out, err := s.Apply(ctx, p, Plan{Tx: st.Tx}, u, in.Reason, in.Key, in.AllowMassDelete)
 		var own *Error
 		switch {
 		case errors.As(err, &own) && own.Code == CodeNothing:
 			st.State = StepAlready
 		case err != nil:
 			st.State, st.Note, stopped = StepFailed, failure(ctx, err), st.Tx
+			if own != nil && own.person { // a la persona hay que pedirle todos los que quedan, no solo este
+				var left []uint64
+				for _, x := range b.Steps[i:] {
+					if x.State == StepRevert || x.Tx == st.Tx {
+						left = append(left, x.Tx)
+					}
+				}
+				st.Note = askPerson(own.ask, p.Slug, s.Trunk, left).Msg
+			}
 		case out.Pending:
 			st.State, st.Approval = StepPending, out.Approval
 			hold(held, st.Files, st.Tx)

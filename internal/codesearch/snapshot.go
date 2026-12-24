@@ -177,7 +177,11 @@ func walk(ctx context.Context, jd TreeReader, project string, tx uint64, prev *S
 			)
 			func() {
 				defer obs.Rescue("codesearch.foto", &broke)
-				tr, err = jd.Tree(ctx, project, tx, dir.path)
+				// Un recorrido del árbol entero es un trabajo masivo: a su turno, y si jig está ocupado espera.
+				err = jigd.Paced(ctx, func() (err error) {
+					tr, err = jd.Tree(ctx, project, tx, dir.path)
+					return err
+				})
 			}()
 			mu.Lock()
 			busy--

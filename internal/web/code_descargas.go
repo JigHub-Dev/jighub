@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
@@ -44,8 +45,9 @@ const (
 	descargaSimult    = 3         // descargas a la vez por proyecto
 	descargaReintento = 10        // Retry-After del 429, en segundos
 	descargaListaPar  = 4         // `tree` simultáneos al recorrer carpetas
-	descargaVentana   = 8         // archivos pequeños leídos por adelantado
-	descargaPequeno   = 1 << 20   // hasta aquí un archivo se lee entero por adelantado
+	descargaVentana   = 2         // tandas de archivos pequeños leídas por adelantado
+	descargaPequeno   = 1 << 20   // hasta aquí un archivo se lee entero, en una tanda con otros
+	descargaLectura   = 10 * time.Minute
 )
 
 // descargasPuerta reparte las descargas simultáneas por proyecto. Su valor cero sirve con los topes por defecto; las pruebas bajan los topes.
@@ -60,6 +62,28 @@ type descargasPuerta struct {
 
 	de    map[uuid.UUID]int // por persona (con sus agentes) o, sin cuenta, por dirección
 	anons int               // las de todos los visitantes sin cuenta
+
+	vuelo singleflight.Group // lo que dos descargas del mismo @N piden a la vez se lee una sola vez
+}
+
+// unaVez junta las lecturas iguales que están en marcha. La lectura no se corta si quien la empezó se va: la esperan otros.
+func unaVez[T any](ctx context.Context, g *singleflight.Group, key string, fn func(context.Context) (T, error)) (T, error) {
+	ch := g.DoChan(key, func() (out any, err error) {
+		defer obs.Rescue("web.descarga", &err)
+		own, cancel := context.WithTimeout(context.WithoutCancel(ctx), descargaLectura)
+		defer cancel()
+		return fn(own)
+	})
+	var zero T
+	select {
+	case r := <-ch:
+		if r.Err != nil {
+			return zero, r.Err
+		}
+		return r.Val.(T), nil
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
 }
 
 // cupos es cuántas descargas a la vez caben a una persona (la cuarta parte de los puestos) y a todos los visitantes juntos (la mitad).
@@ -186,6 +210,7 @@ type descargaItem struct {
 	Kind string // dir | file | symlink
 	Size int64
 	Exec bool
+	Hash string // la huella de su contenido (la de `tree`), con la que se lee
 }
 
 // errDescargaGrande avisa que el contenido pasa un tope; con Bytes y Files en cero solo se sabe que lo pasó.
@@ -205,6 +230,7 @@ type descargaCaminante struct {
 	sem      chan struct{}
 	files    atomic.Int64
 	bytes    atomic.Int64
+	vuelo    *singleflight.Group
 	maxFiles int64
 	maxBytes int64
 }
@@ -216,8 +242,15 @@ func (c *descargaCaminante) tree(ctx context.Context, abs string) ([]jigd.TreeEn
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	tr, err := c.jd.Tree(ctx, c.ProjectV, c.tx, abs)
-	return tr.Entries, err
+	key := fmt.Sprintf("tree\x00%s\x00%s\x00%d\x00%s", c.ProjectV, jigd.TrunkOf(ctx), c.tx, abs)
+	return unaVez(ctx, c.vuelo, key, func(ctx context.Context) (entries []jigd.TreeEntry, err error) {
+		err = jigd.Paced(ctx, func() error {
+			tr, err := c.jd.Tree(ctx, c.ProjectV, c.tx, abs)
+			entries = tr.Entries
+			return err
+		})
+		return entries, err
+	})
 }
 
 // recorre devuelve, en orden de nombre y de profundidad primero, todo lo que hay bajo una carpeta ya listada.
@@ -227,7 +260,7 @@ func (c *descargaCaminante) recorre(ctx context.Context, abs, rel string, entrie
 	out := make([][]descargaItem, len(entries))
 	g, gctx := errgroup.WithContext(ctx)
 	for i, e := range entries {
-		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.ContainsAny(e.Name, "/\\\x00") {
+		if e.Name == "" || e.Name == "." || strings.ContainsAny(e.Name, "/\x00") || saleDeSuCarpeta(e.Name) {
 			err := fmt.Errorf("jigd devolvió un nombre que no se puede archivar: %q", e.Name)
 			g.Go(func() error { return err })
 			break
@@ -260,7 +293,12 @@ func (c *descargaCaminante) recorre(ctx context.Context, abs, rel string, entrie
 			if m, err := strconv.ParseUint(e.Mode, 8, 32); err == nil {
 				exec = m&0o111 != 0
 			}
-			out[i] = []descargaItem{{Rel: erel, Kind: e.Kind, Size: size, Exec: exec}}
+			if e.Hash == nil {
+				err := fmt.Errorf("jigd no dio la huella de %s", path.Join(abs, e.Name))
+				g.Go(func() error { return err })
+				break
+			}
+			out[i] = []descargaItem{{Rel: erel, Kind: e.Kind, Size: size, Exec: exec, Hash: *e.Hash}}
 		default:
 			err := fmt.Errorf("jigd devolvió una entrada de tipo %q en %s", e.Kind, path.Join(abs, e.Name))
 			g.Go(func() error { return err })
@@ -402,32 +440,49 @@ func (e *escritorZip) Close() error { return e.zw.Close() }
 
 // ---------- lectura por adelantado ----------
 
-// adelanto es el contenido de un archivo pequeño (o el destino de un enlace) leído mientras se escribe lo anterior.
+// adelanto es una tanda de archivos pequeños y enlaces leída mientras se escribe lo anterior.
 type adelanto struct {
-	done chan struct{}
-	Data []byte `json:"-"`
-	err  error
+	done  chan struct{}
+	n     int               // cuántos items la usan
+	blobs map[string][]byte // contenido por huella
+	err   error
 }
 
-// quiereAdelanto dice si un item se lee por adelantado: los enlaces (su destino) y los archivos pequeños.
+// quiereAdelanto dice si un item se lee por tandas: los enlaces (su destino) y los archivos pequeños.
 func quiereAdelanto(it descargaItem) bool {
 	return it.Kind == "symlink" || (it.Kind == "file" && it.Size <= descargaPequeno)
 }
 
-// escribeDescarga recorre los items en orden y los pasa al escritor. Los archivos pequeños y los enlaces se leen con hasta
-// descargaVentana peticiones por adelantado; los grandes se entregan en flujo, por trozos.
+// tandas parte lo que se lee por adelantado, en el orden de salida, en lo que cabe en una llamada.
+func tandas(items []descargaItem) [][]descargaItem {
+	var out [][]descargaItem
+	var cur []descargaItem
+	var size int64
+	for _, it := range items {
+		if !quiereAdelanto(it) {
+			continue
+		}
+		if len(cur) == jigd.BlobsPerCall || len(cur) > 0 && size+it.Size > jigd.BlobsBytesPerCall {
+			out, cur, size = append(out, cur), nil, 0
+		}
+		cur, size = append(cur, it), size+it.Size
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
+}
+
+// escribeDescarga recorre los items en orden y los pasa al escritor. Los archivos pequeños y los enlaces se leen por tandas,
+// hasta descargaVentana por adelantado; los grandes se entregan en flujo, por trozos.
 func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64, root string, prefix string, items []descargaItem, esc escritorDescarga) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	abs := func(it descargaItem) string { return path.Join(root, it.Rel) }
-	futs := make(chan *adelanto, descargaVentana) // en el mismo orden que los items que piden adelanto
+	futs := make(chan *adelanto, descargaVentana) // en el mismo orden que los items
 	go func() {
 		defer close(futs)
-		for _, it := range items {
-			if !quiereAdelanto(it) {
-				continue
-			}
-			f := &adelanto{done: make(chan struct{})}
+		for _, batch := range tandas(items) {
+			f := &adelanto{done: make(chan struct{}), n: len(batch)}
 			select {
 			case futs <- f:
 			case <-ctx.Done():
@@ -436,21 +491,22 @@ func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64,
 			go func() {
 				defer close(f.done)
 				defer obs.Rescue("web.descarga", &f.err)
-				if it.Kind == "symlink" {
-					info, err := s.jd.Cat(ctx, project, tx, abs(it))
-					f.Data, f.err = []byte(info.Target), err
-					if err == nil && info.Target == "" {
-						f.err = errors.New("jigd no dio el destino del enlace")
-					}
-					return
+				hashes := make([]string, len(batch))
+				for i, it := range batch {
+					hashes[i] = it.Hash
 				}
-				f.Data, _, f.err = s.jd.ReadFile(ctx, project, tx, abs(it), it.Size)
+				key := fmt.Sprintf("blobs\x00%s\x00%s\x00%d\x00%x", project, jigd.TrunkOf(ctx), tx, sha256.Sum256([]byte(strings.Join(hashes, " "))))
+				f.blobs, f.err = unaVez(ctx, &s.descargas.vuelo, key, func(ctx context.Context) (map[string][]byte, error) {
+					return s.jd.Blobs(ctx, project, tx, hashes)
+				})
 			}()
 		}
 	}()
 	if err := esc.Dir(prefix); err != nil {
 		return err
 	}
+	var f *adelanto
+	left := 0 // items de f que faltan
 	for _, it := range items {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -463,34 +519,50 @@ func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64,
 			continue
 		}
 		if !quiereAdelanto(it) {
+			if err := jigd.Turn(ctx); err != nil {
+				return err
+			}
 			if err := esc.File(name, it.Size, it.Exec, func(w io.Writer) (int64, error) {
-				return s.jd.StreamContent(ctx, project, tx, abs(it), w)
+				return s.jd.StreamContent(ctx, project, tx, path.Join(root, it.Rel), w)
 			}); err != nil {
 				return fmt.Errorf("%s: %w", it.Rel, err)
 			}
 			continue
 		}
-		var f *adelanto
-		select {
-		case f = <-futs:
-		case <-ctx.Done():
-			return ctx.Err()
+		if left == 0 {
+			select {
+			case f = <-futs:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if f == nil {
+				return context.Cause(ctx)
+			}
+			left = f.n
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		select {
-		case <-f.done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		left--
 		if f.err != nil {
 			return fmt.Errorf("%s: %w", it.Rel, f.err)
 		}
+		data, ok := f.blobs[it.Hash]
+		if !ok {
+			return fmt.Errorf("%s: jigd no dio su contenido", it.Rel)
+		}
 		if it.Kind == "symlink" {
-			if err := esc.Symlink(name, string(f.Data)); err != nil {
+			if len(data) == 0 {
+				return fmt.Errorf("%s: jigd no dio el destino del enlace", it.Rel)
+			}
+			if err := esc.Symlink(name, string(data)); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := esc.File(name, it.Size, it.Exec, func(w io.Writer) (int64, error) { return io.Copy(w, bytes.NewReader(f.Data)) }); err != nil {
+		if err := esc.File(name, it.Size, it.Exec, func(w io.Writer) (int64, error) { return io.Copy(w, bytes.NewReader(data)) }); err != nil {
 			return fmt.Errorf("%s: %w", it.Rel, err)
 		}
 	}
@@ -707,7 +779,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		descargaGrande(no, rf.Tx, rel, &errDescargaGrande{Bytes: wantBytes, Files: wantFiles}, maxBytes, maxFiles)
 		return
 	}
-	wk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: rf.Tx, sem: make(chan struct{}, descargaListaPar), maxFiles: int64(maxFiles), maxBytes: maxBytes}
+	wk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: rf.Tx, sem: make(chan struct{}, descargaListaPar), vuelo: &s.descargas.vuelo, maxFiles: int64(maxFiles), maxBytes: maxBytes}
 	items, err := wk.recorre(ctx, rel, "", rootEntries.Entries)
 	if err != nil {
 		var big *errDescargaGrande

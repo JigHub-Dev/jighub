@@ -108,9 +108,11 @@ type RunJig interface {
 	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
 }
 
-// RunnerScopes dice qué proyectos puede probar una máquina ahora (*runners.Service).
+// RunnerScopes dice qué proyectos puede probar una máquina ahora y si sigue admitida (*runners.Service).
 type RunnerScopes interface {
 	Scopes(ctx context.Context, r store.Runner) ([]string, error)
+	// Check dice si está revocada, en jighub o en jig; con error no se sabe.
+	Check(ctx context.Context, r store.Runner) (bool, error)
 }
 
 // Space aparta sitio en el espacio de una organización (*espacio.Service).
@@ -1030,6 +1032,15 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 	}
 	if err != nil {
 		return err
+	}
+	if !run.CancelAt.Valid && (st.State == jigd.JobClaimed || st.State == jigd.JobLost) {
+		revoked, err := s.takenAway(ctx, run, st)
+		if err != nil {
+			return err
+		}
+		if revoked {
+			return s.requeue(sys, p, run, st.State == jigd.JobClaimed)
+		}
 	}
 	switch st.State {
 	case jigd.JobQueued:

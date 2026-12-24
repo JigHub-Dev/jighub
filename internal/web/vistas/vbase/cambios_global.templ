@@ -54,6 +54,9 @@ templ GlobalChangesPage(vm GlobalChangesVM) {
 													<span>{ c.Kind }</span>
 												}
 												<span>{ c.Agent }</span>
+												if c.Aparte != "" {
+													<span>{ c.Aparte }</span>
+												}
 												if c.Task != "" {
 													<span>{ c.Task }</span>
 												}

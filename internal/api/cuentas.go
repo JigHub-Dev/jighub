@@ -136,6 +136,9 @@ func (a *API) projectCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		if c.actor.Unmarked {
 			msg += " " + authz.NeedsAdminMark
 		}
+		// Quien quería un proyecto nuevo no tiene que registrar nada.
+		msg += " Un proyecto nuevo no hace falta registrarlo: créalo vacío con POST /api/v1/orgs/" + org.Slug + "/projects/empty (en MCP, create_project; en jh, «jh proyecto crear " +
+			org.Slug + "/nombre»), con el permiso project.create."
 		fail(w, http.StatusForbidden, "forbidden", msg)
 		return
 	}

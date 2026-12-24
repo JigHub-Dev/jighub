@@ -72,7 +72,7 @@ func (s *Server) exportCode(ctx context.Context, p store.Project, prefix string,
 	}
 	maxBytes, maxFiles, _ := s.descargas.topes()
 	big := &projectexport.Skipped{Why: fmt.Sprintf("pasa del tope de %d archivos o %s.", maxFiles, vbase.HumanSize(maxBytes))}
-	walk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: root.Tx, sem: make(chan struct{}, descargaListaPar), maxFiles: int64(maxFiles), maxBytes: maxBytes}
+	walk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: root.Tx, sem: make(chan struct{}, descargaListaPar), vuelo: &s.descargas.vuelo, maxFiles: int64(maxFiles), maxBytes: maxBytes}
 	items, err := walk.recorre(ctx, "", "", root.Entries)
 	var tooBig *errDescargaGrande
 	if errors.As(err, &tooBig) {

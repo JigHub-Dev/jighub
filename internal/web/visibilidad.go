@@ -27,11 +27,25 @@ type jigdVisibility struct {
 func JigdSink(jd *jigd.Client) accounts.VisibilitySink { return jigdVisibility{jd: jd} }
 
 func (v jigdVisibility) SetPublic(ctx context.Context, actor, jigdProject string, public bool) error {
-	if actor != "" {
-		ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: actor})
+	return closedIfMissing(public, v.jd.SetProjectPublic(asActor(ctx, actor), jigdProject, public))
+}
+
+// SetAccess es SetPublic diciendo además si el proyecto es público en jighub (accounts.accessSink).
+func (v jigdVisibility) SetAccess(ctx context.Context, actor, jigdProject string, public, publicProject bool) error {
+	return closedIfMissing(public, v.jd.SetProjectAccess(asActor(ctx, actor), jigdProject, public, publicProject))
+}
+
+// asActor hace que jig registre a actor; «» es la identidad de servicio.
+func asActor(ctx context.Context, actor string) context.Context {
+	if actor == "" {
+		return ctx
 	}
-	err := v.jd.SetProjectPublic(ctx, jigdProject, public)
-	if !public && jigd.IsMissing(err) { // lo que jig ya no tiene está cerrado; un 404 de un proxy no lo dice
+	return jigd.WithIdentity(ctx, jigd.Identity{Handle: actor})
+}
+
+// closedIfMissing: lo que jig ya no tiene está cerrado; un 404 de un proxy no lo dice.
+func closedIfMissing(public bool, err error) error {
+	if !public && jigd.IsMissing(err) {
 		return nil
 	}
 	return err
@@ -75,9 +89,18 @@ const compareEvery = time.Minute
 func (s *Server) compareWithJig(ctx context.Context) {
 	for {
 		s.CompareJig(authz.AsSystem(ctx))
+		s.publishPublic(ctx)
 		if !backoff.Sleep(ctx, compareEvery) {
 			return
 		}
+	}
+}
+
+// publishPublic dice a jig los proyectos públicos que faltan por decirle (accounts/publico.go).
+func (s *Server) publishPublic(ctx context.Context) {
+	defer obs.Rescue("web.publicos")
+	if s.leader == nil || s.leader() {
+		s.accounts.SyncPublicProjects(ctx)
 	}
 }
 
@@ -162,7 +185,7 @@ func (s *Server) syncVisibility(ctx context.Context) {
 		}
 		// En cuarentena o cerrado al restaurar es privado en jig aunque la fila diga otra cosa (ListJigdProjectVisibility).
 		want := reads && p.Visibility == authz.VisPublic && !authz.ProjectRes(p).Closed
-		got, err := s.jd.ProjectPublic(ctx, p.JigdProject)
+		got, said, err := s.jd.ProjectAccess(ctx, p.JigdProject)
 		if err != nil {
 			slog.Warn("visibilidad: no se pudo leer project_access", "proyecto", p.JigdProject, "error", err)
 			if !want { // sin saber cómo está jig, no se da por cerrado
@@ -171,6 +194,7 @@ func (s *Server) syncVisibility(ctx context.Context) {
 			continue
 		}
 		if got == want {
+			s.fixPublicProject(ctx, p.JigdProject, said)
 			continue
 		}
 		now, err := s.accounts.ApplyVisibility(ctx, "", p.JigdProject)
@@ -187,5 +211,20 @@ func (s *Server) syncVisibility(ctx context.Context) {
 		slog.Warn("visibilidad: jig difería de jighub y se corrigió", "proyecto", p.JigdProject, "jig_público", got, "ahora", now)
 		s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, ActorKind: "system", Action: audit.VisibilitySynced, ResourceKind: "project", ResourceID: p.Slug,
 			Detail: map[string]any{"jig_público_antes": got, "jig_público_ahora": now}})
+	}
+}
+
+// fixPublicProject corrige `public_project` si jig no dice lo que jighub. No abre nada; un jig que no lo conoce (said nil)
+// no se toca.
+func (s *Server) fixPublicProject(ctx context.Context, jigdProject string, said *bool) {
+	if said == nil {
+		return
+	}
+	want, err := s.accounts.JigPublic(ctx, jigdProject)
+	if err != nil || want == *said {
+		return
+	}
+	if _, err := s.accounts.ApplyVisibility(ctx, "", jigdProject); err != nil {
+		slog.Warn("visibilidad: jig no supo si el proyecto es público", "proyecto", jigdProject, "error", err)
 	}
 }

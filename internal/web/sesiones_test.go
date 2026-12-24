@@ -122,7 +122,11 @@ func TestCerrarSesionesDesdeLaWeb(t *testing.T) {
 	if e.alive(desk) || !e.alive(own.Value) {
 		t.Fatalf("quedó solo la propia: escritorio=%v propia=%v", e.alive(desk), e.alive(own.Value))
 	}
-	expect(t, e.get(t, "/ajustes/sesiones"), 200, "No tienes otras sesiones abiertas")
+	expect(t, e.get(t, "/ajustes/sesiones"), 200, "No tienes otras sesiones abiertas", "no para a tus agentes", `href="/ajustes/agentes"`)
+	// Donde se cierran sesiones se dice que los agentes siguen, y dónde pararlos.
+	for _, p := range []string{"/ajustes/seguridad", "/ajustes/maquinas"} {
+		expect(t, e.get(t, p), 200, "no para a tus agentes", `href="/ajustes/agentes"`)
+	}
 
 	// Cerrar la propia sesión es salir: se borra la cookie y se va a entrar.
 	own0 := e.sessionIDs(t, ana.ID)[0]

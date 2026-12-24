@@ -380,6 +380,9 @@ templ textFile(f TextFileVM) {
 				}
 				if f.Last != nil {
 					· { ui.NombreVisible(f.Last.Agent) }
+					if f.Last.Aparte != "" {
+						· { f.Last.Aparte }
+					}
 				}
 			</span>
 		</header>

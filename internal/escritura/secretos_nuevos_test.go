@@ -3,20 +3,22 @@ package escritura
 import (
 	"strings"
 	"testing"
+
+	"jighub/internal/reglaclaves"
 )
 
 func TestAddedSecret(t *testing.T) {
 	key := "AKIA" + "Q7RXM2PL9KD4WZTN"
-	if got := AddedSecret("a.go", []byte("x\n"), []byte("x\nk = "+key+"\n"), false); !strings.HasPrefix(got, "a.go, línea 2") || strings.Contains(got, key) {
+	if got := AddedSecret(reglaclaves.Rule{}, "a.go", []byte("x\n"), []byte("x\nk = "+key+"\n"), false); !strings.HasPrefix(got, "a.go, línea 2") || strings.Contains(got, key) {
 		t.Fatalf("nueva: %q", got)
 	}
-	if got := AddedSecret("a.go", []byte(key), []byte("otra línea\n"+key), false); got != "" {
+	if got := AddedSecret(reglaclaves.Rule{}, "a.go", []byte(key), []byte("otra línea\n"+key), false); got != "" {
 		t.Fatalf("ya estaba: %q", got)
 	}
-	if got := AddedSecret("secrets.json", nil, []byte("{}"), true); got == "" {
+	if got := AddedSecret(reglaclaves.Rule{}, "secrets.json", nil, []byte("{}"), true); got == "" {
 		t.Fatal("un nombre nuevo que suele guardar claves se avisa")
 	}
-	if got := AddedSecret("secrets.json", []byte("{}"), []byte("{ }"), false); got != "" {
+	if got := AddedSecret(reglaclaves.Rule{}, "secrets.json", []byte("{}"), []byte("{ }"), false); got != "" {
 		t.Fatalf("editarlo sin clave: %q", got)
 	}
 }
@@ -43,7 +45,7 @@ func TestAddedSecretBloqueDeClavePrivada(t *testing.T) {
 		"en una sola línea":          {json(one), json(two)},
 		"la segunda de dos":          {file(begin, one, end, begin, two, end), file(begin, one, end, begin, three, end)},
 	} {
-		got := AddedSecret("llave.yaml", c.old, c.now, false)
+		got := AddedSecret(reglaclaves.Rule{}, "llave.yaml", c.old, c.now, false)
 		if !strings.HasPrefix(got, "llave.yaml, línea ") || strings.Contains(got, one) || strings.Contains(got, two) {
 			t.Errorf("%s: %q", name, got)
 		}
@@ -55,7 +57,7 @@ func TestAddedSecretBloqueDeClavePrivada(t *testing.T) {
 		"sin cierre, edita fuera":   {file(begin, one, "}", "x := 1"), file(begin, one, "}", "x := 2")},
 		"solo la cabecera en texto": {file(`h := "`+begin+`"`, "if x {", "}"), file(`h := "`+begin+`"`, "if y {", "}")},
 	} {
-		if got := AddedSecret("llave.go", c.old, c.now, false); got != "" {
+		if got := AddedSecret(reglaclaves.Rule{}, "llave.go", c.old, c.now, false); got != "" {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
@@ -64,18 +66,18 @@ func TestAddedSecretBloqueDeClavePrivada(t *testing.T) {
 // `.env.example` entra por su nombre, como en jig; su contenido se mira como el de cualquiera.
 func TestEnvExample(t *testing.T) {
 	for _, p := range []string{".env.example", "deploy/.ENV.Example"} {
-		if SecretName(p) {
+		if reglaclaves.Today().AsksName(p) {
 			t.Errorf("%s: se marcó por el nombre", p)
 		}
-		if no := ProposalSecrets([]Change{{Path: p, Content: []byte("CLAVE=\n")}}, "", nil); no != nil {
+		if no := ProposalSecrets(reglaclaves.Rule{}, []Change{{Path: p, Content: []byte("CLAVE=\n")}}, "", nil); no != nil {
 			t.Errorf("%s: %+v", p, no)
 		}
 		key := []byte("CLAVE=" + "AKIA" + "Q7RXM2PL9KD4WZTN" + "\n")
-		if ProposalSecrets([]Change{{Path: p, Content: key}}, "", nil) == nil || AddedSecret(p, nil, key, true) == "" {
+		if ProposalSecrets(reglaclaves.Rule{}, []Change{{Path: p, Content: key}}, "", nil) == nil || AddedSecret(reglaclaves.Rule{}, p, nil, key, true) == "" {
 			t.Errorf("%s: una clave dentro entró sin confirmar", p)
 		}
 	}
-	if !SecretName(".env") || !SecretName(".env.local") || !SecretName("x/.env.example.local") {
+	if !reglaclaves.Today().AsksName(".env") || !reglaclaves.Today().AsksName(".env.local") || !reglaclaves.Today().AsksName("x/.env.example.local") {
 		t.Error("los demás .env se siguen marcando")
 	}
 }

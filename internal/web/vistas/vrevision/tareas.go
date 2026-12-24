@@ -36,6 +36,7 @@ type TareasVM struct {
 	Rows      []TareaRow
 	NoSupport bool   // este jig todavía no sabe de tareas
 	Problem   string // por qué no se pueden leer
+	NoMachine string // por qué no se lanza nada solo; solo para miembros
 	CanAdmin  bool
 	Member    bool
 }

@@ -75,6 +75,16 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Alguien de fuera de la organización con acceso al proyecto también puede revisar.
+	ext, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "externa", DisplayName: "Externa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: org.ID, ProjectID: proj.ID, UserID: &ext.ID, Role: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, "selector", body(e.get(t, base)), `<option value="externa">`)
+
 	// Revisores sugeridos: @2 toca a.go, que el CODEOWNERS del juguete da a robot-x y a bea, y el .go es zona delicada.
 	b := body(e.get(t, base))
 	for _, want := range []string{"Revisores sugeridos", "robot-x", "agente de bea", "a.go", "zona nucleo", "1 ruta en zona delicada", "Pedir revisión"} {

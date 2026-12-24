@@ -80,7 +80,7 @@ func (a *API) whatCanIDoInOrg(w http.ResponseWriter, r *http.Request, c caller) 
 			d.Reason, d.How, d.NeedsRole = why.Reason, why.How, short
 		// Registrar un proyecto de jig pide además la administración de la instalación (projectCreate).
 		case act == authz.OrgProjectCreate && !c.actor.Admin:
-			d.Reason, d.How = "instance_admin", accounts.RegisterOnlyAdmin
+			d.Label, d.Reason, d.How = "Registrar un proyecto que ya está en jig", "instance_admin", accounts.RegisterOnlyAdmin
 		default:
 			out.Can = append(out.Can, hereActionJSON{Permission: string(act), Label: d.Label})
 			continue

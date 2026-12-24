@@ -294,6 +294,12 @@ func (a *API) base(org store.Organization, p store.Project) string {
 	return strings.TrimRight(a.d.BaseURL, "/") + "/" + org.Slug + "/" + p.Slug
 }
 
+// Issues y propuestas comparten numeración: al no encontrar uno, el número bien puede ser de lo otro.
+const (
+	noIssue    = "No existe ese issue. Comparten numeración con las propuestas: puede que ese número sea una propuesta (en jh, «jh propuesta ver»)."
+	noProposal = "No existe esa propuesta. Comparten numeración con los issues: puede que ese número sea un issue (en jh, «jh issue ver»)."
+)
+
 func (a *API) issueNumber(w http.ResponseWriter, r *http.Request) (int, bool) {
 	n, err := strconv.Atoi(r.PathValue("number"))
 	if err != nil || n <= 0 {
@@ -318,7 +324,7 @@ func (a *API) failIssue(w http.ResponseWriter, err error) {
 	}
 	switch {
 	case errors.Is(err, issues.ErrNotFound):
-		fail(w, http.StatusNotFound, "not_found", "No existe ese issue.")
+		fail(w, http.StatusNotFound, "not_found", noIssue)
 	case errors.Is(err, issues.ErrLocked), errors.Is(err, conv.ErrLocked):
 		fail(w, http.StatusForbidden, "locked", err.Error())
 	case errors.Is(err, issues.ErrAuthorLocked):
@@ -909,6 +915,9 @@ func (a *API) issuePatch(w http.ResponseWriter, r *http.Request, c caller) {
 		if comment != "" && !step(conv.CheckText(ctx, comment)) {
 			return
 		}
+		if comment != "" && !cur.Open() && a.refuseMovedComment(w, r, cp, n) { // antes de cambiar nada
+			return
+		}
 	}
 	if in.Title != nil || in.Body != nil || reopening {
 		rights, err := a.iss.Issues.RightsOf(ctx, cp, cur, actor, triage)
@@ -1193,6 +1202,9 @@ func (a *API) issueComment(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failIssue(w, issues.ErrLocked)
 		return
 	}
+	if a.refuseMovedComment(w, r, cp, n) {
+		return
+	}
 	var in struct {
 		Body string `json:"body"`
 	}
@@ -1208,6 +1220,25 @@ func (a *API) issueComment(w http.ResponseWriter, r *http.Request, c caller) {
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(commentJSON{ID: cm.ID.String(), Author: assigneeJSON{Handle: cm.AuthorName, Kind: kindOf(cm.AuthorKind)}, Body: cm.Body, CreatedAt: cm.CreatedAt.Time,
 		URL: a.base(org, p) + "/issues/" + strconv.Itoa(n) + "#c-" + cm.ID.String()})
+}
+
+// refuseMovedComment contesta y devuelve true si el issue se transfirió: un comentario en la ficha que quedó atrás no lo vería
+// nadie, porque su dirección lleva al issue nuevo. Vale para comentar y para el comentario que acompaña a una reapertura.
+func (a *API) refuseMovedComment(w http.ResponseWriter, r *http.Request, cp conv.Project, n int) bool {
+	m, moved, err := a.iss.Issues.MovedTo(r.Context(), cp.ID, n)
+	if err != nil {
+		a.failIssue(w, err)
+		return true
+	}
+	if !moved {
+		return false
+	}
+	msg := issues.ErrTransferred.Error()
+	if conv.CanRead(r.Context(), cp.ID, m.ToProjectID) {
+		msg += ": comenta en " + m.ToProject + "#" + strconv.Itoa(m.ToNumber)
+	}
+	fail(w, http.StatusConflict, "conflict", msg+".")
+	return true
 }
 
 func milestoneView(m issues.Milestone) milestoneJSON {

@@ -115,6 +115,7 @@ templ variosConfirm(vm RevertManyVM) {
 			<input type="hidden" name="cambios" value={ vm.Selection }/>
 			<input type="hidden" name="envio" value={ vm.Key }/>
 			<input type="hidden" name="visto" value={ vm.Seen }/>
+			@revertDeletes(vm.Deletes)
 			<div class="campo">
 				<label for="var-motivo">Motivo de la reversión</label>
 				<input class="entrada" id="var-motivo" type="text" name="motivo" value={ vm.Reason } aria-describedby={ "var-motivo-ayuda " + DescribedBy(vm.Alert, "var-alerta") } required maxlength={ strconv.Itoa(revert.MaxReason) } autocomplete="off" placeholder="Por qué se revierten, en una frase"/>

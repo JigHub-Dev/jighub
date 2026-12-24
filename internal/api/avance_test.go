@@ -46,6 +46,9 @@ func TestEnQueVaCadaAgente(t *testing.T) {
 	if code, obj := say(bot, priv, `{"agent":"otro","doing":"x"}`); code < 400 {
 		t.Fatalf("un agente habla con su nombre: %d %v", code, obj)
 	}
+	if code, obj := say(bot, priv, `{"agent":"sub","doing":"x"}`); code != 422 || !strings.Contains(fmt.Sprint(obj), "claude-ana/sub") {
+		t.Fatalf("un subagente sin el nombre delante dice cómo se escribe: %d %v", code, obj)
+	}
 	// Declararse atascado no espera.
 	if code, obj := say(bot, priv, `{"doing":"espero la clave","stuck":true}`); code != 200 || obj["stuck"] != true || obj["stuck_since"] == nil {
 		t.Fatalf("atascado: %d %v", code, obj)

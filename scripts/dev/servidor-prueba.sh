@@ -90,8 +90,8 @@ insert into users (handle, display_name, is_instance_admin) values ('dev', 'Dev 
 insert into org_members (org_id, user_id, role)
     select o.id, u.id, 'owner' from organizations o, users u where o.slug = :'org' and u.handle = 'dev'
     on conflict (org_id, user_id) do update set role = 'owner';
-insert into sessions (token_hash, user_id, expires_at, user_agent)
-    select sha256(convert_to(:'tok', 'UTF8')), id, now() + interval '30 days', 'servidor-prueba' from users where handle = 'dev';
+insert into sessions (token_hash, user_id, expires_at, user_agent, confirmed_at, confirmed_method)
+    select sha256(convert_to(:'tok', 'UTF8')), id, now() + interval '30 days', 'servidor-prueba', now(), 'recuperacion' from users where handle = 'dev';
 SQL
 
 # jighub registra como proyectos los que conoce jigd: se espera a `muestra` (hasta 30 s).

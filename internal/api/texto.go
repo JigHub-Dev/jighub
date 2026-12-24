@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/autoria"
 	"jighub/internal/codesearch"
 	"jighub/internal/histtexto"
 	"jighub/internal/jigd"
@@ -37,18 +38,19 @@ type textFileJSON struct {
 }
 
 type textChangeJSON struct {
-	Tx        uint64         `json:"tx"`
-	Agent     string         `json:"agent"`
-	Model     *string        `json:"model,omitempty"`
-	Human     *string        `json:"human,omitempty"`
-	Task      string         `json:"task,omitempty"`
-	Motive    string         `json:"motive,omitempty"`
-	CreatedAt *time.Time     `json:"created_at,omitempty"`
-	Effect    string         `json:"effect"` // added | removed | moved
-	Added     int            `json:"added"`
-	Removed   int            `json:"removed"`
-	Files     []textFileJSON `json:"files"`
-	MoreFiles int            `json:"more_files,omitempty"`
+	Tx         uint64         `json:"tx"`
+	Agent      string         `json:"agent"`
+	Model      *string        `json:"model,omitempty"`
+	Human      *string        `json:"human,omitempty"`
+	Task       string         `json:"task,omitempty"`
+	Motive     string         `json:"motive,omitempty"`
+	CreatedAt  *time.Time     `json:"created_at,omitempty"`
+	Effect     string         `json:"effect"` // added | removed | moved
+	Added      int            `json:"added"`
+	Removed    int            `json:"removed"`
+	Files      []textFileJSON `json:"files"`
+	MoreFiles  int            `json:"more_files,omitempty"`
+	signedJSON                // en lo unido desde una propuesta (firma.go)
 }
 
 type textNextJSON struct {
@@ -169,6 +171,12 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
+	proposed, err := autoria.Propuestos(r.Context(), a.d.Q, p.ID, q.Agent)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer el tronco.")
+		return
+	}
+	q.Proposed = proposed
 	res, err := histtexto.Walk(r.Context(), a.t.JD, p.JigdProject, q)
 	if err != nil {
 		if errors.Is(err, r.Context().Err()) {
@@ -197,6 +205,7 @@ func (a *API) textHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out.Changes = append(out.Changes, j)
 	}
+	signRows(r.Context(), a, p.ID, out.Changes, func(c *textChangeJSON) shown { return shown{c.Tx, &c.Agent, &c.Motive, &c.signedJSON} })
 	if res.Stop == histtexto.StopMore {
 		out.Next = &textNextJSON{Ref: res.NextTx, Path: res.NextPath}
 	}

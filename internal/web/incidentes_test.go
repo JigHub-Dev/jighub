@@ -168,6 +168,10 @@ func TestRetenidoSeEnsena(t *testing.T) {
 		"Reversiones retenidas", "carla", "pkg::TestDuda", "nadie más puede confirmar", "segundo runner", "@5, y una rotura nueva",
 		`href="/equipo/jig/cambio/5/revertir"`, "jig revert @5", "jig verify --dismiss @5", "1 cambio sin revertir",
 	)
+	// El alcance del verde se dice en español, como el de cada corrida.
+	mustContain(t, "alcance del verde", body(e.get(t, "/equipo/jig/verificacion")), "<small>completa · ")
+	// Su página no lo da por «sin probar»: las pruebas corrieron y fallaron.
+	mustContain(t, "cambio retenido en rojo", body(e.get(t, "/equipo/jig/cambio/5")), "en rojo", "el servidor no lo revierte solo")
 }
 
 func TestIncidentDetailClosedTimeline(t *testing.T) {

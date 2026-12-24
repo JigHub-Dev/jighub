@@ -67,7 +67,7 @@ func (a *API) closeTie(w http.ResponseWriter, r *http.Request, cp conv.Project, 
 	}
 	k := slices.IndexFunc(lands, func(l issues.LandLink) bool { return canCloseFor(l) && l.Tx == tx && l.Project == project })
 	if k < 0 {
-		return no(http.StatusUnprocessableEntity, "invalid", "@"+strconv.FormatUint(tx, 10)+" no es un cambio con el que cerrar este issue: en lands tiene que salir con not_closed.")
+		return no(http.StatusUnprocessableEntity, "invalid", "@"+strconv.FormatUint(tx, 10)+" no es un cambio con el que cerrar este issue: solo vale uno que su ficha diga que no lo cerró (en la API y el MCP, los de lands que traen not_closed).")
 	}
 	land := lands[k].ProjectID
 	return func(ctx context.Context, actor conv.Actor) error {

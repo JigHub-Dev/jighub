@@ -3,7 +3,7 @@
 #   ./deploy/instalar.sh                  de cero a «abre /registro y crea al dueño» en un comando
 #   docker compose up -d                  arranque normal después de la primera vez
 #
-# Variables: deploy/.env.example (instalar.sh crea .env con secretos nuevos). Guía: docs/DESPLIEGUE.md.
+# Variables: deploy/.env.example (instalar.sh crea .env con secretos nuevos).
 # La imagen de jigd (JIGD_IMAGE) no se construye aquí: jig aún no publica la suya. `deploy/construir-jigd.sh` la compila desde el
 # código de jig; con una imagen publicada solo hay que apuntar JIGD_IMAGE a ella.
 # Las imágenes locales se llaman `localhost/jighub/…`: así ni `docker compose pull` ni un arranque sin construir las buscan en
@@ -91,6 +91,9 @@ services:
       JIGD_TRUSTED_PROXIES: ${JIGD_TRUSTED_PROXIES:-}
       JIGHUB_MAX_FILES: ${JIGHUB_MAX_FILES:-15000}
       JIGHUB_LAND_MAX_MB: ${JIGHUB_LAND_MAX_MB:-128}
+      JIGD_DISK_FULL_FILE: ${JIGD_DISK_FULL_FILE:-}   # freno de disco de jigd y topes de subidas a medias (deploy/.env.example)
+      JIGD_HISTORY_PENDING_MB: ${JIGD_HISTORY_PENDING_MB:-}
+      JIGD_STAGING_SLACK_MB: ${JIGD_STAGING_SLACK_MB:-}
     volumes:
       - jigd-data:/data
     ports:

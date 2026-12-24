@@ -31,7 +31,7 @@ var mailKindLabels = map[notify.Kind]string{
 	notify.KindTaskHold:   "Tareas que esperan aprobación",
 	notify.KindTaskFailed: "Tareas que fallan",
 	notify.KindQueue:      "Issues que agotan sus intentos en la cola de agentes",
-	notify.KindAgentLimit: "Agentes parados por un tope",
+	notify.KindAgentLimit: "Paradas de agentes (de una persona o por un tope)",
 	notify.KindAgentStuck: "Un agente tuyo dice que está atascado",
 	notify.KindBudget:     "Presupuesto de tokens cerca del tope o agotado",
 	notify.KindHistory:    "Historia de git subida",

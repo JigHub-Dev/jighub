@@ -104,9 +104,11 @@ templ IssueListView(vm vbase.IssueListVM) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Preguntas", Href: vm.Proj.Base() + "/preguntas"})
 					}
 					if vm.User != nil && vm.Perms.Admin {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Importar issues", Href: vm.Base + "/importar", Icon: "arrow-down"})
-						if !vm.AnyIssue {
-							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Traer de otro jighub", Href: vm.Base + "/importar-jighub", Icon: "arrow-down"})
+						if !vm.ProjectArchived() {
+							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Importar issues", Href: vm.Base + "/importar", Icon: "arrow-down"})
+							if !vm.AnyIssue {
+								@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Traer de otro jighub", Href: vm.Base + "/importar-jighub", Icon: "arrow-down"})
+							}
 						}
 						if vm.AnyIssue {
 							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Exportar", Href: vm.Base + "/exportar"})
@@ -136,7 +138,14 @@ templ IssueListView(vm vbase.IssueListVM) {
 			if !vm.AnyIssue {
 				@ui.EmptyState("Todavía no hay issues", "Sirven para anotar fallos e ideas y asignarlos a una persona o a un agente. Si un cambio dice «fixes #N», "+FixesCierra(vm.Prueba)+".", issueNewAction(vm))
 			} else {
-				<form class="iss-lista" method="post" action={ templ.SafeURL(vm.Base + "/lote") }>
+				// Sin triaje (o archivado) no hay lote que enviar: la lista no es un formulario que se rechace.
+				<form
+					class="iss-lista"
+					if vm.Perms.Triage {
+						method="post"
+						action={ templ.SafeURL(vm.Base + "/lote") }
+					}
+				>
 					<input type="hidden" name="volver" value={ bulkReturn(vm) }/>
 					<div class="iss-cab">
 						if vm.Perms.Triage {
@@ -872,6 +881,7 @@ templ IssuePageView(vm vbase.IssueVM) {
 							<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Cambiar el título</span></summary>
 							<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/titulo") }>
 								<input type="hidden" name="volver" value={ vm.Base }/>
+								<input type="hidden" name="titulo_antes" value={ vm.Issue.Title }/>
 								<label class="sr" for="iss-nuevo-titulo">Título</label>
 								<input class="entrada" id="iss-nuevo-titulo" name="titulo" type="text" value={ vm.Issue.Title } required maxlength="200"/>
 								<div class="form-acciones"><button class="btn btn-primario btn-pequeno" type="submit">Guardar título</button></div>
@@ -1548,7 +1558,7 @@ templ issuePinForm(vm vbase.IssueVM) {
 // issueSubscriptionPanel dice si quien mira recibe los avisos del issue y deja suscribirse o silenciar. Quien comenta, abre, es
 // asignado o es mencionado queda suscrito solo; el silencio no lo deshace nada automático.
 templ issueSubscriptionPanel(vm vbase.IssueVM) {
-	if vm.User != nil {
+	if vm.User != nil && !vm.ProjectArchived() {
 		<section class="caja" id="avisos">
 			<header class="caja-cab"><h2>Avisos</h2></header>
 			<div class="caja-cuerpo">
@@ -1580,10 +1590,14 @@ templ issueSubscriptionPanel(vm vbase.IssueVM) {
 
 // issueComposer: comentar, y cerrar o reabrir con el mismo formulario.
 templ issueComposer(vm vbase.IssueVM) {
-	if vm.User == nil {
+	if vm.ProjectArchived() {
+		<p class="composer-nota mut">Este proyecto está archivado: no admite comentarios.</p>
+	} else if vm.User == nil {
 		<p class="composer-nota"><a href="/entrar">Entra</a> para comentar en este issue.</p>
 	} else if !vm.Perms.Comment {
-		<p class="composer-nota mut">Tu rol en este proyecto no permite comentar.</p>
+		if vm.Proj == nil || !vbase.Blocked(ctx, vm.Proj.Project.ID) {
+			<p class="composer-nota mut">Tu rol en este proyecto no permite comentar.</p>
+		}
 	} else if vm.Issue.Locked && !vm.Perms.Triage {
 		<p class="composer-nota">@ui.Icon("lock") La conversación está bloqueada{ lockWhy(vm.Issue) }. Solo quien mantiene el proyecto puede comentar.</p>
 		if vm.AuthorNote != "" {
@@ -2161,6 +2175,10 @@ templ MilestonesView(vm MilestonesVM) {
 					<header class="caja-cab"><h2>{ milestoneFormTitle(vm) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form" method="post" action={ templ.SafeURL(milestoneFormAction(vm)) }>
+							if vm.Edit != nil {
+								<input type="hidden" name="titulo_antes" value={ milestoneSeen(vm)[0] }/>
+								<input type="hidden" name="descripcion_antes" value={ milestoneSeen(vm)[1] }/>
+							}
 							<div class="campo">
 								<label for="hito-titulo">Título</label>
 								<input class="entrada" id="hito-titulo" name="titulo" type="text" required maxlength="80" autocomplete="off" value={ milestoneField(vm, "t") }/>
@@ -2206,6 +2224,13 @@ func milestoneFormAction(vm MilestonesVM) string {
 		return vm.Base + "/hitos/" + vm.Edit.ID.String() + "/editar"
 	}
 	return vm.Base + "/hitos"
+}
+
+func milestoneSeen(vm MilestonesVM) [2]string {
+	if vm.Seen != nil {
+		return *vm.Seen
+	}
+	return [2]string{vm.Edit.Title, vm.Edit.Description}
 }
 
 func milestoneField(vm MilestonesVM, f string) string {

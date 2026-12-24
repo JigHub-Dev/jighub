@@ -10,6 +10,9 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"jighub/internal/declarado"
+	"jighub/internal/enclaro"
 )
 
 type shippedInput struct {
@@ -43,15 +46,22 @@ func (s *session) changeMissing(ctx context.Context, in shippedInput) (string, e
 			Environment string `json:"environment"`
 			Has         bool   `json:"has"`
 		} `json:"environments"`
-		Missing    []string `json:"missing"`
-		Incomplete []string `json:"incomplete"`
+		Missing          []string `json:"missing"`
+		Incomplete       []string `json:"incomplete"`
+		declarado.Campos          // solo en un cambio subido con jig
 	}
 	n := strconv.FormatUint(in.Change, 10)
 	if err := s.get(ctx, base+"/changes/"+n+"/missing", &d); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	t.line("@%s: verificación %s, %s.", n, t.inline(d.Verification, 20), map[bool]string{true: "revisado por una persona", false: "sin visto bueno de una persona (no bloquea)"}[d.Reviewed])
+	t.line("@%s: %s, %s.", n, t.inline(enclaro.Verificacion(d.Verification), 40), map[bool]string{true: "revisado por una persona", false: "sin visto bueno de una persona (no bloquea)"}[d.Reviewed])
+	if d.Verification == "declared" {
+		t.line("Declarado: %s. Este servidor no lo ha probado.", declarado.Aviso)
+	}
+	if f := d.Faltan(); len(f) > 0 {
+		t.line("Del origen falta: %s.", strings.Join(f, ", "))
+	}
 	t.open() // nombres de comprobaciones, cuentas, versiones y entornos
 	if d.Release != "" {
 		t.line("Primera versión que lo incluye: %s", t.inline(d.Release, 100))

@@ -55,7 +55,7 @@ templ BoardsListView(vm BoardsVM) {
 			if vm.CanCreate {
 				<div class="tb-dialogo" id="nuevo-tablero" popover role="dialog" aria-labelledby="nuevo-tablero-t">
 					<h2 id="nuevo-tablero-t">Nuevo tablero</h2>
-					<form class="form" method="post" action={ templ.SafeURL(vm.Base) }>
+					<form class="form" method="post" action={ templ.SafeURL(vm.Base) } hx-sync="this:drop" hx-disinherit="hx-sync">
 						<div class="campo">
 							<label for="tb-titulo">Título</label>
 							<input class="entrada" id="tb-titulo" name="titulo" type="text" required maxlength="80" autocomplete="off" autofocus placeholder="Camino a la versión 1"/>
@@ -1394,6 +1394,8 @@ templ BoardSettingsView(vm BoardSettingsVM) {
 				<div class="caja-cuerpo">
 					<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
 						<input type="hidden" name="volver" value={ vm.Base + "/ajustes" }/>
+						<input type="hidden" name="titulo_antes" value={ vm.Board.Title }/>
+						<input type="hidden" name="descripcion_antes" value={ vm.Board.Description }/>
 						<div class="campo">
 							<label for="aj-titulo">Título</label>
 							<input class="entrada" id="aj-titulo" name="titulo" type="text" required maxlength="80" value={ vm.Board.Title } autocomplete="off"/>
@@ -1617,6 +1619,8 @@ templ fieldEditor(vm BoardSettingsVM, f boards.Field) {
 					<li>
 						<form class="tb-edit tb-edit-opcion" method="post" action={ templ.SafeURL(vm.Base + "/opciones/" + o.ID.String() + "/editar") }>
 							<input type="hidden" name="volver" value={ vm.Base + "/ajustes#campo-" + f.ID.String() }/>
+							<input type="hidden" name="nombre_antes" value={ o.Name }/>
+							<input type="hidden" name="descripcion_antes" value={ o.Description }/>
 							@ui.ColorDot(o.Color)
 							<label class="sr" for={ "on-" + o.ID.String() }>Nombre de la opción</label>
 							<input class="entrada" id={ "on-" + o.ID.String() } name="nombre" type="text" maxlength="40" required value={ o.Name }/>

@@ -4,10 +4,12 @@ package web
 // A un envío de htmx se le repite en la cabecera (envio.go): sin ella la página solo enseña «demasiadas peticiones».
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
 
+	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -38,6 +40,28 @@ func (l *limiter) oauthAllow(key string) (over string, retry time.Duration, ok b
 	}
 	over, retry = l.refusal(key, "peticiones de OAuth desde tu conexión")
 	return over, retry, false
+}
+
+// granted apunta un canje bueno: cuenta contra su cuenta y devuelve el cupo que tomó de la dirección. Si la cuenta ya
+// gastó el suyo, se queda en el de la dirección: nunca se niega una respuesta ya emitida.
+func granted(byIP, byAccount *limiter) func(context.Context, string, string) {
+	return func(ctx context.Context, ip, account string) {
+		if !byAccount.allow("cuenta:" + account) {
+			return
+		}
+		byIP.refund(ip)
+		tope.Proven(ctx, tope.ByBody, account)
+	}
+}
+
+// ownLimited frena por cuenta los pasos de quien ya entró (confirmar que es él, añadir una passkey), y dice si lo hizo.
+func (s *Server) ownLimited(w http.ResponseWriter, r *http.Request, u store.User) bool {
+	key := "cuenta:" + u.ID.String()
+	if s.limit.allow(key) {
+		return false
+	}
+	s.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": overRate(w, r, s.limit, key, "pasos con passkey con tu cuenta")})
+	return true
 }
 
 // rateReply prepara una respuesta 429: Retry-After con lo que falta (0: no se pone) y el motivo para htmx.

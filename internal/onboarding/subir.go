@@ -12,7 +12,8 @@ import (
 func PushSteps(remote, jigdProject string) []Step {
 	return []Step{
 		{Title: "Mira qué va a subir", Command: pushCommand(remote, jigdProject, "--dry-run"),
-			Note: "Desde tu proyecto de jig. No sube nada: da un informe y su id. Se sube todo, con los filtros fijos de claves."},
+			Note: "Desde tu proyecto de jig. ¿Tu carpeta no usa ningún control de versiones? Antes, dentro de ella: jig init --project " +
+				ShellWord(jigdProject) + ". No sube nada: da un informe y su id. Se sube todo: los archivos de claves (.env y parecidos) pueden entrar, solo se quedan fuera los que frenen las reglas [scan] del proyecto."},
 		{Title: "Súbelo", Command: pushCommand(remote, jigdProject, "--confirm", "ID"),
 			Note: "Cambia ID por el del informe. Para subir cambios nuevos, la misma orden sin --confirm. El proyecto de jighub queda enlazado: " +
 				"solo recibe lo que subas así. Si contesta que el token no tiene el alcance, ejecuta jig login otra vez."},
@@ -29,6 +30,7 @@ func UploadStep(remote, jigdProject string) Step {
 	return Step{Title: "Sube tu repositorio",
 		Command: "jig --server " + ShellWord(remote) + " git upload . --project " + ShellWord(jigdProject),
 		Note: "Ejecútala dentro de la carpeta de tu repositorio. Sube la rama en la que estás; para otra, añade --branch nombre. " +
+			"Los archivos de claves (.env y parecidos) de tu historia pueden entrar, y esta orden no los nombra: solo se quedan fuera los que frenen las reglas [scan] del proyecto. " +
 			"Si acabas de crear el proyecto y contesta que el token no tiene el alcance, ejecuta jig login otra vez."}
 }
 

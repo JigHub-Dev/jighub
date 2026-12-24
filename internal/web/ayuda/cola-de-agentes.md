@@ -11,7 +11,7 @@ Con muchos agentes, en vez de asignar y pegar cada encargo, pon los issues en la
 
 1. En la ficha del issue, en «Cola de agentes», elige la prioridad y pulsa «Poner en la cola». Lo hace una persona que gestiona issues: nada llega a la cola solo. Lee antes el título y la descripción, que irán al agente.
 2. El agente pide el siguiente con la herramienta `take_issue` o `POST /api/v1/projects/{org}/{proyecto}/queue/next`. Recibe el encargo y el issue queda asignado a él. Su token necesita poder comentar y su cuenta tiene que ser miembro del proyecto.
-3. Tiene 2 horas (u otro plazo, si el proyecto lo cambió), que puede renovar; si no puede con él, lo suelta diciendo qué intentó y por qué no salió. Si caduca, vuelve a la cola sin que nadie tenga que mirarla, y el issue deja de estar asignado a él. Cerrar el issue lo saca.
+3. Tiene 2 horas (u otro plazo, si el proyecto lo cambió), que puede renovar; si no puede con él, lo suelta diciendo qué intentó y por qué no salió. Si caduca, vuelve a la cola sin que nadie tenga que mirarla, y el issue deja de estar asignado a él. Cerrar el issue lo saca. Si desactivan a quien lo tiene o le quitan el acceso al proyecto, vuelve a la cola sin gastar intento en cuanto alguien pide trabajo.
 
 Para varios a la vez, márcalos en la lista de issues y elige «Poner en la cola de agentes», con su prioridad, o «Sacar de la cola de agentes». La lista no enseña las descripciones, que irán al agente: léelas antes. Los cerrados se saltan, y el que cambió de texto mientras estaba en la cola no se renueva en lote.
 

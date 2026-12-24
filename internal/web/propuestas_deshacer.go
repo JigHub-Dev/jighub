@@ -23,6 +23,10 @@ func (s *Server) propUndo(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.propActionFail(w, r, ref, u, pr, err)
 		return
 	}
-	s.setFlash(w, "prop-deshacer")
+	if out.AlreadyOpen {
+		s.setFlash(w, "prop-ya-abierta")
+	} else {
+		s.setFlash(w, "prop-deshacer")
+	}
 	http.Redirect(w, r, ref.Base()+"/propuestas/"+strconv.Itoa(out.Number), http.StatusSeeOther)
 }

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // search_code: la búsqueda de texto en el código de todos los proyectos que el TOKEN alcanza. Es GET /api/v1/search/code, la
@@ -66,6 +68,7 @@ type searchProject struct {
 			Tx     uint64 `json:"tx"`
 			Agent  string `json:"agent"`
 			Motive string `json:"motive"`
+			firmado.Otros
 		} `json:"last"`
 	} `json:"files"`
 	MoreFiles int  `json:"more_files"`
@@ -223,7 +226,7 @@ func (t *text) searchProject(p searchProject, view *searchShow) {
 			continue
 		}
 		if f.Last != nil {
-			t.line("  último cambio @%d, %s: %s", f.Last.Tx, t.path(f.Last.Agent), clip(t.path(f.Last.Motive), searchLine))
+			t.line("  último cambio @%d, %s: %s", f.Last.Tx, t.path(f.Last.Junto(f.Last.Agent)), clip(t.path(f.Last.Motive), searchLine))
 		}
 		var hits []int // las coincidencias que se enseñan
 		for _, l := range f.Lines {

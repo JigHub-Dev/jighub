@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/autoria"
+	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/prevision"
 	"jighub/internal/vistazo"
@@ -109,7 +110,7 @@ func (a *API) swarm(w http.ResponseWriter, r *http.Request, c caller) {
 	haltReason := ""
 	switch halt, err := a.d.Q.GetProjectHalt(ctx, p.ID); {
 	case err == nil:
-		out.Halted, haltReason = true, halt.Reason
+		out.Halted, haltReason = true, claves.Redact(halt.Reason)
 	case !errors.Is(err, pgx.ErrNoRows):
 		out.Incomplete = append(out.Incomplete, "la parada")
 	}

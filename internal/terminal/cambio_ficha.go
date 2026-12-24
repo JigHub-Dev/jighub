@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"jighub/internal/declarado"
+	"jighub/internal/espera"
+	"jighub/internal/firmado"
 	"jighub/internal/terminalid"
 )
 
@@ -41,6 +43,7 @@ type cambioDetalle struct {
 		Verified   json.RawMessage `json:"verified"`
 		RevertedBy json.RawMessage `json:"reverted_by"`
 		ApprovedBy json.RawMessage `json:"approved_by"`
+		Warnings   []string        `json:"warnings"`
 	} `json:"server_saw"`
 	Files []struct {
 		Path string `json:"path"`
@@ -58,6 +61,7 @@ type cambioDetalle struct {
 	} `json:"jig_notes"`
 	Next             *string `json:"next_cursor"`
 	declarado.Campos         // solo en un cambio subido con jig
+	firmado.Otros            // en lo unido desde una propuesta
 }
 
 // paginasDeArchivos son las páginas de archivos que sigue «cambio ver»: 2000 archivos.
@@ -91,7 +95,7 @@ func (p *peticion) cambioEntero(ruta string, q url.Values) error {
 }
 
 func (p *peticion) cambioFicha(c cambioDetalle) {
-	quien := linea(c.Agent)
+	quien := linea(c.Junto(c.Agent))
 	if c.Human != "" && c.Human != c.Agent {
 		quien += " (de " + linea(c.Human) + ")"
 	}
@@ -117,7 +121,9 @@ func (p *peticion) cambioFicha(c cambioDetalle) {
 	if c.Reverts > 0 {
 		p.di("Deshace @%s.", n10(c.Reverts))
 	}
+	var revertidoEn uint64
 	if n, err := strconv.ParseUint(strings.TrimSpace(string(c.Saw.RevertedBy)), 10, 64); err == nil && n > 0 {
+		revertidoEn = n
 		p.di("Revertido por @%s: ya no está en la punta.", n10(n))
 		if t := p.valores["tronco"]; t == "" || t == "principal" {
 			p.di("Por qué, con el registro de la prueba: %s verificacion por-que %s --cambio @%s.", terminalid.Nombre, linea(p.args[0]), n10(c.Tx))
@@ -131,10 +137,21 @@ func (p *peticion) cambioFicha(c cambioDetalle) {
 	if k := c.Saw.Check; k != nil && k.Command != "" {
 		p.di("El servidor compiló antes de unirlo: %s", linea(k.Command))
 	}
-	if v := strings.TrimSpace(string(c.Saw.Verified)); v != "" && v != "null" {
+	for _, w := range c.Saw.Warnings {
+		p.di("Aviso al entrar: %s", linea(w))
+	}
+	// Un verde que ya lleva la reversión probó el árbol sin este cambio: no dice nada de él.
+	var verde struct {
+		GreenTx uint64 `json:"green_tx"`
+	}
+	_ = json.Unmarshal(c.Saw.Verified, &verde)
+	sinEl := revertidoEn != 0 && verde.GreenTx >= revertidoEn
+	if v := strings.TrimSpace(string(c.Saw.Verified)); !sinEl && v != "" && v != "null" {
 		p.di("Verificado por el servidor.")
-	} else if c.Origen == nil { // de lo declarado no se dice ni verde ni «sin verificar»
-		p.di("Sin verificar todavía.")
+	} else if revertidoEn == 0 && c.Origen == nil && p.retenidoEnRojo(c.Tx) {
+		p.di("En rojo: falló las pruebas y el servidor no lo revierte solo; lo decide quien puede entrar cambios. Lo que dijeron: %s verificacion por-que %s --cambio @%s.", terminalid.Nombre, linea(p.args[0]), n10(c.Tx))
+	} else if revertidoEn == 0 && c.Origen == nil { // de lo declarado no se dice ni verde ni «sin verificar»
+		p.di("Sin verificar todavía. Si las pruebas ya corrieron, lo que dijeron: %s verificacion por-que %s --cambio @%s.", terminalid.Nombre, linea(p.args[0]), n10(c.Tx))
 	}
 	var aprobo string
 	if json.Unmarshal(c.Saw.ApprovedBy, &aprobo) == nil && aprobo != "" {
@@ -162,4 +179,27 @@ func (p *peticion) cambioFicha(c cambioDetalle) {
 	if c.URL != "" {
 		p.di("%s", linea(c.URL))
 	}
+}
+
+// retenidoEnRojo dice si el verificador sospecha de @tx, que sigue rompiendo las pruebas, y lo deja a una persona. Solo en
+// principal; si no se puede saber, no.
+func (p *peticion) retenidoEnRojo(tx uint64) bool {
+	if t := p.valores["tronco"]; t != "" && t != "principal" {
+		return false
+	}
+	base, err := p.proyecto(0)
+	if err != nil {
+		return false
+	}
+	datos, err := p.api(http.MethodGet, base+"/verification", nil, nil)
+	var x espera.Verificacion
+	if err != nil || json.Unmarshal(datos, &x) != nil {
+		return false
+	}
+	for _, h := range x.Held {
+		if h.Tx == tx && h.StillRed {
+			return true
+		}
+	}
+	return false
 }

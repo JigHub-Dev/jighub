@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,8 @@ type Client struct {
 
 	wait      time.Duration // cuánto se espera a un jigd que se reinicia (WaitFor, reintentos.go)
 	downSince atomic.Int64  // desde cuándo no contesta (UnixNano; 0, contesta)
+	answered  atomic.Int64  // cuándo contestó por última vez (UnixNano; timing.go)
+	stalledAt atomic.Int64  // cuándo una llamada agotó su plazo sin que contestara a nadie entretanto
 	pause     time.Duration // primera pausa ante un `Busy` sin plazo (RetryPause, limite.go); 0: limitedPause
 
 	held atomic.Pointer[map[string]bool] // nombres que no se tocan (en_duda.go)
@@ -64,6 +67,9 @@ type Client struct {
 
 	// Guard, si se pone antes de usar el cliente, puede impedir un `land` o un `graft` (guardia.go).
 	Guard Guard
+	// Hold, si no es nil, aparta sitio antes de un `land` o un `graft` en `principal` y lo suelta cuando jig contesta (topes
+	// por agente). Un error lo impide.
+	Hold func(ctx context.Context, project string) (release func(), err error)
 }
 
 // Key distingue a este cliente de otro en lo que se guarde de sus respuestas.
@@ -163,12 +169,19 @@ type response struct {
 
 // call envía una operación y decodifica `result` en out (puede ser nil). Call (metricas.go) lo envuelve para medir.
 func (c *Client) call(ctx context.Context, op string, args map[string]any, out any) error {
-	return outdated(c.sendWaiting(ctx, op, args, out))
+	err := c.sendWaiting(ctx, op, args, out)
+	noteSent(ctx, err)
+	return outdated(err)
 }
 
 // send es el viaje de ida y vuelta, por el socket o por la red.
 func (c *Client) send(ctx context.Context, op string, args map[string]any, out any) error {
-	return quiza(op, c.sendOnce(ctx, op, args, out))
+	err := c.sendOnce(ctx, op, args, out)
+	var je *Error
+	if err == nil || errors.As(err, &je) && !errors.Is(err, ErrUnavailable) {
+		c.answered.Store(time.Now().UnixNano())
+	}
+	return quiza(op, err)
 }
 
 func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, out any) error {
@@ -180,9 +193,18 @@ func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, o
 		args = map[string]any{}
 	}
 	args = withTrunkArg(ctx, op, args)
+	if readOnlyOps[op] && (hung(ctx) || c.stalled()) { // ya se esperó en balde (timing.go)
+		return sinRespuesta(os.ErrDeadlineExceeded)
+	}
 	defer timingStart(ctx)()
+	outer, t0 := ctx, time.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.timeoutFor(op))
 	defer cancel()
+	// Se mira el reloj y no ctx: el plazo del socket puede saltar antes que el del contexto.
+	defer func() {
+		noteHung(outer, t0, c.timeoutFor(op))
+		c.noteStall(t0, c.timeoutFor(op))
+	}()
 	id := c.requestID(ctx)
 	if c.net != nil {
 		return c.net.call(ctx, op, args, id, out)

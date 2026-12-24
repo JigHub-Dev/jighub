@@ -110,6 +110,9 @@ spec:
             - { name: JIGD_JWKS_MODE, value: file }
             - { name: JIGD_JWKS_FETCH, value: "http://127.0.0.1:8080/.well-known/jwks.json" }
             - { name: JIGD_TRUSTED_PROXIES, value: {{ .Values.jigdTrustedProxies | default "" | quote }} }
+            {{- with .Values.jigdDiskFullFile }}
+            - { name: JIGD_DISK_FULL_FILE, value: {{ . | quote }} }
+            {{- end }}
             {{- with .Values.maxFiles }}
             - { name: JIGHUB_MAX_FILES, value: {{ . | int64 | quote }} }
             {{- end }}

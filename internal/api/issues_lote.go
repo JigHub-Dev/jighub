@@ -210,6 +210,7 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 	value := strings.TrimSpace(in.Value)
 	var dest store.Project
 	if in.Action == "transfer" {
+		value = slugInOrg(org.Slug, value)
 		if value == "" {
 			failDetails(w, http.StatusUnprocessableEntity, "invalid", "Falta value: el proyecto al que se mueven.",
 				campoerr.Dato{Field: "value", Expected: "el slug del proyecto de destino"})

@@ -17,6 +17,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
@@ -49,7 +50,7 @@ func (s *Server) swarmHaltState(ctx context.Context, p store.Project) vbase.Swar
 		}
 		return vbase.SwarmHaltVM{}
 	}
-	return vbase.SwarmHaltVM{Halted: true, Reason: h.Reason, By: h.ByHandle, Since: vbase.FechaHora(h.HaltedAt.Time)}
+	return vbase.SwarmHaltVM{Halted: true, Reason: claves.Redact(h.Reason), By: h.ByHandle, Since: vbase.FechaHora(h.HaltedAt.Time)}
 }
 
 func (s *Server) swarmHalt(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {

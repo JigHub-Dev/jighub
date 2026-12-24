@@ -33,9 +33,10 @@ SELECT EXISTS (SELECT 1 FROM project_reservations
     WHERE expires_at > now() AND ((org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text)) OR jigd_project = sqlc.arg(jigd_project)))::boolean AS live;
 
 -- La reserva viva de esta misma copia (persona, origen y nombre): la dejó un intento cortado a medias y la cola espera a que venza.
+-- El nombre en jig no cuenta: pudo ser otro que el preferido.
 -- name: OwnCopyReservationLive :one
 SELECT EXISTS (SELECT 1 FROM project_reservations
-    WHERE expires_at > now() AND org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text) AND jigd_project = sqlc.arg(jigd_project) AND requested_by = sqlc.arg(requested_by) AND origin_project_id = sqlc.arg(origin_project_id))::boolean AS live;
+    WHERE expires_at > now() AND org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text) AND requested_by = sqlc.arg(requested_by) AND origin_project_id = sqlc.arg(origin_project_id))::boolean AS live;
 
 -- name: ListReservedJigdNames :many
 SELECT jigd_project FROM project_reservations;

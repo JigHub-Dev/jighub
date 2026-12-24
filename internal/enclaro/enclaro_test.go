@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"jighub/internal/authz"
+	"jighub/internal/conv"
 	"jighub/internal/enclaro"
 	"jighub/migrations"
 )
@@ -178,6 +179,16 @@ func TestLaSalidaParaPersonasNoEnsenaCodigos(t *testing.T) {
 				}
 				return true
 			})
+		}
+	}
+}
+
+// Los avisos de lo que sigues no salen con su código en jh ni en MCP.
+func TestLosAvisosDeLoQueSiguesSeDicenEnEspanol(t *testing.T) {
+	for _, clase := range []string{conv.NoticeFollowComment, conv.NoticeFollowVersion, conv.NoticeFollowMerged,
+		conv.NoticeFollowClosed, conv.NoticeFollowApproved, conv.NoticeFollowChanges, "follow_discussion"} {
+		if got := enclaro.Aviso(clase); got == clase {
+			t.Errorf("%s sale tal cual", clase)
 		}
 	}
 }

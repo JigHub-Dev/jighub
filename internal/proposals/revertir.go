@@ -48,6 +48,9 @@ func undoFile(ctx context.Context, before, after, now file) (want file, change, 
 
 // ProposeRevert abre una propuesta que deshace la propuesta unida number. reason es el porqué y puede ir vacío.
 func (s *Service) ProposeRevert(ctx context.Context, p store.Project, u store.User, number int, reason string) (Proposal, error) {
+	if err := s.TakesNew(ctx, p); err != nil {
+		return Proposal{}, err
+	}
 	if err := s.braked(ctx, p, u.ID, u.Kind); err != nil {
 		return Proposal{}, err
 	}

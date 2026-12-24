@@ -65,3 +65,21 @@ func TestExplorarParaTi(t *testing.T) {
 		t.Errorf("pidió: %v", pedido)
 	}
 }
+
+// Sin filtros, una lista vacía no es «con ese filtro no hay»: puede haber proyectos públicos que no pidieron salir.
+func TestExplorarVacioSinFiltrosNoCulpaAUnFiltro(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[],"next_cursor":null}`))
+	}))
+	defer srv.Close()
+	dir := conSesion(t, srv.URL)
+	for _, args := range [][]string{{"explorar"}, {"explorar", "--orden", "nuevos"}} {
+		if _, out, errs := correr(dir, args...); !strings.Contains(out, "pidió salir en Explorar") {
+			t.Errorf("%v: %s %s", args, out, errs)
+		}
+	}
+	if _, out, errs := correr(dir, "explorar", "--tema", "go"); !strings.Contains(out, "con ese filtro") {
+		t.Errorf("con filtro: %s %s", out, errs)
+	}
+}

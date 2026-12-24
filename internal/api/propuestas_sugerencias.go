@@ -73,7 +73,7 @@ type applySuggestionsIn struct {
 func (a *API) failSuggestion(w http.ResponseWriter, err error) {
 	var no *escritura.Refusal
 	if errors.As(err, &no) {
-		failDetails(w, no.Status, no.Code, no.Msg, commitProblems{Paths: no.Paths})
+		failDetails(w, no.Status, no.Code, no.Msg, commitProblems{Paths: no.Paths, Problems: no.Problems})
 		return
 	}
 	a.failProp(w, err)
@@ -111,7 +111,7 @@ func (a *API) propUpdate(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	org, p, _, _ := a.projectFor(w, r, c)
 	if !a.can(r.Context(), c, authz.ProjectPropose, p) || !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if !a.gateBlocked(w, r, c, p) {
@@ -125,7 +125,7 @@ func (a *API) propUpdate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if in.Version <= 0 {
@@ -204,7 +204,7 @@ func (a *API) propApplySuggestions(w http.ResponseWriter, r *http.Request, c cal
 	}
 	org, p, cp, _ := a.projectFor(w, r, c)
 	if !a.can(r.Context(), c, authz.ProjectPropose, p) || !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if !a.gateBlocked(w, r, c, p) {
@@ -218,7 +218,7 @@ func (a *API) propApplySuggestions(w http.ResponseWriter, r *http.Request, c cal
 		return
 	}
 	if !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if in.Version <= 0 {

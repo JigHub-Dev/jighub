@@ -98,7 +98,7 @@ func orgSwarmWaiting(p panorama.Project) string {
 	}
 	out := orgSwarmJoin(questions,
 		orgSwarmCount(p.Approvals, "aprobación", "aprobaciones"),
-		orgSwarmCount(p.Held, "cambio en rojo sin revertir", "cambios en rojo sin revertir"),
+		orgSwarmCount(p.Held, "cambio en rojo retenido", "cambios en rojo retenidos"),
 		orgSwarmCount(p.Deployments, "despliegue por aprobar", "despliegues por aprobar"),
 		orgSwarmCount(p.Budgets, "presupuesto agotado", "presupuestos agotados"),
 		orgSwarmCount(p.Scripts, "tarea por aprobar", "tareas por aprobar"),
@@ -124,7 +124,7 @@ func orgSwarmWorking(p panorama.Project) string {
 		halted = "enjambre parado"
 	}
 	if p.Taken+p.Free > 0 {
-		queue = "cola: " + strconv.Itoa(p.Taken) + " tomadas, " + strconv.Itoa(p.Free) + " esperando"
+		queue = "cola: " + vbase.Plural(p.Taken, "tomada", "tomadas") + ", " + strconv.Itoa(p.Free) + " esperando"
 	}
 	if p.Paused {
 		paused = "reparto pausado"

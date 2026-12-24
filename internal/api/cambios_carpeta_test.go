@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"jighub/internal/store"
@@ -9,7 +10,13 @@ import (
 
 func TestCambiosDeUnaCarpeta(t *testing.T) {
 	f := setup(t)
-	f.withTools(t)
+	var borrada atomic.Bool // la carpeta deja de estar en la punta; las rutas solo se registran una vez
+	f.withToolsJig(t, func(op string, args map[string]any) (any, string) {
+		if op == "cat" && borrada.Load() {
+			return nil, "NotFound"
+		}
+		return jigHandler(op, args)
+	})
 	ctx := context.Background()
 	f.seedTrunk(t, f.pub, 5) // pares de «otro», impares de «claude-ana»
 	touched := map[int64]string{1: "src/a.go", 2: "docs/x.md", 3: "src/sub/b.go", 4: "srcfoo", 5: "docs/y.md"}
@@ -49,5 +56,10 @@ func TestCambiosDeUnaCarpeta(t *testing.T) {
 	}
 	if got := txs("?path=nada/"); len(got) != 0 {
 		t.Errorf("carpeta sin cambios: %v", got)
+	}
+	// Una carpeta que ya no está en la punta se reconoce por el índice, también sin «/».
+	borrada.Store(true)
+	if got := txs("?path=docs"); len(got) != 2 || got[0] != 5 || got[1] != 2 {
+		t.Errorf("docs borrada: %v", got)
 	}
 }

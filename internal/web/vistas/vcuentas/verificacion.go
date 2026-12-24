@@ -31,10 +31,14 @@ type RetenidoVM struct {
 	Motive     string
 	CanAct     bool
 	RevertHref string // vacío si aquí no se puede revertir desde la web
+	Back       string // ya revertido y vuelto en parte (enclaro.Volvio); vacío si sigue sin revertir
 }
 
 // Why dice por qué quedó retenido, según lo que dijo jig.
 func (h RetenidoVM) Why() string {
+	if h.Back != "" {
+		return "Este cambio " + h.Back + "."
+	}
 	said := strings.Join(h.Said, "\n")
 	switch {
 	case strings.Contains(said, "solo cambia jig.toml"):

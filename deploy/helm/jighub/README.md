@@ -2,7 +2,7 @@
 
 **Estado: validado, sin instalar.** `helm lint --strict` y `helm template` pasan con los valores por omisión y con todo activado, los manifiestos
 validan contra los esquemas de Kubernetes 1.31 (`kubeconform`) y el PrometheusRule con `promtool` (helm 4.3, 2026-12-21). No se ha instalado en
-ningún clúster: el camino probado de punta a punta es `docker-compose.yml` (ver `docs/DESPLIEGUE.md`).
+ningún clúster: el camino probado de punta a punta es `docker-compose.yml`.
 
 ## Qué crea
 
@@ -76,7 +76,8 @@ clúster no se ha probado. La base se describe con `backup.database.*` y no con 
 **Restaurar** es igual que en compose: `--set restore.enabled=true` y `kubectl exec -it <release>-restaurar -- restore.sh /backups/jighub-<UTC>`.
 Córrelo con terminal (`-it`): antes de tocar nada dice qué se pierde y desde qué hora, y pide escribir `perder desde AAAA-MM-DD HH:MM`; sin respuesta, no cambia nada.
 También enseña los proyectos borrados que quedarían cerrados; `--salvar <identificador> --por <tu usuario>` recupera uno.
-Ver `docs/DESPLIEGUE.md`, sección 4. El pod lo pone el chart con `restore.enabled=true`.
+El pod lo pone el chart con `restore.enabled=true`; al terminar, vuelve a `--set restore.enabled=false` y todo arranca otra vez. El usuario de
+`backup.database` tiene que poder borrar y crear la base (`CREATEDB` y ser su dueño).
 
 **Restauración de prueba.** Tras el respaldo diario, cada `backup.restoreTestDays` (7), se restaura aparte la copia más nueva y
 se tira; el resultado sale en `/admin/respaldos`. El usuario de PostgreSQL necesita `CREATEDB`.

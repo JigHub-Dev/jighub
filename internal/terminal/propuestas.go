@@ -16,20 +16,22 @@ type propuesta struct {
 	// MyReviewed es la última versión que revisó quien pregunta.
 	MyReviewed int `json:"my_reviewed_version"`
 	// Dropped, al subir una versión: lo que tocaba la anterior y la nueva ya no.
-	Dropped    []string `json:"dropped"`
-	Number     int      `json:"number"`
-	Title      string   `json:"title"`
-	HiddenText bool     `json:"hidden_text"`
-	State      string   `json:"state"`
-	Version    int      `json:"version"`
-	BaseTx     uint64   `json:"base_tx"`
-	Author     string   `json:"author"`
-	Files      int      `json:"files"`
-	Added      int      `json:"added"`
-	Removed    int      `json:"removed"`
-	MergedTx   uint64   `json:"merged_tx"`
-	Pending    string   `json:"pending_approval"`
-	Waits      bool     `json:"auto_merge_pending"`
+	Dropped []string `json:"dropped"`
+	// AlreadyOpen, al abrir: ya estaba abierta y no se abrió otra.
+	AlreadyOpen bool   `json:"already_open"`
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	HiddenText  bool   `json:"hidden_text"`
+	State       string `json:"state"`
+	Version     int    `json:"version"`
+	BaseTx      uint64 `json:"base_tx"`
+	Author      string `json:"author"`
+	Files       int    `json:"files"`
+	Added       int    `json:"added"`
+	Removed     int    `json:"removed"`
+	MergedTx    uint64 `json:"merged_tx"`
+	Pending     string `json:"pending_approval"`
+	Waits       bool   `json:"auto_merge_pending"`
 	// Review y Check vienen en las listas; Versions, en el detalle.
 	Review    string               `json:"review"`
 	Check     string               `json:"check"`
@@ -662,6 +664,11 @@ func (p *peticion) propuestaAbrir() error {
 		return conDetalle(err)
 	}
 	if err := pintarRespuesta(p, datos, func(x propuesta) {
+		if x.AlreadyOpen {
+			p.di("Ya estaba abierta la propuesta #%d, versión %d, con esto mismo: no se abrió otra. %s", x.Number, x.Version, linea(x.URL))
+			p.sigueMiPropuesta(linea(p.args[0]), x.Number)
+			return
+		}
 		p.di("Abierta la propuesta #%d, versión %d: %s", x.Number, x.Version, linea(x.URL))
 		proyecto := linea(p.args[0])
 		p.sigueMiPropuesta(proyecto, x.Number)
@@ -763,6 +770,7 @@ func (p *peticion) propuestaUnir() error {
 		Note     string    `json:"fixes_note"`
 		Next     string    `json:"next"`
 		Proposal propuesta `json:"proposal"`
+		Warnings []string  `json:"warnings"`
 	}
 	return hecho(p, http.MethodPost, ruta+"/merge", nil, in, func(u union) {
 		if u.Pending {
@@ -772,6 +780,9 @@ func (p *peticion) propuestaUnir() error {
 			}
 		} else {
 			p.di("Unida en @%d.", u.Tx)
+		}
+		for _, w := range u.Warnings {
+			p.di("Aviso: %s", linea(w))
 		}
 		if u.Note != "" {
 			p.di("%s", linea(u.Note))

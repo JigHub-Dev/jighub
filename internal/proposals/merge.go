@@ -20,6 +20,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/filtro"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -431,6 +432,8 @@ type MergeResult struct {
 	Detail  string // para mostrar (p. ej. el id de aprobación)
 	// SinCheck es por qué entró sin `check` (jigd.Landed.CheckSkipped).
 	SinCheck string
+	// Warnings son los avisos de [scan] de lo que se unió: quien une tiene que verlos.
+	Warnings []string
 }
 
 // Merge une la propuesta: la entra en el tronco como un solo @N con la autoría delegada de jig (P3.1): el autor del registro es
@@ -603,6 +606,12 @@ func (s *Service) mergeByGraft(ctx context.Context, p store.Project, base string
 	}
 	motive := fmt.Sprintf("Unir %s (propuesta #%d de @%s, unida por @%s)", mark, pr.Number, pr.Author.Handle, merger.Handle) // sin el título: jig no se reescribe
 	clashes := m.clashes()
+	var written []string
+	for _, it := range m.items {
+		if it.action == actWrite {
+			written = append(written, it.change.Path)
+		}
+	}
 	m = mergePlan{} // el injerto no manda archivos: lo cargado se suelta antes de esperarlo
 	tope.Heavy.Yield(ctx, waitWeight(0))
 	ctx, cancel := jigd.Uncut(ctx)
@@ -624,7 +633,33 @@ func (s *Service) mergeByGraft(ctx context.Context, p store.Project, base string
 	if err := s.afterMerge(ctx, p, merger, pr, g.Tx, map[string]any{"trunk": row.Name}); err != nil {
 		return MergeResult{Tx: g.Tx}, err
 	}
-	return MergeResult{Tx: g.Tx, SinCheck: g.CheckSkipped}, nil
+	return MergeResult{Tx: g.Tx, SinCheck: g.CheckSkipped, Warnings: s.trunkWarnings(ctx, p, row.Name, det.Tip, written)}, nil
+}
+
+// trunkWarnings son los avisos con que la versión entró en su tronco corto, de las rutas que se unen: el injerto de jig no los
+// repite. Lo que no se pueda leer se anota y no falla una unión que ya entró.
+func (s *Service) trunkWarnings(ctx context.Context, p store.Project, trunk string, tip uint64, paths []string) []string {
+	j, ok := s.jig.(interface {
+		Show(context.Context, string, uint64) (jigd.Show, error)
+	})
+	if !ok {
+		return nil
+	}
+	var out []string
+	for tx := tip; tx >= 2 && tip-tx < 10; tx-- { // @1 es el origen del tronco; cada versión es un cambio más
+		sh, err := j.Show(jigd.WithTrunk(ctx, trunk), p.JigdProject, tx)
+		if err != nil {
+			slog.Warn("propuestas: no se pudieron leer los avisos del tronco corto", "proyecto", p.Slug, "tronco", trunk, "error", err)
+			break
+		}
+		for _, w := range filtro.Warnings(sh.ServerSaw.Warnings) {
+			about := func(path string) bool { return strings.HasPrefix(w, path+":") }
+			if slices.ContainsFunc(paths, about) && !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
 }
 
 // trunkMoved es la negativa cuando el tronco corto ya no tiene la versión que se revisó.
@@ -753,7 +788,7 @@ func (s *Service) mergeDirect(ctx context.Context, p store.Project, base string,
 	if err := s.afterMerge(ctx, p, merger, pr, landed.Tx, nil); err != nil {
 		return MergeResult{Tx: landed.Tx}, err
 	}
-	return MergeResult{Tx: landed.Tx, SinCheck: landed.CheckSkipped}, nil
+	return MergeResult{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.Warnings(landed.Warnings)}, nil
 }
 
 // afterMerge deja constancia en jighub de que la propuesta entró como @tx. extra se suma a los datos del evento de la conversación
@@ -859,11 +894,14 @@ func (s *Service) originNote(ctx context.Context, pr Proposal) string {
 // si el cambio entró, la propuesta queda unida con su @N (injerto, aviso a la autora y reputación, como al unirla); si se rechazó o
 // no pudo entrar, vuelve a quedar abierta con un evento en la conversación. Devuelve los números de las que cambiaron.
 func (s *Service) Reconcile(ctx context.Context, p store.Project) ([]int, error) {
-	rows, err := s.q.ListPendingProposals(ctx, p.ID)
-	if err != nil || len(rows) == 0 {
+	changed, err := s.lostMerges(ctx, p) // union_perdida.go
+	if err != nil {
 		return nil, err
 	}
-	var changed []int
+	rows, err := s.q.ListPendingProposals(ctx, p.ID)
+	if err != nil || len(rows) == 0 {
+		return changed, err
+	}
 	for _, row := range rows {
 		id := *row.PendingApproval
 		a, err := s.jig.Approval(ctx, p.JigdProject, id)

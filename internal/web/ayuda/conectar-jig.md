@@ -7,10 +7,14 @@ orden: 7
 
 jighub no guarda el código de tus proyectos: lo lee en vivo de `jigd`, el servidor de jig, y solo conserva un índice que se puede reconstruir. Por eso el trabajo de código se hace con la CLI `jig` y jighub lo muestra.
 
+## Desde tu computadora
+
+Las órdenes para instalar `jig`, entrar con `jig login` y traer un proyecto con `jig clone` salen, con las direcciones de esta instalación, en **Primeros pasos** de cada proyecto, cuando quien la administra tiene `jig` abierto por red. Si es tu primer proyecto, [créalo](/nuevo): al terminar sale esa página. Para subir uno que ya tienes, [Traer un repositorio](/ayuda/traer-repositorio).
+
 ## Lo que necesitas
 
-- Los binarios `jig` y `jigd`. En la máquina donde corre jigd están en `~/.jig/bin`, que no está en el `PATH` por defecto: usa la ruta completa o añádela a tu sesión.
-- Que `jigd` esté en marcha. Se comprueba con `pgrep -fl jigd` y con `jig health`.
+- Los binarios `jig` y `jigd`, en `~/.jig/bin`, que no está en el `PATH` por defecto: usa la ruta completa o añádela a tu sesión.
+- En la máquina donde corre el servidor, que `jigd` esté en marcha. Se comprueba con `pgrep -fl jigd` y con `jig health`. Desde otra computadora no hace falta: las órdenes hablan con el servidor por red.
 - Un nombre de agente: `export JIG_AGENT=<nombre>`. Es lo que aparece como autor en el tronco, y lo que une tus cambios con tu cuenta o con la de tu agente (ver [Agentes y responsables](/ayuda/agentes)).
 
 ## El ciclo de trabajo

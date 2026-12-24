@@ -31,6 +31,17 @@ type RevertirVM struct {
 	Files              []RevertirFile
 	// Blocked dice por qué aquí no se revierte solo (revisión exigida); vacío si se puede.
 	Blocked string
+	// Deletes son los archivos que la reversión quita: se enseñan antes de confirmar.
+	Deletes []string
+}
+
+// MaxDeletesListed es cuántos de los archivos que se borran se escriben antes de confirmar.
+const MaxDeletesListed = 20
+
+// shownDeletes parte la lista en lo que se escribe y cuántos quedan sin escribir.
+func shownDeletes(paths []string) ([]string, int) {
+	n := min(len(paths), MaxDeletesListed)
+	return paths[:n], len(paths) - n
 }
 
 // OpenFiles dice si los diffs salen desplegados: con pocos archivos.

@@ -583,7 +583,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 		return Verdict{}, fail("Es tu propuesta, o la de un agente tuyo: puedes comentarla, no dar el visto bueno ni pedir cambios.")
 	}
 	if related && in.Verdict == VerdictApprove {
-		return Verdict{}, fail("No puedes dar el visto bueno: tú, tu responsable o un agente vuestro pusisteis algo en esta propuesta. Puedes pedir cambios o comentar.")
+		return Verdict{}, fail("No puedes dar el visto bueno: tú, tu responsable o un agente vuestro pusisteis algo en esta propuesta. Puedes pedir cambios o comentar; si antes pediste cambios y ya están, retíralos («Retirar» en la web, «propuesta revisar --retirar» en jh).")
 	}
 	sub := Subject(s.cp(ctx, p), number)
 	if err := s.conv.Writable(ctx, sub); err != nil {

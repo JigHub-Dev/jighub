@@ -96,7 +96,7 @@ UPDATE release_assets SET state = 'ready', size = $2, sha256 = $3, storage_key =
 UPDATE release_assets SET state = 'failed', error = $2 WHERE id = $1;
 
 -- name: RevertedInRange :many
-SELECT t.of_tx FROM trunk_index t WHERE t.project_id = $1 AND t.kind = 'revert' AND t.of_tx > $2 AND t.of_tx <= $3
+SELECT t.of_tx FROM trunk_index t WHERE t.project_id = $1 AND (t.kind = 'revert' OR t.declared_at IS NOT NULL) AND t.of_tx > $2 AND t.of_tx <= $3
 UNION ALL
 SELECT u.of_tx FROM proposal_undos u WHERE u.project_id = $1 AND u.of_tx > $2 AND u.of_tx <= $3;
 
@@ -167,7 +167,7 @@ ORDER BY p.number;
 -- De esos nombres de agente o persona, los que ya habían entrado algo (o a quienes ya se les había unido una propuesta) antes de
 -- ese @N: para decir quién contribuye por primera vez.
 SELECT DISTINCT t.agent, coalesce(t.human, '')::text AS human FROM trunk_index t
-WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.kind = 'land' AND t.tx < sqlc.arg(before)::bigint
+WHERE t.project_id = sqlc.arg(project_id)::uuid AND (t.kind = 'land' OR t.declared_at IS NOT NULL AND t.of_tx IS NULL) AND t.tx < sqlc.arg(before)::bigint
   AND (t.agent = ANY(sqlc.arg(names)::text[]) OR t.human = ANY(sqlc.arg(names)::text[]))
 UNION
 SELECT pr.author_name, ''::text FROM proposals pr

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -220,5 +222,53 @@ func TestRetenerNoNiegaLoQueYaEstaba(t *testing.T) {
 		if err := s.CheckLand(ctx, jigd.LandInput{Project: "jig", Base: 1, Files: files}); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Un enlace simbólico no para la revisión: se mira su destino como texto, sin seguirlo, y se sigue con lo demás.
+func TestUnEnlaceNoParaLaRevision(t *testing.T) {
+	other := "gh" + "p_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3h2"
+	targets := map[any]string{"enlace": "a.go", "roto": fake}
+	link := func(op string, args map[string]any) (any, *jigd.Error, bool) {
+		target, ok := targets[args["path"]]
+		if op != "cat" || !ok {
+			return nil, nil, false
+		}
+		return map[string]any{"tx": args["tx"], "path": args["path"], "kind": "symlink", "target": target, "size": len(target)}, nil, true
+	}
+	s, p, _ := setupAnswer(t, link, map[string]string{"enlace": "a.go", "roto": fake, "z.go": "var t = \"" + other + "\"\n"})
+	scanAll(t, s, p)
+	var paths []string
+	for _, row := range findings(t, s, p) {
+		paths = append(paths, row.Path)
+	}
+	slices.Sort(paths)
+	if !slices.Equal(paths, []string{"roto", "z.go"}) {
+		t.Errorf("hallazgos en %v", paths)
+	}
+}
+
+// Un @N de muchos archivos se lee por tandas.
+func TestUnCambioGrandeSeLeePorTandas(t *testing.T) {
+	files := map[string]string{"src/clave.go": lines(0, 1)}
+	for i := range 40 {
+		files[fmt.Sprintf("docs/%02d.txt", i)] = fmt.Sprintf("nota %d\n", i)
+	}
+	var cats, batches atomic.Int64
+	s, p, _ := setupAnswer(t, func(op string, _ map[string]any) (any, *jigd.Error, bool) {
+		switch op {
+		case "cat":
+			cats.Add(1)
+		case "trunk_blobs":
+			batches.Add(1)
+		}
+		return nil, nil, false
+	}, files)
+	scanAll(t, s, p)
+	if rows := findings(t, s, p); len(rows) != 1 || rows[0].Path != "src/clave.go" {
+		t.Fatalf("hallazgos %+v", rows)
+	}
+	if cats.Load() != 0 || batches.Load() == 0 || batches.Load() > 3 {
+		t.Errorf("cat=%d trunk_blobs=%d", cats.Load(), batches.Load())
 	}
 }

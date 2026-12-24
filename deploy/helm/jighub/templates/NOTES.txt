@@ -25,7 +25,7 @@ Respaldos: CronJob «{{ .Release.Name }}-backup», «{{ .Values.backup.schedule 
   Lanzar uno ahora: kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ .Release.Name }}-backup {{ .Release.Name }}-backup-ahora
   Restaurar: helm upgrade con --set restore.enabled=true (para jighub y jigd y pone el pod «{{ .Release.Name }}-restaurar»),
   kubectl -n {{ .Release.Namespace }} exec -it {{ .Release.Name }}-restaurar -- restore.sh /backups/jighub-<UTC>, y después restore.enabled=false.
-  Detalle en docs/DESPLIEGUE.md, sección 4.
+  Detalle en deploy/helm/jighub/README.md, «Respaldos».
 {{- else }}
 
 Los respaldos programados están apagados (backup.enabled=false). Sin ellos no hay copia de la base ni del almacén de jigd: actívalos con

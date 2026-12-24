@@ -21,6 +21,9 @@ templ lastChangeLine(proj vbase.ProjectRef, lc *vbase.LastChange) {
 	if lc != nil {
 		<span class="ultimo">
 			@ui.Agent(lc.Agent)
+			if lc.Aparte != "" {
+				<span class="mut">{ lc.Aparte }</span>
+			}
 			<span class="ultimo-motivo" title={ lc.Motive }>{ lc.Motive }</span>
 			<a class="via-n" href={ templ.SafeURL(proj.TxHref(lc.Tx)) }>{ vbase.At(lc.Tx) }</a>
 			@ui.TimeEl(lc.At)
@@ -179,8 +182,16 @@ func lineTx(vm vbase.FileVM, i int) string {
 	return ""
 }
 
+// conAparte es el autor con lo que va a su lado (autoria.Firma).
+func conAparte(name, aparte string) string {
+	if aparte != "" {
+		name += " (" + aparte + ")"
+	}
+	return name
+}
+
 func blameTitle(b vbase.BlameLine) string {
-	title := vbase.At(b.Tx) + " · " + b.Agent + " · " + b.Motive
+	title := vbase.At(b.Tx) + " · " + conAparte(b.Agent, b.Aparte) + " · " + b.Motive
 	if b.Skipped > 0 {
 		title += " · " + skippedTitle(b.Skipped)
 	}
@@ -758,6 +769,9 @@ templ HistoryPageView(vm CodeHistoryVM) {
 									</p>
 									<p class="hist-meta">
 										@ui.Agent(row.Agent)
+										if row.Aparte != "" {
+											<span>{ row.Aparte }</span>
+										}
 										if row.Human != "" && row.Human != row.Agent {
 											<span>de { mensaje.SinCorreos(row.Human) }</span>
 										}
@@ -1165,7 +1179,7 @@ templ searchResults(vm SearchVM) {
 						@ui.Icon("file")
 						<a class="mono" href={ templ.SafeURL(vbase.CodeLinks{Base: vm.Base, Tx: vm.Tip}.PermaFile(f.Path)) }>{ f.Path }</a>
 						if f.Last != nil {
-							<span class="res-meta mut">{ ui.NombreVisible(f.Last.Agent) }: { f.Last.Motive }</span>
+							<span class="res-meta mut">{ conAparte(ui.NombreVisible(f.Last.Agent), f.Last.Aparte) }: { f.Last.Motive }</span>
 						}
 					</li>
 				}
@@ -1180,7 +1194,7 @@ templ searchResults(vm SearchVM) {
 					<li class="res-bloque">
 						<a class="res-ruta mono" href={ templ.SafeURL(c.Href) }>{ c.Path }<span class="res-lineas">:{ strconv.Itoa(c.Start) }–{ strconv.Itoa(c.End) }</span></a>
 						if c.Last != nil {
-							<span class="res-meta mut">{ ui.NombreVisible(c.Last.Agent) }, { vbase.At(c.Last.Tx) }</span>
+							<span class="res-meta mut">{ conAparte(ui.NombreVisible(c.Last.Agent), c.Last.Aparte) }, { vbase.At(c.Last.Tx) }</span>
 						}
 						<pre class="res-pre" tabindex="0"><code>
 							for i, l := range c.Snippet {
@@ -1206,7 +1220,13 @@ templ searchResults(vm SearchVM) {
 						</span>
 						<span class="res-meta mut">
 							@ui.Agent(c.Agent)
+							if c.Aparte != "" {
+								<span>{ c.Aparte }</span>
+							}
 							@ui.TimeEl(c.At)
+							if c.Declared {
+								<span>declarado</span>
+							}
 						</span>
 					</li>
 				}

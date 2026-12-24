@@ -78,7 +78,9 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref vb
 		s.motiveAt(ctx, w, ref, rel, line, tx, cacheSoloPublico(p, "private, max-age=300"), true)
 		return
 	}
-	s.writeMotive(w, motivoLinea{Tx: show.Tx, Agent: show.Agent, Motive: show.Motive, At: show.TimeUnixMs, Href: ref.TxHref(show.Tx)}, cache)
+	out := motivoLinea{Tx: show.Tx, Agent: show.Agent, Motive: show.Motive, At: show.TimeUnixMs, Href: ref.TxHref(show.Tx)}
+	s.signMotive(ctx, p.ID, &out)
+	s.writeMotive(w, out, cache)
 }
 
 // compareLineMotive es motivo.json de /diff-rango/{range}: las líneas añadidas se preguntan a `blame` en @B y las demás, en @A.
@@ -179,6 +181,7 @@ func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref vbase.
 		if older, to, skipped, ok := s.skipLine(ctx, ref.Project, rel, line, tx, br); ok {
 			out.Tx, out.Agent, out.Motive, out.At, out.Href, out.Saltado = to, older.Agent, older.Motive, older.TimeUnixMs, ref.TxHref(to), skipped
 		}
+		s.signMotive(ctx, ref.Project.ID, &out)
 		s.writeMotive(w, out, cache)
 		return
 	}

@@ -53,6 +53,7 @@ type OrgsVM struct {
 	vbase.Page
 	Rows      []OrgRow
 	CanCreate bool
+	OwnSpace  bool // quien mira tiene espacio personal: sus proyectos no piden organización
 	Form      struct{ Slug, Name string }
 	Invited   []vbase.NamedInvite                     // invitaciones por contestar (la nube)
 	Transfers []store.ListIncomingTransferRequestsRow // peticiones de traspaso por contestar

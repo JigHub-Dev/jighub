@@ -36,7 +36,7 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /sso/{ref}/saml/metadata", s.samlMetadata)
 		g.HandleFunc("GET /sso/{ref}/saml/entrar", s.samlStart)
-		g.HandleFunc("POST /sso/{ref}/saml/acs", s.samlACS)
+		g.HandleFunc("POST /sso/{ref}/saml/acs", s.onceReturn(s.samlACS))
 
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/saml", s.acct(s.fresh(s.samlSave)))
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/saml/leer", s.acct(s.samlProbe))
@@ -307,7 +307,9 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case takeErr != nil:
-			reject(back, takeErr, "ceremonia")
+			if !s.alreadyIn(w, r) {
+				reject(back, takeErr, "ceremonia")
+			}
 			return
 		case d.Provider != auth.SSOProvider(conn.ID) || d.State == "" || d.Nonce == "" || relay != d.State:
 			reject(back, errString("la respuesta no corresponde a tu petición (RelayState); empieza de nuevo"), "relay")
@@ -318,7 +320,9 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		// Respuesta que el proveedor mandó por su cuenta (desde su panel de aplicaciones): sin ceremonia, sin vincular ni probar.
 		d = auth.OAuthData{Provider: auth.SSOProvider(conn.ID), IdPInitiated: true}
 	default:
-		reject(back, cerr, "ceremonia")
+		if !s.alreadyIn(w, r) {
+			reject(back, cerr, "ceremonia")
+		}
 		return
 	}
 

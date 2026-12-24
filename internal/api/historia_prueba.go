@@ -70,6 +70,10 @@ type testHeldJSON struct {
 	Tx       uint64 `json:"tx"`
 	Agent    string `json:"agent"`
 	StillRed bool   `json:"still_red"`
+	// Solo si se revirtió y un cambio posterior volvió a traer parte.
+	RevertedBy uint64   `json:"reverted_by,omitempty"`
+	BackBy     uint64   `json:"back_by,omitempty"`
+	BackPaths  []string `json:"back_paths,omitempty"`
 }
 
 type testClaimJSON struct {
@@ -176,7 +180,8 @@ func (a *API) testHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		out.Incidents = append(out.Incidents, x)
 	}
 	for _, held := range h.Retenidas {
-		out.Held = append(out.Held, testHeldJSON{Tx: held.Tx, Agent: held.Agent, StillRed: held.StillRed})
+		out.Held = append(out.Held, testHeldJSON{Tx: held.Tx, Agent: held.Agent, StillRed: held.StillRed,
+			RevertedBy: held.RevertedBy, BackBy: held.BackBy, BackPaths: held.BackPaths})
 	}
 	if out.Claim, err = a.testClaim(ctx, p, h.Incidentes); err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer el incidente.")

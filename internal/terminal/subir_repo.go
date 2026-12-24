@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/terminalid"
 )
 
@@ -38,7 +39,7 @@ var (
 type topesSubida struct {
 	Remoto         string `json:"jig_remote"`
 	Personal       string `json:"personal_org"`
-	Subida         int64  `json:"max_upload_bytes"`
+	Subida         int64  `json:"max_upload_bytes"` // solo cuenta si la historia va empaquetada (ajustarTopes)
 	Archivo        int64  `json:"max_file_bytes"`
 	Archivos       int64  `json:"max_files"`
 	Confirmaciones int64  `json:"max_commits"`
@@ -95,17 +96,9 @@ func esGenerado(ruta string) bool {
 	return slices.ContainsFunc(partes[:len(partes)-1], func(d string) bool { return d == "node_modules" || d == "target" || d == ".venv" })
 }
 
-// nombreBloqueado es la lista de jig de archivos que no entran nunca por llevar claves.
-func nombreBloqueado(ruta string) bool {
-	n := strings.ToLower(path.Base(ruta))
-	switch n {
-	case ".env", "id_rsa", "id_ed25519", "id_ecdsa", ".npmrc", ".netrc", ".pgpass":
-		return true
-	case ".env.example":
-		return false
-	}
-	return strings.HasPrefix(n, ".env.") || slices.Contains([]string{".pem", ".key", ".p12", ".pfx", ".keystore"}, path.Ext(n))
-}
+// nombreBloqueado dice si es de los que jig no deja entrar por llevar claves. jh mira antes de que haya proyecto al que
+// preguntar su regla: vale la de `today`, y solo por el nombre.
+func nombreBloqueado(ruta string) bool { return reglaclaves.Today().Blocks(path.Base(ruta)) }
 
 // recorrerHistoria mira lo que cambia cada confirmación respecto de su primer padre, que es lo que entra en jig. Los tamaños
 // los dice un «git cat-file» al que se le pasan los contenidos según salen. Con base, los nombres parten de los que ya tenía.
@@ -245,9 +238,6 @@ func revisarTopes(ctx context.Context, r repoLocal, t topesSubida, base string) 
 	if base != "" {
 		rango, bulto.ref = base+".."+r.sha, base+".."+r.ref
 	}
-	if r.superficial {
-		return []string{"Es un clon superficial: trae su historia entera con «git fetch --unshallow»."}, nil, nil
-	}
 	ilegible := fallo(salidaOtro, "No se pudo leer la historia del repositorio (hace falta git 2.31 o posterior).")
 	if t.Confirmaciones > 0 {
 		s, err := salidaGit(ctx, r.raiz, "rev-list", "--count", "--first-parent", rango, "--")
@@ -265,7 +255,9 @@ func revisarTopes(ctx context.Context, r repoLocal, t topesSubida, base string) 
 			return nil, nil, ilegible
 		}
 		if n > t.Subida {
-			impide = append(impide, fmt.Sprintf("La historia empaquetada pesa %d MiB y por subida entran %d MiB. Quita lo grande de la historia (git filter-repo --strip-blobs-bigger-than 1M) o sube una rama sin historia (--rama).", (n+1<<20-1)>>20, t.Subida>>20))
+			x := citar(r.raiz)
+			impide = append(impide, fmt.Sprintf("Lo que va sobre los cambios hechos en jighub se manda en un solo paquete: pesa %d MiB y entran %d MiB. Súbelo por partes: «git -C %s branch parte <una confirmación de en medio>», «jh subir %s --rama parte» y después «jh subir %s --rama %s». Si una sola confirmación ya pesa eso, saca de ella lo que sobre.",
+				(n+1<<20-1)>>20, t.Subida>>20, x, x, x, citar(r.rama)))
 		}
 	}
 	h, err := recorrerHistoria(ctx, r, t, rango, base)
@@ -293,13 +285,41 @@ func revisarTopes(ctx context.Context, r repoLocal, t topesSubida, base string) 
 	if len(h.generado.orden) > 0 {
 		queda("Carpetas que se regeneran (node_modules, target, .venv) en la historia: " + h.generado.texto() + ". Para quitarlas: git filter-repo --invert-paths --path CARPETA")
 	}
-	if len(h.secretos.orden) > 0 { // jig los deja fuera y la subida sigue: no impiden nada
-		avisos = append(avisos, "Se quedarán fuera. Archivos de claves en la historia: "+h.secretos.texto()+". jig no los deja entrar; si alguna clave estuvo en git, cámbiala.")
+	if len(h.secretos.orden) > 0 { // no impiden nada; si entran o no lo deciden el jig de aquí y el [scan] del proyecto
+		avisos = append(avisos, "Archivos de claves en la historia: "+h.secretos.texto()+". "+puedenEntrar+" Si alguna clave estuvo en git, cámbiala.")
 	}
 	return append(impide, h.nombres.problemas(ctx, r, t.DejaFuera)...), avisos, nil
 }
 
+// ajustarTopes deja los topes que jig aplica a esta subida. A un proyecto vacío deja fuera lo que no entra y no mira las
+// confirmaciones; sobre uno con historia, todo lo que no entra la rechaza. El tope del total (Subida) es el del paquete de
+// git: en un proyecto vacío, y sobre lo que ya salió de este repositorio, jig manda la historia contenido a contenido y no
+// lo mira; empaqueta solo lo que va sobre cambios hechos en jighub.
+func (p *peticion) ajustarTopes(t topesSubida, vacio bool, remoto, proyecto string, s situacionGit) (topesSubida, error) {
+	if vacio {
+		if t.DejaFuera {
+			t.Confirmaciones = 0
+		}
+		t.Subida = 0
+		return t, nil
+	}
+	t.DejaFuera = false
+	if t.Subida > 0 {
+		origen, err := p.origenDePunta(remoto, proyecto)
+		if err != nil {
+			return t, err
+		}
+		if s.linea[origen] {
+			t.Subida = 0
+		}
+	}
+	return t, nil
+}
+
 var errSinJig = errors.New("falta jig")
+
+// puedenEntrar es lo que se dice de los archivos de claves antes de subir: jh no sabe cuáles frenará el destino.
+const puedenEntrar = "Pueden entrar en el proyecto: solo se quedan fuera los que frenen sus reglas [scan] (o todos, con un jig anterior a la 309), y jig los nombra al subir."
 
 // ordenesPorRed son las órdenes de jig que jh corre contra el servidor, con las operaciones POST /v1/<op> que manda cada una.
 // El proxy publicado solo deja pasar las de JIGD_OPS (deploy/linux): una orden que no esté aquí no se corre, y la prueba
@@ -341,7 +361,7 @@ func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
 }
 
 // errorDeJig es un «no» de jig con su código y su motivo, para decirlo en claro.
-type errorDeJig struct{ msg, codigo, motivo string }
+type errorDeJig struct{ msg, codigo, motivo, ruta string }
 
 func (e *errorDeJig) Error() string { return e.msg }
 
@@ -350,6 +370,10 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 	salida, errJig := p.correrJig()(p.ctx, dir, append(args, "--json")...)
 	if errors.Is(errJig, exec.ErrNotFound) || errors.Is(errJig, fs.ErrNotExist) {
 		return nil, errSinJig
+	}
+	// jig 307: «jig push --json» sin nada que subir contesta en texto.
+	if errJig == nil && slices.Contains(args, "push") && !json.Valid(salida) && bytes.Contains(salida, []byte("ya está al día")) {
+		return json.RawMessage(`{"up_to_date":true}`), nil
 	}
 	var r struct {
 		OK     bool            `json:"ok"`
@@ -362,6 +386,12 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 	}
 	if json.Unmarshal(salida, &r) == nil && r.OK {
 		return r.Result, nil
+	}
+	var ensayo struct {
+		TipBlocked bool `json:"tip_blocked"`
+	}
+	if r.Error.Message == "" && json.Unmarshal(r.Result, &ensayo) == nil && ensayo.TipBlocked { // no trae mensaje: solo el informe
+		return nil, &errorDeJig{"la punta tiene algo que no puede salir (tip_blocked)", "tip_blocked", "tip_blocked", ""}
 	}
 	msg := r.Error.Message
 	var sale *exec.ExitError
@@ -376,9 +406,17 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 	}
 	var detalles struct {
 		Reason string `json:"reason"`
+		Path   string `json:"path"`
 	}
 	_ = json.Unmarshal(r.Error.Details, &detalles) // sin detalles no hay motivo
-	return nil, &errorDeJig{linea(msg), r.Error.Code, detalles.Reason}
+	return nil, &errorDeJig{linea(msg), r.Error.Code, detalles.Reason, detalles.Path}
+}
+
+// enlaceEnLaHistoria avisa de que un enlace que jig no admite está en una confirmación: borrarlo en otra nueva no basta.
+func enlaceEnLaHistoria(raiz, ruta string) string {
+	return "\nEstá en la historia: borrarlo en una confirmación nueva no basta. Quítalo de toda la historia y repite la orden:\n  git -C " +
+		citar(raiz) + " filter-repo --force --invert-paths --path " + citar(ruta) +
+		"\n(filter-repo no viene con git, se instala aparte; reescribe la historia de esa carpeta: si la compartes, hazlo en una copia recién clonada)."
 }
 
 // archivoFuera es un archivo de la historia que jig no dejó entrar. Commit falta cuando la subida creó el proyecto. Exposed: es
@@ -440,6 +478,12 @@ type proyectoSubido struct {
 
 const ilegibleRespuesta = "El servidor contestó algo que no se entiende."
 
+// ordenDeClonar es la orden que trae el proyecto. Va el nombre que tiene en jig y no la dirección de su página: con ella, jig no
+// renueva su sesión ante un proyecto recién creado y contesta «no existe».
+func ordenDeClonar(remoto, nombreJig string) string {
+	return "jig clone " + citar(remoto+"/"+nombreJig)
+}
+
 // dondeRecibe es a qué servidor de jig se sube, con sus topes.
 func (p *peticion) dondeRecibe() (topesSubida, error) {
 	var t topesSubida
@@ -451,9 +495,17 @@ func (p *peticion) dondeRecibe() (topesSubida, error) {
 		return t, fallo(salidaServidor, ilegibleRespuesta)
 	}
 	if !reRemotoJig.MatchString(t.Remoto) {
-		return t, fallo(salidaRechazo, "Esta instalación no recibe repositorios por red.")
+		return t, fallo(salidaRechazo, "Esta instalación no recibe repositorios por red: eso lo abre quien la administra. "+
+			"Mientras, crea el proyecto con «"+terminalid.Nombre+" proyecto crear <organización/nombre>» y sube los archivos con «"+terminalid.Nombre+" escribir».")
 	}
 	return t, nil
+}
+
+// sinEspacioPersonal es lo que se dice a quien no tiene dónde a su nombre: un agente, o una persona en una instalación
+// propia. Dice de dónde sacar el nombre de la organización: sin «org.read» jh no la puede listar.
+func sinEspacioPersonal(donde string) string {
+	return "No tienes espacio personal aquí: di " + donde +
+		" con --dueno <organización>. Su nombre sale en la web, al crear un proyecto («Dueño», en /nuevo)."
 }
 
 // destinoDe es el proyecto de esta copia: el que se diga, el de la última vez o tu espacio y el nombre del repositorio.
@@ -469,7 +521,7 @@ func (p *peticion) destinoDe(r repoLocal, t topesSubida) (org, nombre string, re
 		org = t.Personal
 	}
 	if org == "" {
-		return "", "", rec, uso("No tienes espacio personal (un agente no lo tiene): di dónde con --dueno <organización>.")
+		return "", "", rec, uso(sinEspacioPersonal("dónde"))
 	}
 	if nombre == "" {
 		nombre = nombreDeRepo(r)
@@ -635,9 +687,18 @@ func (p *peticion) subirRepo() error {
 		}
 		defer recoger()
 	}
-	repo, err := abrirRepo(p.ctx, p.args[0], p.valores["rama"])
+	repo, err := abrirRepo(p.ctx, p.args[0], p.valores["rama"], p.banderasDeDestino())
 	if err != nil {
 		return err
+	}
+	if v := p.valores["dueno"]; v != "" {
+		repo.dueno = " --dueno " + citar(v)
+	}
+	// Antes de mirar nada más: «--estado» tampoco puede decir que mandaría lo que luego no entra.
+	if repo.superficial {
+		x := citar(repo.raiz)
+		return fallo(salidaRechazo, "Es un clon superficial, le falta historia: no se creó ni se subió nada. Tráela entera y repite:\n  git -C "+x+
+			" fetch --unshallow\n  jh subir "+x+repo.repetir)
 	}
 	t, err := p.dondeRecibe()
 	if err != nil {
@@ -674,8 +735,24 @@ func (p *peticion) subirRepo() error {
 			return err
 		}
 	}
+	// Lo que impide subir lo dice igual «--estado» que la subida: un ensayo que calla no sirve.
+	revisar := func() (impide, avisos []string, err error) {
+		tt, err := p.ajustarTopes(t, vacio, t.Remoto, destino.JigProject, s)
+		if err != nil {
+			return nil, nil, err
+		}
+		impide, avisos, err = revisarTopes(p.ctx, repo, tt, s.Base)
+		return impide, append(avisos, delRepo...), err
+	}
 	if p.marcas["estado"] {
-		return p.diEstado(repo, ya, s, delRepo)
+		if !vacio && s.Estado != estadoPorSubir && s.Estado != estadoSinSubir {
+			return p.diEstado(repo, ya, s, delRepo, nil)
+		}
+		impide, avisos, err := revisar()
+		if err != nil {
+			return err
+		}
+		return p.diEstado(repo, ya, s, avisos, impide)
 	}
 	// Sin decir cuál, solo se sube la rama de la última vez (o la principal): otra acabaría en el tronco sin querer.
 	esperada, porQue := repo.principal, "la principal es"
@@ -684,8 +761,8 @@ func (p *peticion) subirRepo() error {
 	}
 	if p.valores["rama"] == "" && esperada != "" && repo.rama != esperada {
 		x := citar(repo.raiz)
-		return fallo(salidaChoque, fmt.Sprintf("Estás en la rama %s y %s %s: di cuál subir al tronco.\n  jh subir %s --rama %s\n  jh subir %s --rama %s",
-			linea(repo.rama), porQue, linea(esperada), x, citar(esperada), x, citar(repo.rama)))
+		return fallo(salidaChoque, fmt.Sprintf("Estás en la rama %s y %s %s: di cuál subir al tronco.\n  jh subir %s --rama %s%s\n  jh subir %s --rama %s%s",
+			linea(repo.rama), porQue, linea(esperada), x, citar(esperada), repo.repetir, x, citar(repo.rama), repo.repetir))
 	}
 	if !vacio {
 		switch s.Estado {
@@ -695,18 +772,14 @@ func (p *peticion) subirRepo() error {
 			if !p.soloRevisar {
 				recordar(repo, t.Remoto, recuerdo{Org: org, Nombre: nombre, Rama: repo.rama})
 			}
-			return p.diEstado(repo, ya, s, delRepo)
+			return p.diEstado(repo, ya, s, delRepo, nil)
 		}
-		t.DejaFuera = false // solo un proyecto vacío deja fuera lo que no entra
-	} else if t.DejaFuera {
-		t.Confirmaciones = 0 // y solo en él no se mira el tope de confirmaciones
 	}
 
-	impide, avisos, err := revisarTopes(p.ctx, repo, t, s.Base)
+	impide, avisos, err := revisar()
 	if err != nil {
 		return err
 	}
-	avisos = append(avisos, delRepo...)
 	if len(impide) > 0 {
 		msg := "No cabe; no se creó ni se subió nada.\n- " + strings.Join(slices.Concat(impide, avisos), "\n- ")
 		f := fallo(salidaRechazo, msg)
@@ -752,7 +825,7 @@ func (p *peticion) subirRepo() error {
 			if sha == "" {
 				s.Estado, s.mias = estadoAlDia, nil
 				s.cuenta()
-				return p.diEstado(repo, ya, s, avisos)
+				return p.diEstado(repo, ya, s, avisos, nil)
 			}
 			origen, deRama = s.espejo, ramaDeSubida
 		}
@@ -765,6 +838,13 @@ func (p *peticion) subirRepo() error {
 	var no *errorDeJig
 	if errors.As(err, &no) && no.motivo == "linked_receive_only" {
 		return fallo(salidaRechazo, "No se subió: "+pushEnClaro[no.motivo])
+	}
+	if errors.As(err, &no) && no.motivo == "unsafe_symlink" && no.ruta != "" {
+		msg := "No se subió: " + no.msg + enlaceEnLaHistoria(repo.raiz, no.ruta)
+		if creado {
+			msg += "\nEl proyecto " + linea(destino.Org+"/"+destino.Slug) + " quedó creado y vacío: al repetir se sube ahí."
+		}
+		return fallo(salidaRechazo, msg)
 	}
 	if err != nil {
 		return fallo(salidaRechazo, "No se subió: "+err.Error()+"\nEl proyecto "+linea(destino.Org+"/"+destino.Slug)+
@@ -806,7 +886,7 @@ func (p *peticion) subirRepo() error {
 	if _, err := exec.LookPath("jig"); err != nil { // jh lo encuentra en ~/.jig/bin; al escribir «jig», la consola no
 		p.di("Primero, para escribir «jig»: export PATH=\"$HOME/.jig/bin:$PATH\" (añádelo a ~/.zshrc o ~/.bashrc).")
 	}
-	p.di("Para trabajar en él: jig clone %s/%s", t.Remoto, destino.JigProject)
+	p.di("Para trabajar en él: %s", ordenDeClonar(t.Remoto, destino.JigProject))
 	p.di("y por cada tarea, tuya o de un agente: cd \"$(jig --server %s --project %s start \"describe la tarea\" | head -1)\"", t.Remoto, destino.JigProject)
 	if creado {
 		// Con git solo sube el código: quien viene de otro sitio se entera aquí de cómo traer lo demás.

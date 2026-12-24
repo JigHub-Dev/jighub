@@ -101,6 +101,7 @@ type LastChange struct {
 	Agent  string
 	Motive string
 	At     time.Time
+	Aparte string // como en TrunkRow
 }
 
 // isMarkdown dice si la ruta se enseña pintada como markdown.
@@ -127,6 +128,7 @@ type BlameLine struct {
 	Motive string
 	At     time.Time
 	Href   string
+	Aparte string // como en TrunkRow
 	// Prior es la dirección del archivo en el @N anterior al cambio del bloque (con la línea del bloque); si no hay, NoPrior dice por qué.
 	Prior   string
 	NoPrior string

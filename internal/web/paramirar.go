@@ -557,6 +557,9 @@ func (s *Server) inboxPreview(ctx context.Context, u store.User, it *vrevision.I
 	if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(it.Tx)}); err == nil {
 		pv.Agent, pv.Motive, pv.Task = rec.Agent, rec.Motive, rec.Task
 		s.titleMotives(ctx, p.ID, &pv.Motive)
+		one := []store.TrunkIndex{rec}
+		s.signIndex(rls.WithOrg(ctx, p.OrgID), p.ID, one)
+		pv.Agent = one[0].Agent
 	}
 	d, err := memo(s.cache, "stat:"+s.llave(ctx, p)+":"+strconv.FormatUint(it.Tx, 10), forever, func() (jigd.Diff, error) {
 		d, err := s.jd.StatHead(ctx, p.JigdProject, it.Tx, "", previewFiles)

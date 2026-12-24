@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/declarado"
 	"jighub/internal/espera"
+	"jighub/internal/firmado"
 )
 
 func (s *session) watchPath(base string, in waitForInput) (lookFunc, error) {
@@ -45,6 +46,7 @@ func (s *session) watchPath(base string, in waitForInput) (lookFunc, error) {
 			Agent            string `json:"agent"`
 			Motive           string `json:"motive"`
 			declarado.Campos        // solo en un cambio subido con jig
+			firmado.Otros           // en lo unido desde una propuesta
 		}]
 		if err := s.read(ctx, base+"/changes?"+url.Values{"path": {rel}, "limit": {"20"}}.Encode(), &got); err != nil {
 			return sight{}, err
@@ -60,7 +62,7 @@ func (s *session) watchPath(base string, in waitForInput) (lookFunc, error) {
 			if c.Kind == "revert" {
 				kind = "reversión"
 			}
-			v.detail = append(v.detail, dotted("@"+strconv.FormatUint(c.Tx, 10)+c.Marcas(), kind, c.Agent, clip(c.Motive, changeLine)))
+			v.detail = append(v.detail, dotted("@"+strconv.FormatUint(c.Tx, 10)+c.Marcas(), kind, c.Junto(c.Agent), clip(c.Motive, changeLine)))
 		}
 		if last > 0 {
 			v.done = "entraron cambios en esa ruta; para seguir, since=\"p:" + strconv.FormatUint(last, 10) + "\"."

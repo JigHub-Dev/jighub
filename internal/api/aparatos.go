@@ -10,6 +10,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -51,7 +52,8 @@ type accountCloseAllIn struct {
 }
 
 type accountClosedJSON struct {
-	Closed int `json:"closed"`
+	Closed int    `json:"closed"`
+	Note   string `json:"note,omitempty"` // lo que este cierre no corta
 }
 
 func when(t time.Time) *time.Time {
@@ -133,7 +135,12 @@ func (a *API) accountSessionCloseAll(w http.ResponseWriter, r *http.Request, c c
 		a.accountSessionFail(w, r, err)
 		return
 	}
-	ok(w, accountClosedJSON{Closed: n})
+	out := accountClosedJSON{Closed: n}
+	// Una persona que cierra lo suyo no toca lo de sus agentes, y conviene que no crea lo contrario.
+	if who := strings.TrimPrefix(strings.TrimSpace(in.Account), "@"); c.actor.IsHuman() && (who == "" || strings.EqualFold(who, c.actor.Handle)) {
+		out.Note = "Tus agentes y sus tokens siguen activos. Para pararlos: " + strings.TrimRight(a.d.BaseURL, "/") + "/ajustes/agentes"
+	}
+	ok(w, out)
 }
 
 func (a *API) accountSessionFail(w http.ResponseWriter, r *http.Request, err error) {

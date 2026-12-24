@@ -214,7 +214,7 @@ func (p *peticion) verificacionPorQue() error {
 			}
 		}
 		if len(x.Reverts) > 0 {
-			p.di("\nRevertido por el verificador:")
+			p.di("\nRevertido:")
 			for _, r := range x.Reverts {
 				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), linea(r.Motive)))
 				p.comoReponer("    ", p.args[0], "", r.Tx, r.RevertTx)

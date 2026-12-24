@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -77,7 +79,28 @@ type dlJigd struct {
 	// bundle contesta `git_bundle`; nil: un jigd que no la conoce. Se pone antes de la primera petición.
 	bundle func(args map[string]any) (any, *jigd.Error)
 	nuevos atomic.Int64 // cambios que entraron después de @2
+	muchos int          // archivos pequeños de más en la raíz, para las descargas grandes
+	// Lecturas de contenido que se pidieron, y cuántas de las próximas tandas contestan «ocupado».
+	cats, tandas, ocupado atomic.Int64
 }
+
+func (d *dlJigd) tree(tx int) map[string]dlNode {
+	m := dlTree(tx)
+	for i := range d.muchos {
+		m[fmt.Sprintf("m%05d.txt", i)] = dlNode{kind: "file", content: fmt.Appendf(nil, "%d\n", i), mode: "0644"}
+	}
+	return m
+}
+
+// data es lo que jig guarda de una entrada: el contenido de un archivo o el destino de un enlace.
+func (n dlNode) data() []byte {
+	if n.kind == "symlink" {
+		return []byte(n.target)
+	}
+	return n.content
+}
+
+func (n dlNode) hash() string { return fmt.Sprintf("%x", sha256.Sum256(n.data())) }
 
 // dlTimeMs es la hora de entrada de cada @N.
 func dlTimeMs(tx int) int64 { return 1797865682000 + int64(tx)*60000 }
@@ -134,7 +157,7 @@ func newDlJigd(t *testing.T) *dlJigd {
 				"agent_says": map[string]any{"motive": r["motive"]}, "server_saw": map[string]any{"batch_size": 1}, "changes": []any{}}, nil
 		case "tree":
 			p, _ := args["path"].(string)
-			files := dlTree(tx)
+			files := d.tree(tx)
 			if n, ok := files[p]; ok && p != "" {
 				_ = n
 				return nil, &jigd.Error{Code: "InvalidArgument", Message: p + " es un archivo"}
@@ -170,7 +193,7 @@ func newDlJigd(t *testing.T) *dlJigd {
 			}
 			var entries []map[string]any
 			for name, n := range direct {
-				entries = append(entries, map[string]any{"name": name, "path": prefix + name, "kind": n.kind, "size": len(n.content), "mode": n.mode, "hash": "h", "last_tx": 1, "files": 0})
+				entries = append(entries, map[string]any{"name": name, "path": prefix + name, "kind": n.kind, "size": len(n.content), "mode": n.mode, "hash": n.hash(), "last_tx": 1, "files": 0})
 			}
 			for name, a := range kids {
 				entries = append(entries, map[string]any{"name": name, "path": prefix + name, "kind": "dir", "size": a.size, "mode": "0755", "hash": nil, "last_tx": 1, "files": a.files})
@@ -178,9 +201,41 @@ func newDlJigd(t *testing.T) *dlJigd {
 			// el orden de jigd no es de fiar: que el archivo salga ordenado lo decide jighub
 			sort.Slice(entries, func(i, j int) bool { return entries[i]["name"].(string) > entries[j]["name"].(string) })
 			return map[string]any{"project": "jig", "tx": tx, "path": p, "entries": entries}, nil
+		case "trunk_blobs":
+			d.tandas.Add(1)
+			if d.ocupado.Add(-1) >= 0 {
+				return nil, &jigd.Error{Code: "Busy", Message: "demasiadas pruebas DPoP recientes; espera y reintenta"}
+			}
+			byHash := map[string][]byte{}
+			for _, n := range d.tree(tx) {
+				byHash[n.hash()] = n.data()
+			}
+			// Como jig: 2 MiB por respuesta y, si un contenido no cabe, `next` para seguirlo.
+			off, room, blobs := int(num(args["offset"])), 2<<20, []any{}
+			wanted, _ := args["hashes"].([]any)
+			for _, h := range wanted {
+				data, ok := byHash[fmt.Sprint(h)]
+				if !ok {
+					return nil, &jigd.Error{Code: "NotFound", Message: "ese contenido no es del árbol"}
+				}
+				if room == 0 {
+					break
+				}
+				from := min(off, len(data))
+				to := min(len(data), from+room)
+				room, off = room-(to-from), 0
+				b := map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString(data[from:to]), "next": nil}
+				if to < len(data) {
+					b["next"] = to
+					room = 0
+				}
+				blobs = append(blobs, b)
+			}
+			return map[string]any{"blobs": blobs}, nil
 		case "cat":
+			d.cats.Add(1)
 			p, _ := args["path"].(string)
-			n, ok := dlTree(tx)[p]
+			n, ok := d.tree(tx)[p]
 			if !ok {
 				return nil, &jigd.Error{Code: "NotFound", Message: "no existe " + p}
 			}
@@ -597,5 +652,43 @@ func TestDescargasMenuEnLaPagina(t *testing.T) {
 	mustContain(t, "carpeta en @1", b, `href="/equipo/jig/descargar/@1.zip?ruta=src"`, `href="/equipo/jig/descargar/@1.tar.gz?ruta=src"`, `hx-boost="false"`)
 	if strings.Contains(b, "/descargar/punta") {
 		t.Error("en un @N antiguo el menú descarga ese @N, no la punta")
+	}
+}
+
+func TestNombresConBarraInvertidaSeLeen(t *testing.T) {
+	for _, vale := range []string{`back\slash.txt`, `a/b\c`, `..a`} {
+		if got, err := web.CleanPath(vale); err != nil || got != vale {
+			t.Errorf("%q: %q %v", vale, got, err)
+		}
+	}
+	for _, sale := range []string{"..", "a/../b", `a\..\b`, `..\x`} {
+		if _, err := web.CleanPath(sale); err == nil {
+			t.Errorf("%q: debía rechazarse", sale)
+		}
+	}
+}
+
+// Una descarga de miles de archivos lee por grupos y, si jig está ocupado, se le espera en vez de cortar.
+func TestDescargaGrandeNoAgotaAJig(t *testing.T) {
+	e, d := newDlEnv(t)
+	d.muchos = 1200
+	d.client.RetryPause(time.Millisecond)
+	d.ocupado.Store(5) // más de lo que reintenta una petición suelta
+	w := e.get(t, "/equipo/jig/descargar/punta.tar.gz")
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	_, got := readTarGz(t, w.Body.Bytes())
+	for _, name := range []string{"jig-@2/m00000.txt", "jig-@2/m01199.txt", "jig-@2/vacio.txt"} {
+		if _, ok := got[name]; !ok {
+			t.Errorf("falta %s", name)
+		}
+	}
+	if got["jig-@2/m01199.txt"].Content != "1199\n" {
+		t.Errorf("contenido: %q", got["jig-@2/m01199.txt"].Content)
+	}
+	// 1200 archivos en tandas de 500: tres llamadas, más las rechazadas. `cat`, solo el archivo grande, por trozos.
+	if tandas, cats := d.tandas.Load(), d.cats.Load(); tandas > 5+3 || cats > 4 {
+		t.Errorf("tandas=%d cats=%d", tandas, cats)
 	}
 }

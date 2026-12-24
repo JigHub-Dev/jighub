@@ -18,7 +18,7 @@ func registerInstanceLimits(srv *mcp.Server, s *session) {
 type instanceLimitsIn struct{}
 
 type setInstanceLimitIn struct {
-	Limit     string `json:"limit" jsonschema:"web, token, anonymous, org_agents, org o mcp"`
+	Limit     string `json:"limit" jsonschema:"web, token, account, anonymous, org_agents, org o mcp"`
 	PerMinute *int   `json:"per_minute,omitempty" jsonschema:"peticiones por minuto; 0 es sin tope donde se admite; sin él vuelve a la configuración"`
 }
 

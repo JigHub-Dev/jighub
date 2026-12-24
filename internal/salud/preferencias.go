@@ -36,6 +36,7 @@ type Comprobacion struct{ Clave, Nombre string }
 
 var comprobaciones = []Comprobacion{
 	{Base, "Base de datos"}, {Jigd, "jigd"}, {Cola, "Cola de trabajos"}, {Trabajos, "Trabajos descartados"},
+	{Indice, "Índice del código"},
 	{RespaldoAtrasado, "Respaldo"}, {RespaldoFallido, "Último respaldo y restauración"}, {RespaldoSitio, "Sitio para respaldos"},
 	{Disco, "Disco"}, {Memoria, "Memoria"}, {Certificado, "Certificado"}, {CertificadoJigd, "Certificado de jigd"},
 	{CertificadoSitios, "Certificado de los sitios"}, {Correo, "Correo saliente"},

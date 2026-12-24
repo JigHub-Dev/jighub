@@ -207,6 +207,9 @@ func (s *Server) socialFor(ctx context.Context, ref vbase.ProjectRef, u *store.U
 	}
 	if u != nil {
 		v.Starred, _ = s.q.IsStarred(ctx, store.IsStarredParams{UserID: u.ID, ProjectID: p.ID})
+		if v.Starred {
+			v.StarLists, _ = s.com.StarredLists(ctx, u.ID, p.ID)
+		}
 		v.Watch, _ = s.com.WatchLevel(ctx, u.ID, p.ID)
 		if n, err := s.q.CountDirectProjectRoles(ctx, store.CountDirectProjectRolesParams{Project: p.ID, Member: u.ID}); err == nil {
 			// Quien es dueño de la organización conserva el acceso: «dejar» no le cambiaría nada.
@@ -301,7 +304,7 @@ func (s *Server) starPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	var err error
 	if r.PostFormValue("accion") == "quitar" {
-		err = s.com.Unstar(r.Context(), u, ref.Project)
+		_, err = s.com.Unstar(r.Context(), u, ref.Project)
 	} else {
 		err = s.com.Star(r.Context(), u, ref.Project)
 	}

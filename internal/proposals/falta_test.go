@@ -1,6 +1,7 @@
 package proposals_test
 
 import (
+	"strings"
 	"testing"
 
 	"jighub/internal/community"
@@ -61,6 +62,16 @@ func TestFaltaDiceLoMismoQueUnir(t *testing.T) {
 	}
 	if m, items = e.needs(e.diego, true); m.Ready || items["state"].State != proposals.NeedDone {
 		t.Fatalf("ya unida: %+v", m)
+	}
+}
+
+// Con cambios pedidos y sin visto bueno exigido, quien puede unir se entera de cómo hacerlo en jh y en la API.
+func TestFaltaConCambiosPedidosDiceElMotivo(t *testing.T) {
+	e := newAutoEnv(t)
+	e.mustReview(e.carmen, 1, proposals.VerdictChanges, "así no")
+	_, items := e.needs(e.diego, true)
+	if a := items["changes"].Action; !strings.Contains(a, "--motivo") || !strings.Contains(a, "override_reason") {
+		t.Fatalf("sin decir cómo unir con motivo: %+v", items["changes"])
 	}
 }
 

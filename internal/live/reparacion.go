@@ -42,10 +42,22 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 	open, covered := map[string]bool{}, map[trunkTx]bool{}
 	for _, n := range list {
 		open[n.ID] = true
-		title, body := repairText(n, w.fullName(p), nowMs)
 		// El @N del aviso (events.tx, «Para mirar») es del principal: el mismo número en otro tronco es otro cambio, que ni se
 		// enseña como ese ni cubre o cierra su reversión, solo las de su tronco.
 		trunk, tx := noticeTrunk(n.ID), n.Tx
+		// De lo que alguien revirtió a mano no se dice que rompió el tronco: puede que no rompiera nada.
+		byHand := false
+		if n.RevertTx != nil {
+			mine, known := w.serverReverted(jigd.WithTrunk(ctx, trunk), p, st, trunkTx{trunk, *n.RevertTx})
+			byHand = known && !mine
+		}
+		title, body := repairText(n, w.fullName(p), nowMs, byHand)
+		// Este aviso sustituye al de la reversión del verificador: la cifra de lo que quitó va también aquí.
+		if n.RevertTx != nil && !byHand {
+			if removed := w.removedText(jigd.WithTrunk(ctx, trunk), p, st, trunkTx{trunk, *n.RevertTx}); removed != "" {
+				body += " " + strings.TrimSpace(removed)
+			}
+		}
 		if trunk != "" {
 			tx = 0
 		}
@@ -121,13 +133,20 @@ func (w *Watcher) repairHref(ctx context.Context, p store.Project, n jigd.Repair
 }
 
 // repairText dice a quién le toca, desde cuándo, quién lo tomó y cuándo caduca.
-func repairText(n jigd.RepairNotice, project string, nowMs int64) (title, body string) {
+func repairText(n jigd.RepairNotice, project string, nowMs int64, byHand bool) (title, body string) {
 	at := func(ms int64) string { return ui.FechaHora(time.UnixMilli(ms).Local()) }
 	tx, who := "@"+strconv.FormatUint(n.Tx, 10), n.Author.Agent
-	title = tx + " rompió el tronco de " + project
-	if trunk := noticeTrunk(n.ID); trunk != "" {
-		title = tx + " rompió el tronco " + trunk + " de " + project
+	broke, where := " rompió el tronco de ", ""
+	if byHand {
+		broke = " se revirtió en "
 	}
+	if trunk := noticeTrunk(n.ID); trunk != "" {
+		broke, where = " rompió el tronco ", trunk+" de "
+		if byHand {
+			broke = " se revirtió en el tronco "
+		}
+	}
+	title = tx + broke + where + project
 	if n.Kind == "conflict" { // sin @N: el cambio se aprobó y no llegó a entrar
 		approval, trunk := heldApproval(n.ID)
 		title = "El cambio aprobado " + approval + " de " + who + " ya no se une a " + project

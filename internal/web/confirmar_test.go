@@ -220,15 +220,32 @@ func TestElEnlaceDeRecuperacionCuentaComoConfirmacion(t *testing.T) {
 	}
 }
 
-// Una cuenta sin nada con qué confirmar (sin passkey, sin código y sin proveedor) no se queda bloqueada.
-func TestSinFactoresNoHayNadaQueConfirmar(t *testing.T) {
+// Una cuenta sin ningún factor no cambia nada sensible desde una sesión de hace rato: entra otra vez y añade el primero.
+func TestSinFactoresHayQueVolverAEntrar(t *testing.T) {
 	e := newEnv(t)
 	e.addUser(t, "nuevo", "reader", false)
 	e.cookie = e.sesionSinConfirmar(t, "nuevo")
 	form := url.Values{"nombre": {"CLI"}, "dias": {"30"}, "permiso": {"project.read"}, "alcance": {"todos"}}
+	expect(t, e.cpost(t, "/ajustes/tokens", form), 200, pideConfirmar)
+	expect(t, e.cpost(t, "/ajustes/dos-pasos/iniciar", nil), 200, pideConfirmar)
+	expect(t, e.get(t, "/ajustes/confirmar?volver=/ajustes/tokens"), 200, "Entra otra vez", "jighub admin enlace nuevo")
+	if n := e.cuenta(t, `SELECT (SELECT count(*) FROM api_tokens) + (SELECT count(*) FROM user_totp)`); n != 0 {
+		t.Fatalf("sin confirmar se creó algo: %d", n)
+	}
+
+	// Con el enlace entra recién confirmada: activa los dos pasos (también sin passkeys) y sigue.
+	link, err := e.service.RecoveryLinkFor(context.Background(), origin, "@nuevo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.cookie = nil
+	e.cookie = cookieOf(e.useLink(t, link), auth.CookieName)
+	if e.cookie == nil {
+		t.Fatal("el enlace no abrió sesión")
+	}
+	e.activarTOTP(t)
 	expect(t, e.cpost(t, "/ajustes/tokens", form), 200, "Token «CLI»")
-	expect(t, e.cpost(t, "/ajustes/dos-pasos/iniciar", nil), http.StatusSeeOther)
-	// La pantalla de confirmar no tiene nada que pedir: devuelve a donde se iba, y nunca fuera de jighub.
+	// Confirmada, la pantalla no tiene nada que pedir: devuelve a donde se iba, y nunca fuera de jighub.
 	for volver, want := range map[string]string{"/ajustes/tokens": "/ajustes/tokens", "//malo.test": "/ajustes/seguridad", "https://malo.test/": "/ajustes/seguridad"} {
 		w := e.get(t, "/ajustes/confirmar?volver="+url.QueryEscape(volver))
 		if w.Code != 303 || w.Header().Get("Location") != want {

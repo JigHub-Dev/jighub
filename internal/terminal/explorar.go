@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ func (p *peticion) explorar() error {
 		Next string      `json:"next_cursor"`
 	}) {
 		if len(l.Data) == 0 {
-			p.di("No hay proyectos con ese filtro.")
+			p.di("%s", sinExplorados(q))
 		}
 		for _, x := range l.Data {
 			p.pintaExplorado(x)
@@ -100,6 +101,16 @@ func (p *peticion) explorar() error {
 			p.di("Hay más: --cursor %s", linea(l.Next))
 		}
 	})
+}
+
+// sinExplorados dice por qué no salió nada: sin filtros, que ninguno pidió salir; puede haber proyectos públicos.
+func sinExplorados(q url.Values) string {
+	for clave := range q {
+		if clave != "limit" && clave != "cursor" && (clave != "orden" || q.Get(clave) == "semana") {
+			return "No hay proyectos con ese filtro."
+		}
+	}
+	return "Ningún proyecto público pidió salir en Explorar (lo marca quien lo lleva, en Ajustes, Presentación). Los que tú ves: jh proyectos."
 }
 
 // explorarParaTi es la página «Para ti» en texto.

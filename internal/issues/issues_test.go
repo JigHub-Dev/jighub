@@ -2,6 +2,7 @@ package issues_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -85,6 +86,11 @@ func TestCreateCloseReopenAndNumbers(t *testing.T) {
 	}
 	if err := e.svc.Close(ctx, e.cp, 2, ana, issues.Duplicate, 0); err != issues.ErrDuplicate {
 		t.Fatalf("duplicado sin original: %v", err)
+	}
+	for _, of := range []int{2, 99} { // él mismo y uno que no está: el «no» nombra el número
+		if err := e.svc.Close(ctx, e.cp, 2, ana, issues.Duplicate, of); !errors.Is(err, issues.ErrDuplicate) || !strings.Contains(err.Error(), "#"+strconv.Itoa(of)) {
+			t.Fatalf("duplicado de #%d: %v", of, err)
+		}
 	}
 	if err := e.svc.Close(ctx, e.cp, 2, ana, issues.Duplicate, 1); err != nil {
 		t.Fatal(err)

@@ -35,6 +35,8 @@ func TestDocsNombranTodasLasHerramientas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	notas, _ := os.ReadFile("../../docs/API-NOTAS.md") // internas: en la copia pública no están
+	md = append(append(md, '\n'), notas...)
 	named := map[string]bool{}
 	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z_0-9]+)` \\|").FindAllStringSubmatch(string(md), -1) {
 		named[m[1]] = true

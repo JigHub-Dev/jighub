@@ -39,6 +39,9 @@ templ TareasPagina(vm TareasVM) {
 						<a href={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones") }>Todas las ejecuciones</a>
 					}
 				</p>
+				if vm.NoMachine != "" {
+					@ui.Flash("aviso", vm.NoMachine)
+				}
 				for _, row := range vm.Rows {
 					@tareaFicha(vm, row)
 				}

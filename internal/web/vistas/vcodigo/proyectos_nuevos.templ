@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"context"
 	"strconv"
+	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
@@ -27,7 +28,7 @@ templ NewProjectPage(vm NewProjectVM) {
 				</div>
 			</header>
 			if len(vm.Orgs) == 0 {
-				@ui.EmptyState("No tienes dónde crearlo", "Un proyecto vive en una organización donde seas mantenedor. Crea la tuya o pide que te hagan mantenedor de una.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+				@ui.EmptyState("No tienes dónde crearlo", vbase.NoPlaceToCreate(vm.User.Handle, vm.CanCreateOrg), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
 			} else {
 				if vm.Error != "" {
 					@ui.Flash("peligro", vm.Error)
@@ -149,7 +150,7 @@ templ FirstStepsPage(vm FirstStepsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ "Primeros pasos en " + vm.Ref.Project.Name }</h1>
-					if !vm.WebOnly {
+					if !vm.WebOnly && !vbase.ReceiveOnly(ctx) {
 						<p>
 							Cómo trabajar en este proyecto con jig. Los comandos llevan su nombre real: <span class="mono">{ vm.Ref.Project.JigdProject }</span>.
 						</p>
@@ -168,7 +169,13 @@ templ FirstStepsPage(vm FirstStepsVM) {
 				@ui.Flash("aviso", vm.Repo.Blocked)
 			}
 			@vbase.HomeTalkView(vm.Talk)
-			if vm.WebOnly {
+			if vbase.ReceiveOnly(ctx) {
+				<section class="seccion" aria-labelledby="fp-recibe">
+					<h2 id="fp-recibe">Este proyecto solo recibe</h2>
+					<p class="mut">{ authz.ReceiveOnlyPhrase }</p>
+					<p class="mut">Aquí <span class="mono">jig land</span> se rechaza. Se trabaja en la computadora desde la que se subió, y después se repite la orden <span class="mono">jig push</span> sin <span class="mono">--confirm</span>.</p>
+				</section>
+			} else if vm.WebOnly {
 				<section class="seccion" aria-labelledby="fp-web">
 					<h2 id="fp-web">Qué puedes hacer ahora</h2>
 					<ul class="lista-conocer" role="list">
@@ -192,7 +199,7 @@ templ FirstStepsPage(vm FirstStepsVM) {
 						}
 					</ul>
 				</section>
-				@vbase.FromYourMachine(vm.Ref.Base(), vm.Ref.Project.JigdProject)
+				@vbase.FromYourMachine(vm.User, vm.Ref.Base(), vm.Ref.Project.JigdProject)
 			} else {
 				<section class="seccion" aria-labelledby="fp-trabajo">
 					<h2 id="fp-trabajo">Trabajar con jig</h2>
@@ -236,8 +243,14 @@ templ FirstStepsPage(vm FirstStepsVM) {
 						<h2 id="fp-agentes">Para tus agentes</h2>
 						<p class="mut">
 							Un agente tiene su propia cuenta, siempre a cargo de una persona u organización. Créalo en
-							<a href="/ajustes/agentes">Ajustes → Agentes</a>, dale acceso a este proyecto en
-							<a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>Ajustes → Acceso</a> y emite su token en
+							<a href="/ajustes/agentes">Ajustes → Agentes</a>,
+							// CanSettings es el permiso de la pantalla de Acceso: sin él, el enlace daría 403.
+							if vm.CanSettings {
+								dale acceso a este proyecto en
+								<a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>Ajustes → Acceso</a> y emite su token en
+							} else {
+								pide a quien es dueño del proyecto que le dé acceso y emite su token en
+							}
 							<a href="/ajustes/tokens">Ajustes → Tokens</a>.
 							if !vbase.JigUnreachable(ctx) {
 								El kit de jig (AGENTS.md, reglas y hooks de Claude Code) llega solo a cada carpeta con jig start.
@@ -256,9 +269,6 @@ templ repoUploadSection(repo RepoUpload) {
 		<h2 id="fp-repo">Traer un repositorio que tienes en tu computadora</h2>
 		<p class="mut">
 			Se sube con su historia. Hazlo antes que nada: en cuanto el proyecto tenga un archivo o un cambio, ya no se puede.
-			if vbase.JigFolders(ctx) {
-				Necesitas jig instalado en tu computadora.
-			}
 		</p>
 		@vbase.StepList(repo.Steps)
 		<details>
@@ -332,6 +342,25 @@ templ AdvancedPage(vm AdvancedVM) {
 					<p class="mut">Solo el dueño del proyecto lo archiva o lo reabre.</p>
 				}
 			</section>
+			if vm.Unlinkable && !vm.Archived {
+				<section class="seccion" aria-labelledby="des-t">
+					<h2 id="des-t">Desenlazar del origen</h2>
+					<p class="mut">
+						Este proyecto solo recibe las subidas de «jig push» y aquí su código no se cambia. Al desenlazarlo deja de recibirlas y los cambios se entran
+						aquí, con la misma historia y los mismos números. <strong>No se puede volver a enlazar.</strong>
+					</p>
+					if vm.CanDanger {
+						<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/desenlazar") } class="form" autocomplete="off">
+							@ui.Field(ui.FieldProps{ID: "d-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
+								<input class="entrada mono" id="d-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
+							}
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Desenlazar el proyecto", Type: "submit"})</div>
+						</form>
+					} else {
+						<p class="mut">Solo el dueño del proyecto lo desenlaza.</p>
+					}
+				</section>
+			}
 			<section class="seccion" aria-labelledby="pla-t">
 				<h2 id="pla-t">Plantilla</h2>
 				<p class="mut">

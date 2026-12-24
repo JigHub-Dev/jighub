@@ -137,6 +137,7 @@ func (s *Server) revertManyShow(w http.ResponseWriter, r *http.Request, ref vbas
 	if batch != nil {
 		vm.Steps = s.revertManySteps(ctx, ref, *batch)
 		vm.Blocker, vm.Ready, vm.Seen = batch.Blocker(), batch.Ready(), batch.Seen()
+		vm.Deletes = batch.Deletes()
 		vm.Selection = revert.FormatSelection(chosen)
 		add := slices.Clone(chosen)
 		for _, st := range batch.Steps {
@@ -232,7 +233,8 @@ func (s *Server) revertManyPost(w http.ResponseWriter, r *http.Request, ref vbas
 	ip := clientIP(r)
 	batch, err := s.reverter().ApplyMany(ctx, ref.Project, u, revert.ManyInput{
 		Txs: chosen, Reason: reason, Key: r.PostFormValue("envio"), Seen: r.PostFormValue("visto"),
-		Charge: func() bool { return save.allow(u.ID.String()) },
+		AllowMassDelete: r.PostFormValue("borrado") == "si", // solo lo manda el formulario que enseñó la lista
+		Charge:          func() bool { return save.allow(u.ID.String()) },
 		Done: func(st revert.Step) {
 			detail := map[string]any{"reverts": st.Tx, "proyecto": ref.Project.Slug, "lote": len(chosen)}
 			if st.State == revert.StepPending {
@@ -250,6 +252,10 @@ func (s *Server) revertManyPost(w http.ResponseWriter, r *http.Request, ref vbas
 			s.logErr(r, err)
 			s.revertFail(w, r, err)
 			return
+		}
+		var mass *revert.MassDeleteError
+		if errors.As(err, &mass) {
+			e.Msg = webMassDelete
 		}
 		s.revertManyShow(w, r, ref, u, written, e.Status, reason, e.Msg)
 		return

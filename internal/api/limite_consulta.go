@@ -66,7 +66,11 @@ func (a *API) ownWindows(c caller) (scope string, res rateResourcesJSON) {
 	case c.token == nil:
 		return "anonymous", rateResourcesJSON{Core: a.window(tope.OriginKey(c.ip), a.anonLimit())}
 	case !c.payerOrg:
-		return "token", rateResourcesJSON{Core: a.window(rateKey(c.payer), a.tokenLimit())}
+		core := a.window(ownKey(*c.token, c.payer), a.tokenLimit())
+		if all := a.window(rateKey(c.payer), a.accountLimit()); all.Remaining < core.Remaining {
+			core = all
+		}
+		return "token", rateResourcesJSON{Core: core}
 	}
 	if limit := a.orgAgentsLimit(); limit > 0 {
 		own := a.window("agente:"+c.token.Actor.ID.String(), max(limit/2, 1))

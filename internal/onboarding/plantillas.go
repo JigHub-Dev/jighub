@@ -13,6 +13,7 @@ type Names struct {
 	Jigd  string // nombre del proyecto en jigd: el que va en `jig start --project`
 	Title string // nombre para mostrar: solo va en el texto del README, nunca en código
 	Cloud bool   // en la nube no hay carpetas de jig para quien lee: el README no enseña `jig start`
+	Net   bool   // jig abierto por red: desde otra computadora el ciclo del README no vale tal cual
 }
 
 // Template es una plantilla de proyecto: el lenguaje que decide `.gitignore` y `jig.toml`, y el código mínimo con el que nace. El código

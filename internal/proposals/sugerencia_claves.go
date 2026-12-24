@@ -6,7 +6,7 @@ package proposals
 import (
 	"context"
 
-	"jighub/internal/udiff"
+	"jighub/internal/reglaclaves"
 )
 
 // SecretEdit es un archivo como está y como quedaría.
@@ -18,7 +18,7 @@ type SecretEdit struct {
 
 // SecretsBrake es el freno, con la regla y la negativa de internal/escritura, que importa este paquete y lo pone al cargarse:
 // nil si no hay nada que confirmar. allowed son las rutas confirmadas.
-var SecretsBrake func(edits []SecretEdit, allowed []string) error
+var SecretsBrake func(rule reglaclaves.Rule, edits []SecretEdit, allowed []string) error
 
 type allowedKey struct{}
 
@@ -27,20 +27,20 @@ func WithSecretsAllowed(ctx context.Context, paths []string) context.Context {
 	return context.WithValue(ctx, allowedKey{}, paths)
 }
 
-func brakeSecrets(ctx context.Context, edits []SecretEdit) error {
+func brakeSecrets(ctx context.Context, rule reglaclaves.Rule, edits []SecretEdit) error {
 	if SecretsBrake == nil {
 		return nil
 	}
 	allowed, _ := ctx.Value(allowedKey{}).([]string)
-	return SecretsBrake(edits, allowed)
+	return SecretsBrake(rule, edits, allowed)
 }
 
-// sourceEdits es lo que se traería de un derivado, para el freno: ya entró allí sin que jighub lo mirara. Los nombres que jig no
-// deja entrar de ninguna forma los rechaza checkPaths, con su porqué.
-func sourceEdits(ts []target) []SecretEdit {
+// sourceEdits es lo que se traería de un derivado, para el freno: ya entró allí sin que jighub lo mirara. Los nombres que la
+// regla frena los rechaza checkPaths, con su porqué.
+func sourceEdits(rule reglaclaves.Rule, ts []target) []SecretEdit {
 	var out []SecretEdit
 	for _, t := range ts {
-		if t.op != "delete" && !udiff.BlockedName(t.path) {
+		if t.op != "delete" && !rule.Blocks(t.path) {
 			out = append(out, SecretEdit{Path: t.path, Old: t.base, New: t.next, Named: !t.baseExists})
 		}
 	}

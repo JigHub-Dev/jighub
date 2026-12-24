@@ -162,7 +162,7 @@ func (p *peticion) verificacion() error {
 			}
 		}
 		if len(x.Reverts) > 0 {
-			p.di("\nRevertido por el verificador:")
+			p.di("\nRevertido:")
 			for _, r := range x.Reverts {
 				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), linea(r.Motive)))
 				p.comoReponer("    ", p.args[0], p.valores["tronco"], r.Tx, r.RevertTx)
@@ -182,6 +182,10 @@ type retenidaDelVerificador struct {
 	Tests    []string `json:"tests"`
 	Said     []string `json:"said"`
 	StillRed bool     `json:"still_red"`
+	// Solo en lo revertido que volvió en parte.
+	RevertedBy uint64   `json:"reverted_by"`
+	BackBy     uint64   `json:"back_by"`
+	BackPaths  []string `json:"back_paths"`
 }
 
 func (p *peticion) retenidasDelVerificador(lista []retenidaDelVerificador) {
@@ -195,6 +199,9 @@ func (p *peticion) retenidasDelVerificador(lista []retenidaDelVerificador) {
 			rojo = "sigue en rojo"
 		}
 		p.di("  %s", partes("@"+n10(h.Tx), arroba(h.Agent), rojo))
+		if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, linea); back != "" {
+			p.di("    Ya %s.", back)
+		}
 		if len(h.Tests) > 0 {
 			p.di("    Fallan: %s", linea(strings.Join(h.Tests, ", ")))
 		}

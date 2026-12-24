@@ -51,6 +51,17 @@ func (e *Exchanger) Antes(ctx context.Context) (context.Context, error) {
 // calculaba sale del alcance y se firma otra vez. Por aquí pasa todo lo que se entrega a un cliente de jigd (canje, CI,
 // `jig login` y runners).
 func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now time.Time) (string, Claims, error) {
+	tok, out, err := e.mintNoted(ctx, c, backer, now)
+	if err == nil && e.OnMint != nil {
+		if err := e.OnMint(ctx, out); err != nil {
+			slog.ErrorContext(ctx, "no se pudo apuntar lo firmado: no se entrega", "cuenta", out.Sub, "error", err)
+			return "", c, fmt.Errorf("apuntar lo firmado: %w", err)
+		}
+	}
+	return tok, out, err
+}
+
+func (e *Exchanger) mintNoted(ctx context.Context, c Claims, backer uuid.UUID, now time.Time) (string, Claims, error) {
 	if e.Emitidos == nil {
 		return e.mintFitting(ctx, c, backer, now)
 	}

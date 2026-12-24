@@ -239,6 +239,29 @@ func TestJhTareasLanzar(t *testing.T) {
 	}
 }
 
+// jh tareas: en un proyecto sin máquinas, lo que corre solo dice por qué no se lanza; lo que se lanza a mano, no.
+func TestJhTareasSinMaquina(t *testing.T) {
+	f := setup(t)
+	f.conTareas(t, func(op string, _ map[string]any) (any, string) {
+		switch op {
+		case "task_list":
+			return map[string]any{"tx": 3, "tasks": []any{
+				map[string]any{"name": "nocturna", "table": map[string]any{"run": "true", "at": "03:00"}},
+				map[string]any{"name": "revisar", "table": map[string]any{"run": "true"}}}}, ""
+		case "project_info":
+			return map[string]any{}, ""
+		}
+		return nil, "InvalidArgument"
+	})
+	f.botEnCerrado(t, "contributor")
+	jh := jhDe(t, f.servidor(t), f.token(t, f.bot, f.ana, authz.ProjectRead, authz.UserRead))
+	code, out := jh("tareas", "acme/cerrado")
+	if code != 0 || strings.Count(out, "no tiene ninguna máquina registrada") != 1 ||
+		strings.Index(out, "no tiene ninguna máquina registrada") > strings.Index(out, "revisar") {
+		t.Errorf("tareas sin máquina: %d %s", code, out)
+	}
+}
+
 // jh tarea borrar: lo que no vuelve es de una persona que administra, con su sesión o con su token; un agente nunca.
 func TestJhTareaBorrar(t *testing.T) {
 	f := setup(t)

@@ -8,10 +8,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"jighub/internal/authz"
@@ -30,6 +32,9 @@ type Error struct {
 	Status int
 	Code   string // código de la API
 	Msg    string
+	// person: jig lo negó porque hace falta una persona; ask es a quién pedírselo («» si no se sabe).
+	person bool
+	ask    string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -44,6 +49,36 @@ const CodeNothing = "nothing_to_revert"
 // Nothing es el error de «ya está deshecho».
 func Nothing(tx uint64) *Error {
 	return failf(http.StatusConflict, CodeNothing, "No hay nada que revertir: el tronco ya no tiene lo que puso @%d.", tx)
+}
+
+// humanRequired dice que jig negó la operación porque el token no lleva una persona autenticada.
+func humanRequired(err error) bool {
+	var je *jigd.Error
+	if !errors.As(err, &je) || je.Code != "Forbidden" {
+		return false
+	}
+	var d struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(je.Details, &d)
+	return d.Reason == "human_required"
+}
+
+// askPerson es lo que se le dice a un agente que quiere revertir txs: quién puede hacerlo y con qué pedírselo.
+func askPerson(ask, project, trunk string, txs []uint64) *Error {
+	who := "la persona que responde por ti"
+	if ask != "" {
+		who = "@" + ask + ", que responde por ti,"
+	}
+	what, order := FormatSelection(txs), ""
+	if trunk != "" {
+		what, order = what+" del tronco "+trunk, " --tronco "+trunk
+	}
+	e := failf(http.StatusForbidden, "forbidden",
+		"Revertir lo hace una persona y este token es de un agente: no se revirtió nada. Pídele a %s que revierta %s en el proyecto %s (en la web o con `jh revertir`%s).",
+		who, what, project, order)
+	e.person, e.ask = true, ask
+	return e
 }
 
 // ClashError dice que lo que entró después choca con la reversión: no se guardó nada.
@@ -77,6 +112,43 @@ type Plan struct {
 	Changes    []Change
 }
 
+// MassDelete son las cifras con que jig frena una reversión que borra mucho (`mass_delete`). El límite es el suyo.
+type MassDelete struct {
+	Deleted   int `json:"deleted"`
+	Lost      int `json:"lost"`
+	BaseFiles int `json:"base_files"`
+	Limit     int `json:"limit"`
+}
+
+// massDelete saca las cifras de un «no» de jig por borrado masivo.
+func massDelete(err error) (MassDelete, bool) {
+	var je *jigd.Error
+	if !errors.As(err, &je) {
+		return MassDelete{}, false
+	}
+	var d struct {
+		Reason string `json:"reason"`
+		MassDelete
+	}
+	_ = json.Unmarshal(je.Details, &d)
+	return d.MassDelete, d.Reason == "mass_delete"
+}
+
+// MassDeleteError dice que jig frenó la reversión porque borra mucho y nadie lo ha confirmado: no se guardó nada.
+type MassDeleteError struct {
+	Txs []uint64
+	MassDelete
+}
+
+func (e *MassDeleteError) Error() string {
+	files := "archivos"
+	if e.Deleted == 1 {
+		files = "archivo"
+	}
+	return fmt.Sprintf("Revertir %s borra %d %s y jig lo frena por grande: no se guardó nada. Si es a propósito, repite con allow_mass_delete: true (en `jh`, --borrado-masivo).",
+		FormatSelection(e.Txs), e.Deleted, files)
+}
+
 // Preview es lo que haría la reversión sin escribir nada.
 type Preview struct {
 	Tip     uint64
@@ -85,6 +157,9 @@ type Preview struct {
 	Nothing bool
 	// Zones son las zonas protegidas que retendrían el cambio.
 	Zones []string
+	// Deletes son los archivos que la reversión quita; Mass, las cifras de jig si además lo frena por grande.
+	Deletes []string
+	Mass    *MassDelete
 }
 
 // Outcome es lo que pasó al revertir: entró como @Tx o una zona protegida lo retuvo.
@@ -180,31 +255,95 @@ func requestID(ctx context.Context, p store.Project, u store.User, trunk string,
 	return jigd.WithRequestID(ctx, "jighub-revert-"+hex.EncodeToString(sum[:]))
 }
 
+// rehearse ensaya sin el permiso de borrar mucho, para que sea jig quien diga si lo frenaría; si lo frena, lo repite con él
+// para saber el resto.
+func (s Service) rehearse(ctx context.Context, project string, plan Plan, u store.User) (jigd.RevertRehearsal, *MassDelete, error) {
+	in := s.input(ctx, project, plan, u, "vista previa")
+	r, err := s.JD.RevertDryRun(ctx, in)
+	if mass, braked := massDelete(err); braked {
+		in.AllowMassDelete = true
+		r, err = s.JD.RevertDryRun(ctx, in)
+		return r, &mass, err
+	}
+	return r, nil, err
+}
+
+// deletes son los archivos que quita revertir @tx: los que creó y siguen en la punta. later son los cambios posteriores, fuera
+// de lo que se revierte, que tocan sus archivos: lo que ellos ya borraron o movieron no se cuenta.
+func (s Service) deletes(ctx context.Context, project string, tx uint64, files []jigd.RevertFile, later []jigd.LaterChange) ([]string, error) {
+	touched := map[string]bool{}
+	for _, l := range later {
+		for _, path := range l.Paths {
+			touched[path] = true
+		}
+	}
+	var out []string
+	ask := false
+	for _, f := range files {
+		// Una carpeta que quedó vacía sale como alta junto a lo que se borró dentro: no es un archivo.
+		dir := slices.ContainsFunc(files, func(o jigd.RevertFile) bool { return strings.HasPrefix(o.Path, f.Path+"/") })
+		if f.Op == "add" && !dir {
+			out = append(out, f.Path)
+			ask = ask || touched[f.Path]
+		}
+	}
+	if !ask {
+		return out, nil
+	}
+	since, err := s.JD.DiffRange(s.on(ctx), project, tx, 0, "", true)
+	if err != nil {
+		return nil, err
+	}
+	gone := map[string]bool{}
+	for _, f := range since.Files {
+		switch f.Op {
+		case "delete":
+			gone[f.Path] = true
+		case "rename":
+			gone[f.OldPath] = true
+		}
+	}
+	return slices.DeleteFunc(out, func(path string) bool { return gone[path] }), nil
+}
+
 // Rehearse pregunta a jig qué haría la reversión.
 func (s Service) Rehearse(ctx context.Context, project string, plan Plan, u store.User) (Preview, error) {
 	ctx = signed(ctx, u)
-	r, err := s.JD.RevertDryRun(ctx, s.input(ctx, project, plan, u, "vista previa"))
+	r, mass, err := s.rehearse(ctx, project, plan, u)
 	if err != nil {
 		return Preview{}, err
 	}
-	out := Preview{Tip: r.Tip, Zones: r.Zones, Clashes: clashes(r.Conflicts), Nothing: r.NothingToLand}
+	out := Preview{Tip: r.Tip, Zones: r.Zones, Clashes: clashes(r.Conflicts), Nothing: r.NothingToLand, Mass: mass}
+	if !out.Nothing {
+		if out.Deletes, err = s.deletes(ctx, project, plan.Tx, r.Files, r.Later); err != nil {
+			return Preview{}, err
+		}
+	}
 	if !r.Clean && len(out.Clashes) == 0 {
 		return out, errors.New("jigd dice que la reversión choca y no dice en qué archivos")
 	}
 	return out, nil
 }
 
-// Apply entra la reversión. key identifica el envío: repetido, jig contesta lo de la primera vez. Devuelve *ClashError si choca y
-// un *Error con CodeNothing si ya no hay qué deshacer.
-func (s Service) Apply(ctx context.Context, p store.Project, plan Plan, u store.User, reason, key string) (Outcome, error) {
+// Apply entra la reversión. key identifica el envío: repetido, jig contesta lo de la primera vez. allowMassDelete es la
+// confirmación de quien revierte de que se borre mucho. Devuelve *ClashError si choca, *MassDeleteError si jig frena el borrado
+// y un *Error con CodeNothing si ya no hay qué deshacer.
+func (s Service) Apply(ctx context.Context, p store.Project, plan Plan, u store.User, reason, key string, allowMassDelete bool) (Outcome, error) {
 	ctx = signed(ctx, u)
 	in := s.input(ctx, p.JigdProject, plan, u, strings.TrimSpace(reason))
+	in.AllowMassDelete = allowMassDelete
 	ctx, cancel := jigd.Uncut(ctx) // desde aquí jig puede entrar la reversión aunque se corte la petición
 	defer cancel()
 	done, err := s.JD.Revert(requestID(ctx, p, u, s.Trunk, plan.Tx, key), in)
 	if err != nil {
 		if mc, ok := jigd.ConflictOf(err); ok {
 			return Outcome{}, &ClashError{Tx: plan.Tx, Tip: mc.Tip, Clashes: clashes(mc.Conflicts)}
+		}
+		if mass, braked := massDelete(err); braked {
+			return Outcome{}, &MassDeleteError{Txs: []uint64{plan.Tx}, MassDelete: mass}
+		}
+		if u.Kind == "agent" && humanRequired(err) {
+			return Outcome{}, askPerson(in.Human, p.Slug, s.Trunk, []uint64{plan.Tx})
 		}
 		return Outcome{}, err
 	}
@@ -248,6 +387,10 @@ func Explain(err error) *Error {
 	var clash *ClashError
 	if errors.As(err, &clash) {
 		return failf(http.StatusConflict, "conflict", "%s", clash.Error())
+	}
+	var mass *MassDeleteError
+	if errors.As(err, &mass) {
+		return failf(http.StatusConflict, "mass_delete", "%s", mass.Error())
 	}
 	var review *jigd.ReviewError
 	if errors.As(err, &review) {

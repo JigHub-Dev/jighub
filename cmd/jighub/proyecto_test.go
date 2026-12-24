@@ -136,6 +136,104 @@ func TestAdminProyectoMotor(t *testing.T) {
 	}
 }
 
+// salidaVigilada llama a ver en cuanto se escribe el aviso, antes de que la orden siga.
+type salidaVigilada struct {
+	strings.Builder
+	ver func()
+}
+
+func (s *salidaVigilada) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "ATENCIÓN") {
+		s.ver()
+	}
+	return s.Builder.Write(p)
+}
+
+// Un proyecto público que pasa a un proyecto de jig con contenido lo dice antes de cambiar nada, en el ensayo y al confirmar, y
+// deja en cola el repaso entero de claves. Privado, o con el destino vacío, ni lo uno ni lo otro.
+func TestAdminProyectoMotorAvisaDeLoQueQuedaPublico(t *testing.T) {
+	pool := dbtest.Pool(t)
+	jd := jigdtest.Start(t)
+	old := jd.NewProject(map[string]string{"README.md": "# viejo\n"})
+	lleno := jd.NewProject(map[string]string{"README.md": "# subido\n"})
+	c := jigd.New(jd.Socket)
+	ctx := context.Background()
+	if _, err := c.ProjectCreate(ctx, "hueco", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	viejo, err := c.ProjectInfo(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO organizations (slug, name) VALUES ('casa', 'Casa')`)
+	exec(`INSERT INTO projects (org_id, slug, name, jigd_project, visibility, jigd_project_id, jigd_created_ms)
+		SELECT id, 'demo', 'Demo', $1, 'public', $2, $3 FROM organizations WHERE slug = 'casa'`, old, viejo.ProjectID, viejo.CreatedUnixMs)
+
+	fila := func() (name string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT jigd_project FROM projects WHERE slug = 'demo'`).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	repasos := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'scan_secrets' AND args->>'all' = 'true'
+			AND args->>'project_id' = (SELECT id::text FROM projects WHERE slug = 'demo')`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var alAvisar []string // el proyecto de jig que tenía la fila en cada aviso
+	orden := func(name string, confirm bool) string {
+		t.Helper()
+		out := &salidaVigilada{ver: func() { alAvisar = append(alAvisar, fila()) }}
+		if err := cambiarMotor(ctx, pool, c, web.JigdSink(c), "casa", "demo", name, confirm, out); err != nil {
+			t.Fatalf("%s (confirmar %v): %v\n%s", name, confirm, err, out.String())
+		}
+		return out.String()
+	}
+	callada := func(caso, name string, confirm bool) {
+		t.Helper()
+		if s := orden(name, confirm); strings.Contains(s, "ATENCIÓN") || repasos() != 0 {
+			t.Errorf("%s: avisó o encoló (%d)\n%s", caso, repasos(), s)
+		}
+	}
+
+	callada("público, ensayo con destino que no existe", "por-crear", false)
+	callada("público, ensayo con destino vacío", "hueco", false)
+	callada("público, destino vacío", "hueco", true)
+
+	exec(`UPDATE projects SET visibility = 'private'`)
+	callada("privado, ensayo", lleno, false)
+	callada("privado", lleno, true)
+
+	exec(`UPDATE projects SET visibility = 'public'`)
+	s := orden(old, false)
+	if !strings.HasPrefix(s, "ATENCIÓN: casa/demo es público") || !strings.Contains(s, "SIN QUE NADIE LA HAYA REVISADO") {
+		t.Errorf("ensayo sin aviso:\n%s", s)
+	}
+	if fila() != lleno || repasos() != 0 {
+		t.Errorf("el ensayo cambió algo: %s, %d repasos", fila(), repasos())
+	}
+	s = orden(old, true)
+	if !strings.HasPrefix(s, "ATENCIÓN") || !strings.Contains(s, "en cola") || strings.Contains(s, "Aviso:") {
+		t.Errorf("confirmación:\n%s", s)
+	}
+	if len(alAvisar) != 2 || alAvisar[1] != lleno {
+		t.Errorf("el aviso tiene que salir antes de cambiar: %v", alAvisar)
+	}
+	if fila() != old || repasos() != 1 {
+		t.Errorf("tras confirmar: %s, %d repasos", fila(), repasos())
+	}
+}
+
 // La guarda de jighub_jig_para_siempre, con un UPDATE que apunta a todas las filas: sin «jighub.reemplazo_motor» ninguna
 // huella cambia; con él, solo la de la fila nombrada.
 func TestLaHuellaSoloCambiaEnLaFilaNombrada(t *testing.T) {

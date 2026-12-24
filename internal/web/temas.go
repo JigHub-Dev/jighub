@@ -60,7 +60,7 @@ func (s *Server) followTopicPost(w http.ResponseWriter, r *http.Request, u store
 	}
 	to := local(r.PostFormValue("volver"), "/?"+url.Values{"tema": {topic}}.Encode())
 	if r.PostFormValue("accion") == "quitar" {
-		s.finish(w, r, to, s.com.UnfollowTopic(r.Context(), u.ID, topic), "")
+		s.finish(w, r, to, comErr(s.com.UnfollowTopic(r.Context(), u.ID, topic)), "")
 		return
 	}
 	err := s.com.FollowTopic(r.Context(), u.ID, topic)
@@ -68,5 +68,5 @@ func (s *Server) followTopicPost(w http.ResponseWriter, r *http.Request, u store
 		s.fail(w, r, http.StatusConflict, "Demasiados temas", err.Error())
 		return
 	}
-	s.finish(w, r, to, err, "Sigues "+topic+": sus proyectos públicos nuevos aparecen en Actividad.")
+	s.finish(w, r, to, comErr(err), "Sigues "+topic+": sus proyectos públicos nuevos aparecen en Actividad.")
 }

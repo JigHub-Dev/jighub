@@ -110,6 +110,7 @@ func (p *peticion) comoProponer(proyecto string) {
 	p.di("No entras cambios directos: tu cambio va como propuesta. Dos formas:")
 	p.di("  Pocos archivos: %s archivo cambiar %s <ruta> --buscar T --por T, o %s escribir %s (quedan como propuesta).", yo, proyecto, yo, proyecto)
 	p.di("  Un trabajo más largo: %s proyecto derivar %s <organización>/<nombre>, cambia esa copia y después %s proponer --derivado <organización>/<nombre>.", yo, proyecto, yo)
+	p.di("  Derivar pide una organización donde puedas crear proyectos. Sin ella: %s propuesta abrir %s --titulo T --base @N --parche ARCHIVO.", yo, proyecto)
 }
 
 // contribArchivos son los nombres de los archivos que contesta la API, en palabras.
@@ -177,7 +178,7 @@ func (p *peticion) contribuir() error {
 		}
 		if c.Route == "propose" {
 			if p.soloRecibe(base) {
-				p.di("Solo recibe. %s", authz.ReceiveOnlyPhrase)
+				p.di("Solo recibe. %s", authz.ReceiveOnlyProposalPhrase)
 			} else {
 				p.comoProponer(linea(p.args[0]))
 			}

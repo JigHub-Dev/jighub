@@ -7,9 +7,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -44,9 +47,48 @@ func rutaDeProyecto(ruta string) error {
 	return nil
 }
 
+// existeEnProyecto dice si en --base hay algo con esa ruta.
+func (p *peticion) existeEnProyecto(ruta string) (bool, error) {
+	base, err := p.proyecto(0)
+	if err != nil {
+		return false, err
+	}
+	q := url.Values{"path": {ruta}, "lines": {"1-1"}, "ref": {strings.TrimPrefix(p.valores["base"], "@")}}
+	_, err = p.api(http.MethodGet, base+"/file", q, nil)
+	var f *falla
+	switch {
+	case err == nil, errors.As(err, &f) && f.estado == http.StatusUnprocessableEntity: // está y no se puede enseñar por líneas
+		return true, nil
+	case errors.As(err, &f) && f.salida == salidaNoExiste:
+		return false, nil
+	}
+	return false, err
+}
+
 // archivosDeEscribir lee lo que dicen --poner y --borrar. No deja que viaje el token de la sesión.
 func (p *peticion) archivosDeEscribir(secretos []string) ([]archivoSubido, error) {
 	poner, borrar := comas(p.valores["poner"]), comas(p.valores["borrar"])
+	// Un archivo que se llama con «=» o con «,» se escribe tal cual: lo que existe con ese nombre no se parte.
+	hay := func(nombre string) bool {
+		info, err := os.Lstat(filepath.FromSlash(nombre))
+		return err == nil && info.Mode().IsRegular()
+	}
+	if todo := p.valores["poner"]; hay(todo) {
+		poner = []string{todo}
+	}
+	// Lo que se borra puede no estar ya en la máquina: también se pregunta al proyecto.
+	if todo := p.valores["borrar"]; strings.Contains(todo, ",") && rutaDeProyecto(todo) == nil {
+		entero := hay(todo)
+		if !entero {
+			var err error
+			if entero, err = p.existeEnProyecto(todo); err != nil {
+				return nil, err
+			}
+		}
+		if entero {
+			borrar = []string{todo}
+		}
+	}
 	switch n := len(poner) + len(borrar); {
 	case n == 0:
 		return nil, uso("Di qué escribir: --poner ruta[=archivo] o --borrar ruta.")
@@ -57,6 +99,9 @@ func (p *peticion) archivosDeEscribir(secretos []string) ([]archivoSubido, error
 	total := 0
 	for _, x := range poner {
 		ruta, local, con := strings.Cut(x, "=")
+		if con && hay(x) {
+			ruta, con = x, false
+		}
 		if err := rutaDeProyecto(ruta); err != nil {
 			return nil, err
 		}
@@ -118,6 +163,7 @@ type escrito struct {
 	Next         string   `json:"next"`
 	Approval     string   `json:"approval"`
 	Proposal     int      `json:"proposal"`
+	AlreadyOpen  bool     `json:"already_open"`
 	CheckSkipped string   `json:"check_skipped"`
 	Warnings     []string `json:"warnings"`
 	alEscribir
@@ -130,6 +176,7 @@ type alEscribir struct {
 	MoreNotes int            `json:"more_notes"`
 	Intents   []avisoRuta    `json:"intents"`
 	TrunkRed  *troncoRojo    `json:"trunk_red"`
+	Warnings  []string       `json:"warnings"` // los avisos de [scan] con que entró
 }
 
 // troncoRojo es el rojo del tronco que dicen land-status y las escrituras. Advice lo escribe jighub.
@@ -149,6 +196,9 @@ func (p *peticion) pintaRojo(r *troncoRojo) {
 }
 
 func (p *peticion) avisosAlEscribir(x alEscribir) {
+	for _, w := range x.Warnings {
+		p.di("Aviso: %s", linea(w))
+	}
 	p.pintaRojo(x.TrunkRed)
 	for _, a := range x.Intents {
 		p.di("Avisó que va a tocarla: %s", a.enLinea())
@@ -270,6 +320,9 @@ func (p *peticion) escribir() error {
 		}
 		switch {
 		case x.Proposal > 0:
+			if x.AlreadyOpen {
+				p.di("Ya estaba abierta con esto mismo: no se abrió otra.")
+			}
 			p.di("No entró directo: quedó como propuesta #%d. %s", x.Proposal, linea(x.URL))
 			p.sigueLaPropuesta(x.Proposal)
 		case x.Pending:
@@ -281,7 +334,7 @@ func (p *peticion) escribir() error {
 			p.di("Entró @%d. %s", x.Tx, linea(x.URL))
 		}
 		if x.CheckSkipped != "" {
-			p.di("Sin comprobación previa: %s", linea(x.CheckSkipped))
+			p.di("Sin comprobación previa: %s", sinCheck(x.CheckSkipped))
 		}
 		for _, w := range x.Warnings {
 			p.di("Aviso: %s", linea(w))
@@ -290,11 +343,11 @@ func (p *peticion) escribir() error {
 	})
 }
 
-// sigueLaPropuesta dice qué hacer con la propuesta que salió de una orden que quería escribir: repetirla abriría otra.
+// sigueLaPropuesta dice qué hacer con la propuesta que salió de una orden que quería escribir: repetirla igual devuelve la misma.
 func (p *peticion) sigueLaPropuesta(n int) {
 	proyecto := linea(p.args[0])
 	p.sigueMiPropuesta(proyecto, n)
-	p.di("Para cambiarla no repitas esta orden, que abriría otra: %s propuesta version %s %d --de 1 --base @N --poner ruta[=archivo],... con el cambio entero.", terminalid.Nombre, proyecto, n)
+	p.di("Para cambiarla no repitas esta orden con otros cambios: usa %s propuesta version %s %d --de 1 --base @N --poner ruta[=archivo],... con el cambio entero.", terminalid.Nombre, proyecto, n)
 }
 
 // conDetalle añade al fallo qué archivos lo causaron.
@@ -322,7 +375,11 @@ func conDetalle(err error) error {
 	}
 	d := env.Error.Details
 	for _, x := range append(d.Problems, d.Conflicts...) {
-		f.msg += "\n  " + linea(x.Path) + ": " + linea(x.Why)
+		donde := ""
+		if x.Path != "" { // lo hallado en el motivo, la tarea o las notas no es de ningún archivo
+			donde = linea(x.Path) + ": "
+		}
+		f.msg += "\n  " + donde + linea(x.Why)
 	}
 	for _, x := range d.Paths {
 		f.msg += "\n  " + linea(x)
@@ -330,8 +387,22 @@ func conDetalle(err error) error {
 	if len(d.Paths) > 0 {
 		f.msg += "\nSi no son claves, repite con --permitir-secretos y esas rutas (en «restaurar», --con-secretos)."
 	}
-	if d.Tip > 0 {
+	// Solo si algo cambió debajo: una ruta imposible también trae la punta y releer no la arregla.
+	if d.Tip > 0 && len(d.Conflicts) > 0 {
 		f.msg += "\nLa punta del tronco es @" + n10(d.Tip) + ": lee otra vez los archivos y repite con ese --base (en «restaurar», --visto)."
 	}
 	return f
+}
+
+// sinCheck dice en palabras por qué entró sin comprobación previa; un motivo que no conoce sale tal cual.
+func sinCheck(motivo string) string {
+	switch motivo {
+	case "no_check_declared":
+		return "el proyecto no declara ningún check en su jig.toml."
+	case "host_only":
+		return "el servidor de esta instalación no ejecuta código."
+	case "server_exec_off":
+		return "la ejecución en el servidor está apagada para este proyecto."
+	}
+	return linea(motivo)
 }

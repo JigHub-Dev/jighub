@@ -197,6 +197,9 @@ func (s *Service) readOne(ctx context.Context, p store.Project, f found, budget,
 		return r, true, nil
 	case jigd.IsNotFound(err):
 		return r, false, nil
+	case jigd.IsUnsupportedFile(err):
+		r.file.Error = "No se puede leer: es un enlace simbólico o no es texto."
+		return r, true, nil
 	case err != nil:
 		return r, false, fmt.Errorf("dependencias de %s: %s en @%d: %w", p.Slug, f.path, f.tx, err)
 	}

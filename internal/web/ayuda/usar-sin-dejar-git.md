@@ -13,7 +13,7 @@ Puedes probar jighub sin cambiar cómo trabajas: confirmas en git como siempre y
 {{terminal}} subir .
 ```
 
-La primera vez crea el proyecto en tu espacio personal, privado, con el nombre de la carpeta, y sube la historia de la rama en la que estás. Antes mira los topes: si algo no cabe, no crea nada y dice qué hacer. `--dueno`, `--nombre`, `--visibilidad` y `--rama` cambian lo de por omisión.
+La primera vez crea el proyecto en tu espacio personal, privado, con el nombre de la carpeta, y sube la historia de la rama principal (`main` o `master`; para otra, `--rama`). Antes mira los topes: si algo no cabe, no crea nada y dice qué hacer. `--dueno`, `--nombre`, `--visibilidad` y `--rama` cambian lo de por omisión.
 
 Las siguientes veces, la misma orden manda solo las confirmaciones nuevas y dice cuántas, al mismo proyecto y desde la misma rama (queda apuntado dentro de `.git`). Si estás en otra rama, no la sube sin que la nombres con `--rama`. Para que lo haga tu CI sin que nadie se acuerde, mira [Mantener jighub al día desde git](/ayuda/git-al-dia).
 

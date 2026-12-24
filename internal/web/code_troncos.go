@@ -148,10 +148,14 @@ func (s *Server) ambito(ctx context.Context, p store.Project) string {
 }
 
 func (s *Server) llave(ctx context.Context, p store.Project) string {
-	if p.Visibility == authz.VisPrivate || s.jd == nil {
-		return jigKey(p)
+	k := jigKey(p)
+	if s.jd.ReceiveOnly(ctx, p.JigdProject) { // `jig push` sustituye el @1 de un proyecto recién creado: otra historia, otra llave
+		k += "+push"
 	}
-	return jigKey(p) + s.jd.Vista(ctx, p.JigdProject) // al final: borrar por el prefijo jigKey(p) se lleva todas las vistas
+	if p.Visibility == authz.VisPrivate || s.jd == nil {
+		return k
+	}
+	return k + s.jd.Vista(ctx, p.JigdProject) // al final: borrar por el prefijo jigKey(p) se lleva todas las vistas
 }
 
 // jigKey es lo que distingue en una caché el proyecto de jig de una fila: el nombre solo se puede volver a usar, con otro proyecto.
@@ -535,6 +539,7 @@ func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st vbas
 	}
 	rows := rowsOfRecords(st, recs)
 	s.titleMotives(ctx, p.ID, motiveFields(rows, trunkMotive)...)
+	s.signTrunk(ctx, p.ID, rows)
 	return rows, total, nil
 }
 

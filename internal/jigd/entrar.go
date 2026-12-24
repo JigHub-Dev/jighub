@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 func init() {
@@ -105,6 +106,9 @@ func (c *Client) requireCapability(ctx context.Context, op, cap, lack string) er
 
 // Land entra los archivos como un @N nuevo. Puede tardar: el servidor compila antes de contestar.
 func (c *Client) Land(ctx context.Context, in LandInput) (Landed, error) {
+	if strings.ContainsRune(in.Motive+in.Task+in.Notes, 0) {
+		return Landed{}, &Error{Op: "land", Code: "InvalidArgument", Message: NulRefused}
+	}
 	caps, err := c.capabilities(ctx)
 	if err != nil {
 		return Landed{}, err
@@ -118,6 +122,11 @@ func (c *Client) Land(ctx context.Context, in LandInput) (Landed, error) {
 			return Landed{}, err
 		}
 	}
+	release, err := c.hold(ctx, in.Project)
+	if err != nil {
+		return Landed{}, err
+	}
+	defer release()
 	files, big, err := wireFiles(in.Files, slices.Contains(caps, CapBlobPut))
 	if err != nil {
 		return Landed{}, err
@@ -256,8 +265,22 @@ func (c *Client) Graft(ctx context.Context, in GraftInput) (Grafted, error) {
 			return out, err
 		}
 	}
-	err := c.Call(WithTrunk(ctx, in.Trunk), "graft", in.args(), &out)
+	ctx = WithTrunk(ctx, in.Trunk)
+	release, err := c.hold(ctx, in.Project)
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	err = c.Call(ctx, "graft", in.args(), &out)
 	return out, err
+}
+
+// hold es Hold para el tronco de ctx: lo que va a otro tronco todavía no entró en el proyecto.
+func (c *Client) hold(ctx context.Context, project string) (func(), error) {
+	if c.Hold == nil || TrunkOf(ctx) != "" {
+		return func() {}, nil
+	}
+	return c.Hold(ctx, project)
 }
 
 // Rehearsal es lo que devuelve `graft` con `dry_run`: si entraría limpio y, si no, en qué archivos choca.

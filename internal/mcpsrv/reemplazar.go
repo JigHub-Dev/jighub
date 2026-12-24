@@ -79,8 +79,9 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 			Path string `json:"path"`
 			Why  string `json:"why"`
 		} `json:"skipped"`
-		Incomplete string `json:"incomplete"`
-		AsProposal bool   `json:"as_proposal"`
+		MoreSkipped int    `json:"more_skipped"`
+		Incomplete  string `json:"incomplete"`
+		AsProposal  bool   `json:"as_proposal"`
 	}
 	if err := s.get(ctx, base+"/replace?"+q.Encode(), &out); err != nil {
 		return "", err
@@ -98,6 +99,9 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 	}
 	for _, x := range out.Skipped {
 		fmt.Fprintf(&b, "\nno cambia %s: %s", oneLine(x.Path, 300), oneLine(x.Why, 300))
+	}
+	if out.MoreSkipped > 0 {
+		fmt.Fprintf(&b, "\ny %d más que tampoco se cambian", out.MoreSkipped)
 	}
 	shown := 0
 	for _, f := range out.Files {

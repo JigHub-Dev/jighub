@@ -53,8 +53,8 @@ func (p Proof) rank() int {
 	return 0
 }
 
-// Satisfies dice si p basta para una cuenta que exige required. ProofNone como exigencia es una cuenta sin nada que
-// comprobar: no se la puede dejar bloqueada.
+// Satisfies dice si p basta para una cuenta que exige required. ProofNone como exigencia es una cuenta que todavía no tiene
+// ningún factor: le vale cualquier prueba, pero Confirmed pide igualmente que sea reciente.
 func (p Proof) Satisfies(required Proof) bool {
 	return required == ProofNone || p.rank() >= required.rank()
 }
@@ -86,14 +86,12 @@ func (s *Service) RequiredProof(ctx context.Context, user uuid.UUID) (Proof, err
 }
 
 // Confirmed dice si la sesión del token se confirmó hace menos de ConfirmTTL con algo que todavía baste. Es la única
-// comprobación que hacen las acciones sensibles.
+// comprobación que hacen las acciones sensibles. Una cuenta sin ningún factor solo pasa mientras dura la confirmación con la
+// que abrió la sesión (el enlace de recuperación): así añade el primero nada más entrar.
 func (s *Service) Confirmed(ctx context.Context, user uuid.UUID, token string) (bool, error) {
 	required, err := s.RequiredProof(ctx, user)
 	if err != nil {
 		return false, err
-	}
-	if required == ProofNone {
-		return true, nil
 	}
 	row, err := s.q.GetSessionConfirmation(ctx, store.GetSessionConfirmationParams{TokenHash: hash(token), UserID: user})
 	if errors.Is(err, pgx.ErrNoRows) {

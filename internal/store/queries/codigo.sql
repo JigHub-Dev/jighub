@@ -95,8 +95,11 @@ WHERE project_id = $1 AND kind = 'task' ORDER BY last_tx DESC LIMIT $2;
 -- Cambios cuyo motivo o tarea contienen el texto (sin distinguir mayúsculas), con filtros opcionales de agente, tarea y de un
 -- conjunto de @N (los que llevan una etiqueta: only = true y txs). after_tx deja fuera los @N hasta él (0: ninguno).
 SELECT * FROM trunk_index
-WHERE project_id = @project_id AND tx > @after_tx::bigint
-  AND (@agent::text = '' OR lower(agent) = lower(@agent))
+WHERE trunk_index.project_id = @project_id AND trunk_index.tx > @after_tx::bigint
+  AND (@agent::text = '' OR lower(agent) = lower(@agent)
+    OR (declared_at IS NULL AND trunk_index.tx IN (SELECT pr.merged_tx FROM proposals pr
+        WHERE pr.project_id = @project_id AND pr.state = 'merged' AND pr.merged_tx IS NOT NULL AND lower(pr.author_name) = lower(@agent)))
+    OR trunk_index.tx = ANY(@proposed::bigint[]))
   AND (@task::text = '' OR task ILIKE '%' || @task || '%')
   AND (NOT @restrict::boolean OR tx = ANY(@txs::bigint[]))
   AND (@q::text = '' OR (motive ILIKE '%' || @q || '%' AND (declared_at IS NULL OR motive <> 'motivo no publicado')) OR task ILIKE '%' || @q || '%' OR agent ILIKE '%' || @q || '%')
@@ -137,7 +140,10 @@ SELECT t.tx, t.op, t.size, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, 
 FROM path_touch t
 JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
 WHERE t.project_id = sqlc.arg(project_id) AND t.path = sqlc.arg(path) AND t.tx <= sqlc.arg(tx)
-  AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text))
+  AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text)
+    OR (i.declared_at IS NULL AND i.tx IN (SELECT pr.merged_tx FROM proposals pr
+        WHERE pr.project_id = sqlc.arg(project_id) AND pr.state = 'merged' AND pr.merged_tx IS NOT NULL AND lower(pr.author_name) = lower(sqlc.arg(agent)::text)))
+    OR i.tx = ANY(sqlc.arg(proposed)::bigint[]))
   AND (sqlc.arg(human)::text = '' OR lower(i.human) = lower(sqlc.arg(human)::text))
   AND i.landed_at >= sqlc.arg(since)::timestamptz AND i.landed_at < sqlc.arg(until)::timestamptz
 ORDER BY t.tx DESC
@@ -153,7 +159,10 @@ SELECT i.tx, i.kind, i.of_tx, i.agent, i.model, i.motive, i.task, i.has_notes, i
     i.human, i.declared_at
 FROM trunk_index i
 WHERE i.project_id = sqlc.arg(project_id) AND i.tx <= sqlc.arg(tx)
-  AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text))
+  AND (sqlc.arg(agent)::text = '' OR lower(i.agent) = lower(sqlc.arg(agent)::text)
+    OR (i.declared_at IS NULL AND i.tx IN (SELECT pr.merged_tx FROM proposals pr
+        WHERE pr.project_id = sqlc.arg(project_id) AND pr.state = 'merged' AND pr.merged_tx IS NOT NULL AND lower(pr.author_name) = lower(sqlc.arg(agent)::text)))
+    OR i.tx = ANY(sqlc.arg(proposed)::bigint[]))
   AND (sqlc.arg(human)::text = '' OR lower(i.human) = lower(sqlc.arg(human)::text))
   AND i.landed_at >= sqlc.arg(since)::timestamptz AND i.landed_at < sqlc.arg(until)::timestamptz
   AND (sqlc.arg(prefix)::text = '' OR EXISTS (

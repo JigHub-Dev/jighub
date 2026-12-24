@@ -31,8 +31,7 @@ import (
 	"jighub/internal/tokens"
 )
 
-// Revoker avisa al jigd de que un runner queda revocado (`runner_revoke`). *jigd.Client lo cumple. El jigd de hoy todavía no tiene la
-// operación; mientras tanto el efecto tarda lo que le quede de vida al token (5 minutos como mucho).
+// Revoker avisa al jigd de que un runner queda revocado (`runner_revoke`). *jigd.Client lo cumple, y también Asker (revocado.go).
 type Revoker interface {
 	RevokeRunner(ctx context.Context, id, reason string) (jigd.RunnerRevoked, error)
 }
@@ -44,6 +43,10 @@ const MaxNameLen = 60
 type Service struct {
 	// Jigd recibe las revocaciones; nil no avisa a nadie.
 	Jigd Revoker
+	// Probe firma el token con el que se pregunta a jigd por un runner; nil: no se pregunta.
+	Probe Signer
+	// Issuer es el `iss` de los tokens de los runners, con el que se pregunta a jigd por uno.
+	Issuer string
 
 	pool *pgxpool.Pool
 	q    *store.Queries

@@ -263,6 +263,29 @@ func TestDiagnosticoJigSinSesion(t *testing.T) {
 	}
 }
 
+func TestDiagnosticoUnAgenteNoNecesitaJigLogin(t *testing.T) {
+	m := nuevaMaquina(t)
+	m.conJig(t, "300", true, true)
+	m.jigDice = `{"ok":false,"error":{"message":"esta máquina no ha entrado en https://jig.example.com: jig login https://jig.example.com"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/user":
+			_, _ = io.WriteString(w, `{"handle":"bot","kind":"agent","orgs":[{"slug":"ana","role":"contributor"}]}`)
+		case "/api/v1/user/upload":
+			_, _ = io.WriteString(w, `{"jig_remote":"https://jig.example.com","jig_agent":true}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"No existe."}}`)
+		}
+	}))
+	defer srv.Close()
+	_, out, _ := m.correr(conSesion(t, srv.URL), "doctor", "--json")
+	x := leerInforme(t, out)
+	if estado, _ := arregloDe(x, "jig-sesion"); estado != diagAviso || !strings.Contains(out, "jig <org/proyecto> -- clone") {
+		t.Errorf("%q %s", estado, out)
+	}
+}
+
 func TestDiagnosticoDiceQueFallaElCertificado(t *testing.T) {
 	m := nuevaMaquina(t)
 	m.conJig(t, "300", true, true)

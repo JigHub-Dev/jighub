@@ -133,6 +133,12 @@ func (s *Service) marked(ctx context.Context, proj store.Project, r store.TrunkI
 	return nil, false, nil
 }
 
+// Suya dice si el @tx es el cambio para el que se apuntó la marca row: lo mismo que se mira antes de dejarla cerrar nada.
+func Suya(ctx context.Context, q store.Querier, jig Motor, jigdProject string, row store.ChangeMark, tx uint64) (bool, error) {
+	why, err := (&Service{q: q, Jig: jig}).ajeno(ctx, jigdProject, row, tx)
+	return err == nil && why == "", err
+}
+
 // ajeno dice por qué el @tx no es el cambio para el que se apuntó la marca; "" si lo es. Se compara con lo que comprueba jig (la
 // cuenta del token, la aprobación, el origen del injerto y las rutas), nunca con el texto del cambio.
 func (s *Service) ajeno(ctx context.Context, jigdProject string, row store.ChangeMark, tx uint64) (string, error) {

@@ -129,6 +129,13 @@ func (c *Client) Cuts(ctx context.Context, project, state, id string) ([]Cut, in
 	return out.Cuts, out.Total, err
 }
 
+// PastTip dice si tx pasa de la punta del proyecto. Se mira antes de pedirle a jig algo sobre un número escrito a mano: cada
+// petición que rechaza queda anotada como tropiezo. Sin saber la punta, false: que conteste jig.
+func (c *Client) PastTip(ctx context.Context, project string, tx uint64) bool {
+	res, err := c.Log(ctx, project, 0, 0, 1)
+	return err == nil && res.Tip > 0 && tx > res.Tip
+}
+
 // ResolveCut marca un tropiezo como resuelto por el cambio `tx` del proyecto, o lo reabre (reopen).
 func (c *Client) ResolveCut(ctx context.Context, project, id string, tx uint64, note, by string, reopen bool) error {
 	args := map[string]any{"project": project, "id": id, "agent": by}

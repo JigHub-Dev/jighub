@@ -14,6 +14,13 @@
 .etq-lista form { display: contents }
 .etq-poner { display: flex; gap: var(--e2); margin-top: var(--e3); padding-top: var(--e3); border-top: 1px solid var(--borde) }
 .etq-poner select { height: 32px; font-size: var(--t-pequeno) }
+/* El tope por tarea lleva dos cifras, dos casillas y un botón: se reparten en renglones (en el teléfono no caben en uno). */
+.etq-poner:has(> #tope-tokens) { flex-wrap: wrap }
+.etq-poner > :is(#tope-tokens, #tope-minutos) { flex: 1 1 8rem; min-width: 0 }
+.etq-poner:has(> #tope-tokens) > .iss-etq { flex-basis: 100% }
+/* Lo mismo al meter en la cola: cinco campos y un botón en un renglón dejan casillas de 20 px. */
+.etq-poner:has(> #cola-prioridad) { flex-wrap: wrap }
+.etq-poner > :is(#cola-prioridad, #cola-necesita, #cola-carpetas, #cola-talla, #cola-nivel) { flex: 1 1 8rem; min-width: 0 }
 .via-sub .etqs, .via-fila .etqs { margin-top: 8px }
 .via-com { display: inline-flex; align-items: center; gap: 4px; color: var(--texto-2) }
 .via-com .i { width: 14px; height: 14px }

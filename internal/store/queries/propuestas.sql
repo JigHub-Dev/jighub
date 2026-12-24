@@ -135,6 +135,10 @@ SELECT state, count(*)::bigint AS n FROM proposals WHERE project_id = $1 GROUP B
 -- name: CountOpenProposalsBy :one
 SELECT count(*)::bigint FROM proposals WHERE project_id = $1 AND state = 'open' AND (author_id = $2 OR (responsible_id IS NOT NULL AND responsible_id = $3));
 
+-- Las abiertas de una cuenta en un proyecto: para no abrir dos veces lo mismo (internal/proposals/repetida.go).
+-- name: ListOpenProposalsByAuthor :many
+SELECT * FROM proposals WHERE project_id = $1 AND author_id = $2 AND state = 'open' ORDER BY number DESC LIMIT 200;
+
 -- name: ListProposalsMergedInto :many
 SELECT number, title, merged_tx, author_name FROM proposals WHERE project_id = $1 AND merged_tx = ANY($2::bigint[]);
 
@@ -170,6 +174,15 @@ WHERE project_id = $1 AND number = $2 AND pending_approval = $3 RETURNING *;
 
 -- name: ListPendingProposals :many
 SELECT * FROM proposals WHERE project_id = $1 AND pending_approval IS NOT NULL ORDER BY number;
+
+-- Uniones que entraron en jig sin que jighub llegara a saberlo (respuesta perdida o reinicio a medias): la marca ya tiene su
+-- @N, la propuesta sigue abierta y no ha subido otra versión desde que se pidió.
+-- name: ListLostMerges :many
+SELECT m.* FROM change_marks m
+JOIN proposals p ON p.project_id = m.project_id AND p.number = m.proposal
+WHERE m.project_id = $1 AND m.tx IS NOT NULL AND m.approval = '' AND p.state = 'open' AND p.pending_approval IS NULL
+  AND NOT EXISTS (SELECT 1 FROM proposal_revisions r WHERE r.proposal_id = p.id AND r.created_at > m.created_at)
+ORDER BY m.tx DESC LIMIT 20;
 
 -- name: ListOpenProposalsForChecks :many
 SELECT * FROM proposals WHERE project_id = $1 AND state = 'open' ORDER BY updated_at DESC LIMIT $2;

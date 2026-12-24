@@ -144,6 +144,7 @@ type OrgVM struct {
 	MarkAll    bool
 	Invites    []InviteRow
 	NewInvite  string // enlace recién creado
+	NewValid   string // cuántos usos y hasta cuándo vale (linkValidity)
 	LinkSignup string // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
 	// ByInvite: aquí sumar por nombre es invitar (la nube). Pending son las que no se han contestado.
 	ByInvite   bool
@@ -297,6 +298,7 @@ type ProjectSettingsVM struct {
 	Pending     []NamedInvite
 	Links       []InviteRow
 	NewLink     string          // enlace recién creado
+	NewValid    string          // cuántos usos y hasta cuándo vale (linkValidity)
 	LinkSignup  string          // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
 	CustomRoles []CustomRoleRow // los roles propios que se pueden poner aquí (roles_propios.go)
 }

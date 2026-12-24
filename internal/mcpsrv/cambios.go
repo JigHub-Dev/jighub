@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jighub/internal/declarado"
+	"jighub/internal/firmado"
 )
 
 // list_changes: los cambios de un proyecto, o los que tocaron un archivo o carpeta, filtrados por agente, persona y fechas. Es GET
@@ -61,6 +62,7 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 		Motive           string     `json:"motive"`
 		CreatedAt        *time.Time `json:"created_at"`
 		declarado.Campos            // solo en un cambio subido con jig
+		firmado.Otros               // en lo unido desde una propuesta
 	}]
 	if err := s.get(ctx, base+"/changes?"+q.Encode(), &d); err != nil {
 		return "", err
@@ -81,7 +83,7 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 		t.line("%d cambio(s), del más nuevo al más viejo.", len(d.Data))
 		t.open()
 		for _, c := range d.Data {
-			who := t.path(c.Agent)
+			who := t.path(c.Junto(c.Agent))
 			if c.Human != "" && c.Human != c.Agent {
 				who += " (de " + t.path(c.Human) + ")"
 			}

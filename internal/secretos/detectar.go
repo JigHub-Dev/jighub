@@ -32,16 +32,26 @@ func (h Hallazgo) Parece() string {
 
 // Detectar es todo lo que parece una clave en el contenido de un archivo, en el orden en que aparece. La ruta decide las
 // excepciones (las contraseñas de pruebas y documentación no cuentan); vacía si el texto no es de un archivo. No mira
-// tamaños ni si es binario: eso lo decide quien llama. Los nombres de archivo van aparte (NombreSensible).
-func Detectar(ruta string, texto []byte) []Hallazgo {
+// tamaños ni si es binario: eso lo decide quien llama. Los nombres de archivo van aparte (NombreSensible). salvo, si no es
+// nil, quita los hallazgos cuyo valor exime.
+func Detectar(ruta string, texto []byte, salvo ...func(valor string) bool) []Hallazgo {
 	text := string(texto)
-	return findings(text, spans(ruta, text))
+	return findings(text, exempt(text, spans(ruta, text), salvo))
+}
+
+func exempt(text string, found []span, except []func(string) bool) []span {
+	for _, skip := range except {
+		if skip != nil {
+			found = slices.DeleteFunc(found, func(s span) bool { return skip(s.value(text)) })
+		}
+	}
+	return found
 }
 
 // Nuevos es lo que Detectar encuentra en ahora y no estaba en antes (nil: el archivo es nuevo). Una clave se compara por su
 // texto; una privada, por el bloque entero: la cabecera es igual en todas y lo secreto va debajo, así que cambiar cualquier
 // línea de dentro cuenta.
-func Nuevos(ruta string, antes, ahora []byte) []Hallazgo {
+func Nuevos(ruta string, antes, ahora []byte, salvo ...func(valor string) bool) []Hallazgo {
 	// Las que ya estaban se juntan una vez: buscar cada una en el archivo de antes costaría su tamaño por cada hallazgo.
 	old := string(antes)
 	had := map[string]bool{}
@@ -51,7 +61,7 @@ func Nuevos(ruta string, antes, ahora []byte) []Hallazgo {
 	now := string(ahora)
 	found := spans(ruta, now)
 	found = slices.DeleteFunc(found, func(s span) bool { return had[s.value(now)] })
-	return findings(now, found)
+	return findings(now, exempt(now, found, salvo))
 }
 
 // span es dónde está un hallazgo en el texto: text[ini:end] es lo que lo distingue y no sale de este paquete.

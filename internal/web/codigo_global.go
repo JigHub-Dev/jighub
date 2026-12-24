@@ -15,6 +15,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/jobs"
 	"jighub/internal/mensaje"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/web/ui"
@@ -107,7 +108,20 @@ func (s *Server) globalCode(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	s.indexMissingText(ctx, res)
-	s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(globalCodeResult(vm, res, after)))
+	vm = globalCodeResult(vm, res, after)
+	s.signGlobalCode(ctx, vm.Projects, res.Hits)
+	s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(vm))
+}
+
+// signGlobalCode firma el último cambio de cada archivo hallado; hay un proyecto de vm por cada acierto, en su orden.
+func (s *Server) signGlobalCode(ctx context.Context, projects []vcodigo.GlobalCodeProjectVM, hits []codesearch.ProjectHits) {
+	for i, h := range hits {
+		lasts := make([]*vbase.LastChange, len(projects[i].Files))
+		for k, f := range projects[i].Files {
+			lasts[k] = f.Last
+		}
+		s.signLast(rls.WithOrg(ctx, h.Project.OrgID), h.Project.ID, lasts...)
+	}
 }
 
 // indexMissingText pide el índice de los proyectos que no se pudieron mirar por no tenerlo, o lo tienen a medias: una búsqueda

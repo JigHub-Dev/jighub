@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -13,8 +14,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"jighub/internal/authz"
+	"jighub/internal/autoria"
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/incidentes"
 	"jighub/internal/issues"
@@ -251,12 +255,12 @@ func (s Sources) All(ctx context.Context, actor authz.Actor, per Period) (Report
 	if err != nil {
 		return out, err
 	}
-	orgs := map[uuid.UUID]string{}
+	if len(projects) > MaxProjects {
+		out.Omitted = len(projects) - MaxProjects
+		projects = projects[:MaxProjects]
+	}
+	orgs, slugs := map[uuid.UUID]string{}, make([]string, len(projects))
 	for i, p := range projects {
-		if i >= MaxProjects {
-			out.Omitted = len(projects) - MaxProjects
-			break
-		}
 		slug, ok := orgs[p.OrgID]
 		if !ok {
 			org, err := s.Q.GetOrg(ctx, p.OrgID)
@@ -265,12 +269,49 @@ func (s Sources) All(ctx context.Context, actor authz.Actor, per Period) (Report
 			}
 			slug, orgs[p.OrgID] = org.Slug, org.Slug
 		}
-		if err := s.add(ctx, actor, &out, p, slug); err != nil {
-			return out, err
-		}
+		slugs[i] = slug
+	}
+	// Cada proyecto son una docena de llamadas a jig: varios a la vez, cada uno en su parte, y se juntan en orden.
+	parts := make([]Report, len(projects))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(allWorkers)
+	for i, p := range projects {
+		g.Go(func() (err error) {
+			defer func() {
+				// Fuera de la goroutine de la petición nadie más recoge un pánico.
+				if v := recover(); v != nil {
+					err = fmt.Errorf("parte de %s/%s: %v", slugs[i], p.Slug, v)
+				}
+			}()
+			parts[i] = Report{Period: per}
+			return s.add(gctx, actor, &parts[i], p, slugs[i])
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return out, err
+	}
+	for _, part := range parts {
+		out.merge(part)
 	}
 	out.sort()
 	return out, nil
+}
+
+// allWorkers son los proyectos que el parte de todos lee a la vez.
+const allWorkers = 6
+
+// merge añade a r lo que se sacó de otros proyectos.
+func (r *Report) merge(o Report) {
+	r.Needs = append(r.Needs, o.Needs...)
+	r.Stuck = append(r.Stuck, o.Stuck...)
+	r.Projects = append(r.Projects, o.Projects...)
+	r.Quiet = append(r.Quiet, o.Quiet...)
+	for name, id := range o.ProjectIDs {
+		if r.ProjectIDs == nil {
+			r.ProjectIDs = map[string]uuid.UUID{}
+		}
+		r.ProjectIDs[name] = id
+	}
 }
 
 // mine son los proyectos de los que actor es miembro, primero aquellos en que más entró en el periodo.
@@ -337,7 +378,7 @@ func (r *Report) account(a store.User) {
 
 // Line deja un texto ajeno en una línea, sin caracteres que no se ven y recortado.
 func Line(s string) string {
-	s, _ = issues.VisibleLine(s)
+	s, _ = issues.VisibleLine(claves.Redact(s)) // antes de recortar: media clave ya no se reconoce
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > textRunes {
 		return string(r[:textRunes-1]) + "…"
@@ -380,8 +421,10 @@ func (s Sources) add(ctx context.Context, actor authz.Actor, r *Report, p store.
 	}
 	g.needs = now.Waiting
 
-	g.verification()
-	g.clashes()
+	g.verification(now.Verify)
+	if !now.QueueFailed {
+		g.clashes(now.Queue)
+	}
 	if err := g.trunk(); err != nil {
 		return err
 	}
@@ -435,14 +478,17 @@ func (g *one) missing(what string, err error) {
 	g.note(what)
 }
 
-// verification saca los incidentes que tuvieron el tronco en rojo dentro del periodo.
-func (g *one) verification() {
-	v, err := g.JD.VerifyFull(g.ctx, g.p.JigdProject)
-	if err != nil {
-		g.missing("la verificación", err)
-		return
+// verification saca los incidentes que tuvieron el tronco en rojo dentro del periodo. read es lo que ya leyó el vistazo.
+func (g *one) verification(read *jigd.VerifyFull) {
+	if read == nil {
+		v, err := g.JD.VerifyFull(g.ctx, g.p.JigdProject)
+		if err != nil {
+			g.missing("la verificación", err)
+			return
+		}
+		read = &v
 	}
-	g.red(v)
+	g.red(*read)
 	g.redPeople()
 }
 
@@ -491,11 +537,14 @@ func (g *one) red(v jigd.VerifyFull) {
 }
 
 // clashes saca de los lotes que jig guarda los intentos de entrar que no salieron.
-func (g *one) clashes() {
-	q, err := g.JD.Queue(g.ctx, g.p.JigdProject)
-	if err != nil {
-		g.missing("la cola de land", err)
-		return
+func (g *one) clashes(q *jigd.Queue) {
+	if q == nil {
+		read, err := g.JD.Queue(g.ctx, g.p.JigdProject)
+		if err != nil {
+			g.missing("la cola de land", err)
+			return
+		}
+		q = &read
 	}
 	var oldest time.Time
 	for _, b := range q.Recent {
@@ -538,6 +587,8 @@ func (g *one) trunk() error {
 	for _, c := range changes {
 		g.out.Landed = append(g.out.Landed, Change{Tx: uint64(c.Tx), Agent: c.Agent, Motive: Line(mensaje.Titulo(c.Motive)), At: c.LandedAt.Time})
 	}
+	// Lo unido desde una propuesta se cuenta a quien la propuso.
+	autoria.Firmar(g.ctx, g.Q, g.p.ID, g.out.Landed, func(c *Change) uint64 { return c.Tx }, func(c *Change, f autoria.Firma) { c.Agent = f.Autor })
 	reverts, err := g.Q.ReportReverts(g.ctx, store.ReportRevertsParams{ProjectID: g.p.ID, Since: since, Until: until, MaxRows: maxReverts})
 	if err != nil {
 		return err

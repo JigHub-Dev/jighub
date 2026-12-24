@@ -41,6 +41,7 @@ templ RevertPage(vm RevertirVM) {
 				}
 				<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } data-conserva>
 					<input type="hidden" name="envio" value={ vm.Key }/>
+					@revertDeletes(vm.Deletes)
 					<div class="campo">
 						<label for="rev-motivo">Motivo de la reversión</label>
 						<input class="entrada" id="rev-motivo" type="text" name="motivo" value={ vm.Reason } aria-describedby={ "rev-motivo-ayuda " + DescribedBy(vm.Alert, "rev-alerta") } required maxlength={ strconv.Itoa(revert.MaxReason) } autocomplete="off" placeholder="Por qué se revierte, en una frase"/>
@@ -87,6 +88,30 @@ templ RevertPage(vm RevertirVM) {
 				</section>
 			}
 		</div>
+	}
+}
+
+// revertDeletes va dentro del formulario: dice qué se borra, y enviarlo así es confirmarlo (sin ello jig frena un borrado grande).
+templ revertDeletes(paths []string) {
+	if len(paths) > 0 {
+		{{ shown, more := shownDeletes(paths) }}
+		<section class="caja rev-borra" aria-labelledby="rev-borra-t">
+			<header class="caja-cab">
+				<h2 id="rev-borra-t">Archivos que se borran <span class="tab-n">{ strconv.Itoa(len(paths)) }</span></h2>
+			</header>
+			<div class="caja-cuerpo">
+				<p>Confirmar borra { vbase.Plural(len(paths), "archivo", "archivos") } del tronco. La historia los conserva.</p>
+				<ul role="list">
+					for _, path := range shown {
+						<li class="mono">{ path }</li>
+					}
+				</ul>
+				if more > 0 {
+					<p class="mut">y { strconv.Itoa(more) } más</p>
+				}
+			</div>
+		</section>
+		<input type="hidden" name="borrado" value="si"/>
 	}
 }
 

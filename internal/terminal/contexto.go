@@ -3,6 +3,8 @@ package terminal
 import (
 	"net/url"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // Lo que jh lee del paquete (GET …/context); las formas son las de internal/contexto, que jh no importa.
@@ -63,6 +65,7 @@ type paqueteCambio struct {
 	Tx     uint64 `json:"tx"`
 	Agent  string `json:"agent"`
 	Motive string `json:"motive"`
+	firmado.Otros
 }
 
 // contexto es «contexto»: el paquete de contexto de una tarea (GET …/context).
@@ -99,10 +102,10 @@ func (p *peticion) contexto() error {
 		for _, f := range x.Files {
 			p.di("\n%s  (%s)", linea(f.Path), linea(strings.Join(f.Why, "; ")))
 			if c := f.LastChange; c != nil {
-				p.di("  último: @%s %s: %s", n10(c.Tx), linea(c.Agent), linea(c.Motive))
+				p.di("  último: @%s %s: %s", n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive))
 			}
 			for _, c := range f.History {
-				p.di("  antes: @%s %s: %s", n10(c.Tx), linea(c.Agent), linea(c.Motive))
+				p.di("  antes: @%s %s: %s", n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive))
 			}
 			if len(f.Owners) > 0 {
 				p.di("  responsables: %s", linea(strings.Join(f.Owners, " ")))

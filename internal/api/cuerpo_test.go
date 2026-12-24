@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestCuerpoMalFormadoDiceQuePasa(t *testing.T) {
@@ -90,5 +91,28 @@ func TestCuerpoMalFormadoDiceQuePasa(t *testing.T) {
 	}
 	if good, _, _, msg, _ := send(`{"tag":"v1","de_mas":1}`, "text/plain", bodyRules{max: 1 << 10}); !good {
 		t.Errorf("una ruta que no es estricta rechaza: %q", msg)
+	}
+}
+
+func TestCuerpoConNULSeRechazaDiciendoQuitarlo(t *testing.T) {
+	read := func(body string, rules bodyRules) (bool, *httptest.ResponseRecorder) {
+		w := httptest.NewRecorder()
+		var in struct {
+			Body string `json:"body"`
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/x", iotest.OneByteReader(strings.NewReader(body)))
+		return readBody(w, r, &in, rules), w
+	}
+	for _, body := range []string{`{"body":"x\u0000y"}`, `{"body":"\\\u0000"}`, `{"body":"\u0041\u0000"}`} {
+		got, w := read(body, bodyRules{max: 1 << 10})
+		if got || w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "carácter nulo") {
+			t.Fatalf("%s: leído=%v código %d %s", body, got, w.Code, w.Body)
+		}
+	}
+	// Una barra escapada seguida de «u0000» es texto corriente.
+	for _, body := range []string{`{"body":"x\\u0000y"}`, `{"body":"a\u000Ab 0000"}`} {
+		if got, w := read(body, bodyRules{max: 1 << 10}); !got {
+			t.Fatalf("%s: rechazado: %d %s", body, w.Code, w.Body)
+		}
 	}
 }

@@ -31,7 +31,7 @@ type AgentQueueVM struct {
 // CanRelease dice si a quien mira se le ofrece soltar ese issue.
 func (vm AgentQueueVM) CanRelease(i issues.QueueItem) bool {
 	is := func(id *uuid.UUID) bool { return id != nil && *id == vm.Me }
-	return i.Holder != "" && (vm.Triage || is(i.HolderUser) || is(i.HolderOwner))
+	return !vm.ProjectArchived() && i.Holder != "" && (vm.Triage || is(i.HolderUser) || is(i.HolderOwner))
 }
 
 // ExhaustedRow es un issue que agotó sus intentos, con ellos.

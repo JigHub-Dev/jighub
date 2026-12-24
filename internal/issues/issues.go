@@ -12,6 +12,7 @@ package issues
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -356,7 +357,8 @@ func (s *Service) inTx(ctx context.Context, f func(ctx context.Context, q *store
 
 func cleanTitle(t string) (string, error) {
 	t = strings.Join(strings.Fields(t), " ")
-	if n := len([]rune(t)); n < 1 || n > 200 {
+	// Un título de solo caracteres invisibles deja una fila en blanco en cada lista.
+	if n := len([]rune(t)); n < 1 || n > 200 || !labels.HasVisible(t) {
 		return "", ErrTitle
 	}
 	return t, nil
@@ -789,6 +791,23 @@ func (s *Service) Close(ctx context.Context, p conv.Project, number int, actor c
 	return s.closeWith(ctx, p, number, actor, reason, of, landRef{})
 }
 
+// CheckDuplicate dice si #of sirve como original de #number. Quien comenta y cierra a la vez lo pregunta antes de guardar el
+// comentario: si el cierre fallara después, el comentario ya estaría y al reintentar saldría repetido.
+func (s *Service) CheckDuplicate(ctx context.Context, p conv.Project, number, of int) error {
+	if of <= 0 {
+		return ErrDuplicate
+	}
+	if of == number {
+		return fmt.Errorf("%w: el #%d es este mismo", ErrDuplicate, of)
+	}
+	if ok, err := s.q.IssueExists(ctx, store.IssueExistsParams{ProjectID: p.ID, Number: int32(of)}); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("%w: el #%d no existe en este proyecto", ErrDuplicate, of)
+	}
+	return nil
+}
+
 // landRef es el land que cierra un issue: su @N y el proyecto donde entró (que puede no ser el del issue). El valor cero es
 // «ninguno» (un cierre a mano).
 type landRef struct {
@@ -817,13 +836,8 @@ func (s *Service) closeWith(ctx context.Context, p conv.Project, number int, act
 	}
 	var dup *int32
 	if reason == Duplicate {
-		if of <= 0 || of == number {
-			return ErrDuplicate
-		}
-		if ok, err := s.q.IssueExists(ctx, store.IssueExistsParams{ProjectID: p.ID, Number: int32(of)}); err != nil {
+		if err := s.CheckDuplicate(ctx, p, number, of); err != nil {
 			return err
-		} else if !ok {
-			return ErrDuplicate
 		}
 		v := int32(of)
 		dup = &v

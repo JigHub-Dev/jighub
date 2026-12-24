@@ -103,6 +103,8 @@ type Service struct {
 	Purged *purgados.List
 	// ConfirmClosed confirma en jig, ya registrado, que un proyecto que no es público no lo es allí (accounts.ConfirmClosed).
 	ConfirmClosed func(ctx context.Context, jigdProject string)
+	// TellPublic dice a jig al momento que el proyecto recién registrado es público (accounts.TellPublic).
+	TellPublic func(ctx context.Context, jigdProject string)
 	// AfterRegister se llama cuando un proyecto quedó registrado (por ejemplo, para poner al día su índice). Opcional.
 	AfterRegister func(ctx context.Context, p store.Project)
 	// EnqueuePushMirror pone en la cola un envío al repositorio externo, dentro de la transacción de quien lo pide.
@@ -121,21 +123,17 @@ func (s *Service) now() time.Time {
 
 // ---- nombres ----
 
-// CheckName valida un nombre y comprueba que está libre en jighub y en jigd. Devuelve el nombre corto y el de jigd.
-func (s *Service) CheckName(ctx context.Context, org store.Organization, raw string) (slug, jigdName string, err error) {
-	if slug, jigdName, err = s.checkFree(ctx, org, raw); err != nil {
-		return "", "", err
-	}
-	if n, err := s.jigTaken(ctx, jigdName); err != nil {
-		return "", "", err
-	} else if n != "" {
-		return "", "", jigNameConflict(n)
-	}
-	return slug, jigdName, nil
+// CheckName valida un nombre y comprueba que está libre en la organización.
+func (s *Service) CheckName(ctx context.Context, org store.Organization, raw string) error {
+	_, _, err := s.checkFree(ctx, org, raw)
+	return err
 }
 
-func jigNameConflict(n string) error {
-	return conflict("Ya existe un proyecto de jig con el nombre «%s» en este servidor (aunque no esté en jighub). Elige otro.", n)
+// Las respuestas a un nombre que no se puede usar no dicen qué lo ocupa: puede ser algo que quien pide no ve.
+func unavailable() error { return conflict("Ese nombre no está disponible. Elige otro.") }
+
+func nameUnavailable(slug string, org store.Organization) error {
+	return conflict("El nombre «%s» no está disponible en %s. Elige otro.", slug, org.Name)
 }
 
 // jigTaken devuelve el nombre con el que jigd ya tiene un proyecto como jigdName ("" si está libre).
@@ -152,7 +150,8 @@ func (s *Service) jigTaken(ctx context.Context, jigdName string) (string, error)
 	return "", nil
 }
 
-// checkFree es la parte de CheckName que solo mira la base.
+// checkFree valida el nombre y mira que esté libre en la organización (un proyecto, uno a medias o la dirección que dejó otro).
+// Devuelve además el nombre en jig preferido: si lo usa otro, take elige uno distinto.
 func (s *Service) checkFree(ctx context.Context, org store.Organization, raw string) (slug, jigdName string, err error) {
 	if slug, err = ValidateName(raw); err != nil {
 		return "", "", err
@@ -161,15 +160,23 @@ func (s *Service) checkFree(ctx context.Context, org store.Organization, raw str
 	if taken, err := s.Q.SlugTaken(ctx, store.SlugTakenParams{OrgID: org.ID, Slug: slug}); err != nil {
 		return "", "", err
 	} else if taken {
-		return "", "", conflict("Ya hay un proyecto llamado «%s» en %s (o se está creando uno con ese nombre).", slug, org.Name)
+		return "", "", nameUnavailable(slug, org)
 	}
-	// En toda la instalación: la seguridad por filas escondería la fila que otra organización conserva de ese nombre.
-	if taken, err := s.Q.ProjectNameTaken(rls.Maintenance(ctx, "nombre de jig: lo que ya registró cualquier organización"), jigdName); err != nil {
+	if _, err := s.Q.GetProjectRedirect(ctx, store.GetProjectRedirectParams{OrgID: org.ID, Slug: slug}); err == nil {
+		return "", "", nameUnavailable(slug, org)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
-	} else if taken {
-		return "", "", conflict("Ese nombre ya lo usa otro proyecto de esta instalación. Elige otro.")
 	}
 	return slug, jigdName, nil
+}
+
+// take aparta el nombre y la plaza, con el nombre en jig que toque (reservas.TakeFree).
+func (s *Service) take(ctx context.Context, r reservas.Request) (reservas.Reservation, error) {
+	names, err := s.JD.Projects(ctx)
+	if err != nil {
+		return reservas.Reservation{}, fmt.Errorf("no se pudo preguntar a jigd por los nombres: %w", err)
+	}
+	return reservas.TakeFree(ctx, s.Pool, s.Quota, r, names)
 }
 
 func (s *Service) mayCreate(ctx context.Context, c accounts.Caller, org store.Organization) error {
@@ -311,7 +318,7 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	}
 	// El formulario corre en mantenimiento (la organización se elige en él): desde aquí, solo la elegida.
 	ctx = rls.WithOrg(ctx, in.Org.ID)
-	slug, jigdName, err := s.checkFree(ctx, in.Org, in.Name)
+	slug, preferred, err := s.checkFree(ctx, in.Org, in.Name)
 	if err != nil {
 		return store.Project{}, err
 	}
@@ -340,10 +347,12 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	if err := s.Daily.Check(ctx, c.Actor.ID); err != nil {
 		return store.Project{}, err
 	}
-	files := in.Initial.Files(Names{Slug: slug, Jigd: jigdName, Title: title, Cloud: s.Cloud}, desc)
+	filesFor := func(jigdName string) map[string]string {
+		return in.Initial.Files(Names{Slug: slug, Jigd: jigdName, Title: title, Cloud: s.Cloud, Net: s.Remote != ""}, desc)
+	}
 	// El título, la descripción y el titular van dentro de esos archivos: una clave no entra en la historia. No hay confirmación:
 	// en un nombre o una descripción no tiene sentido.
-	for name, text := range files {
+	for name, text := range filesFor(preferred) {
 		if len(claves.Scan(name, []byte(text))) > 0 {
 			return store.Project{}, invalid("El nombre, la descripción o el titular llevan lo que parece una clave. Quítala: lo que entra en la historia no se borra.")
 		}
@@ -352,16 +361,18 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		return store.Project{}, err
 	}
 	// Primero la base y después jig: nombre y plaza quedan apartados antes de que exista nada en jig (internal/reservas).
-	res, err := reservas.Take(ctx, s.Pool, s.Quota, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: jigdName, By: c.Actor.ID})
+	res, err := s.take(ctx, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: preferred, By: c.Actor.ID})
 	if errors.Is(err, reservas.ErrCooling) {
 		return store.Project{}, conflict("%s", err)
 	}
 	if errors.Is(err, reservas.ErrTaken) {
-		return store.Project{}, conflict("Ya hay un proyecto llamado «%s» en %s (o se está creando uno con ese nombre).", slug, in.Org.Name)
+		return store.Project{}, nameUnavailable(slug, in.Org)
 	}
 	if err != nil {
 		return store.Project{}, s.quotaRefused(ctx, c, err)
 	}
+	jigdName := res.JigdProject
+	files := filesFor(jigdName)
 	// Desde aquí, que la petición se cancele no corta el trabajo: o el proyecto queda registrado o la reserva se suelta.
 	ctx = context.WithoutCancel(ctx)
 	if _, err := s.writeInJig(ctx, res, jigdName, c.Actor, func(ctx context.Context, human, agent string) error {
@@ -405,6 +416,9 @@ func (s *Service) registered(ctx context.Context, p store.Project) {
 	if s.ConfirmClosed != nil && p.Visibility != authz.VisPublic {
 		s.ConfirmClosed(ctx, p.JigdProject)
 	}
+	if s.TellPublic != nil && p.Visibility == authz.VisPublic {
+		s.TellPublic(ctx, p.JigdProject)
+	}
 	if s.Space != nil {
 		s.Space.ProjectAdded(ctx, p)
 	}
@@ -426,7 +440,7 @@ func (s *Service) writeInJig(ctx context.Context, res reservas.Reservation, jigd
 		return true, err
 	case n != "" && (!res.Orphan || n != jigdName):
 		reservas.Release(ctx, s.Pool, res)
-		return true, jigNameConflict(n)
+		return true, unavailable()
 	}
 	// El mismo pedido (organización, nombre y cuenta) lleva siempre el mismo `id`; jigd le suma los archivos y quién firma.
 	id := uuid.NewSHA1(res.Org, []byte("new\x00"+jigdName+"\x00"+by.ID.String()))
@@ -454,7 +468,7 @@ func (s *Service) writeInJig(ctx context.Context, res reservas.Reservation, jigd
 	case errors.As(err, &refused) && !jigd.IsBusy(err):
 		reservas.Release(ctx, s.Pool, res) // jig contestó que no: no escribió nada
 		if n != "" {
-			return true, jigNameConflict(n)
+			return true, unavailable()
 		}
 		_ = s.Daily.Refund(ctx, res.ID)
 		return true, jigdFailure(err)
@@ -507,7 +521,7 @@ func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Cal
 	}
 	p, err := q.AdoptOrCreateProject(ctx, store.AdoptOrCreateProjectParams{OrgID: org.ID, Slug: slug, Name: title, Description: desc, JigdProject: jigdName, Visibility: vis, CreatedBy: by})
 	if errors.Is(err, pgx.ErrNoRows) || isUnique(err) {
-		return store.Project{}, conflict("Ya hay un proyecto «%s» en %s.", slug, org.Name)
+		return store.Project{}, nameUnavailable(slug, org)
 	}
 	if err != nil {
 		return store.Project{}, err
@@ -561,7 +575,7 @@ func jigdFailure(err error) error {
 		slog.Error("crear proyecto: jigd no deja a jighub; el emisor necesita los alcances all:create y all:admin (docs/PROYECTOS.md)", "error", err)
 		return &Failure{Code: CodeJigd, Permanent: true, Msg: "Esta instalación no tiene permiso para crear proyectos. Avisa a quien la administra."}
 	case errors.As(err, &je) && je.Code == "Conflict":
-		return conflict("Ese nombre ya existe. Elige otro.")
+		return unavailable()
 	case errors.As(err, &je) && (je.Code == "InvalidArgument" || je.Code == "NotFound" || je.Code == "BlockedPath" || je.Code == "CaseCollision"):
 		return &Failure{Code: CodeJigd, Permanent: true, Msg: "No se aceptó el contenido. " + jigd.Plain(err)}
 	}

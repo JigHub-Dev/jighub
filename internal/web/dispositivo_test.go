@@ -429,9 +429,18 @@ func TestRunnerRegistroProyectosYRevocacion(t *testing.T) {
 	}
 	// Quitar y volver a asignar cambia el alcance del siguiente token.
 	e.cpost(t, base+"/proyectos/"+e.jig.ID.String()+"/quitar", url.Values{})
-	got, out = e.refresh(t, m, "jig-runner", out["refresh_token"].(string))
-	if got != 200 || jwtClaims(t, out)["scope"] != "" {
+	// Se dice por qué una vez, sin gastar el refresco; después, un alcance que no abre nada: `jig runner` no repite el 403 de jig.
+	refresh := out["refresh_token"].(string)
+	got, out = e.refresh(t, m, "jig-runner", refresh)
+	if why, _ := out["error"].(string); got != 400 || !strings.Contains(why, "ningún proyecto asignado") || !strings.Contains(why, origin+"/ajustes/maquinas") {
+		t.Fatalf("sin proyectos, el motivo: %d %v", got, out)
+	}
+	got, out = e.refresh(t, m, "jig-runner", refresh)
+	if got != 200 {
 		t.Fatalf("sin proyectos: %d %v", got, out)
+	}
+	if s, _ := jwtClaims(t, out)["scope"].(string); !strings.HasPrefix(s, "project:jighub-sin-proyecto-") || !strings.HasSuffix(s, ":run") || strings.Contains(s, " ") {
+		t.Fatalf("sin proyectos, el alcance: %q", s)
 	}
 	e.cpost(t, base+"/proyectos", url.Values{"proyecto": {e.jig.ID.String()}})
 	got, out = e.refresh(t, m, "jig-runner", out["refresh_token"].(string))

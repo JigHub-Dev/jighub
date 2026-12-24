@@ -156,7 +156,7 @@ templ SecurityPage(vm SecurityVM) {
 			</section>
 			<section class="seccion" id="asegurar" aria-labelledby="asegurar-t">
 				<h2 id="asegurar-t">Si alguien pudo entrar en tu cuenta</h2>
-				<p class="mut">Cierra las demás sesiones, quita la passkey que pudo caer en otras manos y revoca lo que se creó o conectó desde tu cuenta. Para cambiar tu única passkey, añade antes la nueva.</p>
+				<p class="mut">Cierra las demás sesiones, quita la passkey que pudo caer en otras manos y revoca lo que se creó o conectó desde tu cuenta. Para cambiar tu única passkey, añade antes la nueva. Cerrar sesiones no para a tus agentes: ellos y los tokens que no revoques siguen activos. Páralos en <a href="/ajustes/agentes">Ajustes, Agentes</a>.</p>
 				<form class="form cerrar-otras" method="post" action="/ajustes/seguridad/asegurar">
 					if vm.CanRemove && len(vm.Passkeys) > 0 {
 						<div class="campo">
@@ -629,7 +629,14 @@ templ OrgsPage(vm OrgsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Organizaciones</h1>
-					<p>Los equipos con los que trabajas: miembros, equipos, roles y agentes. Para tus propios proyectos no hace falta ninguna.</p>
+					<p>
+						Los equipos con los que trabajas: miembros, equipos, roles y agentes.
+						if vm.OwnSpace {
+							Para tus propios proyectos no hace falta ninguna.
+						} else {
+							Cada proyecto se crea dentro de una.
+						}
+					</p>
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Colecciones", Href: "/colecciones"})
@@ -641,7 +648,7 @@ templ OrgsPage(vm OrgsVM) {
 				if vm.CanCreate {
 					@ui.EmptyState("Todavía no eres de ninguna organización", "Crea la tuya aquí abajo, o pide una invitación a quien administra la que ya existe.", nil)
 				} else if len(vm.Invited) == 0 {
-					@ui.EmptyState("No eres de ninguna organización", "Pídele a quien administra la tuya una invitación.", nil)
+					@ui.EmptyState("No eres de ninguna organización", "Pídele a quien administra la tuya una invitación. " + vbase.SignedInAs(vm.User.Handle), nil)
 				}
 			} else {
 				<ul class="filas" role="list">
@@ -847,7 +854,7 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 		<div class="pagina">
 			@vbase.OrgHeader(vm, "Miembros", "Quién es de la organización y con qué rol. El rol vale como base en sus proyectos públicos e internos; en uno privado hace falta acceso propio.")
 			if vm.NewInvite != "" {
-				@newLinkBox(vm.NewInvite, vm.LinkSignup)
+				@newLinkBox(vm.NewInvite, vm.NewValid, vm.LinkSignup)
 			}
 			if vm.CanManage {
 				<p class="mut"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/pedir-entrar") }>Peticiones para entrar</a> que esperan respuesta.</p>
@@ -1051,7 +1058,11 @@ templ OrgTeamsPage(vm vbase.OrgVM) {
 		<div class="pagina">
 			@vbase.OrgHeader(vm, "Equipos", "Grupos de miembros. Un equipo recibe un rol en un proyecto y todos sus miembros lo tienen.")
 			if len(vm.Teams) == 0 {
-				@ui.EmptyState("Todavía no hay equipos", "Crea uno para dar acceso a un grupo de personas de una sola vez.", nil)
+				if vm.CanTeams {
+					@ui.EmptyState("Todavía no hay equipos", "Crea uno para dar acceso a un grupo de personas de una sola vez.", nil)
+				} else {
+					@ui.EmptyState("Todavía no hay equipos", "Los crea quien mantiene la organización.", nil)
+				}
 			} else {
 				<div class="filas equipos-arbol">
 					@teamList(vm.Org.Slug, vm.Teams)
@@ -1527,7 +1538,7 @@ templ ProjAccessPage(vm vbase.ProjectSettingsVM) {
 				<p class="mut"><a href={ templ.SafeURL(vm.Ref.Base() + "/pedir-acceso") }>Peticiones de acceso</a> que esperan respuesta.</p>
 			}
 			if vm.NewLink != "" {
-				@newLinkBox(vm.NewLink, vm.LinkSignup)
+				@newLinkBox(vm.NewLink, vm.NewValid, vm.LinkSignup)
 			}
 			<section class="seccion" aria-labelledby="acc-lista-t">
 				<h2 id="acc-lista-t">Con acceso directo</h2>
@@ -1721,8 +1732,8 @@ func removeMemberConfirm(handle, kind string) string {
 }
 
 // newLinkBox enseña, una sola vez, el enlace recién creado.
-templ newLinkBox(link, signup string) {
-	@vbase.SecretBox(link, "Enlace de invitación", "Copia el enlace ahora: no se vuelve a mostrar. Mándalo por donde quieras; vale una sola vez y vence en 7 días. " + signup)
+templ newLinkBox(link, valid, signup string) {
+	@vbase.SecretBox(link, "Enlace de invitación", "Copia el enlace ahora: no se vuelve a mostrar. Mándalo por donde quieras; " + valid + " " + signup)
 }
 
 // linkInvites es «Invitar por enlace», de una organización o de un proyecto: crear uno (POST base) y los que siguen sin usar.

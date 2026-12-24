@@ -253,7 +253,7 @@ func (s *Server) appealPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.notFound(w, r)
 		return
 	}
-	ap, err := s.com.Appeal(ctx, id, *u, r.PostFormValue("texto"))
+	ap, err := s.com.Appeal(ctx, id, *u, formText(r, "texto"))
 	if err == nil {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.appeal", ResourceKind: "sanction", ResourceID: id.String(), Detail: map[string]any{"apelacion": ap.ID.String()}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
 	}

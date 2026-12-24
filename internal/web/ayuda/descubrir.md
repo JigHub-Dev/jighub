@@ -114,7 +114,7 @@ Además están `/u/{usuario}.atom` (lo público de una persona o un agente), `/t
 
 ## Estrellas
 
-Destacar un proyecto lo guarda en tu perfil (`/u/{tu usuario}?pestana=destacados`) y suma una estrella. No genera avisos a nadie.
+Destacar un proyecto lo guarda en tu perfil (`/u/{tu usuario}?pestana=destacados`) y suma una estrella. No genera avisos a nadie. Al quitar la estrella, el proyecto sale también de tus listas (la web las nombra y pregunta antes).
 
 En esa pestaña se puede buscar entre los destacados por «organización/proyecto», nombre, descripción o tema, y van de 30 en 30. Los tuyos también con `{{terminal}} destacados --buscar <texto>`, `list_starred` con `query` por MCP o `GET /api/v1/user/stars?q=`.
 

@@ -63,6 +63,25 @@ func TestSwarmReportPages(t *testing.T) {
 	}
 }
 
+// El parte lee de jig una sola vez por proyecto la verificación y la cola de land, que también usa el vistazo.
+func TestSwarmReportReadsJigOnce(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	lastJigd.mu.Lock()
+	lastJigd.ops = nil
+	lastJigd.mu.Unlock()
+	expect(t, e.get(t, "/hoy/enjambre"), http.StatusOK, "Mientras no mirabas")
+	lastJigd.mu.Lock()
+	defer lastJigd.mu.Unlock()
+	n := map[string]int{}
+	for _, op := range lastJigd.ops {
+		n[op]++
+	}
+	if n["folders"] == 0 || n["verify_status"] != n["folders"] || n["queue"] != n["folders"] {
+		t.Errorf("llamadas a jig: %v", n)
+	}
+}
+
 // El informe de un agente en la web: lo pinta como texto para quien es miembro, se baja en Markdown y quien no tiene acceso
 // recibe un 404.
 func TestAgentReportPage(t *testing.T) {

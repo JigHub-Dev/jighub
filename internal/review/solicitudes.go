@@ -44,7 +44,7 @@ type Person struct {
 // Candidates lista a quien se puede pedir una revisión: miembros de la organización, agentes con responsable de la
 // organización y agentes que ya entraron cambios en el proyecto.
 func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Person, error) {
-	rows, err := s.q.ReviewCandidates(ctx, p.OrgID)
+	rows, err := s.q.ReviewCandidates(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -152,7 +152,7 @@ func TestRealJigLoginSinProyectos(t *testing.T) {
 
 	m := nuevaMaquina(t, "203.0.113.7")
 	device, user := e.begin(t, m, "jig")
-	b := expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "Todavía no tienes proyectos que marcar")
+	b := expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "Todavía no tienes proyectos que marcar", "Entraste como @nueva", "«Salir»")
 	if marcado(b, "alcance", "todo") || !marcado(b, "alcance", "algunos") {
 		t.Error("sin proyectos, «Todos» no viene marcado: lo elige la persona")
 	}

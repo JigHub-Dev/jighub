@@ -29,9 +29,17 @@ func (p Presence) Idle(nowMs int64) time.Duration {
 
 // fromPresence completa una fila de P16 que ya no trae carpeta: se reconoce por su `id` y está ocupada mientras exista.
 func (f *Folder) fromPresence() {
-	if !f.Reported() || f.Folder != "" {
+	if f.ID == "" || f.Folder != "" {
 		return
 	}
+	// jig no manda `active_ms` en estas filas: la última señal que hay es el latido.
+	if !f.Reported() {
+		f.ActiveMs = f.SeenMs
+	}
 	f.BaseTx = f.Base
+	// La presencia no cuenta el borrador: son las rutas que anuncia más las que omite.
+	if f.DraftTotal == 0 {
+		f.DraftTotal = len(f.Paths) + f.OmittedPaths
+	}
 	f.Folder, f.State, f.ParentFolder, f.BusySinceMs = f.ID, "busy", f.Parent, f.SinceMs
 }

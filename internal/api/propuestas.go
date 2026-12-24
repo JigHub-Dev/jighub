@@ -28,6 +28,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/presupuesto"
 	"jighub/internal/proposals"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
 	"jighub/internal/tokens"
@@ -212,22 +213,29 @@ type versionChanged struct {
 	Changed []string `json:"changed"` // rutas que no quedan igual en las dos
 }
 
+// proposalExists acompaña al 409 `proposal_exists`: la abierta del mismo origen.
+type proposalExists struct {
+	Number int `json:"number"`
+}
+
 type propJSON struct {
-	Number     int    `json:"number"`
-	Title      string `json:"title"`
-	HiddenText bool   `json:"hidden_text,omitempty"` // lleva algo que la web no enseña
-	State      string `json:"state"`                 // open | draft | merged | closed
-	Draft      bool   `json:"draft"`
-	Version    int    `json:"version"`
-	BaseTx     uint64 `json:"base_tx"`
-	Author     string `json:"author"`
-	AuthorKind string `json:"author_kind"`
-	Files      int    `json:"files"`
-	Added      int    `json:"added"`
-	Removed    int    `json:"removed"`
-	MergedTx   uint64 `json:"merged_tx,omitempty"`
-	MergedBy   string `json:"merged_by,omitempty"`
-	Authorship string `json:"authorship,omitempty"` // delegated: el land lleva a la autora y merged_by a quien lo unió
+	// AlreadyOpen: solo al crear (200): ya estaba abierta y no se abrió otra.
+	AlreadyOpen bool   `json:"already_open,omitempty"`
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	HiddenText  bool   `json:"hidden_text,omitempty"` // lleva algo que la web no enseña
+	State       string `json:"state"`                 // open | draft | merged | closed
+	Draft       bool   `json:"draft"`
+	Version     int    `json:"version"`
+	BaseTx      uint64 `json:"base_tx"`
+	Author      string `json:"author"`
+	AuthorKind  string `json:"author_kind"`
+	Files       int    `json:"files"`
+	Added       int    `json:"added"`
+	Removed     int    `json:"removed"`
+	MergedTx    uint64 `json:"merged_tx,omitempty"`
+	MergedBy    string `json:"merged_by,omitempty"`
+	Authorship  string `json:"authorship,omitempty"` // delegated: el land lleva a la autora y merged_by a quien lo unió
 	// On es la propuesta sobre la que está hecha (encadenada): no entra antes que ella. Chain, en el detalle: la cadena entera.
 	On    int        `json:"on,omitempty"`
 	Chain *chainJSON `json:"chain,omitempty"`
@@ -340,7 +348,8 @@ func clashesJSON(in []proposals.Clash) []propClash {
 
 func (a *API) propView(base string, p proposals.Proposal) propJSON {
 	return propJSON{
-		Number: p.Number, Title: p.Title, HiddenText: hiddenLines(p.Title), State: p.Visible(), Draft: p.Draft && p.State == proposals.StateOpen, PendingApproval: p.PendingApproval, Version: p.Rev, BaseTx: p.BaseTx, Author: p.Author.Handle, AuthorKind: p.Author.Kind,
+		AlreadyOpen: p.AlreadyOpen,
+		Number:      p.Number, Title: p.Title, HiddenText: hiddenLines(p.Title), State: p.Visible(), Draft: p.Draft && p.State == proposals.StateOpen, PendingApproval: p.PendingApproval, Version: p.Rev, BaseTx: p.BaseTx, Author: p.Author.Handle, AuthorKind: p.Author.Kind,
 		Files: p.Files, Added: p.Added, Removed: p.Removed, MergedTx: p.MergedTx, MergedBy: p.MergedBy, Authorship: p.Authorship, On: p.Below,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, URL: base + "/propuestas/" + strconv.Itoa(p.Number),
 	}
@@ -354,7 +363,10 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 	var shut *jigd.ClosedGate
 	var asked *proposals.ErrChangesRequested
 	var braked *presupuesto.Braked
+	var open *proposals.AlreadyOpenError
 	switch {
+	case errors.As(err, &open): // antes que el error de usuario, que también lo es
+		failDetails(w, http.StatusConflict, "proposal_exists", err.Error(), proposalExists{Number: open.Number})
 	case conv.IsHeld(err):
 		failHeld(w, err)
 	case failHalted(w, err):
@@ -364,6 +376,8 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 		failDetails(w, http.StatusConflict, "changes_requested", err.Error(), changesRequested{By: asked.Who})
 	case errors.As(err, &shut):
 		fail(w, http.StatusForbidden, "cannot_land_now", shut.Motivo)
+	case errors.Is(err, proposals.ErrReceiveOnly): // antes que el error de usuario, que también lo es
+		fail(w, http.StatusConflict, authz.ReceiveOnlyCode, err.Error())
 	case errors.Is(err, md.ErrUnavailable):
 		failLimit(w, err)
 	case errors.As(err, &mem):
@@ -383,7 +397,7 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 	case errors.Is(err, proposals.ErrConfirmPrivate):
 		failDetails(w, http.StatusUnprocessableEntity, "confirm_private_required", err.Error(), withSet(nil, "source.confirm_private", true))
 	case errors.Is(err, proposals.ErrNotFound):
-		fail(w, http.StatusNotFound, "not_found", "No existe esa propuesta.")
+		fail(w, http.StatusNotFound, "not_found", noProposal)
 	case errors.Is(err, proposals.ErrNotYourReviewRequest), errors.Is(err, proposals.ErrAgentRelaxReview), errors.Is(err, proposals.ErrAgentOwnersRule), errors.Is(err, proposals.ErrAgentPathRules), errors.Is(err, proposals.ErrAgentReminderRule), errors.Is(err, proposals.ErrAgentResolvedRule), errors.Is(err, proposals.ErrAgentStaleRule):
 		fail(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.As(err, &need):
@@ -397,6 +411,10 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 		failConflict(w, "title_changed", err)
 	case proposals.IsUserError(err):
 		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
+	case jigd.MaybeDone(err): // la escritura salió hacia jig y no hubo respuesta: no se dice que no se hizo
+		fail(w, http.StatusBadGateway, "unknown_outcome", jigd.Plain(err))
+	case errors.Is(err, jigd.ErrUnavailable):
+		fail(w, http.StatusServiceUnavailable, "unavailable", jigd.Plain(err))
 	default:
 		fail(w, http.StatusBadGateway, "server_error", "No se pudo completar la operación.")
 	}
@@ -641,7 +659,7 @@ func (a *API) reserveBody(w http.ResponseWriter, r *http.Request) (*http.Request
 // inputOf lee el cuerpo sobre `out`, que ya trae la petición contada (proposals.Service.Admit). El int es `version`, que solo
 // lee quien sube una versión nueva, el texto es `template`, que solo vale al crear, y *propSourceIn es `source`, que pone
 // fromDerived cuando ya se volvió a comprobar quién llama.
-func (a *API) inputOf(w http.ResponseWriter, r *http.Request, out proposals.Input) (proposals.Input, int, string, *propSourceIn, bool) {
+func (a *API) inputOf(w http.ResponseWriter, r *http.Request, project string, out proposals.Input) (proposals.Input, int, string, *propSourceIn, bool) {
 	var in propVersionIn
 	var many errTooManyFiles
 	pos := &posReader{r: r.Body}
@@ -674,8 +692,9 @@ func (a *API) inputOf(w http.ResponseWriter, r *http.Request, out proposals.Inpu
 	for i, f := range out.Files {
 		written[i] = escritura.Change{Path: f.Path, Content: f.Content, Delete: f.Delete}
 	}
-	if no := escritura.ProposalSecrets(written, out.Patch, in.AllowSecrets); no != nil {
-		failDetails(w, no.Status, no.Code, no.Msg, commitProblems{BaseTx: in.BaseTx, Paths: no.Paths})
+	rule := reglaclaves.For(r.Context(), a.t.JD, project).Since(escritura.Before(r.Context(), a.t.JD, project, out.BaseTx))
+	if no := escritura.ProposalSecrets(rule, written, out.Patch, in.AllowSecrets); no != nil {
+		failDetails(w, no.Status, no.Code, no.Msg, commitProblems{BaseTx: in.BaseTx, Paths: no.Paths, Problems: no.Problems})
 		return out, 0, "", nil, false
 	}
 	return out, in.Version, strings.TrimSpace(in.Template), in.Source, true
@@ -793,6 +812,10 @@ func (a *API) propCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		a.deny(w, r, c, authz.ProjectPropose, "project", p.ID.String())
 		return
 	}
+	if err := a.prop.Props.TakesNew(r.Context(), p); err != nil { // antes de contar o leer nada
+		a.failProp(w, err)
+		return
+	}
 	if _, good = a.gateWrite(w, r, c, p, community.ActPropose); !good {
 		return
 	}
@@ -816,7 +839,7 @@ func (a *API) propCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	defer release()
-	in, _, template, source, good := a.inputOf(w, r, counted)
+	in, _, template, source, good := a.inputOf(w, r, p.JigdProject, counted)
 	if !good {
 		return
 	}
@@ -831,8 +854,19 @@ func (a *API) propCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failSuggestion(w, err) // un parche que cambia una clave se detiene ahí
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
+	if !pr.AlreadyOpen {
+		w.WriteHeader(http.StatusCreated)
+	}
 	_ = json.NewEncoder(w).Encode(a.propView(a.projectBase(org.Slug, p.Slug), pr))
+}
+
+// denyTouch niega cambiar una propuesta. A quien ya puede hacer act no le falta ese permiso: la propuesta no es suya.
+func (a *API) denyTouch(w http.ResponseWriter, r *http.Request, c caller, act authz.Action, p store.Project, number int) {
+	lead := ""
+	if a.can(r.Context(), c, act, p) {
+		lead, act = fmt.Sprintf("La propuesta #%d no es tuya: solo la cambia quien la propuso o quien puede entrar cambios al tronco. ", number), authz.ProjectLand
+	}
+	a.denyAfter(lead, w, r, c, act, "proposal", strconv.Itoa(number))
 }
 
 // canTouch dice si quien llama es la autora de la propuesta o puede hacer land.
@@ -852,6 +886,10 @@ func (a *API) propReopen(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.gateBlocked(w, r, c, p) {
+		return
+	}
+	if err := a.prop.Props.TakesNew(r.Context(), p); err != nil && pr.State == proposals.StateClosed {
+		a.failProp(w, err)
 		return
 	}
 	re, err := a.prop.Props.Reopening(r.Context(), p, c.actor, pr)
@@ -878,7 +916,11 @@ func (a *API) propRevise(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	org, p, _, _ := a.projectFor(w, r, c)
 	if !a.can(r.Context(), c, authz.ProjectPropose, p) || !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
+		return
+	}
+	if err := a.prop.Props.TakesNew(r.Context(), p); err != nil { // antes de contar o leer nada
+		a.failProp(w, err)
 		return
 	}
 	if !a.gateBlocked(w, r, c, p) {
@@ -904,7 +946,7 @@ func (a *API) propRevise(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	defer release()
-	in, version, template, source, good := a.inputOf(w, r, counted)
+	in, version, template, source, good := a.inputOf(w, r, p.JigdProject, counted)
 	if !good {
 		return
 	}
@@ -922,7 +964,7 @@ func (a *API) propRevise(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.canTouch(r, c, pr, p) { // tampoco vale ya lo de poder unir con que se entró
-		a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 		return
 	}
 	if version <= 0 {
@@ -975,7 +1017,7 @@ func (a *API) propPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	org, p, _, _ := a.projectFor(w, r, c)
 	if !a.can(r.Context(), c, authz.ProjectComment, p) || !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectComment, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectComment, p, pr.Number)
 		return
 	}
 	// Como comentar (límites e interruptor incluidos): el texto menciona y avisa.
@@ -991,7 +1033,7 @@ func (a *API) propPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.canTouch(r, c, pr, p) {
-		a.deny(w, r, c, authz.ProjectComment, "proposal", strconv.Itoa(pr.Number))
+		a.denyTouch(w, r, c, authz.ProjectComment, p, pr.Number)
 		return
 	}
 	u, err := a.d.Q.GetUser(r.Context(), c.actor.ID)
@@ -1167,7 +1209,7 @@ func (a *API) propMerge(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out, _ := a.prop.Props.Get(r.Context(), p, pr.Number)
 	j := a.propView(base, out)
-	done := mergeOut{Proposal: j, Tx: res.Tx, PendingApproval: res.Pending, Fixes: fixes, FixesNote: note}
+	done := mergeOut{Proposal: j, Tx: res.Tx, PendingApproval: res.Pending, Fixes: fixes, FixesNote: note, Warnings: res.Warnings}
 	if res.Pending {
 		done.Zones, done.Next = a.heldMergeNext(r.Context(), c, p, res.Detail)
 	}
@@ -1243,7 +1285,7 @@ func (a *API) propReady(ready bool) func(http.ResponseWriter, *http.Request, cal
 		}
 		org, p, _, _ := a.projectFor(w, r, c)
 		if !a.can(r.Context(), c, authz.ProjectPropose, p) || !a.canTouch(r, c, pr, p) {
-			a.deny(w, r, c, authz.ProjectPropose, "proposal", strconv.Itoa(pr.Number))
+			a.denyTouch(w, r, c, authz.ProjectPropose, p, pr.Number)
 			return
 		}
 		if !a.gateBlocked(w, r, c, p) {

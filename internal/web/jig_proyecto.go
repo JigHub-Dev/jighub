@@ -16,9 +16,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/obs"
+	"jighub/internal/onboarding"
 	"jighub/internal/scope"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
+	"jighub/internal/tope"
 )
 
 // Lo que pide `jig clone https://jighub/organización/proyecto` antes de copiar (docs/CUENTAS-Y-PERMISOS.md «Máquinas»): con qué
@@ -31,11 +33,13 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		lim := newLimiter(jigDiscoveryPerMinute, time.Minute).named(obs.LimiterAPI)
 		p.HandleFunc("GET /{org}/{proj}/.well-known/jig-project", func(w http.ResponseWriter, r *http.Request) {
-			if ip := clientIP(r); !lim.allow(ip) {
+			ip := clientIP(r)
+			if !lim.allow(ip) {
 				s.jigProjectError(w, http.StatusTooManyRequests, "rate_limited", overRate(w, r, lim, ip, "consultas del proyecto desde tu dirección"))
 				return
 			}
-			s.jigProject(w, r)
+			// Con `jig login` verificado no se gasta el cupo de la dirección.
+			s.jigProject(w, r.WithContext(tope.WatchIdentity(r.Context(), func(string, string) { lim.refund(ip) }, nil)))
 		})
 	})
 }
@@ -126,6 +130,7 @@ func (s *Server) jigProject(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, tokens.ErrInvalidToken) {
 			s.audit.Log(ctx, audit.Event{Action: audit.TokenRejected, ResourceKind: "device", Result: audit.Denied, IP: clientIP(r),
 				Detail: map[string]any{"ruta": r.URL.Path}})
+			tope.Refused(ctx, tope.ByHeader)
 			w.Header().Set("WWW-Authenticate", `DPoP error="invalid_token", algs="Ed25519"`)
 			s.jigProjectError(w, http.StatusUnauthorized, "invalid_token", "El token no es válido, venció o la máquina se revocó: jig login.")
 			return
@@ -135,6 +140,7 @@ func (s *Server) jigProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		machine = &m
+		tope.Proven(ctx, tope.ByHeader, m.actor.ID.String())
 	}
 	p, ok, err := s.jigReadable(ctx, r.PathValue("org"), r.PathValue("proj"), machine)
 	switch {
@@ -143,7 +149,7 @@ func (s *Server) jigProject(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		s.jigProjectError(w, http.StatusNotFound, "not_found", "No existe o no tienes acceso.")
 	case s.cfg.JigdRemoteURL() == "":
-		s.jigProjectError(w, http.StatusServiceUnavailable, "remote_unavailable", "Esta instalación todavía no atiende a jig desde otra máquina.")
+		s.jigProjectError(w, http.StatusServiceUnavailable, "remote_unavailable", onboarding.NoJigAddressAny)
 	default:
 		s.writeJSON(w, http.StatusOK, map[string]string{"server": s.cfg.JigdRemoteURL(), "project": p.JigdProject})
 	}

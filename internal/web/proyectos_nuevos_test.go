@@ -127,7 +127,7 @@ func TestNewProjectAndFirstSteps(t *testing.T) {
 		}
 	}
 	// El nombre en vivo.
-	if b := body(e.get(t, "/nuevo/nombre?org=equipo&nombre=web-nueva")); !strings.Contains(b, "Ya hay un proyecto") {
+	if b := body(e.get(t, "/nuevo/nombre?org=equipo&nombre=web-nueva")); !strings.Contains(b, "no está disponible") {
 		t.Errorf("nombre repetido en vivo: %s", b)
 	}
 	if b := body(e.get(t, "/nuevo/nombre?org=equipo&nombre=libre")); !strings.Contains(b, "está libre") {
@@ -145,7 +145,11 @@ func TestPrimerosPasosConGitPorRed(t *testing.T) {
 		t.Fatalf("crear: %d %s", w.Code, body(w))
 	}
 	const page = "/equipo/por-red/primeros-pasos"
-	b := expect(t, e.get(t, page), 200, "¿Vienes de Git?", "/ayuda/usar-sin-dejar-git")
+	b := expect(t, e.get(t, page), 200, "¿Vienes de Git?", "/ayuda/usar-sin-dejar-git",
+		"jig login "+jigdOpen, "jig clone "+jigdOpen+"/por-red", "jig --server "+jigdOpen+" --project por-red start")
+	if strings.Contains(b, "start &#34;describe la tarea&#34; --project") {
+		t.Error("con jig por red no se enseñan las órdenes de quien trabaja en la máquina de jigd")
+	}
 	if strings.Contains(b, "jig::") || strings.Contains(b, "jh subir .") {
 		t.Error("sin JIGHUB_JH no se ofrece jh, y por red nunca jig::")
 	}

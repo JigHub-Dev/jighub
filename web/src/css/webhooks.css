@@ -31,6 +31,8 @@
 .ref-cuerpo p, .ref-cuerpo li { max-width: var(--medida-lectura) }
 .ref-cuerpo p + p { margin-top: var(--e3) }
 .ref-cuerpo ul.lista { margin: var(--e2) 0 0 var(--e5); list-style: disc }
+/* La referencia entera son más de cien mil elementos: el navegador solo calcula las secciones que se acercan a la pantalla. */
+.apiref section { content-visibility: auto; contain-intrinsic-size: auto 2000px }
 .ref-op { padding: var(--e5) 0; border-top: 1px solid var(--borde); scroll-margin-top: var(--e6) }
 .ref-op-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e3) }
 .ref-op-cab code { font: 500 var(--t-codigo)/1.4 var(--f-codigo); overflow-wrap: anywhere }

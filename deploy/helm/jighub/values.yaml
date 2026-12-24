@@ -18,6 +18,9 @@ dbMaxConns: 24          # JIGHUB_DB_MAX_CONNS: conexiones máximas a PostgreSQL
 
 maxFiles: 15000          # archivos que puede tener un proyecto (JIGHUB_MAX_FILES); "" = el de jig
 landMaxMB: 128           # lo más que trae un cambio o una subida de git, en MB: jigd lo aplica y jighub lo dice
+# Freno de disco de jigd (JIGD_DISK_FULL_FILE, jig 309 o más): "" = jigd marca su volumen desde el 80 % y para las subidas
+# directas; "off", sin freno.
+jigdDiskFullFile: ""
 
 # Envío a un repositorio externo (JIGHUB_IMPORT_*): jighub arma cada envío en /importaciones, un emptyDir que se vacía al reprogramar
 # el pod. JIGHUB_IMPORT_ALLOW_* valen además para migrar desde un GitLab o Gitea propios.
@@ -186,7 +189,7 @@ backup:
   resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: "1", memory: 512Mi } }
 
 # Restaurar un respaldo (necesita backup.enabled). Con true se paran jighub y jigd, se suspende el respaldo y aparece el pod
-# «<release>-restaurar» con los volúmenes en escritura; después se vuelve a false. Pasos: docs/DESPLIEGUE.md, «Restaurar con Helm».
+# «<release>-restaurar» con los volúmenes en escritura; después se vuelve a false. Pasos: README.md del chart, «Respaldos».
 restore:
   enabled: false
 

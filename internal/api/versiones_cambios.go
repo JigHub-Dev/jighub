@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"jighub/internal/antesdesubir"
 	"jighub/internal/authz"
@@ -37,6 +38,9 @@ type releaseBringsChangeJSON struct {
 	// UndoneBy va en `undone`: el @N que lo dejó sin efecto; UndoneByTrunk, su tronco si no es principal.
 	UndoneBy      uint64 `json:"undone_by,omitempty"`
 	UndoneByTrunk string `json:"undone_by_trunk,omitempty"`
+	// De aquí abajo van solo en un cambio subido con jig desde otro jig (origen.go); la fecha es la del origen.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	declaredMarksJSON
 }
 
 type releaseBringsRefJSON struct {
@@ -62,6 +66,14 @@ type releaseBringsJSON struct {
 	Undone []releaseBringsChangeJSON `json:"undone,omitempty"`
 	// Upgrade es lo que conviene mirar antes de actualizar de `since` a esta.
 	Upgrade antesdesubir.Notes `json:"upgrade"`
+}
+
+// declaredItem es la marca de lo que la versión cuenta como subido con jig; lo demás lo pone declaredMarks.
+func declaredItem(it releases.Item) declaredMarksJSON {
+	if !it.Declared {
+		return declaredMarksJSON{}
+	}
+	return declaredMarksJSON{State: stateDeclared}
 }
 
 // relNamed es la versión que se llama así (`latest`: la última), si quien pregunta puede verla.
@@ -121,7 +133,7 @@ func (a *API) relBrings(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	var undoneTxs []int64
 	for _, it := range sum.Undone {
-		out.Undone = append(out.Undone, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: mensaje.Titulo(it.Motive), Agent: it.Agent, Human: mensaje.SinCorreos(it.Human), UndoneBy: it.UndoneBy, UndoneByTrunk: it.UndoneByTrunk})
+		out.Undone = append(out.Undone, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: mensaje.Titulo(it.Motive), Agent: it.Agent, Human: mensaje.SinCorreos(it.Human), UndoneBy: it.UndoneBy, UndoneByTrunk: it.UndoneByTrunk, CreatedAt: it.At, declaredMarksJSON: declaredItem(it)})
 		if it.Trunk == "" {
 			undoneTxs = append(undoneTxs, int64(it.Tx))
 		}
@@ -143,7 +155,7 @@ func (a *API) relBrings(w http.ResponseWriter, r *http.Request, c caller) {
 	var txs []int64 // los @N de principal que siguen dentro: de ellos cuelgan las propuestas y los issues
 	for _, g := range sum.Tasks {
 		for _, it := range g.Items {
-			out.Changes = append(out.Changes, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: mensaje.Titulo(it.Motive), Task: g.Task, Agent: it.Agent, Human: mensaje.SinCorreos(it.Human), Labels: it.Labels, Reverted: it.Reverted})
+			out.Changes = append(out.Changes, releaseBringsChangeJSON{Tx: it.Tx, Trunk: it.Trunk, Motive: mensaje.Titulo(it.Motive), Task: g.Task, Agent: it.Agent, Human: mensaje.SinCorreos(it.Human), Labels: it.Labels, Reverted: it.Reverted, CreatedAt: it.At, declaredMarksJSON: declaredItem(it)})
 			if it.Trunk == "" && !it.Reverted {
 				txs = append(txs, int64(it.Tx))
 			}
@@ -184,6 +196,20 @@ func (a *API) relBrings(w http.ResponseWriter, r *http.Request, c caller) {
 				continue
 			}
 			out.Issues = append(out.Issues, releaseBringsRefJSON{Number: x.Number, Title: x.Title, URL: base + "/issues/" + strconv.Itoa(int(x.Number))})
+		}
+	}
+	var declared []uint64
+	for _, c := range slices.Concat(out.Changes, out.Undone) {
+		if c.Trunk == "" && c.State == stateDeclared {
+			declared = append(declared, c.Tx)
+		}
+	}
+	marks := a.declaredMarks(r.Context(), p, declared)
+	for _, list := range [][]releaseBringsChangeJSON{out.Changes, out.Undone} {
+		for i, c := range list {
+			if m, ok := marks[c.Tx]; ok && c.Trunk == "" {
+				list[i].declaredMarksJSON = m
+			}
 		}
 	}
 	out.Upgrade = a.releaseUpgrade(r.Context(), p, to, from, sum.Tasks, out.Changes)

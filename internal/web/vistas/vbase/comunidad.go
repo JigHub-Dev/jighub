@@ -2,6 +2,7 @@ package vbase
 
 import (
 	"jighub/internal/community"
+	"strings"
 )
 
 // CardVM es un proyecto en una lista: Explorar, una organización, las estrellas de una persona, los derivados.
@@ -60,6 +61,7 @@ type SocialVM struct {
 	LoggedIn    bool
 	Stars       int
 	Starred     bool
+	StarLists   []string // listas propias donde está: quitar la estrella lo saca, y se pregunta antes
 	Watchers    int
 	Watch       string // "" | todo | excepciones | silencio
 	Forks       int
@@ -89,4 +91,13 @@ type PresentationVM struct {
 	CoverSrc, CoverFrom string
 	CoverUploaded       bool
 	Notice              ProjectNoticeVM // anuncio_proyecto.go
+}
+
+// unstarConfirm es la pregunta antes de quitar una estrella que además saca el proyecto de listas.
+func unstarConfirm(lists []string) string {
+	que := "de tu lista"
+	if len(lists) > 1 {
+		que = "de tus listas"
+	}
+	return "¿Quitar la estrella? El proyecto también sale " + que + " «" + strings.Join(lists, "», «") + "»."
 }

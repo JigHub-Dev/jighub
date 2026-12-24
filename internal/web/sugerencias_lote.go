@@ -188,7 +188,7 @@ func (s *Server) pickedSuggestions(r *http.Request, sub conv.Subject, u store.Us
 // isSecretRefusal dice si aplicar se detuvo por lo que parece una clave.
 func isSecretRefusal(err error) bool {
 	var no *escritura.Refusal
-	return errors.As(err, &no) && no.Code == "possible_secret"
+	return errors.As(err, &no) && (no.Code == "possible_secret" || no.Code == "refused")
 }
 
 // suggestionsFailed vuelve a la lista con el porqué y lo que estaba marcado.
@@ -203,7 +203,7 @@ func (s *Server) suggestionsFailed(w http.ResponseWriter, r *http.Request, ref v
 	}
 	vm.Alert = err.Error()
 	var no *escritura.Refusal
-	if errors.As(err, &no) {
+	if errors.As(err, &no) && no.Code == "possible_secret" {
 		vm.SecretPaths, vm.Confirmed = no.Paths, r.PostForm["secreto"]
 		vm.Alert = "Todavía no se aplicó nada: parece que hay claves en " + strings.Join(no.Paths, ", ") +
 			". Si son de verdad, no las apliques y cámbialas en su proveedor. Si no lo son, marca las casillas de abajo y vuelve a enviar."

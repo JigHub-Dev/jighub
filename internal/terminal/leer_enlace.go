@@ -200,6 +200,10 @@ func (p *peticion) leerEnlace() error {
 	if p.valores["simbolo"] != "" {
 		return p.leerSimbolo() // llamadas.go
 	}
+	// «leer org/proyecto ruta», como dice su uso, es «archivo ver»: con su --cambio, --tronco y --numeros.
+	if len(p.args) == 2 && p.valores["linea"] == "" && !strings.Contains(p.args[0], "://") {
+		return p.archivoVer()
+	}
 	if len(p.args) > 1 || p.valores["linea"] != "" || p.valores["cambio"] != "" || p.valores["tronco"] != "" {
 		return uso("Un enlace va solo. Para leer una función: " + terminalid.Nombre + " leer org/proyecto ruta --simbolo Nombre")
 	}

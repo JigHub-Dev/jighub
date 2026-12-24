@@ -204,3 +204,33 @@ func TestSubirPideDecirLaRamaSiNoEsLaPrincipal(t *testing.T) {
 		t.Errorf("no debía crear: %v", pedidos)
 	}
 }
+
+func TestLasOrdenesQueSeProponenGuardanElDestino(t *testing.T) {
+	ctx := context.Background()
+	dir, git := gitDePrueba(t)
+	if _, err := abrirRepo(ctx, dir, "", " --dueno acme"); err == nil || !strings.HasSuffix(err.Error(), " --dueno acme") {
+		t.Fatal(err)
+	}
+	anota(t, dir, git, "100644", "a.md", "a\n")
+	anota(t, dir, git, "100644", "A.md", "b\n")
+	git("commit", "-qm", "uno")
+	git("commit", "-q", "--allow-empty", "-m", "dos")
+	r, err := abrirRepo(ctx, dir, "", " --dueno acme --nombre web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	impide, _, err := revisarTopes(ctx, r, topesSubida{}, "")
+	if err != nil || !strings.Contains(strings.Join(impide, "\n"), "--rama limpia --dueno acme --nombre web") {
+		t.Fatalf("%v %v", err, impide)
+	}
+
+	// Un clon superficial se dice ya al mirar, con las órdenes enteras.
+	somero := filepath.Join(t.TempDir(), "somero")
+	git("clone", "-q", "--depth", "1", "file://"+dir, somero)
+	code, out, errs, _, _ := subirCon(t, `{"jig_remote":"https://jig.example.com"}`, "subir", somero, "--dueno", "ana", "--nombre", "web", "--estado")
+	for _, quiero := range []string{"clon superficial", "fetch --unshallow", "--dueno ana --nombre web"} {
+		if code != salidaRechazo || !strings.Contains(errs, quiero) {
+			t.Errorf("falta %q: %d %s %s", quiero, code, out, errs)
+		}
+	}
+}

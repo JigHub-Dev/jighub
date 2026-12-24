@@ -47,7 +47,7 @@ WHERE u.kind = 'agent' AND u.agent_public AND u.disabled_at IS NULL AND u.quaran
 // Los @N salen de mineSet (stats.go): $1 nombres de los agentes, $2 proyectos públicos, $3 desde cuándo. Cuenta lo que sigue
 // en el tronco y un verde cubre. «Aceptado» es de una persona que no responde por el agente: ni su responsable ni, si responde
 // una organización, sus miembros.
-const agentWorkSQL = `
+var agentWorkSQL = `
 WITH g AS (SELECT project_id, max(tip) AS gt FROM verify_runs WHERE ok AND project_id = ANY($2) GROUP BY project_id),
 mine AS (` + landsOf + ` AND t.landed_at > $3),
 hechos AS (

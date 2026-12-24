@@ -4,6 +4,7 @@ package terminal
 // persona o del código probado y salen en una sola línea.
 
 import (
+	"jighub/internal/enclaro"
 	"net/url"
 	"strconv"
 	"strings"
@@ -59,6 +60,10 @@ type historiaDePrueba struct {
 	Held []struct {
 		Tx       uint64 `json:"tx"`
 		StillRed bool   `json:"still_red"`
+		// Solo en lo revertido que volvió en parte.
+		RevertedBy uint64   `json:"reverted_by"`
+		BackBy     uint64   `json:"back_by"`
+		BackPaths  []string `json:"back_paths"`
 	} `json:"held"`
 	Claim *struct {
 		IncidentID int64  `json:"incident_id"`
@@ -149,7 +154,11 @@ func (p *peticion) verificacionPrueba() error {
 			if h.StillRed {
 				roja = ", sigue en rojo"
 			}
-			p.di("Sospecha sin revertir sobre @%d%s.", h.Tx, roja)
+			if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, linea); back != "" {
+				p.di("Sospecha sobre @%d%s: %s.", h.Tx, roja, back)
+			} else {
+				p.di("Sospecha sin revertir sobre @%d%s.", h.Tx, roja)
+			}
 		}
 		p.di("")
 		for _, l := range x.Limits {

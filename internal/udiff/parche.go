@@ -6,18 +6,23 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"jighub/internal/jigd"
 )
 
-// GitPatch arma el parche de files. De un archivo sin texto (binario o demasiado grande) queda la línea de git para binarios y,
-// delante, por qué: aplicar el parche no lo trae.
+// GitPatch arma el parche de files. De un archivo sin texto (binario, demasiado grande o que no está en UTF-8) queda la línea de
+// git para binarios y, delante, por qué: aplicar el parche no lo trae.
 func GitPatch(files []jigd.FileDiff) []byte {
 	var b bytes.Buffer
 	for _, f := range files {
 		old := f.Path
 		if f.OldPath != "" {
 			old = f.OldPath
+		}
+		// jig manda como U+FFFD los bytes que no son UTF-8: aplicar ese texto cambiaría las letras sin avisar.
+		if strings.ContainsRune(f.Diff, utf8.RuneError) {
+			f.Diff, f.Note = "", "no está en UTF-8"
 		}
 		if f.Diff == "" && f.Note != "" {
 			fmt.Fprintf(&b, "# jighub: sin el contenido de %s (%s)\n", strings.ReplaceAll(f.Path, "\n", " "), strings.ReplaceAll(f.Note, "\n", " "))

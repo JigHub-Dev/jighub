@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -100,7 +101,7 @@ func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
 			campoerr.Dato{Field: "project", Expected: "el slug de otro proyecto de la organización"})
 		return
 	}
-	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: in.Project})
+	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slugInOrg(org.Slug, in.Project)})
 	if err != nil || !a.can(ctx, c, authz.ProjectRead, dest) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto en la organización o no tienes acceso.")
 		return
@@ -132,4 +133,12 @@ func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// slugInOrg admite «organización/proyecto», como se escribe en el resto, donde se pide un proyecto de la organización org.
+func slugInOrg(org, project string) string {
+	if o, slug, both := strings.Cut(project, "/"); both && strings.EqualFold(o, org) {
+		return slug
+	}
+	return project
 }

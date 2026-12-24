@@ -3,6 +3,7 @@ package web_test
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -135,9 +136,27 @@ func codeJigd(t *testing.T) *jigd.Client {
 						}
 					}
 				}
-				entries = append(entries, map[string]any{"name": name, "path": name, "kind": "file", "size": len(content), "mode": "0644", "hash": "h", "last_tx": last, "files": 0})
+				entries = append(entries, map[string]any{"name": name, "path": name, "kind": "file", "size": len(content), "mode": "0644", "hash": "h" + strconv.Itoa(tx) + name, "last_tx": last, "files": 0})
 			}
 			return map[string]any{"project": "jig", "tx": tx, "path": "", "entries": entries}, nil
+		case "trunk_blobs": // las descargas leen por grupos, por la huella que da `tree`
+			blobs := []any{}
+			wanted, _ := args["hashes"].([]any)
+			for _, h := range wanted {
+				data, found := "", false
+				for n, files := range versions {
+					for name, content := range files {
+						if h == "h"+strconv.Itoa(n)+name {
+							data, found = content, true
+						}
+					}
+				}
+				if !found {
+					return nil, &jigd.Error{Code: "NotFound", Message: "ese contenido no es del árbol"}
+				}
+				blobs = append(blobs, map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString([]byte(data)), "next": nil})
+			}
+			return map[string]any{"blobs": blobs}, nil
 		case "blame":
 			if tx == 0 {
 				tx = 3

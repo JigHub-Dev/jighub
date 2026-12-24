@@ -25,6 +25,10 @@ func TestPlainHidesTechnicalDetail(t *testing.T) {
 	if got := jigd.Plain(&jigd.Error{Code: "CheckFailed", Message: "FAIL TestSuma"}); !strings.Contains(got, "FAIL TestSuma") {
 		t.Errorf("falta la salida de la comprobación: %q", got)
 	}
+	why := "el cambio a jig.toml no se acepta: jig.toml inválido: unknown variant `nunca`"
+	if got := jigd.Plain(&jigd.Error{Code: "InvalidArgument", Message: why}); !strings.Contains(got, "unknown variant `nunca`") {
+		t.Errorf("falta por qué no vale el jig.toml: %q", got)
+	}
 	if got := jigd.Plain(errors.New("pq: relation does not exist")); strings.Contains(got, "relation") {
 		t.Errorf("se ve el error interno: %q", got)
 	}

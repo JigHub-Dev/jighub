@@ -249,6 +249,13 @@ func (a *API) replaceBatchPreview(w http.ResponseWriter, r *http.Request, c call
 		switch {
 		case status == http.StatusOK && json.Unmarshal(body, &x) == nil:
 			item.BaseTx, item.Files, item.Matches, item.Detail = x.BaseTx, len(x.Files), x.Matches, x.Incomplete
+			if x.Incomplete == "" {
+				skipped := make([]reemplazo.Skip, len(x.Skipped))
+				for i, s := range x.Skipped {
+					skipped[i] = reemplazo.Skip(s)
+				}
+				item.Detail = reemplazo.SkippedNote(skipped, x.MoreSkipped)
+			}
 			switch {
 			case x.Incomplete != "":
 				item.State = reemplazo.StateFailed

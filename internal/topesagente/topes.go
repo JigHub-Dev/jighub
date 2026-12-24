@@ -1,7 +1,7 @@
 // Package topesagente son los topes que quien responde por un agente le pone: cambios por hora y archivos por cambio
 // (docs/diseno/TOPES-DE-AGENTES.md). Al pasarse, el agente queda parado: es un tokens.Freno (sus tokens hacia jigd salen sin
-// `land`) y se avisa a quien responde por él. Los cambios se cuentan en el índice del tronco, así que con `jig` directo jighub
-// se entera después de que entraron.
+// `land`) y se avisa a quien responde por él. Cuenta lo indexado del tronco y, además, lo que el índice aún no tiene
+// (pendientes.go). Con `jig` directo jighub no decide cada cambio, solo si el siguiente token lleva `land`.
 //
 // Quién puede poner, quitar o reanudar (authz.AgentManage, una persona) lo comprueba quien llama.
 package topesagente
@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -84,6 +85,8 @@ type Publisher interface {
 // Service lee y cambia los topes.
 type Service struct {
 	Q store.Querier
+	// Jig lee lo que el índice aún no tiene; sin él solo se cuenta lo indexado.
+	Jig Jig
 	// Hub avisa a quien responde por el agente; sin él se para igual, sin avisar.
 	Hub Publisher
 	Now func() time.Time
@@ -93,6 +96,32 @@ type Service struct {
 
 	mu    sync.Mutex
 	cache map[uuid.UUID]cached
+	// turns y flying: los cambios que están entrando ahora, por agente (Hold).
+	turns  map[uuid.UUID]*sync.Mutex
+	flying map[uuid.UUID]int
+}
+
+func (s *Service) turn(agent uuid.UUID) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turns == nil {
+		s.turns = map[uuid.UUID]*sync.Mutex{}
+	}
+	if s.turns[agent] == nil {
+		s.turns[agent] = &sync.Mutex{}
+	}
+	return s.turns[agent]
+}
+
+// flyingAdd suma n a los cambios de agent que están entrando y devuelve cuántos quedan.
+func (s *Service) flyingAdd(agent uuid.UUID, n int) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flying == nil {
+		s.flying = map[uuid.UUID]int{}
+	}
+	s.flying[agent] += n
+	return s.flying[agent]
 }
 
 type cached struct {
@@ -155,25 +184,57 @@ func (s *Service) read(ctx context.Context, agent uuid.UUID, handle string, ahor
 	if row.ResumedAt.Valid {
 		resumed = row.ResumedAt.Time
 	}
+	if row.PerHour == nil && row.MaxFiles == nil {
+		return st, nil
+	}
+	sinceHour := later(ahora.Add(-time.Hour), resumed)
+	sinceBig := later(row.FilesFrom.Time, resumed)
+	from := sinceHour
+	if row.MaxFiles != nil && (row.PerHour == nil || sinceBig.Before(from)) {
+		from = sinceBig
+	}
+	// Antes que el índice: lo que se indexe entre las dos lecturas sale en las dos, no en ninguna.
+	pending, err := s.unindexed(ctx, handle, from, ahora)
+	if err != nil {
+		return State{}, fmt.Errorf("%w: %w", ErrCount, err)
+	}
 	if row.PerHour != nil {
 		st.PerHour = int(*row.PerHour)
-		since := later(ahora.Add(-time.Hour), resumed)
-		lands, err := s.Q.AgentLandsSince(ctx, store.AgentLandsSinceParams{Agent: handle, Since: stamp(since), MaxRows: MaxPerHour + 1})
+		lands, err := s.Q.AgentLandsSince(ctx, store.AgentLandsSinceParams{Agent: handle, Since: stamp(sinceHour), MaxRows: MaxPerHour + 1})
 		if err != nil {
-			return State{}, err
+			return State{}, fmt.Errorf("%w: %w", ErrCount, err)
 		}
-		st.LastHour = len(lands)
-		if len(lands) >= st.PerHour { // del más nuevo al más viejo: al salir este de la hora, cabe otro
-			st.HourFull, st.Until = true, lands[st.PerHour-1].Time.Add(time.Hour)
+		seen := map[landKey]bool{}
+		var times []time.Time
+		for _, l := range lands {
+			seen[landKey{l.ProjectID, l.Tx}] = true
+			times = append(times, l.LandedAt.Time)
+		}
+		for _, l := range pending {
+			if !seen[l.landKey] && l.at.After(sinceHour) {
+				seen[l.landKey] = true
+				times = append(times, l.at)
+			}
+		}
+		slices.SortFunc(times, func(a, b time.Time) int { return b.Compare(a) })
+		st.LastHour = len(times)
+		if len(times) >= st.PerHour { // del más nuevo al más viejo: al salir este de la hora, cabe otro
+			st.HourFull, st.Until = true, times[st.PerHour-1].Add(time.Hour)
 		}
 	}
 	if row.MaxFiles != nil {
 		st.MaxFiles = int(*row.MaxFiles)
-		big, err := s.Q.AgentBigLand(ctx, store.AgentBigLandParams{Agent: handle, Since: stamp(later(row.FilesFrom.Time, resumed)), MaxFiles: *row.MaxFiles})
+		big, err := s.Q.AgentBigLand(ctx, store.AgentBigLandParams{Agent: handle, Since: stamp(sinceBig), MaxFiles: *row.MaxFiles})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
+			for _, l := range pending {
+				if l.files > st.MaxFiles && l.at.After(sinceBig) {
+					st.Big = &Big{Project: l.project, Tx: uint64(l.tx), Files: l.files}
+					break
+				}
+			}
 		case err != nil:
-			return State{}, err
+			return State{}, fmt.Errorf("%w: %w", ErrCount, err)
 		default:
 			st.Big = &Big{Project: big.ProjectID, Tx: uint64(big.Tx), Files: int(big.Files)}
 		}
@@ -221,6 +282,10 @@ func (s *Service) Freno() tokens.Freno {
 			return nil, nil
 		}
 		st, err := s.State(ctx, actor.ID, actor.Handle, ahora)
+		if errors.Is(err, ErrCount) {
+			slog.WarnContext(ctx, "topes: no se pudo contar", "agente", actor.Handle, "error", err)
+			return &tokens.Veto{Motivo: MsgNoCount}, nil
+		}
 		if err != nil || !st.Stopped() {
 			return nil, err
 		}

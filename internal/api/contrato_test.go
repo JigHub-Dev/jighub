@@ -132,7 +132,8 @@ func TestDocsAPINombraLasRutasQueHay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	named := docsAPI(string(md))
+	notas, _ := os.ReadFile("../../docs/API-NOTAS.md") // internas: en la copia pública no están
+	named := docsAPI(string(md) + "\n" + string(notas))
 	type route struct{ method, path, pattern string }
 	var routes []route
 	for _, pattern := range allRoutes() {

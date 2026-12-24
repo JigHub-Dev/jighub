@@ -1,0 +1,113 @@
+# Proxy con TLS (Caddy) para jighub y jigd en el mismo servidor y bajo el mismo nombre, como pide `jig clone`.
+# Cambia jighub.ejemplo.com por el tuyo. Copia todo lo demás tal cual: a jigd solo llegan las operaciones de la lista.
+# Con un certificado de tu propia autoridad, añade dentro `tls <certificado> <clave>` y entra con `jig login … --ca <pem>`.
+jighub.ejemplo.com {
+	@abierto {
+		method GET
+		path /v1/health /v1/auth-info /v1/events /v1/tip
+	}
+	@operaciones {
+		method POST
+		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/events /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result
+	}
+	handle @abierto {
+		reverse_proxy 127.0.0.1:7080 {
+			header_up -Cookie
+			lb_try_duration 30s
+			lb_try_interval 200ms
+		}
+	}
+	handle @operaciones {
+		reverse_proxy 127.0.0.1:7080 {
+			header_up -Cookie
+			lb_try_duration 30s
+			lb_try_interval 200ms
+		}
+	}
+	@git_mirror {
+		method POST
+		path /v1/git_mirror
+	}
+	handle @git_mirror {
+		request_body {
+			max_size 256KiB
+		}
+		reverse_proxy [::ffff:127.0.0.1]:7080 {
+			header_up -Cookie
+			request_buffers 256KiB
+			unhealthy_request_count 1
+			lb_try_duration 20s
+			lb_try_interval 100ms
+			transport http {
+				max_conns_per_host 1
+			}
+		}
+	}
+	@git_bundle {
+		method POST
+		path /v1/git_bundle
+	}
+	handle @git_bundle {
+		request_body {
+			max_size 64KiB
+		}
+		reverse_proxy [::ffff:7f00:1]:7080 {
+			header_up -Cookie
+			request_buffers 64KiB
+			unhealthy_request_count 4
+			lb_try_duration 20s
+			lb_try_interval 100ms
+			transport http {
+				max_conns_per_host 4
+			}
+		}
+	}
+	@historia {
+		method POST
+		path /v1/history_missing /v1/history_put /v1/history_apply
+	}
+	handle @historia {
+		request_body {
+			max_size 5MiB
+		}
+		@crea vars_regexp {http.request.body} `\\|"new"\s*:\s*true`
+		route {
+			respond @crea 403
+			reverse_proxy 127.0.0.1:7080 {
+				header_up -Cookie
+				lb_try_duration 30s
+				lb_try_interval 200ms
+			}
+		}
+	}
+	@subida {
+		method POST
+		path /v1/git_bundle_put /v1/git_bundle_apply /v1/history_pack /v1/push_apply
+	}
+	handle @subida {
+		request_body {
+			max_size 3MiB
+		}
+		@a_existente {
+			vars_regexp {http.request.body} `"new"\s*:\s*false`
+			not vars_regexp {http.request.body} `\\|"new"\s*:\s*true`
+		}
+		handle @a_existente {
+			reverse_proxy 127.0.0.1:7080 {
+				header_up -Cookie
+				lb_try_duration 30s
+				lb_try_interval 200ms
+			}
+		}
+		handle {
+			respond 403
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {remote_host}
+			lb_try_duration 30s
+			lb_try_interval 200ms
+		}
+	}
+}

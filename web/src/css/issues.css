@@ -77,6 +77,8 @@
 .iss-nuevo { display: flex; flex-direction: column; gap: var(--e5) }
 .iss-nuevo .campo { display: grid; gap: var(--e1) }
 .iss-nuevo textarea { min-height: 14rem; font-family: var(--f-ui); line-height: 1.5 }
+/* El ejemplo de un plan parte sus líneas: enteras ensanchaban toda la pantalla del teléfono. */
+.iss-nuevo > pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
 /* Cada casilla va pegada a su etiqueta y separada de la siguiente. */
 .iss-etqs { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e6) }
 .iss-etq { display: inline-flex; align-items: center; gap: 6px; cursor: pointer }

@@ -8,4 +8,7 @@ type CuentaFirma struct {
 }
 
 // AutoriaCambio es de qué cuentas es un @N.
-type AutoriaCambio struct{ Autor, Unio CuentaFirma }
+type AutoriaCambio struct {
+	Autor, Unio CuentaFirma
+	Con         []string // quienes además aportaron a la propuesta de la que vino
+}

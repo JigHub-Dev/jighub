@@ -266,7 +266,7 @@ func cardValue(f boards.Field, v boards.Value) string {
 
 // boardIsland arma lo que lee la isla del tablero: una columna por opción (o iteración) y una última «sin valor».
 func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items []boards.Item) vtrabajo.BoardData {
-	data := vtrabajo.BoardData{Mode: "campo", Move: c.base() + "/items", Can: c.Edit, Order: true}
+	data := vtrabajo.BoardData{Mode: "campo", Move: c.base() + "/items", Can: c.Edit, Order: true, Cols: []vtrabajo.BoardCol{}, Cards: []vtrabajo.BoardCard{}}
 	if f == nil {
 		return data
 	}

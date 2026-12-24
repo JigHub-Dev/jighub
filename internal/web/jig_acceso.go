@@ -27,7 +27,7 @@ func withJigAccess(ctx context.Context, a vbase.JigAccess) context.Context {
 // helpFromYourMachine rellena el hueco de la ayuda de la nube (ayuda/conectar-jig.nube.md).
 func helpFromYourMachine(site, remote string) string {
 	if remote == "" {
-		return "Trabajar desde tu máquina con `jig` llegará pronto."
+		return onboarding.NoJigAddressAny
 	}
 	var commands []string
 	for _, st := range onboarding.RemoteSteps(site, remote, "", "") {

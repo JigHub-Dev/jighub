@@ -35,7 +35,7 @@ templ TakedownsPage(vm MyTakedownsVM) {
 												<span>Apelar</span>
 											</summary>
 											<form class="mod-form" method="post" action={ templ.SafeURL("/moderacion/retiradas/" + t.ID + "/apelar") }>
-												@ui.TextArea(ui.FieldProps{ID: "ap-" + t.ID, Name: "texto", Label: "Por qué no estás de acuerdo", Rows: 3, Required: true, Hint: "Solo se puede apelar una vez. Hasta 1000 caracteres."})
+												@ui.TextArea(ui.FieldProps{ID: "ap-" + t.ID, Name: "texto", Label: "Por qué no estás de acuerdo", Rows: 3, MaxLength: 1000, Required: true, Hint: "Solo se puede apelar una vez. Hasta 1000 caracteres."})
 												@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar la apelación", Small: true, Type: "submit"})
 											</form>
 										</details>

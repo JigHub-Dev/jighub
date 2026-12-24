@@ -110,6 +110,7 @@ func (s *session) mergeProposal(ctx context.Context, in mergeProposalInput) (str
 		Proposal struct {
 			Pending string `json:"pending_approval"`
 		} `json:"proposal"`
+		Warnings []string `json:"warnings"`
 	}
 	if err := s.post(ctx, path+"/merge", body, &out); err != nil {
 		return "", err
@@ -118,7 +119,23 @@ func (s *session) mergeProposal(ctx context.Context, in mergeProposalInput) (str
 		said := fmt.Sprintf("%s no entró todavía: espera la aprobación %s.", name, oneLine(out.Proposal.Pending, 40))
 		return withNote(withHeldNext(ctx, said, out.Next), out.Note), nil
 	}
-	return withNote(fmt.Sprintf("Unida %s en @%d.", name, out.Tx), out.Note), nil
+	said := fmt.Sprintf("Unida %s en @%d.", name, out.Tx)
+	return withNote(withWarnings(ctx, said, out.Warnings), out.Note), nil
+}
+
+// withWarnings añade los avisos con que entró; van marcados porque citan rutas del proyecto.
+func withWarnings(ctx context.Context, said string, warnings []string) string {
+	if len(warnings) == 0 {
+		return said
+	}
+	t := newText(ctx, textInput{})
+	t.line("%s", said)
+	t.open()
+	for _, w := range warnings {
+		t.line("Aviso: %s", t.inline(w, 300))
+	}
+	t.close()
+	return t.finish()
 }
 
 // withHeldNext añade qué hacer con lo que retiene una zona protegida; va marcado porque nombra zonas, que son texto del proyecto.
@@ -170,13 +187,17 @@ func (s *session) setProposalState(ctx context.Context, in proposalStateInput) (
 		method, path, said = http.MethodDelete, path+"/auto-merge", name+" ya no se unirá sola."
 	case "revert":
 		var made struct {
-			Number int    `json:"number"`
-			URL    string `json:"url"`
+			Number  int    `json:"number"`
+			URL     string `json:"url"`
+			Already bool   `json:"already_open"`
 		}
 		if err := s.post(ctx, path+"/revert", map[string]any{"reason": in.Reason}, &made); err != nil {
 			return "", err
 		}
 		said = fmt.Sprintf("Se abrió la propuesta %s#%d, que deshace la #%d. No entra nada hasta que se revise y se una.", in.Project, made.Number, in.Proposal)
+		if made.Already {
+			said = fmt.Sprintf("Ya estaba abierta la propuesta %s#%d, que deshace la #%d: no se abrió otra.", in.Project, made.Number, in.Proposal)
+		}
 		if made.URL != "" {
 			said += "\n" + oneLine(made.URL, 300)
 		}

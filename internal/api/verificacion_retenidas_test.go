@@ -16,6 +16,8 @@ func retenidasJig(op string, _ map[string]any) (any, string) {
 				"still_red": true, "time_ms": 1797865682000}},
 			"reverts": []any{map[string]any{"tx": 9, "revert_tx": 10, "agent": "bot", "motive": "cambio", "recover": "jig reapply @9", "time_ms": 1797865000000}},
 		}, ""
+	case "show":
+		return map[string]any{"tx": 11, "parent": 10, "kind": map[string]any{"type": "land"}, "agent": "bot", "motive": "cambio", "task": "t"}, ""
 	}
 	return nil, "InvalidArgument"
 }
@@ -52,6 +54,11 @@ func TestVerificacionDaRetenidasYSinProbar(t *testing.T) {
 		if como["method"] != "POST" || como["path"] != "/api/v1/projects/acme/cerrado/changes/10/revert" || como["jh"] != "jh revertir acme/cerrado @10" {
 			t.Errorf("%s: recover_api %v", ruta, como)
 		}
+	}
+
+	_, why, _, _ := f.get("/api/v1/projects/acme/cerrado/verification/why?change=11", token)
+	if c, _ := why["change"].(map[string]any); c["state"] != "suspect" {
+		t.Errorf("un retenido que sigue en rojo no está «sin verificar»: %v", why["change"])
 	}
 
 	base := f.servidor(t)

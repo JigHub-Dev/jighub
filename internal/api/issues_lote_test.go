@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"jighub/internal/authz"
@@ -64,6 +65,11 @@ func TestIssueBulkAPI(t *testing.T) {
 	}
 	if code, obj, _ := f.send("POST", src+"/issues/bulk", maint, `{"numbers":[3],"action":"transfer","value":"abierto"}`); code != 422 {
 		t.Fatalf("mismo proyecto: %d %v", code, obj)
+	}
+	// «organización/proyecto» es el mismo proyecto que su slug
+	mismo := `{"numbers":[3],"action":"transfer","value":"` + strings.Split(src, "/")[4] + `/abierto"}`
+	if code, obj, _ := f.send("POST", src+"/issues/bulk", maint, mismo); code != 422 {
+		t.Fatalf("%s: %d %v", mismo, code, obj)
 	}
 	code, obj, _ = f.send("POST", src+"/issues/bulk", maint, `{"numbers":[3,1],"action":"transfer","value":"cerrado"}`)
 	if code != 200 || obj["project"] != "cerrado" || len(obj["moved"].([]any)) != 2 {

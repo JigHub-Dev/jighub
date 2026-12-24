@@ -29,6 +29,9 @@ import (
 )
 
 // fakeJigd contesta cada petición con lo que devuelve handler.
+// jigDetails es lo que un jigd de juguete manda como `error.details` junto a su código.
+type jigDetails map[string]any
+
 func fakeJigd(t *testing.T, handler func(op string, args map[string]any) (any, string)) *jigd.Client {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "jh")
@@ -63,7 +66,11 @@ func fakeJigd(t *testing.T, handler func(op string, args map[string]any) (any, s
 				res, code := handler(req.Op, req.Args)
 				resp := map[string]any{"id": req.ID}
 				if code != "" {
-					resp["ok"], resp["error"] = false, map[string]any{"code": code, "message": "no"}
+					e := map[string]any{"code": code, "message": "no"}
+					if d, ok := res.(jigDetails); ok {
+						e["details"] = d
+					}
+					resp["ok"], resp["error"] = false, e
 				} else {
 					resp["ok"], resp["result"] = true, res
 				}

@@ -14,7 +14,7 @@ import (
 // trunkExtraSet devuelve los @N que cumplen los filtros de tarea y de ruta (nil si no hay ninguno de los dos). La ruta la
 // resuelve jigd (`log` con path); la tarea, el índice. Se combinan por intersección con el filtro de etiquetas de la conversación.
 // pathCut dice que la ruta tiene más cambios de los que se miraron.
-func (s *Server) trunkExtraSet(ctx context.Context, ref vbase.ProjectRef, task, path string) (txs []int64, pathCut bool, err error) {
+func (s *Server) trunkExtraSet(ctx context.Context, ref vbase.ProjectRef, task, path string, tip uint64) (txs []int64, pathCut bool, err error) {
 	var set []int64
 	if task != "" {
 		txs, err := s.q.ListTrunkTxsByTask(ctx, store.ListTrunkTxsByTaskParams{ProjectID: ref.Project.ID, Task: task})
@@ -32,6 +32,20 @@ func (s *Server) trunkExtraSet(ctx context.Context, ref vbase.ProjectRef, task, 
 		byPath := make([]int64, 0, len(res.Records))
 		for _, r := range res.Records {
 			byPath = append(byPath, int64(r.Tx))
+		}
+		// jig solo filtra por archivo: lo de una carpeta (también una que ya no está) lo sabe el índice de rutas.
+		if _, errDir := s.jd.Tree(ctx, ref.Project.JigdProject, 0, path); errDir == nil || len(res.Records) == 0 {
+			s.ensurePaths(ctx, ref.Project, tip)
+			dirs, err := s.q.DirHistory(ctx, store.DirHistoryParams{ProjectID: ref.Project.ID, Column2: path + "/", Tx: int64(tip), Limit: vcodigo.TrunkPathLimit})
+			if err != nil {
+				return nil, false, err
+			}
+			if len(dirs) > 0 {
+				byPath, pathCut = byPath[:0], len(dirs) >= vcodigo.TrunkPathLimit
+				for _, r := range dirs {
+					byPath = append(byPath, r.Tx)
+				}
+			}
 		}
 		if set == nil {
 			set = byPath
@@ -86,7 +100,7 @@ func (s *Server) decorateTrunk(ctx context.Context, ref vbase.ProjectRef, st vba
 				r.Chain += fmt.Sprintf(" → arreglado por @%d", fix)
 			}
 		}
-		if cover != 0 && r.Tx > cover && r.State.Kind == "sin-probar" && !seenPending {
+		if cover != 0 && r.Tx > cover && (r.State.Kind == "sin-probar" || r.State.Kind == "en-rojo") && !seenPending {
 			seenPending = true
 			tp.Marks[i] = "pendiente"
 		}

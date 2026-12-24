@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -174,6 +175,8 @@ type Service struct {
 	FreeOrgs int
 	// Sink recibe lo que de la visibilidad de un proyecto también vive en jig (si es público). nil: nadie más lo guarda.
 	Sink VisibilitySink
+	// told es, por nombre de jig, el último `public_project` que este proceso mandó (publico.go).
+	told sync.Map
 	// Secrets mira la historia antes de que un proyecto lo vea más gente. nil: no se mira (sin jig no hay historia).
 	Secrets *claves.Service
 	// OnDoubt avisa a la administración de que una fila quedó en duda (identidad.go). nil: queda solo en la auditoría.
@@ -325,15 +328,23 @@ func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Val
 
 // CreateOrg crea una organización, pública o privada, y deja a quien la crea como su dueño.
 func (s *Service) CreateOrg(ctx context.Context, c Caller, slug, name string, private bool) (store.Organization, error) {
-	slug, name = strings.ToLower(strings.TrimSpace(slug)), strings.TrimSpace(name)
+	slug, name = strings.ToLower(strings.TrimSpace(slug)), strings.Join(strings.Fields(name), " ")
 	if !c.Actor.IsHuman() || !(c.Actor.Admin || s.OpenOrgCreation) {
-		return store.Organization{}, s.denied(ctx, c, nil, "org.create", "org", slug)
+		err := s.denied(ctx, c, nil, "org.create", "org", slug)
+		if c.Actor.IsHuman() && !c.Actor.Unmarked {
+			// «No tienes permiso» a secas no dice a quién pedirla.
+			err = forbidden(authz.DeniedText("org.create", false) + " En esta instalación las organizaciones las crea quien la administra: pídesela.")
+		}
+		return store.Organization{}, err
 	}
 	if err := ValidHandle(slug); err != nil {
 		return store.Organization{}, atField(err, badOrgSlug)
 	}
 	if name == "" {
 		name = slug
+	}
+	if !orgNameFits(name) {
+		return store.Organization{}, errOrgNameShape()
 	}
 	if !c.Actor.Admin && Impersonates(name) {
 		return store.Organization{}, atField(impersonationError(name), badOrgName)
@@ -802,6 +813,55 @@ func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Orga
 // RegisterOnlyAdmin es la respuesta a quien quiere registrar un proyecto de jig sin ser de la administración.
 const RegisterOnlyAdmin = "Solo el administrador de la instalación registra proyectos de jig."
 
+// RegisterOwned es la respuesta a quien quiere registrar un proyecto de jig que ya tiene dueño.
+const RegisterOwned = "Ese proyecto de jig ya tiene dueño en jighub: no se puede registrar aquí."
+
+// Registrable deja de esos nombres de jig los que org puede registrar: ni tienen ya proyecto en jighub (tampoco uno a medias) ni
+// son «cuenta.proyecto» de otra cuenta u organización. Registrar un nombre ajeno abriría una segunda puerta a su código.
+func (s *Service) Registrable(ctx context.Context, org store.Organization, names []string) ([]string, error) {
+	ctx = rls.Maintenance(ctx, "registro: de quién es ya cada nombre de jig")
+	projects, err := s.q.ListAllProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reserved, err := s.q.ListReservedJigdNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	written, err := s.q.ListImportingJigdNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	taken := map[string]bool{}
+	for _, p := range projects {
+		taken[p.JigdProject] = true
+	}
+	for _, n := range append(reserved, written...) {
+		taken[n] = true
+	}
+	var free []string
+	for _, n := range names {
+		if taken[n] {
+			continue
+		}
+		if owner, _, dotted := strings.Cut(strings.ToLower(n), "."); dotted && owner != org.Slug {
+			_, orgErr := s.q.GetOrgBySlug(ctx, owner)
+			_, userErr := s.q.GetUserByHandle(ctx, owner)
+			if orgErr == nil || userErr == nil {
+				continue
+			}
+			if !errors.Is(orgErr, pgx.ErrNoRows) {
+				return nil, orgErr
+			}
+			if !errors.Is(userErr, pgx.ErrNoRows) {
+				return nil, userErr
+			}
+		}
+		free = append(free, n)
+	}
+	return free, nil
+}
+
 // CreateProject registra en la organización un proyecto que ya existe en jigd; quien lo registra queda como su dueño. Solo la
 // administración de la instalación: quien registra un nombre lee su código, así que ser dueño de una organización (hasta la
 // personal) no basta. Los proyectos nuevos, importados y derivados no pasan por aquí: esos los escribe jig o los rechaza.
@@ -835,6 +895,13 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 	}
 	if err := checkVisibility(visibility); err != nil {
 		return store.Project{}, err
+	}
+	if free, err := s.Registrable(ctx, org, []string{jigdProject}); err != nil {
+		return store.Project{}, err
+	} else if len(free) == 0 {
+		s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
+			Detail: map[string]any{"acción": "registrar un proyecto de jig", "proyecto_de_jig": jigdProject}}.By(c.Actor))
+		return store.Project{}, conflict(RegisterOwned)
 	}
 	var p store.Project
 	ref := uuid.New() // la plaza del cupo diario
@@ -870,7 +937,7 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 			}
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.ProjectCreated, ResourceKind: "project", ResourceID: org.Slug + "/" + slug, IP: c.IP,
-			Detail: map[string]any{"visibilidad": visibility}}.By(c.Actor))
+			Detail: map[string]any{"visibilidad": visibility, "proyecto_de_jig": jigdProject}}.By(c.Actor))
 	})
 	if err != nil {
 		_ = s.Daily.Refund(ctx, ref) // no se registró nada

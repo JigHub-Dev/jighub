@@ -152,7 +152,7 @@ func (s *Server) projVisibility(w http.ResponseWriter, r *http.Request, ref vbas
 }
 
 func (s *Server) projAccess(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	s.renderProjAccess(w, r, ref, u, "")
+	s.renderProjAccess(w, r, ref, u, "", "")
 }
 
 func (s *Server) projLinkCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -165,12 +165,12 @@ func (s *Server) projLinkCreate(w http.ResponseWriter, r *http.Request, ref vbas
 		s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "")
 		return
 	}
-	token, _, err := s.accounts.CreateLink(r.Context(), c, ref.Org, &ref.Project, linkSpec(r, until))
+	token, inv, err := s.accounts.CreateLink(r.Context(), c, ref.Org, &ref.Project, linkSpec(r, until))
 	if err != nil {
 		s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "")
 		return
 	}
-	s.renderProjAccess(w, r, ref, u, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token)
+	s.renderProjAccess(w, r, ref, u, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(inv))
 }
 
 func (s *Server) projLinkRevoke(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -186,7 +186,7 @@ func (s *Server) projLinkRevoke(w http.ResponseWriter, r *http.Request, ref vbas
 	s.finish(w, r, ref.Base()+"/ajustes/acceso", s.accounts.RevokeProjectLink(r.Context(), c, ref.Project, id), "Invitación anulada.")
 }
 
-func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, newLink string) {
+func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, newLink, newValid string) {
 	vm, _, ok := s.settingsBase(w, r, ref, u, "acceso", "Acceso")
 	if !ok {
 		return
@@ -236,7 +236,7 @@ func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	vm.ByInvite = s.invitesAccepted()
-	vm.NewLink = newLink
+	vm.NewLink, vm.NewValid = newLink, newValid
 	if newLink != "" {
 		noStore(w)
 	}

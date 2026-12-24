@@ -216,9 +216,11 @@ func issueFlash(err error) string {
 // ---------- permisos ----------
 
 func (s *Server) issuePerms(ctx context.Context, u *store.User, ref vbase.ProjectRef) vbase.IssuePerms {
+	// Un archivado es de solo lectura (archivedRefuses): no se ofrece comentar ni clasificar. Admin queda, que exportar sí se puede.
+	open := !ref.Project.ArchivedAt.Valid
 	return vbase.IssuePerms{
-		Comment: s.can(ctx, u, authz.ProjectComment, ref),
-		Triage:  s.can(ctx, u, authz.ProjectLand, ref),
+		Comment: open && s.can(ctx, u, authz.ProjectComment, ref),
+		Triage:  open && s.can(ctx, u, authz.ProjectLand, ref),
 		Admin:   s.can(ctx, u, authz.ProjectSettings, ref),
 	}
 }
@@ -934,8 +936,11 @@ func (s *Server) loadIssue(ctx context.Context, ref vbase.ProjectRef, u *store.U
 	vm.CanComment = vm.Perms.Comment && (!i.Locked || vm.Perms.Triage)
 	vm.Claim = s.claimBox(ctx, ref, u, i)
 	sub := issues.Subject(p, n)
-	x := vbase.ChangeConv{CanComment: vm.CanComment, CanWrite: vm.Perms.Triage, CanSettings: vm.Perms.Admin, Emojis: conv.Emojis}
-	viewer := s.viewerOf(ctx, ref, u, vm.Perms.Admin)
+	archived := ref.Project.ArchivedAt.Valid
+	admin := vm.Perms.Admin && !archived // moderar también escribe
+	x := vbase.ChangeConv{CanComment: vm.CanComment, CanWrite: vm.Perms.Triage, CanSettings: admin, Emojis: conv.Emojis}
+	viewer := s.viewerOf(ctx, ref, u, admin)
+	viewer.Frozen = viewer.Frozen || archived       // como a quien está bloqueado: lee lo suyo, pero ni lo edita ni lo borra
 	viewer.FixedDescription = rights.Rewrite != nil // sin casillas que marcar en una descripción que no puede reescribir
 	viewer.FixedComments = rights.EditComments != nil
 	// Las casillas enlazadas a un sub-issue se pintan según su estado, y se ofrece convertir las demás a quien puede abrir issues
@@ -996,7 +1001,7 @@ func (s *Server) loadIssue(ctx context.Context, ref vbase.ProjectRef, u *store.U
 	x.Conv.Entries = withRelationHistory(x.Conv.Entries, before)
 	// Solo se pregunta si hay un título anterior a la vista: la mayoría de los issues no cambió nunca de título.
 	_, token := ctxActor(ctx)
-	if !token && u != nil && u.Kind != "agent" && slices.ContainsFunc(x.Conv.Entries, func(e conv.Entry) bool {
+	if !archived && !token && u != nil && u.Kind != "agent" && slices.ContainsFunc(x.Conv.Entries, func(e conv.Entry) bool {
 		return e.Event != nil && e.Event.Kind == "renamed" && vbase.Str(e.Event.Data["from"]) != ""
 	}) {
 		who := conv.Purger{UserID: u.ID, Name: u.Handle, Moderator: s.canModerate(ctx, u, ref)}
@@ -1112,7 +1117,27 @@ func (s *Server) loadIssue(ctx context.Context, ref vbase.ProjectRef, u *store.U
 		}
 	}
 	vm.Estados = s.conEstados(ctx, u, vm.Estados, names)
+	if archived {
+		soloLectura(&vm)
+	}
 	return vm, nil
+}
+
+// soloLectura quita de la ficha de un archivado lo que no depende del rol (de lo demás se encarga issuePerms).
+func soloLectura(vm *vbase.IssueVM) {
+	vm.CanPin, vm.Reminder, vm.ToDisc.CanUndo = false, nil, false
+	if a := vm.AgentSummary; a != nil {
+		a.CanAsk, a.CanDelete, a.Requested = false, false, false
+		if a.Summary == nil {
+			vm.AgentSummary = nil
+		}
+	}
+	if c := vm.Claim; c != nil {
+		c.CanClaim, c.Mine, c.Remove, c.Login, c.Why = false, false, false, false, ""
+		if c.Claim == nil {
+			vm.Claim = nil
+		}
+	}
 }
 
 func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -1222,6 +1247,28 @@ func (s *Server) issueBack(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	s.done(w, r, ref, code, anchor)
 }
 
+// movedWrite corta una escritura de texto sobre un issue que ya se transfirió, mandada desde una pestaña abierta antes: en la ficha
+// que quedó atrás no la vería nadie, porque su dirección lleva al issue nuevo. Contesta 409 (lo escrito se queda en el campo), dice
+// dónde está ahora a quien puede leer el destino, y devuelve true.
+func (s *Server) movedWrite(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, n int) bool {
+	ctx := r.Context()
+	mv, moved, err := s.issues.MovedTo(ctx, ref.Project.ID, n)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el issue", err.Error())
+		return true
+	}
+	if !moved {
+		return false
+	}
+	detail := firstUpper(issues.ErrTransferred.Error())
+	if conv.CanRead(ctx, ref.Project.ID, mv.ToProjectID) {
+		detail += ": ahora es " + mv.ToProject + "#" + strconv.Itoa(mv.ToNumber) + ". Copia lo que escribiste y envíalo allí"
+		w.Header().Set(destHeader, "/"+ref.Org.Slug+"/"+mv.ToProject+"/issues/"+strconv.Itoa(mv.ToNumber))
+	}
+	s.fail(w, r, http.StatusConflict, "No se guardó", detail+".")
+	return true
+}
+
 func (s *Server) issueComment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	i, ok := s.issueOf(w, r, ref)
@@ -1237,9 +1284,20 @@ func (s *Server) issueComment(w http.ResponseWriter, r *http.Request, ref vbase.
 	ci := conv.CommentInput{Body: in.Body}
 	body := strings.TrimSpace(in.Body)
 	action := r.FormValue("accion")
+	// Reabrir sin comentario un issue movido es triaje y se deja; un texto, no.
+	if body != "" && s.movedWrite(w, r, ref, i.Number) {
+		return
+	}
 	if body == "" && (action == "cerrar" || action == "reabrir") {
 		// Cerrar o reabrir sin comentario es válido.
 	} else {
+		if action == "cerrar" && (perms.Triage || isAuthor(i, &u)) && closeReason(r) == issues.Duplicate {
+			// Antes de guardar el comentario: el aviso dice que no se envió, y tiene que ser verdad.
+			if err := s.issues.CheckDuplicate(ctx, convProject(ref), i.Number, dupOf(r)); err != nil {
+				s.issueBack(w, r, ref, i, err, "", "conversacion")
+				return
+			}
+		}
 		if in.Thread != "" {
 			id, err := uuid.Parse(in.Thread)
 			if err != nil {
@@ -1300,6 +1358,9 @@ func (s *Server) issueDescription(w http.ResponseWriter, r *http.Request, ref vb
 		s.deny(w, r, ref)
 		return
 	}
+	if s.movedWrite(w, r, ref, i.Number) {
+		return
+	}
 	rights, err := s.issueRights(r.Context(), ref, u, i)
 	if err == nil {
 		err = rights.Rewrite
@@ -1327,8 +1388,19 @@ func (s *Server) issueTitle(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.deny(w, r, ref)
 		return
 	}
+	if s.movedWrite(w, r, ref, i.Number) {
+		return
+	}
 	triage := s.can(r.Context(), &u, authz.ProjectLand, ref)
-	err := s.issues.SetTitleAs(r.Context(), convProject(ref), i.Number, convActor(u), triage, r.FormValue("titulo"))
+	ctx, title := r.Context(), r.FormValue("titulo")
+	if r.PostForm.Has("titulo_antes") {
+		ctx = issues.WithSeenTitle(ctx, r.PostFormValue("titulo_antes"))
+	}
+	err := s.issues.SetTitleAs(ctx, convProject(ref), i.Number, convActor(u), triage, title)
+	if errors.Is(err, conv.ErrStale) {
+		s.fail(w, r, http.StatusConflict, "El título no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver el título nuevo y vuelve a guardar.")
+		return
+	}
 	s.issueBack(w, r, ref, i, err, "guardado", "")
 }
 
@@ -1841,7 +1913,8 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if g := r.URL.Query().Get("grupo"); g != "" && containsStr(vm.Groups, g) {
 		vm.Mode, vm.Group = "etiqueta", g
 	}
-	data := vtrabajo.BoardData{Mode: vm.Mode, Group: vm.Group, Move: vm.Base, Can: vm.Perms.Triage}
+	// Listas vacías y no nil: la isla las recorre, y un «null» deja el tablero en blanco.
+	data := vtrabajo.BoardData{Mode: vm.Mode, Group: vm.Group, Move: vm.Base, Can: vm.Perms.Triage, Cards: []vtrabajo.BoardCard{}}
 	card := func(i issues.Issue, col string) vtrabajo.BoardCard {
 		c := vtrabajo.BoardCard{ID: strconv.Itoa(i.Number), Ref: "#" + strconv.Itoa(i.Number), Title: i.Title, Kind: i.Kind, Col: col, Href: vbase.IssueBase(ref, i.Number), Closed: !i.Open(), Comments: i.Comments, Milestone: i.MilestoneTitle,
 			Labels: []string{}, Colors: []string{}, Assignees: []string{}, Agents: []bool{}}
@@ -2083,6 +2156,9 @@ func (s *Server) renderMilestones(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	vm := vtrabajo.MilestonesVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), Milestones: ms, Now: time.Now(), Base: ref.Base(), Draft: draft}
 	vm.OpenTotal, _ = s.issueTabCounts(ctx, ref)
+	if draft != nil && r.PostForm.Has("titulo_antes") {
+		vm.Seen = &[2]string{r.PostFormValue("titulo_antes"), r.PostFormValue("descripcion_antes")}
+	}
 	for i := range ms {
 		if ms[i].ID == edit {
 			vm.Edit = &ms[i]
@@ -2112,7 +2188,15 @@ func (s *Server) milestoneEdit(w http.ResponseWriter, r *http.Request, ref vbase
 	code := "issue-hito"
 	if err == nil {
 		in := milestoneInput(r)
-		if err := s.issues.UpdateMilestone(r.Context(), convProject(ref), convActor(u), id, in); err != nil {
+		ctx := r.Context()
+		if r.PostForm.Has("titulo_antes") {
+			ctx = issues.WithSeenMilestone(ctx, r.PostFormValue("titulo_antes"), r.PostFormValue("descripcion_antes"))
+		}
+		if err := s.issues.UpdateMilestone(ctx, convProject(ref), convActor(u), id, in); err != nil {
+			if errors.Is(err, conv.ErrStale) {
+				s.fail(w, r, http.StatusConflict, "El hito no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+				return
+			}
 			if !s.overLimit(w, r, err) {
 				s.renderMilestones(w, r, ref, &u, http.StatusUnprocessableEntity, id, &in, issueFlash(err))
 			}

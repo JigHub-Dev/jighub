@@ -4,6 +4,7 @@
 //  - Los borradores de los campos de texto con data-enviar-con-cmd y un id sobreviven a recargar la página: localStorage, siete
 //    días, separados por cuenta, hasta que el envío entra o se cierra la sesión.
 
+import { avisaBaseVieja } from './base_vieja.js'
 import { retiraResultado } from './resultado.js'
 
 const AVISO = 'X-Jighub-Aviso'
@@ -43,13 +44,48 @@ export function explica({ estado, aviso, escritura, escrito }) {
   return escritura && escrito ? msg + ' Lo que escribiste sigue aquí.' : msg
 }
 
+// Las cifras de la cabecera se piden solas al llegar un cambio, y las sugerencias mientras se escribe (data-sin-aviso).
+export const sinPedirlo = (peticion) => peticion?.triggeringEvent?.type === 'jighub:vivo' || !!peticion?.elt?.hasAttribute?.('data-sin-aviso')
+
 export const clave = (ruta, id, usuario) => (usuario && id ? `${PREFIJO}${ruta}:${id}:${usuario}` : null)
 
 export function olvidaTodo(almacen, prefijo) {
   for (const k of Array.from({ length: almacen.length }, (_, i) => almacen.key(i))) if (k.startsWith(prefijo)) almacen.removeItem(k)
 }
 
+// Un doble clic no manda dos veces lo mismo: mientras un formulario está en camino, otro envío suyo con los mismos campos y el
+// mismo botón no sale. Con otros datos (una casilla que se quita enseguida) sí sale.
+export function repetidos(datos = (f) => new FormData(f)) {
+  const escrito = new WeakMap()
+  const enCamino = new WeakMap()
+  const huella = (f, boton) =>
+    JSON.stringify([boton?.name, boton?.value, [...datos(f)].map(([k, v]) => [k, typeof v === 'string' ? v : [v.name, v.size]])])
+  return {
+    envia(e) {
+      const f = e.target
+      if (!f?.matches?.('form')) return
+      const h = huella(f, e.submitter)
+      if (enCamino.get(f) !== h) return escrito.set(f, h)
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    },
+    sale(e) {
+      const { elt, requestConfig } = e.detail
+      if (requestConfig?.verb === 'post' && escrito.has(elt)) enCamino.set(elt, escrito.get(elt))
+    },
+    vuelve(e) {
+      enCamino.delete(e.detail.elt)
+    },
+  }
+}
+
 function arranca() {
+  // En la ventana y en captura: antes que htmx y que cualquier otro oyente del envío.
+  const freno = repetidos()
+  window.addEventListener('submit', freno.envia, true)
+  document.addEventListener('htmx:beforeSend', freno.sale)
+  document.addEventListener('htmx:afterRequest', freno.vuelve)
+
   const usuario = () => document.querySelector('[data-island=paleta]')?.dataset.usuario || ''
   const claveDe = (t) => clave(location.pathname, t.id, usuario())
   const CAMPOS = 'textarea[data-enviar-con-cmd][id]'
@@ -88,13 +124,7 @@ function arranca() {
         }
         if (t.value === t.defaultValue && d.v !== t.defaultValue) {
           t.value = d.v
-          if (d.base !== undefined && d.base !== base(t)) {
-            const p = document.createElement('p')
-            p.className = 'prop-alerta'
-            p.setAttribute('role', 'status')
-            p.textContent = 'Este borrador se escribió sobre una versión anterior del texto. Compáralo con el actual: al guardar lo reemplazas.'
-            t.before(p)
-          }
+          if (d.base !== undefined && d.base !== base(t)) avisaBaseVieja(t)
           const det = t.closest('details')
           if (det) det.open = true // el editor desplegable donde se dejó el borrador vuelve a verse abierto
         }
@@ -142,6 +172,7 @@ function arranca() {
 
   const falla = (e, estado) => {
     const { elt, xhr, requestConfig } = e.detail
+    if (sinPedirlo(requestConfig)) return
     const escritura = !!requestConfig && requestConfig.verb !== 'get'
     const campos = elt?.closest?.('form')?.querySelectorAll('textarea, input[type=text], input:not([type])') || []
     const escrito = [...campos].some((c) => c.value !== c.defaultValue && c.value.trim())

@@ -94,8 +94,8 @@ func TestCrearProyectoPorAPI(t *testing.T) {
 	if code, _, _ := m.send("POST", url, m.token(t, m.out, m.out, create), `{"slug":"nuevo"}`); code != 404 {
 		t.Fatalf("persona de fuera: %d", code)
 	}
-	if code, _, _ := m.send("POST", "/api/v1/orgs/nada/projects", tMara, `{"slug":"nuevo"}`); code != 404 {
-		t.Fatalf("organización inexistente: %d", code)
+	if code, obj, _ := m.send("POST", "/api/v1/orgs/nada/projects", tMara, `{"slug":"nuevo"}`); code != 404 || !strings.Contains(obj["error"].(map[string]any)["message"].(string), "list_organizations") {
+		t.Fatalf("organización inexistente: %d %v", code, obj)
 	}
 	// Un token limitado a un proyecto no crea proyectos nuevos.
 	scoped, _, err := m.tok.Create(context.Background(), m.caller(m.mara), tokensIn(m.mara, m.pub.ID, create))
@@ -114,8 +114,13 @@ func TestCrearProyectoPorAPI(t *testing.T) {
 	// Ataque: ni la mantenedora ni la dueña registran un nombre de jig, exista o no, sea cual sea su modo de instalación.
 	for _, tok := range []string{tMara, m.token(t, m.olga, m.olga, create)} {
 		for _, body := range []string{`{"slug":"tercero"}`, `{"slug":"mio","jig_project":"tercero"}`, `{"slug":"fantasma"}`} {
-			if code, obj, _ := m.send("POST", url, tok, body); code != 403 || !strings.Contains(obj["error"].(map[string]any)["message"].(string), "administrador") {
+			code, obj, _ := m.send("POST", url, tok, body)
+			if code != 403 {
 				t.Fatalf("sin administrar la instalación: %d %v", code, obj)
+			}
+			msg := obj["error"].(map[string]any)["message"].(string)
+			if !strings.Contains(msg, "administrador") || !strings.Contains(msg, "create_project") || !strings.Contains(msg, "/projects/empty") {
+				t.Fatalf("el «no» no dice cómo crear uno vacío: %q", msg)
 			}
 		}
 	}

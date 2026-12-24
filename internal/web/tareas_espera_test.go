@@ -9,6 +9,21 @@ import (
 	"jighub/internal/tasks"
 )
 
+// Sin máquina, lo que corre solo no llega a crearse: la página lo dice, y deja de decirlo al registrar una.
+func TestTareasSinMaquinaLoAutomaticoSeDice(t *testing.T) {
+	r := newRevision(t, map[string]any{"run": "true", "on": []any{"land"}})
+	const why = "no tiene ninguna máquina registrada"
+	expect(t, r.get(t, "/equipo/jig/tareas"), 200, why, "jig runner login")
+	m, err := r.q.CreateRunner(r.ctx, store.CreateRunnerParams{OrgID: r.proj.OrgID, OwnerUserID: r.ana.ID, Name: "taller", Jkt: "jkt-taller", PublicJwk: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.q.AddRunnerProject(r.ctx, store.AddRunnerProjectParams{RunnerID: m.ID, ProjectID: r.proj.ID, AddedBy: &r.ana.ID}); err != nil {
+		t.Fatal(err)
+	}
+	unseen(t, expect(t, r.get(t, "/equipo/jig/tareas"), 200), why)
+}
+
 // Una que ya está en la cola de jig dice qué máquina falta: ninguna registrada, o registrada y sin conectar.
 func TestTareasDiceQueMaquinaFalta(t *testing.T) {
 	r := newRevision(t, map[string]any{"run": "true", "runs_on": []any{"linux"}})

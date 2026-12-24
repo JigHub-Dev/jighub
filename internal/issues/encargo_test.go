@@ -244,3 +244,11 @@ func TestVisibleTextEdges(t *testing.T) {
 		t.Errorf("vacío = %q %v %v", got, removed, ok)
 	}
 }
+
+// Quien lee por API o MCP tiene que distinguir una sugerencia, que se puede aplicar, de un bloque de código cualquiera.
+func TestVisibleTextKeepsSuggestionWord(t *testing.T) {
+	got, removed, ok := issues.VisibleText(context.Background(), "Mejor:\n\n```suggestion\ndos y medio\n```\n")
+	if !ok || removed || !strings.Contains(got, "```suggestion\ndos y medio") {
+		t.Errorf("ok=%v removed=%v\n%s", ok, removed, got)
+	}
+}

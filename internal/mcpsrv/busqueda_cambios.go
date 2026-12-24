@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/declarado"
+	"jighub/internal/firmado"
 )
 
 // search_changes: los motivos de los cambios de todos los proyectos que el TOKEN alcanza. Es GET /api/v1/search/changes; aquí
@@ -25,13 +28,15 @@ type changesResult struct {
 		Org     string `json:"org"`
 		Project string `json:"project"`
 		Changes []struct {
-			Tx        uint64     `json:"tx"`
-			Kind      string     `json:"kind"`
-			Agent     string     `json:"agent"`
-			Motive    string     `json:"motive"`
-			Task      string     `json:"task"`
-			CreatedAt *time.Time `json:"created_at"`
-			InNotes   bool       `json:"in_notes"`
+			Tx               uint64     `json:"tx"`
+			Kind             string     `json:"kind"`
+			Agent            string     `json:"agent"`
+			Motive           string     `json:"motive"`
+			Task             string     `json:"task"`
+			CreatedAt        *time.Time `json:"created_at"`
+			InNotes          bool       `json:"in_notes"`
+			declarado.Campos            // solo en un cambio subido con jig
+			firmado.Otros               // en lo unido desde una propuesta
 		} `json:"changes"`
 		Older uint64 `json:"older"`
 	} `json:"projects"`
@@ -103,7 +108,8 @@ func (s *session) searchChanges(ctx context.Context, in searchChangesInput) (str
 			if c.InNotes {
 				kind += " [coincide en las notas]"
 			}
-			t.line("@%d%s%s %s: %s", c.Tx, date, kind, t.path(c.Agent), clip(t.path(c.Motive), changeLine))
+			kind += c.Marcas()
+			t.line("@%d%s%s %s: %s", c.Tx, date, kind, t.path(c.Junto(c.Agent)), clip(t.path(c.Motive), changeLine))
 		}
 		t.close()
 		if p.Older > 0 {

@@ -7,8 +7,10 @@ package fakejigd
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path"
@@ -46,7 +48,11 @@ type Server struct {
 	Client *jigd.Client
 	repo   Repo
 	calls  sync.Map // operación -> *atomic.Int64
+	blobs  atomic.Int64
 }
+
+// Contents dice cuántos contenidos se pidieron por tandas (`trunk_blobs`).
+func (s *Server) Contents() int { return int(s.blobs.Load()) }
 
 // Hash es el hash que el juguete da a un contenido.
 func Hash(content string) string {
@@ -239,6 +245,26 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 			info["content"], info["encoding"], info["offset"], info["length"], info["eof"] = content[off:end], "utf8", off, end-off, end == len(content)
 		}
 		return info, nil
+	case "trunk_blobs":
+		if tx < 1 || tx > tip {
+			return notFound("no existe ese @N")
+		}
+		byHash := map[string]string{}
+		for _, c := range s.files(tx) {
+			byHash[Hash(c)] = c
+		}
+		hashes, _ := args["hashes"].([]any)
+		blobs := []any{}
+		for _, h := range hashes {
+			c, ok := byHash[fmt.Sprint(h)]
+			if !ok {
+				return notFound("ese contenido no es del árbol")
+			}
+			s.blobs.Add(1)
+			time.Sleep(s.repo.CatDelay)
+			blobs = append(blobs, map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString([]byte(c)), "next": nil})
+		}
+		return map[string]any{"blobs": blobs}, nil
 	case "tree":
 		if tx < 1 || tx > tip {
 			return notFound("no existe @N")

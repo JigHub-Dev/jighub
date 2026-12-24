@@ -2,21 +2,29 @@ package vbase
 
 import (
 	"context"
+
+	"jighub/internal/onboarding"
+	"jighub/internal/store"
 )
 
 // Qué puede hacer con jig quien lee esta instalación, para no enseñar órdenes que no le van a funcionar.
 //
 // En la instalación propia quien lee la web trabaja en la máquina de jigd y valen las órdenes de siempre. En la nube no: desde su equipo
-// solo puede usar jig contra jigd si está expuesto, y entonces con `jig login` y `jig clone` por delante.
+// usa jig contra jigd con la dirección configurada para la red, con `jig login` y `jig clone` por delante.
 type JigAccess struct {
 	NoFolders bool   `json:"-"` // nube: quien lee no trabaja en la máquina de jigd
-	Remote    string `json:"-"` // dirección de jigd para `jig login`; vacía si no está expuesto
+	Remote    string `json:"-"` // dirección de jigd para `jig login`; vacía si no está configurada
 	Site      string `json:"-"` // dirección de jighub, que sirve el instalador de jig
 	Upload    bool   `json:"-"` // jig está abierto por red: se puede traer código con `jig push` o, desde Git, con `jig git upload`
 }
 
-// unreachable: desde fuera todavía no hay forma de conectar jig, ni por tanto una máquina de pruebas.
+// unreachable: sin esa dirección no hay forma de conectar jig, ni por tanto una máquina de pruebas.
 func (a JigAccess) Unreachable() bool { return a.NoFolders && a.Remote == "" }
+
+// NoJigAddress es lo que se le dice a u donde irían las órdenes de jig y la instalación no tiene su dirección.
+func NoJigAddress(u *store.User) string {
+	return onboarding.NoJigAddress(u != nil && u.IsInstanceAdmin)
+}
 
 type KeyJigAccess struct{}
 

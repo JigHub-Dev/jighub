@@ -73,6 +73,7 @@ type RunnerRow struct {
 	Owner           string
 	Projects        string
 	Waiting         string // de qué proyectos asignados no recibe trabajo todavía
+	Revoked         bool   // revocado en el servidor de jig: se enseña, sin nada que hacer con él
 	Created, LastOn time.Time
 }
 

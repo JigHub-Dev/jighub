@@ -24,6 +24,7 @@ import (
 const (
 	Web       = "web"
 	Token     = "token"
+	Account   = "account"
 	Anonymous = "anonymous"
 	OrgAgents = "org_agents"
 	Org       = "org"
@@ -34,7 +35,10 @@ const (
 const (
 	DefaultWeb   = 600
 	DefaultToken = 600
-	DefaultAnon  = 60
+	// DefaultAccount es el techo de una cuenta con todos sus agentes: un enjambre de 50 pide unas 900 por minuto (18 cada
+	// uno, medido), así que queda más de seis veces de margen.
+	DefaultAccount = 6000
+	DefaultAnon    = 60
 )
 
 // Max es lo más que se puede poner en cualquiera.
@@ -50,8 +54,9 @@ type Limit struct {
 
 // All son los límites, en el orden en que se enseñan.
 var All = []Limit{
-	{Key: Web, Min: 60, What: "Peticiones por minuto desde una misma dirección a todo lo dinámico (web, API, MCP, paquetes)."},
-	{Key: Token, Min: 30, What: "Peticiones por minuto de una persona, sumando sus tokens y los de sus agentes (API y MCP)."},
+	{Key: Web, Min: 60, What: "Peticiones por minuto a todo lo dinámico (web, API, MCP, paquetes): por dirección sin identificarse; con sesión o token, por cuenta."},
+	{Key: Token, Min: 30, What: "Peticiones por minuto de cada token de una persona y de cada agente suyo (API y MCP)."},
+	{Key: Account, Min: 60, What: "Techo por minuto de una persona, sumando todos sus tokens y agentes (API y MCP)."},
 	{Key: Anonymous, Min: 1, What: "Peticiones por minuto a la API sin token, por dirección; también los intentos con un token no válido."},
 	{Key: OrgAgents, Min: 30, Off: true, What: "Peticiones por minuto que comparten los agentes de cada organización; cada uno, como mucho la mitad."},
 	{Key: Org, Min: 60, Off: true, What: "Peticiones por minuto a la API de una organización, sumando los tokens de sus miembros."},
@@ -95,7 +100,7 @@ func (l Limit) Check(n int) error {
 // Configured son los valores que rigen sin nada puesto por la administración. orgAgents y org salen de la configuración del
 // servidor (JIGHUB_ORG_AGENTS_PER_MINUTE y JIGHUB_API_ORG_PER_MINUTE).
 func Configured(token, anonymous, orgAgents, org int) map[string]int {
-	return map[string]int{Web: DefaultWeb, Token: token, Anonymous: anonymous, OrgAgents: orgAgents, Org: org, MCP: 0}
+	return map[string]int{Web: DefaultWeb, Token: token, Account: DefaultAccount, Anonymous: anonymous, OrgAgents: orgAgents, Org: org, MCP: 0}
 }
 
 // Status es un límite con lo configurado, lo puesto por la administración (nil: nada) y lo que rige.

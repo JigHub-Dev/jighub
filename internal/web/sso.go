@@ -39,7 +39,7 @@ func init() {
 		g.HandleFunc("POST /sso/cambiar", s.ssoSwitch)
 		g.HandleFunc("GET /sso/{ref}/entrar", s.ssoStart)
 		g.HandleFunc("POST /sso/{ref}/entrar", s.ssoStart) // el botón: la única entrada que no pide confirmar al volver
-		g.HandleFunc("GET /sso/{ref}/callback", s.ssoCallback)
+		g.HandleFunc("GET /sso/{ref}/callback", s.onceReturn(s.ssoCallback))
 		g.HandleFunc("GET /sso/{ref}/vincular", s.ssoLinkForm)
 		g.HandleFunc("POST /sso/{ref}/vincular", s.ssoLinkStart)
 
@@ -408,6 +408,9 @@ func (s *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		d, err = s.auth.TakeOAuth(ctx, id)
 		s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
+	}
+	if err != nil && r.URL.Query().Get("code") != "" && s.alreadyIn(w, r) {
+		return
 	}
 	org, conn, ok := s.ssoLookup(r)
 	mine := ok && err == nil && d.Provider == auth.SSOProvider(conn.ID)

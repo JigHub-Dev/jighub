@@ -35,6 +35,36 @@ type declaredCheckJSON struct {
 	DurationMs uint64 `json:"duration_ms"`
 }
 
+// declaredMarksJSON es lo que acompaña a un cambio subido con jig fuera de las listas del tronco: búsqueda, lo que trae una
+// versión y qué le falta. Vacío si no lo es.
+type declaredMarksJSON struct {
+	State          string              `json:"state,omitempty"` // declared
+	DeclaredOrigin *declaredOriginJSON `json:"declared_origin,omitempty"`
+	Omitted        []string            `json:"omitted,omitempty"`     // lo que el origen no publicó
+	Unpublished    bool                `json:"unpublished,omitempty"` // llegó sin archivos publicados
+}
+
+func (j changeJSON) marks() declaredMarksJSON {
+	return declaredMarksJSON{State: j.State, DeclaredOrigin: j.DeclaredOrigin, Omitted: j.Omitted, Unpublished: j.Unpublished}
+}
+
+// declaredMarks son las marcas de esos @N de principal, que el índice da por subidos con jig: el estado va aunque jig no
+// conteste.
+func (a *API) declaredMarks(ctx context.Context, p store.Project, txs []uint64) map[uint64]declaredMarksJSON {
+	list := make([]changeJSON, len(txs))
+	for i, tx := range txs {
+		list[i] = changeJSON{Tx: tx, Kind: "import"}
+	}
+	a.markDeclared(ctx, p, list)
+	out := map[uint64]declaredMarksJSON{}
+	for _, c := range list {
+		m := c.marks()
+		m.State = stateDeclared
+		out[c.Tx] = m
+	}
+	return out
+}
+
 // declare pone en j lo que es de un cambio subido con jig; a otro no lo toca. El índice guarda esa historia como `import`,
 // así que la clase y la reversión son las del registro.
 func (j *changeJSON) declare(r jigd.Record) {

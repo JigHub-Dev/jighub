@@ -120,7 +120,8 @@ type taskJSON struct {
 	ReplaceWaiting bool   `json:"replace_waiting,omitempty"`
 	// Needs son las tareas que tienen que haber salido bien en el mismo @N antes.
 	Needs []string `json:"needs,omitempty"`
-	// Warning: parece que despliega y no declara `environment`. Es un aviso, no frena nada.
+	// Warning: parece que despliega y no declara `environment` (es un aviso, no frena nada) y, a los miembros, que corre sola y
+	// no se lanza porque el proyecto no tiene ninguna máquina.
 	Warning string `json:"warning,omitempty"`
 }
 
@@ -383,6 +384,13 @@ func (a *API) taskList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	mayLand := !c.actor.IsAnonymous() && !p.ArchivedAt.Valid && a.can(ctx, c, authz.ProjectLand, p)
 	out := taskListJSON{Tx: defs.Tx, Supported: true, Tasks: []taskJSON{}, Retention: retention}
+	noMachine := ""
+	if a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p)) {
+		if noMachine, err = runs.NoMachines(ctx, p, defs.Tasks); err != nil {
+			a.failTask(w, r, err)
+			return
+		}
+	}
 	for _, d := range defs.Tasks {
 		accepted, err := runs.Secrets.Approved(ctx, p.ID, d.Name, d.Fingerprint())
 		if err != nil {
@@ -400,6 +408,10 @@ func (a *API) taskList(w http.ResponseWriter, r *http.Request, c caller) {
 			At: d.At, Days: d.Days, Environment: d.Environment, Params: []taskParamJSON{}, Problem: d.Problem, Accepted: accepted,
 			Warning: d.DeployWarning(), Concurrency: d.Group(), ReplaceWaiting: d.ReplaceWaiting, Needs: d.Needs,
 			CanRun: mayLand && accepted && d.Problem == "" && !d.HasSecrets() && !hold.Waiting()}
+		// Va en warning, que jh y MCP ya enseñan, también los anteriores.
+		if d.Problem == "" && d.Automatic() && noMachine != "" {
+			x.Warning = strings.TrimSpace(x.Warning + " " + noMachine)
+		}
 		// Los nombres de lo que cambió son del árbol: para miembros, como las ejecuciones.
 		if hold.Waiting() && a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p)) {
 			x.Waiting = &hold

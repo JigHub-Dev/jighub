@@ -50,9 +50,9 @@ type Box struct {
 }
 
 // Open comprueba que la máquina con la clave jkt es la que tiene el trabajo de esa ejecución: viva, del proyecto, con su dueña
-// todavía administrándolo y la que jig dice. Devuelve además el contexto de la organización, con el que se sigue. askJig obliga a
-// preguntar a jig aunque la máquina ya esté anotada.
-func (s *Runs) Open(ctx context.Context, id uuid.UUID, jkt string, askJig bool) (context.Context, Box, error) {
+// todavía administrándolo y la que jig dice. Devuelve además el contexto de la organización, con el que se sigue. A jig se le
+// pregunta en cada petición, también con la máquina ya anotada: una revocada allí deja de tener el trabajo al momento.
+func (s *Runs) Open(ctx context.Context, id uuid.UUID, jkt string) (context.Context, Box, error) {
 	var box Box
 	ref, err := s.q.GetTaskRunProject(rls.Maintenance(ctx, "buzón de tareas: solo para saber de qué organización es la ejecución"), id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -90,22 +90,19 @@ func (s *Runs) Open(ctx context.Context, id uuid.UUID, jkt string, askJig bool) 
 	if run.JobID == "" {
 		return ctx, box, ErrNotYours
 	}
-	var rid uuid.UUID
-	if run.RunnerID != nil && !askJig {
-		rid = *run.RunnerID
-	} else {
-		st, err := s.Jig.JobStatus(authz.AsSystem(ctx), p.JigdProject, run.JobID)
-		if jigd.IsMissing(err) {
-			return ctx, box, ErrNotYours
-		}
-		if err != nil {
-			return ctx, box, err
-		}
-		got, ok := runnerID(st.Runner)
-		if st.State != jigd.JobClaimed || !ok || run.RunnerID != nil && *run.RunnerID != got {
-			return ctx, box, ErrNotYours
-		}
-		rid = got
+	st, err := s.Jig.JobStatus(authz.AsSystem(ctx), p.JigdProject, run.JobID)
+	if jigd.IsMissing(err) {
+		return ctx, box, ErrNotYours
+	}
+	if err != nil {
+		return ctx, box, err
+	}
+	rid, ok := runnerID(st.Runner)
+	if st.State == jigd.JobLost { // si es porque se revocó la máquina, la ejecución vuelve a la cola sin esperar al reloj
+		s.settle(ctx, p, run)
+	}
+	if st.State != jigd.JobClaimed || !ok || run.RunnerID != nil && *run.RunnerID != rid {
+		return ctx, box, ErrNotYours
 	}
 	r, err := s.q.GetRunner(ctx, rid)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -114,7 +111,11 @@ func (s *Runs) Open(ctx context.Context, id uuid.UUID, jkt string, askJig bool) 
 	if err != nil {
 		return ctx, box, err
 	}
-	if r.Jkt != jkt || r.RevokedAt.Valid || r.OrgID != p.OrgID {
+	if r.Jkt != jkt || r.OrgID != p.OrgID {
+		return ctx, box, ErrNotYours
+	}
+	if r.RevokedAt.Valid {
+		s.settle(ctx, p, run)
 		return ctx, box, ErrNotYours
 	}
 	// Asignada al proyecto y su dueña lo sigue administrando: lo mismo que decide el alcance de su token.

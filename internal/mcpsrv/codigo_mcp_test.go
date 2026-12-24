@@ -56,6 +56,7 @@ func TestWriteFilesDiceQuePaso(t *testing.T) {
 		`{"pending_approval":true,"approval":"A3"}`:   "retenido por la aprobación A3",
 		`{"tx":9,"warnings":["ojo con x"]}`:           "Aviso: ojo con x",
 		`{"tx":9,"check_skipped":"sin verificación"}`: "Sin comprobación previa: sin verificación",
+		`{"tx":9,"check_skipped":"host_only"}`:        "el servidor de esta instalación no ejecuta código.",
 	} {
 		ctx, s := codeSession(http.StatusCreated, answer, &seen)
 		got, err := s.writeFiles(ctx, in)
@@ -81,6 +82,24 @@ func TestWriteFilesDicePorQueNoEscribio(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("falta %q en %q", want, err.Error())
 		}
+	}
+}
+
+func TestWriteFilesSinBaseNombraElParametro(t *testing.T) {
+	var seen string
+	content := "x"
+	ctx, s := codeSession(http.StatusUnprocessableEntity, `{"error":{"code":"base_required","message":"Falta base_tx: GET …/changes?limit=1"}}`, &seen)
+	_, err := s.writeFiles(ctx, writeFilesInput{Project: "a/b", Motive: "m", Files: []writeFileIn{{Path: "a.go", Content: &content}}})
+	if err == nil {
+		t.Fatal("sin error")
+	}
+	for _, want := range []string{"«base»", "read_file", "list_changes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("falta %q en %q", want, err.Error())
+		}
+	}
+	if strings.Contains(err.Error(), "base_tx") || strings.Contains(err.Error(), "GET ") {
+		t.Errorf("habla de la API: %q", err.Error())
 	}
 }
 

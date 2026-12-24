@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"jighub/internal/declarado"
+	"jighub/internal/firmado"
 )
 
 type trunkNewsInput struct {
@@ -41,6 +42,7 @@ func (s *session) trunkNews(ctx context.Context, in trunkNewsInput) (string, err
 			Agent            string `json:"agent"`
 			Motive           string `json:"motive"`
 			declarado.Campos        // solo en un cambio subido con jig
+			firmado.Otros           // en lo unido desde una propuesta
 		} `json:"changes"`
 	}
 	if err := s.get(ctx, base, &d); err != nil {
@@ -70,7 +72,7 @@ func (s *session) trunkNews(ctx context.Context, in trunkNewsInput) (string, err
 				kind = " [reversión]"
 			}
 			kind += c.Marcas()
-			t.line("@%s%s %s: %s", strconv.FormatUint(c.Tx, 10), kind, t.path(c.Agent), clip(t.path(c.Motive), changeLine))
+			t.line("@%s%s %s: %s", strconv.FormatUint(c.Tx, 10), kind, t.path(c.Junto(c.Agent)), clip(t.path(c.Motive), changeLine))
 		}
 		t.close()
 		if rest := d.NewChanges - len(d.Changes); rest > 0 {

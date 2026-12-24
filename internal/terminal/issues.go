@@ -98,6 +98,12 @@ type issue struct {
 	PreviousBlockers []bloqueadorAnterior `json:"previous_blockers"`
 	// Su sitio en la cola de agentes, para miembros.
 	Queue *colaFila `json:"queue"`
+	// Adónde se transfirió, si quien pregunta lo puede leer.
+	MovedTo *struct {
+		Project string `json:"project"`
+		Number  int    `json:"number"`
+		URL     string `json:"url"`
+	} `json:"moved_to"`
 }
 
 func (p *peticion) issueLinea(i issue) {
@@ -213,6 +219,9 @@ func (p *peticion) issueVer() error {
 		p.quienEscribe(i.Author.Handle, "issue", i.Number)
 		if i.Reason != "" {
 			p.di("Cerrado como %s.", enClaro(i.Reason))
+		}
+		if m := i.MovedTo; m != nil {
+			p.di("Se movió a %s#%d: lee y comenta allí (%s).", linea(m.Project), m.Number, linea(m.URL))
 		}
 		for _, a := range i.Assignees {
 			p.di("Responsable: %s", arroba(a.Handle))

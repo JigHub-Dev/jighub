@@ -25,6 +25,7 @@ func init() {
 func (a *API) registerArchive() {
 	a.handle(archiveRoute, a.need(a.projectArchive))
 	a.handle(reopenRoute, a.need(a.projectArchive))
+	a.handle(unlinkRoute, a.need(a.projectUnlink))
 }
 
 func (a *API) projectArchive(w http.ResponseWriter, r *http.Request, c caller) {

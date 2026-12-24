@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -43,7 +44,7 @@ type userQueueTakenJSON struct {
 type queueSkippedJSON struct {
 	Org     string `json:"org"`
 	Project string `json:"project"`
-	Code    string `json:"code"` // queue_limit | budget_exhausted | agent_stopped | rules | queue_paused | reverted_too_often
+	Code    string `json:"code"` // queue_limit | budget_exhausted | agent_stopped | rules | queue_paused | reverted_too_often | not_for_you
 	Reason  string `json:"reason"`
 }
 
@@ -296,7 +297,7 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 		postponed bool // solo tiene para t algo que comparte carpetas con alguien
 	}
 	var all []candidate
-	var paused []queueSkippedJSON
+	var paused, notMine []queueSkippedJSON
 	held := 0
 	for _, x := range places {
 		if !a.can(ctx, c, authz.ProjectComment, x.p) {
@@ -312,6 +313,9 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		held += heldByClash(items, t)
+		if why := notForYou(items, t); why != "" {
+			notMine = append(notMine, queueSkippedJSON{Org: x.org.Slug, Project: x.p.Slug, Code: "not_for_you", Reason: why})
+		}
 		// Con el reparto pausado no sale nada: se dice, para que no parezca que la cola está vacía.
 		if k := slices.IndexFunc(items, func(i issues.QueueItem) bool { return i.Paused && i.Holder == "" }); k >= 0 {
 			paused = append(paused, queueSkippedJSON{Org: x.org.Slug, Project: x.p.Slug, Code: "queue_paused", Reason: items[k].Waiting()})
@@ -394,7 +398,28 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	out.ClashWaiting = held
+	// Sin nada que dar, también por qué no lo que está libre; del proyecto que ya dijo otra cosa, no se repite.
+	for _, x := range notMine {
+		if !slices.ContainsFunc(out.Skipped, func(s queueSkippedJSON) bool { return s.Org == x.Org && s.Project == x.Project }) {
+			out.Skipped = append(out.Skipped, x)
+		}
+	}
 	ok(w, out)
+}
+
+// notForYou es por qué lo libre de una cola no es para t, con los motivos del `idle` de su proyecto (issues.WhyNot); "" si nada
+// lo frena. Lo que espera por choque ya va en clash_waiting.
+func notForYou(items []issues.QueueItem, t issues.Taker) string {
+	free := slices.DeleteFunc(slices.Clone(items), func(i issues.QueueItem) bool { return i.Holder != "" || i.HeldByClash(t) })
+	var out []string
+	for _, x := range issues.WhyNot(free, t) {
+		numbers := make([]string, len(x.Numbers))
+		for k, n := range x.Numbers {
+			numbers[k] = "#" + strconv.Itoa(n)
+		}
+		out = append(out, fmt.Sprintf("%d %s (%s)", x.Count, x.Reason, strings.Join(numbers, ", ")))
+	}
+	return strings.Join(out, "; ")
 }
 
 // offHours dice (issues.Service.OnOffHours), en cada proyecto donde había algo que darle, que el agente pidió fuera de horario.

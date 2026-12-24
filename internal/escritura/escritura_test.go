@@ -55,6 +55,8 @@ func TestCheck(t *testing.T) {
 		{"borrar un archivo de claves", ok(del("id_rsa")), ""},
 		{"motivo de dos líneas", &Request{Base: 1, Motive: "a\nb", Changes: []Change{w("a", "x")}}, "invalid"},
 		{"sin base", &Request{Motive: "a", Changes: []Change{w("a", "x")}}, "base_required"},
+		{"motivo con un carácter que no se admite", &Request{Base: 1, Motive: "a\x00b", Changes: []Change{w("a", "x")}}, "invalid"},
+		{"notas con un carácter que no se admite", &Request{Base: 1, Motive: "a", Notes: "\x00", Changes: []Change{w("a", "x")}}, "invalid"},
 	} {
 		if got := code(c.req.Check(lim)); got != c.want {
 			t.Errorf("%s: %q, quería %q", c.name, got, c.want)

@@ -189,7 +189,7 @@ func recetaSinHistoria(ctx context.Context, r repoLocal, arreglos []arreglo) str
 			pasos = append(pasos, g+" update-index --force-remove -- "+citarExacto(f[2]))
 		}
 	}
-	pasos = append(pasos, "git -C "+x+" commit -m 'Primera versión'", "jh subir "+x+" --rama limpia")
+	pasos = append(pasos, "git -C "+x+" commit -m 'Primera versión'", "jh subir "+x+" --rama limpia"+r.repetir)
 	return "jig mira cada confirmación: renombrar en una nueva no basta. Sin reescribir tu historia, sube una rama nueva que empiece ya arreglada:\n    " +
 		strings.Join(pasos, "\n    ") + resto + "\nTu rama " + linea(r.rama) + " queda como estaba. Si prefieres conservar la historia, reescríbela tú (git filter-repo)."
 }

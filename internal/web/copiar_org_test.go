@@ -84,7 +84,7 @@ func TestCopiarLaConfiguracionEntreOrganizaciones(t *testing.T) {
 	expect(t, e.cpost(t, "/orgs/filial/copiar-configuracion", form), http.StatusNotFound)
 	untouched()
 
-	// Sin confirmar quién es, tampoco. A una cuenta sin ninguna forma de confirmar no se le pide nada: se le da una.
+	// Sin confirmar quién es, tampoco. Se le da el TOTP.
 	e.sql(t, `INSERT INTO user_totp (user_id, secret_sealed, confirmed_at) SELECT id, '\x00', now() FROM users WHERE handle = 'ana' ON CONFLICT DO NOTHING`)
 	e.cookie = e.sesionSinConfirmar(t, "ana")
 	e.cpost(t, "/orgs/filial/copiar-configuracion", form)

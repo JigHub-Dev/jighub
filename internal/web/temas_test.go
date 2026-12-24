@@ -39,3 +39,14 @@ func TestFeedDeUnTema(t *testing.T) {
 		t.Fatal("un proyecto privado no sale en el feed")
 	}
 }
+
+// Un tema que no vale no ofrece seguirlo, y enviarlo dice por qué en vez de «es un fallo nuestro».
+func TestSeguirTemaQueNoVale(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	if b := e.get(t, "/?tema=no+existe").Body.String(); strings.Contains(b, `action="/temas/seguir"`) {
+		t.Error("ofrece seguir un tema que no vale")
+	}
+	w := e.postForm(t, "/temas/seguir", url.Values{"tema": {"no existe"}})
+	expect(t, e.getAfter(t, "/u/ana?pestana=siguiendo", w), 200, "Ese tema no vale") // el aviso se pinta con mayúscula
+}

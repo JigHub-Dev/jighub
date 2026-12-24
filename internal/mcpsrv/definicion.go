@@ -108,8 +108,8 @@ func (s *session) externalDefinition(ctx context.Context, in externalDefinitionI
 			t.line("  tu archivo, línea %d: %s", l.Line, clip(t.path(l.Text), searchLine))
 		}
 		if c := x.LastChange; c != nil {
-			who := t.inline(c.Agent, 80)
-			if c.Human != "" {
+			who := t.inline(c.Junto(c.Agent), 200)
+			if c.Human != "" && c.Human != c.Agent {
 				who += " (de " + t.inline(c.Human, 80) + ")"
 			}
 			t.line("  último cambio @%d por %s: %s", c.Tx, who, t.inline(c.Motive, 300))

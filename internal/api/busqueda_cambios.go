@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/mensaje"
+	"jighub/internal/rls"
 )
 
 // GET /api/v1/search/changes: buscar en los motivos de los cambios de todos los proyectos que el token puede leer
@@ -47,6 +48,8 @@ type changeSearchItem struct {
 	URL       string     `json:"url"`
 	// InNotes: alguna palabra buscada está en las notas largas y no en el motivo ni en la tarea.
 	InNotes bool `json:"in_notes,omitempty"`
+	declaredMarksJSON
+	signedJSON // en lo unido desde una propuesta (firma.go)
 }
 
 func (a *API) registerChangeSearch() {
@@ -93,9 +96,16 @@ func (a *API) changeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, h := range res.Hits {
 		p := changeSearchProjectJSON{Org: h.Org, Project: h.Project.Slug, Changes: []changeSearchItem{}, Older: uint64(h.Older)}
 		base := a.webURL("/" + h.Org + "/" + h.Project.Slug)
+		var declared []uint64
+		for _, ch := range h.Changes {
+			if ch.Declared {
+				declared = append(declared, uint64(ch.Tx))
+			}
+		}
+		marks := a.declaredMarks(r.Context(), h.Project, declared)
 		for _, ch := range h.Changes {
 			item := changeSearchItem{Tx: uint64(ch.Tx), Kind: ch.Kind, Agent: ch.Agent, Motive: mensaje.Titulo(ch.Motive), Task: ch.Task,
-				URL: base + "/cambio/" + strconv.FormatInt(ch.Tx, 10), InNotes: ch.InNotes}
+				URL: base + "/cambio/" + strconv.FormatInt(ch.Tx, 10), InNotes: ch.InNotes, declaredMarksJSON: marks[uint64(ch.Tx)]}
 			if ch.RevertOf != nil {
 				v := uint64(*ch.RevertOf)
 				item.Reverts = &v
@@ -106,6 +116,9 @@ func (a *API) changeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 			p.Changes = append(p.Changes, item)
 		}
+		signRows(rls.WithOrg(r.Context(), h.Project.OrgID), a, h.Project.ID, p.Changes, func(c *changeSearchItem) shown {
+			return shown{c.Tx, &c.Agent, &c.Motive, &c.signedJSON}
+		})
 		out.Projects = append(out.Projects, p)
 	}
 	for _, x := range res.Unsearched {

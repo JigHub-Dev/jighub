@@ -80,7 +80,7 @@ templ verifyNow(vm VerifyVM) {
 			<dd>
 				if vm.Verify.Green != nil {
 					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Verify.Green.Tx, 10)) }>{ "@" + strconv.FormatUint(vm.Verify.Green.Tx, 10) }</a>
-					<small>{ vm.Verify.Green.Scope } · @ui.TimeEl(vm.GreenAge)</small>
+					<small>{ vbase.ScopeTxt(vm.Verify.Green.Scope) } · @ui.TimeEl(vm.GreenAge)</small>
 				} else {
 					<span class="mut">ninguno todavía</span>
 				}
@@ -346,12 +346,16 @@ templ verifyHeld(vm VerifyVM) {
 // retenidoActions dice cómo salir: revertir o descartar. jig solo deja descartar con permiso de administración, que por red jighub
 // no da a nadie: se hace en la máquina del servidor.
 templ retenidoActions(vm VerifyVM, h RetenidoVM) {
-	<p>Mira el cambio. Si es el culpable, reviértelo o entra un arreglo. Si es una falsa alarma, descarta la sospecha.</p>
+	if h.Back != "" {
+		<p>Mira <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.BackBy, 10)) }>{ "@" + strconv.FormatUint(h.BackBy, 10) }</a>. Si lo que vuelve a traer rompe las pruebas, entra un arreglo. Si es una falsa alarma, descarta la sospecha.</p>
+	} else {
+		<p>Mira el cambio. Si es el culpable, reviértelo o entra un arreglo. Si es una falsa alarma, descarta la sospecha.</p>
+	}
 	<p class="reversion-acciones">
 		if h.RevertHref != "" {
 			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Revertir @" + strconv.FormatUint(h.Tx, 10), Href: h.RevertHref, Small: true})
 		}
-		if vbase.JigFolders(ctx) {
+		if vbase.JigFolders(ctx) && h.Back == "" {
 			<span class="mut">Con jig:</span>
 			<code>{ "jig revert @" + strconv.FormatUint(h.Tx, 10) + " --reason \"motivo\"" }</code>
 		}

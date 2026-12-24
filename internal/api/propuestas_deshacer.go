@@ -50,6 +50,8 @@ func (a *API) propUndo(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
+	if !out.AlreadyOpen {
+		w.WriteHeader(http.StatusCreated)
+	}
 	_ = json.NewEncoder(w).Encode(a.propView(a.projectBase(org.Slug, p.Slug), out))
 }

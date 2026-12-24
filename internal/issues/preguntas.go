@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/notify"
 	"jighub/internal/purgados"
@@ -136,8 +137,20 @@ func questionText(s string) (string, bool) {
 			out = append(out, clean)
 		}
 	}
-	return strings.Join(out, "\n"), hidden
+	return redactText(strings.Join(out, "\n")), hidden
 }
+
+// redactText tapa las claves de un texto de varias líneas. Con tantas que no se pueden mirar todas, no se enseña nada de él.
+func redactText(s string) string {
+	out, ok := claves.RedactFile(s)
+	if !ok {
+		return claves.Mask
+	}
+	return out
+}
+
+// RedactText es redactText para quien lee las filas guardadas sin pasar por este paquete.
+func RedactText(s string) string { return redactText(s) }
 
 // clean valida lo que dice el agente y lo deja como se guarda.
 func (in AskInput) clean() (AskInput, bool, error) {
@@ -161,7 +174,7 @@ func (in AskInput) clean() (AskInput, bool, error) {
 		if clean == "" || utf8.RuneCountInString(clean) > QuestionMaxOption || slices.Contains(opts, clean) {
 			return in, false, ErrQuestionOptions
 		}
-		opts = append(opts, clean)
+		opts = append(opts, claves.Redact(clean))
 	}
 	if len(opts) == 1 {
 		return in, false, ErrQuestionOptions
@@ -353,9 +366,9 @@ func (s *Service) listQuestions(ctx context.Context, p conv.Project, id *uuid.UU
 	}
 	out := make([]Question, len(rows))
 	for k, r := range rows {
-		out[k] = Question{ID: r.ID, Agent: r.Agent, Text: r.Question, Options: r.Options, Issue: int(r.Number), Path: r.Path, Blocked: r.Blocked,
-			Hidden: r.Hidden, State: r.State, Answer: r.Answer, AnsweredBy: r.AnsweredHandle, Asker: r.Asker, Owner: r.Owner,
-			CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, ClosedAt: r.ClosedAt.Time, IfNoAnswer: r.Fallback,
+		out[k] = Question{ID: r.ID, Agent: r.Agent, Text: redactText(r.Question), Options: RedactAll(r.Options), Issue: int(r.Number), Path: r.Path, Blocked: r.Blocked,
+			Hidden: r.Hidden, State: r.State, Answer: redactText(r.Answer), AnsweredBy: r.AnsweredHandle, Asker: r.Asker, Owner: r.Owner,
+			CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, ClosedAt: r.ClosedAt.Time, IfNoAnswer: redactText(r.Fallback),
 			ReviewedAt: r.ReviewedAt.Time}
 	}
 	return out, nil
@@ -596,4 +609,13 @@ func (s *Service) closeQuestion(ctx context.Context, p conv.Project, id uuid.UUI
 		}
 		return q.QuestionReleaseLease(ctx, store.QuestionReleaseLeaseParams{ID: id, Until: queueTime(now.Add(queue.Lease()))})
 	})
+}
+
+// RedactAll tapa las claves de cada opción de una pregunta guardada.
+func RedactAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = claves.Redact(s)
+	}
+	return out
 }

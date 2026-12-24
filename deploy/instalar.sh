@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # De cero a jighub funcionando: crea .env con secretos nuevos, construye (o baja) las imágenes y arranca todo.
 #   deploy/instalar.sh                                       local: http://localhost:8080
-#   deploy/instalar.sh --url https://jighub.dev --jigd-url https://jighub.dev --bind 0.0.0.0   (la misma: ver docs/DESPLIEGUE.md)
+#   deploy/instalar.sh --url https://jighub.ejemplo.com --jigd-url https://jigd.ejemplo.com --bind 0.0.0.0   (con un proxy con TLS delante)
 #   deploy/instalar.sh --url http://localhost:18080 --port 18080            si el 8080 ya está ocupado
 # Es idempotente: si .env ya existe no lo toca (solo aplica lo que pases con --url/--jigd-url si .env aún no existe).
-# El primer dueño se registra en el navegador (/registro, con passkey): no se puede hacer desde la terminal.
+# El primer dueño se registra en el navegador (/registro, con passkey). Con una IP como dirección no hay passkeys: hace falta un
+# proveedor (GitHub) y el dueño se crea con «jighub admin crear-dueno» (al terminar se dice cuál de los dos toca).
 source "$(dirname "$0")/lib.sh"
 
 url="" jigd_url="" bind="" port=""
@@ -20,7 +21,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ ! -f .env ]; then
-  command -v python3 >/dev/null 2>&1 || { echo "falta python3, que hace falta para crear .env (o créalo a mano: docs/DESPLIEGUE.md, «Paso 2»)" >&2; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { echo "falta python3, que hace falta para crear .env (o créalo a mano: copia deploy/.env.example a .env y rellena POSTGRES_PASSWORD, S3_SECRET_KEY, JIGHUB_METRICS_TOKEN y JIGHUB_SECRET_KEY, esta con «openssl rand -base64 32»)" >&2; exit 1; }
   echo "== creando .env con secretos nuevos"
   # Se arma aparte y se renombra al final: si algo falla no queda un .env a medias, que al repetir se respetaría.
   trap 'rm -f .env.nuevo' EXIT
@@ -49,6 +50,7 @@ PY
 else
   echo "== .env ya existe: lo dejo como está"
 fi
+exigir_forma_de_entrar
 
 jigd_image="$(imagen jigd)"
 if [[ "$jigd_image" == localhost/* ]] && ! docker_cmd image inspect "$jigd_image" >/dev/null 2>&1; then
@@ -66,7 +68,13 @@ base="$(env_get JIGHUB_BASE_URL http://localhost:8080)"
 echo
 echo "jighub está en marcha."
 usuarios="$(dc exec -T db psql -U jighub -d jighub -Atc 'select count(*) from users' 2>/dev/null || true)"
-if [ "$usuarios" = 0 ]; then
+# Una IPv4, o una IPv6 entre corchetes: WebAuthn pide un nombre de dominio.
+es_ip='^https?://([0-9]{1,3}(\.[0-9]{1,3}){3}|\[[0-9a-fA-F:.]+\])(:[0-9]+)?/?$'
+if [[ "$base" =~ $es_ip ]] && [ "$usuarios" = 0 ]; then
+  echo "La dirección es una IP, así que no hay passkeys. Crea al dueño: docker compose exec jighub /usr/local/bin/jighub admin crear-dueno <usuario>  y abre su enlace."
+elif [[ "$base" =~ $es_ip ]]; then
+  echo "Ya hay usuarios. La dirección es una IP, así que no hay passkeys: se entra con GitHub, SSO o un enlace (docker compose exec jighub /usr/local/bin/jighub admin enlace <usuario>)."
+elif [ "$usuarios" = 0 ]; then
   echo "Falta crear al dueño: abre  ${base}/registro  y registra tu passkey (eso cierra el registro)."
 else
   echo "Ya hay usuarios: entra por  ${base}/entrar  (si perdiste la passkey: docker compose exec jighub /usr/local/bin/jighub admin enlace)."

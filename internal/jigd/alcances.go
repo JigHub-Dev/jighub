@@ -41,7 +41,9 @@ func init() {
 			"ping", "projects", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
 			"runs", "tests", "folders", "concerns", "verify_status", "approvals", "approval", "approval_policy", "zone_for",
 			"git_mirror", "git_index", "git_bundle", "markers", "trunks", "derivatives", "project_info", "stats", "cuts",
-			"notices", "usage", "freezes", "push_state",
+			"notices", "usage", "freezes", "push_state", "trunk_blobs",
+			// Solo se pide por el socket local: por red jigd la niega y jighub pregunta de otra forma (RunnerDenied).
+			"runner_revoked",
 		}},
 		{opScope{class: scope.Read, also: scope.Create}, []string{"project_copy"}},
 		{opScope{class: scope.Land, by: byPerson}, []string{"land", "blob_missing", "blob_put", "cuts_resolve"}},
@@ -54,10 +56,11 @@ func init() {
 		{opScope{class: scope.Create}, []string{"project_create"}},
 		// Las ventanas de congelación las pone jighub como servicio: quién puede ponerlas ya lo comprobó él.
 		{opScope{class: scope.Admin}, []string{"verify_cancel", "freeze_set", "freeze_remove"}},
-		{opScope{class: scope.Admin, by: byEither}, []string{"project_access", "project_delete"}},
+		{opScope{class: scope.Admin, by: byEither}, []string{"project_access", "project_delete", "push_unlink"}},
 		// El tope de disco lo decide jighub, también cuando la petición que lo provoca es de una persona. De quién es un proyecto
 		// (qué runners lo prueban), también: jig se lo pide a quien administra el servidor.
 		{opScope{class: scope.Admin, also: scope.Admin}, []string{"project_quota", "project_group"}},
+		// Revocar un runner: solo lo pide el servicio, y solo quita. jig tiene para eso una clase propia.
 		{opScope{class: scope.Runners}, []string{"runner_revoke"}},
 		// Cortar los tokens de una cuenta: solo lo pide el servicio, y solo quita.
 		{opScope{class: scope.Tokens}, []string{"token_revoke"}},
@@ -79,13 +82,8 @@ func scopeFor(op, project string) (want string, person bool, err error) {
 	}
 	person = e.by != byService
 	switch {
-	case e.class == scope.Runners:
-		if runnerRevokeScope == "" {
-			return "", false, &Error{Op: op, Code: CodeOutdated, Message: "jig no tiene todavía un alcance propio para «" + op + "» y jighub no pide `all:admin` para esto"}
-		}
-		return runnerRevokeScope, person, nil
-	case e.class == scope.Tokens:
-		want = scope.All(scope.Tokens)
+	case e.class == scope.Runners || e.class == scope.Tokens: // solo quitan, y son de todo el servidor
+		want = scope.All(e.class)
 	case e.class == scope.Read:
 		want = scope.All(scope.Read)
 	case !scope.ValidProject(project):

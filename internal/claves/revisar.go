@@ -305,7 +305,8 @@ func (r *step) version(ctx context.Context, tx int64, after *string) (done bool,
 	if show.Human != nil {
 		human = *show.Human
 	}
-	for _, ch := range changes {
+	var pre ahead
+	for i, ch := range changes {
 		if ch.Op == "delete" || ch.Path <= *after {
 			continue
 		}
@@ -323,7 +324,16 @@ func (r *step) version(ctx context.Context, tx int64, after *string) (done bool,
 			return false, nil
 		}
 		r.files++
-		data, skipped, err := r.s.read(ctx, r.p.JigdProject, uint64(tx), ch.Path)
+		if len(changes) > aheadFrom && ch.Path > pre.until {
+			if err := pre.fill(ctx, r.s.JD, r.p.JigdProject, uint64(tx), changes[i:], stepFiles-r.files+1); err != nil {
+				return false, err
+			}
+		}
+		data, read := pre.data[ch.Path]
+		skipped, err := skippedNone, error(nil)
+		if !read {
+			data, skipped, err = r.s.read(ctx, r.p.JigdProject, uint64(tx), ch.Path)
+		}
 		switch {
 		case err != nil:
 		case skipped == skippedLarge:
@@ -431,9 +441,17 @@ const (
 
 // read lee un archivo de @tx para mirarlo. Sin datos ni error: no está o no se mira (skip dice por qué).
 func (s *Service) read(ctx context.Context, project string, tx uint64, path string) ([]byte, skip, error) {
-	data, _, err := s.JD.ReadFile(ctx, project, tx, path, MaxFile)
+	// Al ritmo común de los trabajos masivos.
+	var data []byte
+	err := jigd.Paced(ctx, func() (err error) {
+		data, _, err = s.JD.ReadFile(ctx, project, tx, path, MaxFile)
+		return err
+	})
 	var big *jigd.ContentTooLarge
+	var link *jigd.NotAFile
 	switch {
+	case errors.As(err, &link) && link.Info.Kind == "symlink": // de un enlace se mira su destino como texto, sin seguirlo
+		return []byte(link.Info.Target), skippedNone, nil
 	case errors.As(err, &big):
 		return nil, skippedLarge, nil
 	case jigd.IsUnsupportedFile(err):

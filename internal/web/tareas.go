@@ -140,6 +140,12 @@ func (s *Server) tareasPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		}
 	}
 	public := s.canView(ctx, ref.Project, nil)
+	if runs := s.TaskRuns(); vm.Member && runs != nil {
+		if vm.NoMachine, err = runs.NoMachines(ctx, ref.Project, defs.Tasks); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir las tareas", err.Error())
+			return
+		}
+	}
 	for _, d := range defs.Tasks {
 		row := vrevision.TareaRow{Def: d, When: whenText(d), Fingerprint: d.Fingerprint()}
 		if public && tasks.ValidName(d.Name) {

@@ -166,7 +166,7 @@ func read(ctx context.Context, src Source, project string, tx uint64, path strin
 func step(ctx context.Context, src Source, project string, tx uint64, at mark) (mark, fate, error) {
 	next, f, err := stepRead(ctx, src, project, tx, at)
 	var big *jigd.ContentTooLarge
-	if errors.As(err, &big) {
+	if errors.As(err, &big) || jigd.IsUnsupportedFile(err) {
 		return lost(at, at.Path), fateLost, nil
 	}
 	return next, f, err

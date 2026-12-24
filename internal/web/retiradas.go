@@ -257,7 +257,7 @@ func (s *Server) appealTakedown(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	t, err := s.com.AppealTakedown(ctx, id, u, r.PostFormValue("texto"))
+	t, err := s.com.AppealTakedown(ctx, id, u, formText(r, "texto"))
 	if errors.Is(err, community.ErrNotFound) {
 		s.notFound(w, r)
 		return

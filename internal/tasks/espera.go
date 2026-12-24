@@ -51,6 +51,26 @@ type Wait struct {
 	ExpiresAt              time.Time // cuándo caduca si nadie la toma
 }
 
+// NoMachine es lo que se dice cuando nada corre solo porque el proyecto no tiene máquina.
+const NoMachine = "El proyecto no tiene ninguna máquina registrada: lo que corre solo no se lanza. Quien lo administra registra una con «jig runner login» y la arranca con «jig runner --tasks» (hoy, también --tasks-unconfined)."
+
+// NoMachines es NoMachine si eso es lo que pasa, y "" si no: el reloj solo mira los proyectos con alguna máquina registrada
+// (ListTaskProjects) y, sin ninguna, no llega a crear una ejecución que diga por qué espera. Las máquinas son cosa de los
+// miembros: quien llama lo comprueba. En un proyecto archivado o derivado nada corre solo aunque la registren: no se dice.
+func (s *Runs) NoMachines(ctx context.Context, p store.Project, defs []Definition) (string, error) {
+	if p.ArchivedAt.Valid || !slices.ContainsFunc(defs, func(d Definition) bool { return d.Problem == "" && d.Automatic() }) {
+		return "", nil
+	}
+	rows, err := s.q.ListTaskRunners(ctx, p.ID)
+	if err != nil || len(rows) > 0 {
+		return "", err
+	}
+	if info, err := s.Jig.ProjectInfo(ctx, p.JigdProject); err == nil && info.Origin != nil {
+		return "", nil
+	}
+	return NoMachine, nil
+}
+
 type runnerLister interface {
 	RunnerList(ctx context.Context, project string) ([]jigd.LiveRunner, error)
 }

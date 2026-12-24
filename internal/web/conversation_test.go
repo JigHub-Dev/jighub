@@ -14,11 +14,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
 	"jighub/internal/auth"
+	"jighub/internal/authz"
 	"jighub/internal/config"
 	"jighub/internal/dbtest"
 	"jighub/internal/live"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 	"jighub/internal/web"
 )
 
@@ -224,7 +227,7 @@ func newLiveEnv(t *testing.T) *liveEnv {
 	srv.Bootstrap(context.Background())
 	q := store.New(pool)
 	svc, _ := auth.New(pool, q, cfg.BaseURL, false)
-	e := &env{h: srv.Handler(), service: svc, q: q}
+	e := &env{h: srv.Handler(), service: svc, q: q, pl: pool}
 	e.login(t)
 	bus := live.NewBus()
 	srv.SetVivo(nil, bus, nil)
@@ -328,5 +331,29 @@ func TestIssueLiveStream(t *testing.T) {
 	l.bus.Send(live.Signal{Project: p.ID, Kind: "land", Tx: 9})
 	if !wait("land", 3*time.Second) {
 		t.Fatal("un land debe avisar a la ficha del issue")
+	}
+}
+
+// Lo comentado por la API (jh y MCP) también avisa a la página abierta.
+func TestChangeLiveStreamSignalsAPIComments(t *testing.T) {
+	l := newLiveEnv(t)
+	ctx := context.Background()
+	ana := mustUser(t, l.e, "ana")
+	raw, _, err := tokens.New(l.e.pl, authz.New(l.e.q)).Create(ctx, accounts.Caller{Actor: authz.ActorOf(ana), IP: "203.0.113.1"},
+		tokens.CreateInput{Owner: ana, Name: "vivo", Permissions: []authz.Action{authz.ProjectRead, authz.ProjectComment}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := l.stream(t, "/equipo/jig/cambio/2/vivo")
+	r, _ := http.NewRequest(http.MethodPost, l.ts.URL+"/api/v1/projects/equipo/jig/changes/2/comments", strings.NewReader(`{"body":"hola"}`))
+	r.Header.Set("Authorization", "Bearer "+raw)
+	r.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(r)
+	if err != nil || res.StatusCode >= 300 {
+		t.Fatalf("comentar por la API: %v %v", res, err)
+	}
+	res.Body.Close()
+	if !wait("conversacion", 3*time.Second) {
+		t.Fatal("un comentario por la API en @2 debe avisar a su página")
 	}
 }

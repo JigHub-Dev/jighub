@@ -3,6 +3,7 @@ package web_test
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -241,6 +242,21 @@ func trunkJigd(t *testing.T) *jigd.Client {
 				info["content"], info["encoding"], info["offset"], info["length"], info["eof"] = content[off:end], "utf8", off, end-off, end == len(content)
 			}
 			return info, nil
+		case "trunk_blobs": // por huella, la de `tree`, y del tronco que se pida
+			byHash := map[string]string{}
+			for _, content := range c.versions[tx] {
+				byHash[fakejigd.Hash(content)] = content
+			}
+			hashes, _ := args["hashes"].([]any)
+			blobs := []any{}
+			for _, h := range hashes {
+				content, ok := byHash[h.(string)]
+				if !ok {
+					return nil, &jigd.Error{Code: "NotFound", Message: "ese contenido no es del árbol"}
+				}
+				blobs = append(blobs, map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString([]byte(content)), "next": nil})
+			}
+			return map[string]any{"blobs": blobs}, nil
 		case "tree":
 			p, _ := args["path"].(string)
 			entries, ok := c.entries(tx, p)

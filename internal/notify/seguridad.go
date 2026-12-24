@@ -93,7 +93,7 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 		title, href = "Entraron a tu cuenta con un enlace de recuperación", "/ajustes/sesiones"
 	case audit.LoginEmailRecovery:
 		title, href = "Recuperaron el acceso a tu cuenta con un código por correo", "/ajustes/seguridad"
-		what = append(what, "Se añadió una passkey nueva y se cerraron las demás sesiones. Quita las passkeys que ya no tengas y revisa tus tokens y aplicaciones.")
+		what = append(what, "Se añadió una passkey nueva y se cerraron las demás sesiones; tus agentes y tokens siguen activos. Quita las passkeys que ya no tengas, revisa tus tokens y aplicaciones y para lo que no reconozcas en Ajustes, Agentes.")
 	case audit.AccountEmailChangeRequested:
 		title, href = "Pidieron cambiar la dirección de correo de tu cuenta", "/ajustes/avisos"
 		what = append(what, "Dirección nueva: "+text("nueva")+". No cambia hasta que se confirme desde ella; puedes cancelarlo en los ajustes de avisos.", otrasSesiones)

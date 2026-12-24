@@ -1,13 +1,15 @@
 package jigd
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 )
 
 // Plain dice, para quien usa la web, qué pasó y qué puede hacer cuando jig contesta un error o no contesta. El mensaje de jig
-// habla de alcances, sockets y operaciones: va al registro del servidor, no a la pantalla. La única excepción es la salida de la
-// comprobación del proyecto, que es lo que necesita quien escribió el cambio para arreglarlo.
+// habla de alcances, sockets y operaciones: va al registro del servidor, no a la pantalla. Las excepciones son la salida de la
+// comprobación del proyecto y por qué no vale un jig.toml: lo que necesita quien escribió el cambio para arreglarlo.
 func Plain(err error) string {
 	if err == nil {
 		return ""
@@ -44,10 +46,20 @@ func Plain(err error) string {
 	case "Busy":
 		return "El proyecto está ocupado con otros cambios. Espera unos segundos y prueba otra vez."
 	case "BlockedPath":
+		var d struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(je.Details, &d) == nil && d.Reason == "scan" {
+			return "No entró nada: lo frenan las reglas [scan] de jig.toml."
+		}
 		return "No entró nada: jig no deja guardar archivos de claves o contraseñas (.env, claves privadas, certificados, .npmrc y parecidos). Quítalo o usa otro nombre; un ejemplo sin valores puede llamarse .env.example."
 	case "CaseCollision":
 		return "Ese nombre de archivo o carpeta no se puede usar en este proyecto. Elige otro."
 	case "InvalidArgument":
+		// De un jig.toml mal escrito jig da la línea y el motivo, que es lo que necesita quien lo escribió para arreglarlo.
+		if i := strings.Index(je.Message, "el cambio a jig.toml no se acepta"); i >= 0 {
+			return "No entró nada: " + je.Message[i:]
+		}
 		return "El proyecto no aceptó esos datos. Revísalos y prueba otra vez."
 	case "NotFound", "Gone":
 		return "Eso ya no está en el proyecto. Recarga la página."

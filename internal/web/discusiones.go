@@ -314,7 +314,11 @@ func (s *Server) discussionNew(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	if !ref.Project.DiscussionsOn || discussionsLocked(ref.Project) || !s.can(ctx, u, authz.ProjectComment, ref) {
-		s.fail(w, r, http.StatusForbidden, "No puedes abrir discusiones aquí", "El proyecto las tiene apagadas o en solo lectura, o tu rol no permite participar.")
+		why := "El proyecto las tiene apagadas o en solo lectura, o tu rol no permite participar."
+		if vbase.Blocked(ctx, ref.Project.ID) {
+			why = vbase.BlockedMessage
+		}
+		s.fail(w, r, http.StatusForbidden, "No puedes abrir discusiones aquí", why)
 		return
 	}
 	vm := s.discussionFormVM(w, r, ref, u, r.URL.Query().Get("categoria"))

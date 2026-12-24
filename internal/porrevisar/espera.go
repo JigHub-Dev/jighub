@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
+	"jighub/internal/enclaro"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -124,7 +126,10 @@ func (w *waiting) failed(what string, p store.Project, err error) {
 	w.incomplete = true
 }
 
-func (w *waiting) add(it Item) { w.items = append(w.items, it) }
+func (w *waiting) add(it Item) {
+	it.Title = claves.Redact(it.Title) // lleva preguntas, motivos y líneas que escribieron agentes y personas
+	w.items = append(w.items, it)
+}
 
 func (w *waiting) questions() error {
 	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
@@ -231,6 +236,9 @@ func (w *waiting) heldReverts() error {
 		for _, h := range v.Held {
 			n := "@" + strconv.FormatUint(h.Tx, 10)
 			it := Item{Kind: KindHeld, Project: p.ID, ID: n, Title: n + " sin revertir: decide si se deshace", Author: h.Agent, Path: "/verificacion"}
+			if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { s, _ = issues.VisibleLine(s); return s }); back != "" {
+				it.Title = n + " " + back + ": decide qué hacer"
+			}
 			if h.TimeMs > 0 {
 				it.Since = time.UnixMilli(h.TimeMs)
 			}

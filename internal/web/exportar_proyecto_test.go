@@ -223,7 +223,6 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 
 func TestExportarProyectoSoloSuDueno(t *testing.T) {
 	e := exportEnv(t)
-	// Con un segundo factor: a una cuenta sin nada con qué demostrar quién es no hay qué pedirle que confirme.
 	e.activarTOTP(t)
 	owner := e.cookie
 	id := e.pedirExportacion(t)

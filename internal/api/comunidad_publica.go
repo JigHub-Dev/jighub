@@ -72,6 +72,8 @@ type starJSON struct {
 	Project string `json:"project"` // org/proyecto
 	Starred bool   `json:"starred"`
 	Stars   int    `json:"stars"`
+	// Al quitar la estrella, las listas propias de donde salió el proyecto.
+	RemovedFromLists []string `json:"removed_from_lists,omitempty"`
 }
 
 type watchJSON struct {
@@ -297,13 +299,13 @@ func (a *API) starList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 }
 
-func (a *API) starState(w http.ResponseWriter, r *http.Request, org store.Organization, p store.Project, starred bool) {
+func (a *API) starState(w http.ResponseWriter, r *http.Request, org store.Organization, p store.Project, starred bool, removed ...string) {
 	n, err := a.d.Q.CountStars(r.Context(), p.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron contar las estrellas.")
 		return
 	}
-	ok(w, starJSON{Project: org.Slug + "/" + p.Slug, Starred: starred, Stars: int(n)})
+	ok(w, starJSON{Project: org.Slug + "/" + p.Slug, Starred: starred, Stars: int(n), RemovedFromLists: removed})
 }
 
 func (a *API) starPut(w http.ResponseWriter, r *http.Request, c caller) {
@@ -344,15 +346,16 @@ func (a *API) starDelete(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	if err := com.Unstar(r.Context(), u, p); err != nil {
+	removed, err := com.Unstar(r.Context(), u, p)
+	if err != nil {
 		a.failCommunity(w, err)
 		return
 	}
 	if !seen {
-		ok(w, starJSON{Project: org.Slug + "/" + p.Slug})
+		ok(w, starJSON{Project: org.Slug + "/" + p.Slug, RemovedFromLists: removed})
 		return
 	}
-	a.starState(w, r, org, p, false)
+	a.starState(w, r, org, p, false, removed...)
 }
 
 // ---- observar ----

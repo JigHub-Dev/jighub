@@ -5,6 +5,8 @@ package terminal
 import (
 	"strings"
 
+	"jighub/internal/declarado"
+	"jighub/internal/enclaro"
 	"jighub/internal/terminalid"
 )
 
@@ -31,11 +33,11 @@ func (p *peticion) cambioFalta() error {
 			Environment string `json:"environment"`
 			Has         bool   `json:"has"`
 		} `json:"environments"`
-		Missing    []string `json:"missing"`
-		Incomplete []string `json:"incomplete"`
+		Missing          []string `json:"missing"`
+		Incomplete       []string `json:"incomplete"`
+		declarado.Campos          // solo en un cambio subido con jig
 	}) {
-		estado := map[string]string{"green": "verificado", "pending": "sin verificar", "suspect": "bajo sospecha", "reverted": "revertido",
-			"off": "sin verificador"}[x.Verification]
+		estado := enclaro.Verificacion(x.Verification)
 		revisado := "sin visto bueno de una persona (no bloquea)"
 		if x.Reviewed {
 			revisado = "revisado por una persona"
@@ -45,6 +47,9 @@ func (p *peticion) cambioFalta() error {
 			version = "en " + linea(x.Release)
 		}
 		p.di("@%s: %s", n10(x.Tx), partes(estado, revisado, version))
+		if f := x.Faltan(); len(f) > 0 {
+			p.di("Del origen falta: %s.", strings.Join(f, ", "))
+		}
 		var en []string
 		for _, e := range x.Environments {
 			if e.Has {

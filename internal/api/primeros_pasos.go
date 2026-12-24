@@ -51,11 +51,11 @@ func (a *API) firstSteps(w http.ResponseWriter, r *http.Request, c caller) {
 	out := firstStepsJSON{JigProject: p.JigdProject, Where: "none", Steps: []stepJSON{}}
 	var steps []onboarding.Step
 	switch {
-	case a.jigAccess.Folders:
-		out.Where, steps = "server", onboarding.FirstSteps(p.JigdProject, onboarding.LangOther, true).Work
-	case a.jigAccess.Remote != "":
+	case a.jigAccess.Remote != "": // primero: las órdenes por red valen desde cualquier máquina, también la de jigd
 		out.Where = "remote"
 		steps = onboarding.RemoteSteps(strings.TrimRight(a.d.BaseURL, "/"), a.jigAccess.Remote, "/"+org.Slug+"/"+p.Slug, p.JigdProject)
+	case a.jigAccess.Folders:
+		out.Where, steps = "server", onboarding.FirstSteps(p.JigdProject, onboarding.LangOther, true).Work
 	}
 	for _, s := range steps {
 		out.Steps = append(out.Steps, stepJSON{Title: s.Title, Command: s.Command, Note: s.Note})

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
+	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/scope"
 )
@@ -52,6 +53,7 @@ type Cortes struct {
 	mu      sync.Mutex
 	visto   time.Time
 	puede   bool
+	sonda   error // con qué falló la última sonda
 	avisado time.Time
 }
 
@@ -73,9 +75,26 @@ func (c *Cortes) Puede(ctx context.Context) bool {
 	// Sin la cancelación de quien pregunta: cerrar la pestaña no puede quedar recordado como «este jigd no corta».
 	ctx, listo := context.WithTimeout(context.WithoutCancel(ctx), plazo)
 	defer listo()
-	c.puede = Revocar(ctx, c.JigD, Corte{Sub: sonda, Antes: time.Unix(1, 0)}) == nil
+	c.sonda = Revocar(ctx, c.JigD, Corte{Sub: sonda, Antes: time.Unix(1, 0)})
+	c.puede = c.sonda == nil
 	c.visto = time.Now()
 	return c.puede
+}
+
+// porQueNo dice por qué no se puede cortar. Solo se pide actualizar jigd cuando él contesta que no conoce la orden: al
+// arrancar jighub antes que jigd, o sin poder entrar en él, la sonda falla por otra cosa.
+func (c *Cortes) porQueNo() error {
+	c.mu.Lock()
+	err := c.sonda
+	c.mu.Unlock()
+	var refused *jigd.Error
+	switch {
+	case errors.Is(err, jigd.ErrUnavailable):
+		return fmt.Errorf("jigd todavía no contesta: %w", err)
+	case errors.As(err, &refused) && refused.Code == jigd.CodeOutdated:
+		return fmt.Errorf("este jigd no entiende token_revoke: actualízalo (principal @304 o posterior)")
+	}
+	return fmt.Errorf("jigd no aceptó la comprobación de token_revoke: %w", err)
 }
 
 // Corte es lo que se deja sin valor en jigd. Solo con Sub y Antes: todo lo de esa cuenta, en todos los proyectos.
@@ -287,7 +306,7 @@ func (c *Cortes) Pasar(ctx context.Context) error {
 		return err
 	}
 	if !c.Puede(ctx) {
-		return fmt.Errorf("este jigd no entiende token_revoke: actualízalo (principal @304 o posterior)")
+		return c.porQueNo()
 	}
 	rows, err = c.DB.Query(ctx, alcanzados, ids)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/claves"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -255,7 +256,7 @@ func (s *Service) gather(ctx context.Context, p store.Project, set Settings, st 
 		case err != nil:
 			unknown("la verificación", err, Red)
 		case v.Incident != nil && v.Incident.OpenedMs > 0:
-			f.Incident = &Incident{ID: v.Incident.ID, Since: time.UnixMilli(v.Incident.OpenedMs), Summary: cmp.Or(v.Incident.Summary, v.Incident.Reason)}
+			f.Incident = &Incident{ID: v.Incident.ID, Since: time.UnixMilli(v.Incident.OpenedMs), Summary: claves.Redact(cmp.Or(v.Incident.Summary, v.Incident.Reason))}
 		}
 	}
 

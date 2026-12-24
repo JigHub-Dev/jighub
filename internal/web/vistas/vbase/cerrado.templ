@@ -14,6 +14,11 @@ templ ReceiveOnlyNote() {
 	<p class="mut">{ authz.ReceiveOnlyPhrase }</p>
 }
 
+// ReceiveOnlyProposalNote va donde se ofrecería abrir una propuesta; base es la del proyecto.
+templ ReceiveOnlyProposalNote(base string) {
+	<p class="mut">{ authz.ReceiveOnlyProposalPhrase } <a href={ templ.SafeURL(base + "/issues/nuevo") }>Abrir un issue</a></p>
+}
+
 templ FullPage(pg Page) {
 	@ui.Shell(ShellProps(ctx, pg, "")) {
 		<div class="pagina pagina-estrecha">

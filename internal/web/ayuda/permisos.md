@@ -96,6 +96,17 @@ Contesta **un dueño**, en la web, y al aceptar elige el rol (lector, contribuid
 
 Quien tiene un acceso a su nombre en un proyecto puede quitárselo: **Dejar el proyecto** en la portada, `jh proyecto dejar <org/proyecto>`, la herramienta MCP `leave_project` o `DELETE /api/v1/projects/{org}/{proyecto}/membership`. Con un token hace falta **Sacarte de un proyecto** (`project.leave`) marcado, y un agente no puede. Lo que te llega por un equipo o por ser de la organización no se quita así. Para volver, alguien tiene que darte acceso otra vez.
 
+## Cuánto tarda en cortarse un acceso
+
+Echar a alguien, quitarlo de un proyecto, bajarle el rol, revocar un token o desactivar su cuenta corta así:
+
+- **Web, API, MCP y `jh`:** al momento. La siguiente petición ya se niega.
+- **Lo que estaba abierto en vivo** (la web que se actualiza sola, `jh eventos --seguir`): en unos 13 segundos como mucho.
+- **`jig` y los runners:** en menos de 5 minutos, que es lo que dura el permiso que ya tenían.
+- **Una descarga ya empezada** (el archivo de un proyecto) termina, porque al empezar había permiso. Una nueva se niega.
+
+Cerrar las sesiones de alguien no detiene a sus agentes ni sus tokens: cada uno se para aparte.
+
 ## Quitar colaboradores externos desde fuera de la web
 
 Un dueño ve los externos en **Colaboradores externos**. Sin navegador: `jh organizacion externo-quitar <organización> <cuenta>` (con `--proyecto` quita un solo acceso; sin `--confirmar` solo dice qué quitaría), la herramienta MCP `remove_outside_collaborator` o `DELETE /api/v1/orgs/{org}/outside-collaborators/{cuenta}`. Pide **Quitar el acceso a colaboradores externos** (`org.outside.remove`) marcado. Quitarlo todo corta también sus tokens, runners e invitaciones en la organización. Dar acceso se sigue haciendo en la web.

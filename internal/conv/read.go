@@ -47,6 +47,8 @@ type Viewer struct {
 	FixedDescription bool
 	// FixedComments es quien puede borrar sus comentarios aquí, pero no editarlos (D36).
 	FixedComments bool
+	// Frozen es quien está bloqueado en el proyecto: lee lo suyo, pero ni lo edita ni lo borra.
+	Frozen bool
 	// SubTasks son, en un issue, sus sub-issues: la casilla de la descripción que empieza por «#N» de uno de ellos se ve marcada
 	// si está cerrado, sin tocar el texto.
 	SubTasks []md.SubTask
@@ -440,7 +442,7 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 			out.DeletedBy = *c.DeletedBy
 		}
 	}
-	own := !out.Deleted && (mine || v.Admin || (c.Role == "description" && v.EditsDescription)) && c.AuthorKind != "system"
+	own := !out.Deleted && !v.Frozen && (mine || v.Admin || (c.Role == "description" && v.EditsDescription)) && c.AuthorKind != "system"
 	if c.Role == "description" {
 		out.CanEdit = own && !v.FixedDescription
 	} else {

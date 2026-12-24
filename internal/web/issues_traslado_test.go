@@ -63,7 +63,9 @@ func TestIssueTransferLeavesNoReadableCopies(t *testing.T) {
 	post(dst+"/1/descripcion", url.Values{"body": {"ya limpia"}})
 
 	// El original ya no admite reescribir la descripción que se fue.
-	post(src+"/1/descripcion", url.Values{"body": {"resucitada"}})
+	if w := e.post(t, src+"/1/descripcion", url.Values{"body": {"resucitada"}}, nil); w.Code != http.StatusConflict {
+		t.Fatalf("reescribir la descripción que se fue: %d", w.Code)
+	}
 
 	e.cookie = nil // un tercero sin cuenta
 	for _, path := range []string{

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 type changesSinceInput struct {
@@ -35,7 +37,8 @@ type underAnswer struct {
 		Human     *string `json:"human"`
 		Motive    string  `json:"motive"`
 		MoreFiles int     `json:"more_files"`
-		Files     []struct {
+		firmado.Otros
+		Files []struct {
 			Path    string   `json:"path"`
 			Op      string   `json:"op"`
 			Lines   string   `json:"lines"`
@@ -76,8 +79,8 @@ func underText(t *text, d underAnswer) {
 	if len(d.Changes) > 0 || len(d.Unresolved) > 0 {
 		t.open()
 		for _, c := range d.Changes {
-			who := t.path(c.Agent)
-			if c.Human != nil && *c.Human != "" {
+			who := t.path(c.Junto(c.Agent))
+			if c.Human != nil && *c.Human != "" && *c.Human != c.Agent {
 				who += " (" + t.inline(*c.Human, 80) + ")"
 			}
 			kind := ""

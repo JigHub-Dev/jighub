@@ -137,7 +137,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	tx, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(r.PostFormValue("tx")), "@"), 10, 64)
-	if err != nil || tx == 0 {
+	if err != nil || tx == 0 || s.jd.PastTip(r.Context(), p.JigdProject, tx) {
 		http.Redirect(w, r, back+"?r=tx", http.StatusSeeOther)
 		return
 	}

@@ -113,6 +113,9 @@ func TestOrganizacionYMiembros(t *testing.T) {
 	// Solo el administrador crea organizaciones mientras no se abra la creación.
 	_, err := e.svc.CreateOrg(ctx, e.caller(e.owner), "otra", "Otra", false)
 	wantKind(t, err, accounts.KindForbidden, "un dueño de org no crea organizaciones")
+	if err == nil || !strings.Contains(err.Error(), "quien la administra") {
+		t.Errorf("la negativa debe decir a quién pedirla: %v", err)
+	}
 	_, err = e.svc.CreateOrg(ctx, e.caller(e.admin), "static", "Reservada", false)
 	wantKind(t, err, accounts.KindInvalid, "nombre reservado")
 	_, err = e.svc.CreateOrg(ctx, e.caller(e.admin), "acme", "Repetida", false)

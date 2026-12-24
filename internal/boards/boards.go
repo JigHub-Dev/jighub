@@ -330,7 +330,11 @@ func (s *Service) Update(ctx context.Context, b Board, in BoardInput) (Board, er
 		if err != nil {
 			return err
 		}
-		if seen != [2]string{now.Title, now.Description} {
+		// Un formulario devuelve los saltos como CRLF, se hayan guardado como se hayan guardado.
+		lf := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+		// Mandar lo que ya hay (un doble clic) no es un choque.
+		changed := lf(seen[0]) != lf(now.Title) || lf(seen[1]) != lf(now.Description)
+		if changed && (lf(in.Title) != lf(now.Title) || lf(in.Description) != lf(now.Description)) {
 			return conv.ErrStale
 		}
 		r, err = q.UpdateBoard(ctx, up)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,12 +21,16 @@ func cleanPath(p string) (string, error) {
 		return "", nil
 	}
 	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." || seg == "." || seg == "" || strings.ContainsRune(seg, 0) || strings.Contains(seg, "\\") {
+		if seg == "." || seg == "" || strings.ContainsRune(seg, 0) || saleDeSuCarpeta(seg) {
 			return "", errors.New("ruta inválida")
 		}
 	}
 	return path.Clean(p), nil
 }
+
+// saleDeSuCarpeta dice si el tramo es «..» o lo contiene tomando la barra invertida por separador, como Windows al
+// descomprimir. Por lo demás «\» es una letra más de un nombre: git y jig la admiten, y ese archivo se lee y se descarga.
+func saleDeSuCarpeta(seg string) bool { return slices.Contains(strings.Split(seg, `\`), "..") }
 
 // Listing es lo que se leyó de una carpeta: toda, o un tramo de una grande.
 type Listing struct {

@@ -115,13 +115,15 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if vm.Topic != "" && up != nil {
-			vm.CanFollowTopic = true
 			followed, err := s.com.FollowedTopics(ctx, up.ID)
 			if err != nil {
 				fail(err)
 				return
 			}
 			vm.FollowsTopic = slices.Contains(followed, vm.Topic)
+			// Lo escrito en la dirección puede no valer como tema: entonces no se ofrece seguirlo.
+			ts, err := community.NormalizeTopics(vm.Topic)
+			vm.CanFollowTopic = vm.FollowsTopic || err == nil && len(ts) == 1
 		}
 		if vm.Topic != "" && !slices.Contains(vm.Topics, vm.Topic) {
 			vm.Topics = append(vm.Topics, vm.Topic)

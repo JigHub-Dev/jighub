@@ -218,6 +218,9 @@ func TestOrganizacionDesdeLaWeb(t *testing.T) {
 	admin := e.cookie
 	e.cookie = e.loginAs(t, "beto")
 	expect(t, e.get(t, "/para-mirar"), 200, "Te añadieron a la organización @equipo", "te dio el rol de Contribuidor")
+	if b := expect(t, e.get(t, "/orgs/equipo/equipos"), 200, "Los crea quien mantiene la organización"); strings.Contains(b, "Crea uno para dar acceso") {
+		t.Error("quien no puede crear equipos no lee «Crea uno»")
+	}
 	e.cookie = admin
 	// Equipo.
 	w := e.cpost(t, "/orgs/equipo/equipos", url.Values{"slug": {"core"}, "nombre": {"Core"}})

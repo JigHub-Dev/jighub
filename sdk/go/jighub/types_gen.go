@@ -150,7 +150,8 @@ type AccountCloseAllInput struct {
 
 // AccountClosed es el esquema `AccountClosed` de la API.
 type AccountClosed struct {
-	Closed int64 `json:"closed"`
+	Closed int64  `json:"closed"`
+	Note   string `json:"note,omitempty"`
 }
 
 // AccountCredit es el esquema `AccountCredit` de la API.
@@ -1209,6 +1210,9 @@ type BlameRange struct {
 	Skipped   *int64     `json:"skipped,omitempty"`
 	MovedIn   *int64     `json:"moved_in,omitempty"`
 	MovedFrom string     `json:"moved_from,omitempty"`
+	Proposal  int64      `json:"proposal,omitempty"`
+	MergedBy  string     `json:"merged_by,omitempty"`
+	CoAuthors []string   `json:"co_authors,omitempty"`
 }
 
 // Block es el esquema `Block` de la API.
@@ -1675,6 +1679,9 @@ type Change struct {
 	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
 	Omitted        []string        `json:"omitted,omitempty"`
 	Unpublished    bool            `json:"unpublished,omitempty"`
+	Proposal       int64           `json:"proposal,omitempty"`
+	MergedBy       string          `json:"merged_by,omitempty"`
+	CoAuthors      []string        `json:"co_authors,omitempty"`
 }
 
 // ChangeApplied es el esquema `ChangeApplied` de la API.
@@ -1725,6 +1732,9 @@ type ChangeDetail struct {
 	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
 	Omitted        []string        `json:"omitted,omitempty"`
 	Unpublished    bool            `json:"unpublished,omitempty"`
+	Proposal       int64           `json:"proposal,omitempty"`
+	MergedBy       string          `json:"merged_by,omitempty"`
+	CoAuthors      []string        `json:"co_authors,omitempty"`
 	Trunk          string          `json:"trunk,omitempty"`
 	AgentSays      struct {
 		Motive string `json:"motive"`
@@ -1738,6 +1748,7 @@ type ChangeDetail struct {
 		RevertedBy any          `json:"reverted_by,omitempty"`
 		ApprovedBy any          `json:"approved_by,omitempty"`
 		Zones      any          `json:"zones,omitempty"`
+		Warnings   []string     `json:"warnings,omitempty"`
 	} `json:"server_saw"`
 	ChangedFiles []ChangedFile `json:"changed_files"`
 	NextCursor   *string       `json:"next_cursor"`
@@ -1752,20 +1763,24 @@ type ChangeDetail struct {
 
 // ChangeMissing es el esquema `ChangeMissing` de la API.
 type ChangeMissing struct {
-	Tx             int64        `json:"tx"`
-	Verification   string       `json:"verification"`
-	GreenTx        int64        `json:"green_tx,omitempty"`
-	RevertTx       int64        `json:"revert_tx,omitempty"`
-	FailedChecks   []string     `json:"failed_checks"`
-	PendingChecks  []string     `json:"pending_checks"`
-	OpenConcerns   int64        `json:"open_concerns"`
-	OpenThreads    int64        `json:"open_threads"`
-	ReviewsWaiting []string     `json:"reviews_waiting"`
-	Reviewed       bool         `json:"reviewed"`
-	Release        string       `json:"release,omitempty"`
-	Environments   []MissingEnv `json:"environments"`
-	Missing        []string     `json:"missing"`
-	Incomplete     []string     `json:"incomplete"`
+	Tx             int64           `json:"tx"`
+	Verification   string          `json:"verification"`
+	GreenTx        int64           `json:"green_tx,omitempty"`
+	RevertTx       int64           `json:"revert_tx,omitempty"`
+	FailedChecks   []string        `json:"failed_checks"`
+	PendingChecks  []string        `json:"pending_checks"`
+	OpenConcerns   int64           `json:"open_concerns"`
+	OpenThreads    int64           `json:"open_threads"`
+	ReviewsWaiting []string        `json:"reviews_waiting"`
+	Reviewed       bool            `json:"reviewed"`
+	Release        string          `json:"release,omitempty"`
+	Environments   []MissingEnv    `json:"environments"`
+	Missing        []string        `json:"missing"`
+	Incomplete     []string        `json:"incomplete"`
+	State          string          `json:"state,omitempty"`
+	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted        []string        `json:"omitted,omitempty"`
+	Unpublished    bool            `json:"unpublished,omitempty"`
 }
 
 // ChangeReviewRequest es el esquema `ChangeReviewRequest` de la API.
@@ -1803,15 +1818,22 @@ type ChangeSearch struct {
 
 // ChangeSearchItem es el esquema `ChangeSearchItem` de la API.
 type ChangeSearchItem struct {
-	Tx        int64      `json:"tx"`
-	Kind      string     `json:"kind"`
-	Reverts   *int64     `json:"reverts,omitempty"`
-	Agent     string     `json:"agent"`
-	Motive    string     `json:"motive"`
-	Task      string     `json:"task,omitempty"`
-	CreatedAt *time.Time `json:"created_at,omitempty"`
-	URL       string     `json:"url"`
-	InNotes   bool       `json:"in_notes,omitempty"`
+	Tx             int64           `json:"tx"`
+	Kind           string          `json:"kind"`
+	Reverts        *int64          `json:"reverts,omitempty"`
+	Agent          string          `json:"agent"`
+	Motive         string          `json:"motive"`
+	Task           string          `json:"task,omitempty"`
+	CreatedAt      *time.Time      `json:"created_at,omitempty"`
+	URL            string          `json:"url"`
+	InNotes        bool            `json:"in_notes,omitempty"`
+	State          string          `json:"state,omitempty"`
+	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted        []string        `json:"omitted,omitempty"`
+	Unpublished    bool            `json:"unpublished,omitempty"`
+	Proposal       int64           `json:"proposal,omitempty"`
+	MergedBy       string          `json:"merged_by,omitempty"`
+	CoAuthors      []string        `json:"co_authors,omitempty"`
 }
 
 // ChangeSearchProject es el esquema `ChangeSearchProject` de la API.
@@ -2019,10 +2041,13 @@ type CodeSearchFile struct {
 
 // CodeSearchLast es el esquema `CodeSearchLast` de la API.
 type CodeSearchLast struct {
-	Tx     int64     `json:"tx"`
-	Agent  string    `json:"agent"`
-	Motive string    `json:"motive"`
-	At     time.Time `json:"at"`
+	Tx        int64     `json:"tx"`
+	Agent     string    `json:"agent"`
+	Motive    string    `json:"motive"`
+	At        time.Time `json:"at"`
+	Proposal  int64     `json:"proposal,omitempty"`
+	MergedBy  string    `json:"merged_by,omitempty"`
+	CoAuthors []string  `json:"co_authors,omitempty"`
 }
 
 // CodeSearchLine es el esquema `CodeSearchLine` de la API.
@@ -2213,6 +2238,7 @@ type CommitOut struct {
 	PendingApproval bool            `json:"pending_approval"`
 	Approval        string          `json:"approval,omitempty"`
 	Proposal        int64           `json:"proposal,omitempty"`
+	AlreadyOpen     bool            `json:"already_open,omitempty"`
 	CheckSkipped    string          `json:"check_skipped,omitempty"`
 	Warnings        []string        `json:"warnings,omitempty"`
 	Zones           []string        `json:"zones,omitempty"`
@@ -2370,11 +2396,13 @@ type ConsumptionList struct {
 
 // ContextChange es el esquema `ContextChange` de la API.
 type ContextChange struct {
-	Tx     int64     `json:"tx"`
-	Agent  string    `json:"agent"`
-	Human  string    `json:"human,omitempty"`
-	Motive string    `json:"motive"`
-	At     time.Time `json:"at"`
+	Tx        int64     `json:"tx"`
+	Agent     string    `json:"agent"`
+	Human     string    `json:"human,omitempty"`
+	Motive    string    `json:"motive"`
+	At        time.Time `json:"at"`
+	MergedBy  string    `json:"merged_by,omitempty"`
+	CoAuthors []string  `json:"co_authors,omitempty"`
 }
 
 // ContribFile es el esquema `ContribFile` de la API.
@@ -2690,14 +2718,17 @@ type Def struct {
 
 // DeletedFile es el esquema `DeletedFile` de la API.
 type DeletedFile struct {
-	Path    string     `json:"path"`
-	Tx      int64      `json:"tx"`
-	LastRef int64      `json:"last_ref"`
-	Agent   string     `json:"agent"`
-	Human   string     `json:"human,omitempty"`
-	Motive  string     `json:"motive"`
-	At      *time.Time `json:"at,omitempty"`
-	MovedTo string     `json:"moved_to,omitempty"`
+	Path      string     `json:"path"`
+	Tx        int64      `json:"tx"`
+	LastRef   int64      `json:"last_ref"`
+	Agent     string     `json:"agent"`
+	Human     string     `json:"human,omitempty"`
+	Motive    string     `json:"motive"`
+	At        *time.Time `json:"at,omitempty"`
+	MovedTo   string     `json:"moved_to,omitempty"`
+	Proposal  int64      `json:"proposal,omitempty"`
+	MergedBy  string     `json:"merged_by,omitempty"`
+	CoAuthors []string   `json:"co_authors,omitempty"`
 }
 
 // Deletion es el esquema `Deletion` de la API.
@@ -3366,12 +3397,15 @@ type Entry struct {
 
 // EntryChange es el esquema `EntryChange` de la API.
 type EntryChange struct {
-	Tx     int64      `json:"tx"`
-	Kind   string     `json:"kind"`
-	Agent  string     `json:"agent"`
-	Human  string     `json:"human,omitempty"`
-	Motive string     `json:"motive"`
-	At     *time.Time `json:"at,omitempty"`
+	Tx        int64      `json:"tx"`
+	Kind      string     `json:"kind"`
+	Agent     string     `json:"agent"`
+	Human     string     `json:"human,omitempty"`
+	Motive    string     `json:"motive"`
+	At        *time.Time `json:"at,omitempty"`
+	Proposal  int64      `json:"proposal,omitempty"`
+	MergedBy  string     `json:"merged_by,omitempty"`
+	CoAuthors []string   `json:"co_authors,omitempty"`
 }
 
 // Environment es el esquema `Environment` de la API.
@@ -3998,6 +4032,7 @@ type GlobalIssue struct {
 
 // GlobalProp es el esquema `GlobalProp` de la API.
 type GlobalProp struct {
+	AlreadyOpen       bool             `json:"already_open,omitempty"`
 	Number            int64            `json:"number"`
 	Title             string           `json:"title"`
 	HiddenText        bool             `json:"hidden_text,omitempty"`
@@ -4246,12 +4281,15 @@ type HeldRejectInput struct {
 
 // HeldRevert es el esquema `HeldRevert` de la API.
 type HeldRevert struct {
-	Tx       int64     `json:"tx"`
-	Agent    string    `json:"agent"`
-	Tests    []string  `json:"tests"`
-	Said     []string  `json:"said"`
-	StillRed bool      `json:"still_red"`
-	At       time.Time `json:"at"`
+	Tx         int64     `json:"tx"`
+	Agent      string    `json:"agent"`
+	Tests      []string  `json:"tests"`
+	Said       []string  `json:"said"`
+	StillRed   bool      `json:"still_red"`
+	RevertedBy int64     `json:"reverted_by,omitempty"`
+	BackBy     int64     `json:"back_by,omitempty"`
+	BackPaths  []string  `json:"back_paths,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // HeldSettingInput es el esquema `HeldSettingInput` de la API.
@@ -5708,15 +5746,17 @@ type IssueViewList struct {
 
 // Item es el esquema `Item` de la API.
 type Item struct {
-	Tx            int64    `json:"tx"`
-	Trunk         string   `json:"trunk,omitempty"`
-	Motive        string   `json:"motive"`
-	Agent         string   `json:"agent"`
-	Human         string   `json:"human,omitempty"`
-	Labels        []string `json:"labels,omitempty"`
-	Reverted      bool     `json:"reverted,omitempty"`
-	UndoneBy      int64    `json:"undone_by,omitempty"`
-	UndoneByTrunk string   `json:"undone_by_trunk,omitempty"`
+	Tx            int64      `json:"tx"`
+	Trunk         string     `json:"trunk,omitempty"`
+	Motive        string     `json:"motive"`
+	Agent         string     `json:"agent"`
+	Human         string     `json:"human,omitempty"`
+	Labels        []string   `json:"labels,omitempty"`
+	Reverted      bool       `json:"reverted,omitempty"`
+	UndoneBy      int64      `json:"undone_by,omitempty"`
+	UndoneByTrunk string     `json:"undone_by_trunk,omitempty"`
+	Declared      bool       `json:"declared,omitempty"`
+	At            *time.Time `json:"at,omitempty"`
 }
 
 // Iteration es el esquema `Iteration` de la API.
@@ -6037,6 +6077,9 @@ type LineChange struct {
 	FormatOnly bool       `json:"format_only,omitempty"`
 	Rows       []LineRow  `json:"rows"`
 	MoreRows   int64      `json:"more_rows,omitempty"`
+	Proposal   int64      `json:"proposal,omitempty"`
+	MergedBy   string     `json:"merged_by,omitempty"`
+	CoAuthors  []string   `json:"co_authors,omitempty"`
 }
 
 // LineHistory es el esquema `LineHistory` de la API.
@@ -6149,6 +6192,7 @@ type Machine struct {
 	SecretsAllowed bool       `json:"secrets_allowed"`
 	Labels         []string   `json:"labels,omitempty"`
 	CooldownUntil  *time.Time `json:"cooldown_until,omitempty"`
+	Revoked        bool       `json:"revoked,omitempty"`
 }
 
 // MachineList es el esquema `MachineList` de la API.
@@ -6302,6 +6346,7 @@ type MergeOut struct {
 	Proposal        Prop       `json:"proposal"`
 	Tx              int64      `json:"tx"`
 	PendingApproval bool       `json:"pending_approval"`
+	Warnings        []string   `json:"warnings,omitempty"`
 	Zones           []string   `json:"zones,omitempty"`
 	Next            string     `json:"next,omitempty"`
 	Fixes           []MergeFix `json:"fixes"`
@@ -6510,6 +6555,7 @@ type MoveOut struct {
 	PendingApproval bool            `json:"pending_approval"`
 	Approval        string          `json:"approval,omitempty"`
 	Proposal        int64           `json:"proposal,omitempty"`
+	AlreadyOpen     bool            `json:"already_open,omitempty"`
 	CheckSkipped    string          `json:"check_skipped,omitempty"`
 	Warnings        []string        `json:"warnings,omitempty"`
 	Zones           []string        `json:"zones,omitempty"`
@@ -7664,11 +7710,14 @@ type PathAuthors struct {
 
 // PathChange es el esquema `PathChange` de la API.
 type PathChange struct {
-	Tx       int64     `json:"tx"`
-	Kind     string    `json:"kind"`
-	Agent    string    `json:"agent"`
-	Motive   string    `json:"motive"`
-	LandedAt time.Time `json:"landed_at"`
+	Tx        int64     `json:"tx"`
+	Kind      string    `json:"kind"`
+	Agent     string    `json:"agent"`
+	Motive    string    `json:"motive"`
+	LandedAt  time.Time `json:"landed_at"`
+	Proposal  int64     `json:"proposal,omitempty"`
+	MergedBy  string    `json:"merged_by,omitempty"`
+	CoAuthors []string  `json:"co_authors,omitempty"`
 }
 
 // PathFailureChange es el esquema `PathFailureChange` de la API.
@@ -8246,6 +8295,7 @@ type ProjectSpace struct {
 
 // Prop es el esquema `Prop` de la API.
 type Prop struct {
+	AlreadyOpen       bool             `json:"already_open,omitempty"`
 	Number            int64            `json:"number"`
 	Title             string           `json:"title"`
 	HiddenText        bool             `json:"hidden_text,omitempty"`
@@ -9510,16 +9560,21 @@ type ReleaseBrings struct {
 
 // ReleaseBringsChange es el esquema `ReleaseBringsChange` de la API.
 type ReleaseBringsChange struct {
-	Tx            int64    `json:"tx"`
-	Trunk         string   `json:"trunk,omitempty"`
-	Motive        string   `json:"motive"`
-	Task          string   `json:"task,omitempty"`
-	Agent         string   `json:"agent"`
-	Human         string   `json:"human,omitempty"`
-	Labels        []string `json:"labels,omitempty"`
-	Reverted      bool     `json:"reverted,omitempty"`
-	UndoneBy      int64    `json:"undone_by,omitempty"`
-	UndoneByTrunk string   `json:"undone_by_trunk,omitempty"`
+	Tx             int64           `json:"tx"`
+	Trunk          string          `json:"trunk,omitempty"`
+	Motive         string          `json:"motive"`
+	Task           string          `json:"task,omitempty"`
+	Agent          string          `json:"agent"`
+	Human          string          `json:"human,omitempty"`
+	Labels         []string        `json:"labels,omitempty"`
+	Reverted       bool            `json:"reverted,omitempty"`
+	UndoneBy       int64           `json:"undone_by,omitempty"`
+	UndoneByTrunk  string          `json:"undone_by_trunk,omitempty"`
+	CreatedAt      *time.Time      `json:"created_at,omitempty"`
+	State          string          `json:"state,omitempty"`
+	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted        []string        `json:"omitted,omitempty"`
+	Unpublished    bool            `json:"unpublished,omitempty"`
 }
 
 // ReleaseBringsRef es el esquema `ReleaseBringsRef` de la API.
@@ -9981,6 +10036,7 @@ type RestoreOut struct {
 	PendingApproval bool            `json:"pending_approval"`
 	Approval        string          `json:"approval,omitempty"`
 	Proposal        int64           `json:"proposal,omitempty"`
+	AlreadyOpen     bool            `json:"already_open,omitempty"`
 	CheckSkipped    string          `json:"check_skipped,omitempty"`
 	Warnings        []string        `json:"warnings,omitempty"`
 	Zones           []string        `json:"zones,omitempty"`
@@ -10256,18 +10312,20 @@ type Revert struct {
 
 // RevertInput es el esquema `RevertInput` de la API.
 type RevertInput struct {
-	Motive string `json:"motive,omitempty"`
-	DryRun bool   `json:"dry_run,omitempty"`
-	Trunk  string `json:"trunk,omitempty"`
+	Motive          string `json:"motive,omitempty"`
+	DryRun          bool   `json:"dry_run,omitempty"`
+	Trunk           string `json:"trunk,omitempty"`
+	AllowMassDelete bool   `json:"allow_mass_delete,omitempty"`
 }
 
 // RevertManyInput es el esquema `RevertManyInput` de la API.
 type RevertManyInput struct {
-	Changes string `json:"changes"`
-	Motive  string `json:"motive,omitempty"`
-	DryRun  bool   `json:"dry_run,omitempty"`
-	Seen    string `json:"seen,omitempty"`
-	Trunk   string `json:"trunk,omitempty"`
+	Changes         string `json:"changes"`
+	Motive          string `json:"motive,omitempty"`
+	DryRun          bool   `json:"dry_run,omitempty"`
+	Seen            string `json:"seen,omitempty"`
+	Trunk           string `json:"trunk,omitempty"`
+	AllowMassDelete bool   `json:"allow_mass_delete,omitempty"`
 }
 
 // RevertManyOut es el esquema `RevertManyOut` de la API.
@@ -10295,27 +10353,29 @@ type RevertOut struct {
 	Conflicts       []PropClash `json:"conflicts,omitempty"`
 	Zones           []string    `json:"zones,omitempty"`
 	Next            string      `json:"next,omitempty"`
+	MassDeleteFiles int64       `json:"mass_delete_files,omitempty"`
 }
 
 // RevertStep es el esquema `RevertStep` de la API.
 type RevertStep struct {
-	Tx        int64             `json:"tx"`
-	State     string            `json:"state"`
-	Motive    string            `json:"motive"`
-	Agent     string            `json:"agent"`
-	NewTx     int64             `json:"new_tx,omitempty"`
-	URL       string            `json:"url,omitempty"`
-	Approval  string            `json:"approval,omitempty"`
-	Files     []RevertStepFile  `json:"files,omitempty"`
-	Later     []RevertStepLater `json:"later,omitempty"`
-	Shared    []int64           `json:"shared,omitempty"`
-	Conflicts []PropClash       `json:"conflicts,omitempty"`
-	Unknown   []string          `json:"unknown,omitempty"`
-	Zones     []string          `json:"zones,omitempty"`
-	Next      string            `json:"next,omitempty"`
-	WaitsFor  int64             `json:"waits_for,omitempty"`
-	By        int64             `json:"by,omitempty"`
-	Reason    string            `json:"reason,omitempty"`
+	Tx              int64             `json:"tx"`
+	State           string            `json:"state"`
+	Motive          string            `json:"motive"`
+	Agent           string            `json:"agent"`
+	NewTx           int64             `json:"new_tx,omitempty"`
+	URL             string            `json:"url,omitempty"`
+	Approval        string            `json:"approval,omitempty"`
+	Files           []RevertStepFile  `json:"files,omitempty"`
+	Later           []RevertStepLater `json:"later,omitempty"`
+	Shared          []int64           `json:"shared,omitempty"`
+	Conflicts       []PropClash       `json:"conflicts,omitempty"`
+	Unknown         []string          `json:"unknown,omitempty"`
+	Zones           []string          `json:"zones,omitempty"`
+	Next            string            `json:"next,omitempty"`
+	WaitsFor        int64             `json:"waits_for,omitempty"`
+	By              int64             `json:"by,omitempty"`
+	Reason          string            `json:"reason,omitempty"`
+	MassDeleteFiles int64             `json:"mass_delete_files,omitempty"`
 }
 
 // RevertStepFile es el esquema `RevertStepFile` de la API.
@@ -11390,9 +11450,10 @@ type StandingStep struct {
 
 // Star es el esquema `Star` de la API.
 type Star struct {
-	Project string `json:"project"`
-	Starred bool   `json:"starred"`
-	Stars   int64  `json:"stars"`
+	Project          string   `json:"project"`
+	Starred          bool     `json:"starred"`
+	Stars            int64    `json:"stars"`
+	RemovedFromLists []string `json:"removed_from_lists,omitempty"`
 }
 
 // StarredRef es el esquema `StarredRef` de la API.
@@ -11773,6 +11834,9 @@ type SymbolChange struct {
 	Motive    string    `json:"motive"`
 	At        time.Time `json:"at"`
 	WholeFile bool      `json:"whole_file"`
+	Proposal  int64     `json:"proposal,omitempty"`
+	MergedBy  string    `json:"merged_by,omitempty"`
+	CoAuthors []string  `json:"co_authors,omitempty"`
 }
 
 // SymbolDefinition es el esquema `SymbolDefinition` de la API.
@@ -12201,9 +12265,12 @@ type TestFlakyList struct {
 
 // TestHeld es el esquema `TestHeld` de la API.
 type TestHeld struct {
-	Tx       int64  `json:"tx"`
-	Agent    string `json:"agent"`
-	StillRed bool   `json:"still_red"`
+	Tx         int64    `json:"tx"`
+	Agent      string   `json:"agent"`
+	StillRed   bool     `json:"still_red"`
+	RevertedBy int64    `json:"reverted_by,omitempty"`
+	BackBy     int64    `json:"back_by,omitempty"`
+	BackPaths  []string `json:"back_paths,omitempty"`
 }
 
 // TestHistory es el esquema `TestHistory` de la API.
@@ -12325,6 +12392,9 @@ type TextChange struct {
 	Removed   int64      `json:"removed"`
 	Files     []TextFile `json:"files"`
 	MoreFiles int64      `json:"more_files,omitempty"`
+	Proposal  int64      `json:"proposal,omitempty"`
+	MergedBy  string     `json:"merged_by,omitempty"`
+	CoAuthors []string   `json:"co_authors,omitempty"`
 }
 
 // TextFile es el esquema `TextFile` de la API.
@@ -12835,6 +12905,9 @@ type UnderChange struct {
 	CreatedAt *time.Time  `json:"created_at,omitempty"`
 	Files     []UnderFile `json:"files"`
 	MoreFiles int64       `json:"more_files,omitempty"`
+	Proposal  int64       `json:"proposal,omitempty"`
+	MergedBy  string      `json:"merged_by,omitempty"`
+	CoAuthors []string    `json:"co_authors,omitempty"`
 }
 
 // UnderFile es el esquema `UnderFile` de la API.
@@ -12849,6 +12922,11 @@ type UnderFile struct {
 type UnknownOwner struct {
 	Owner string  `json:"owner"`
 	Lines []int64 `json:"lines"`
+}
+
+// UnlinkInput es el esquema `UnlinkInput` de la API.
+type UnlinkInput struct {
+	Confirm string `json:"confirm"`
 }
 
 // UnlinkedName es el esquema `UnlinkedName` de la API.
@@ -12913,9 +12991,12 @@ type Upstream struct {
 
 // UpstreamChange es el esquema `UpstreamChange` de la API.
 type UpstreamChange struct {
-	Tx     int64  `json:"tx"`
-	Agent  string `json:"agent"`
-	Motive string `json:"motive"`
+	Tx        int64    `json:"tx"`
+	Agent     string   `json:"agent"`
+	Motive    string   `json:"motive"`
+	Proposal  int64    `json:"proposal,omitempty"`
+	MergedBy  string   `json:"merged_by,omitempty"`
+	CoAuthors []string `json:"co_authors,omitempty"`
 }
 
 // UpstreamFile es el esquema `UpstreamFile` de la API.

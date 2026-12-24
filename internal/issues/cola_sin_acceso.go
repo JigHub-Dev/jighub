@@ -7,6 +7,7 @@ package issues
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -117,6 +118,95 @@ func (s *Service) queueGone(ctx context.Context, p conv.Project) (queueGone, err
 		}
 	}
 	return out, nil
+}
+
+// freeStranded devuelve a la cola, sin gastar intento, lo que tiene tomado quien ya no puede trabajar en el proyecto: con la
+// cuenta desactivada o sin su rol no puede renovarlo, entregarlo ni soltarlo, y se quedaría parado hasta caducar. Lo que
+// llevaba guardado queda como intento retirado. Se mira cuando alguien pide trabajo.
+func (s *Service) freeStranded(ctx context.Context, p conv.Project) error {
+	if s.QueueAccess == nil {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT q.issue_id, i.number, q.holder_user FROM issue_queue q JOIN issues i ON i.id = q.issue_id
+WHERE q.project_id = $1 AND q.holder <> '' AND q.holder_user IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM issue_land_links l WHERE l.issue_project_id = i.project_id AND l.issue_number = i.number AND l.rel = 'fixes' AND l.state = 'pending')`, p.ID)
+	if err != nil {
+		return err
+	}
+	type claim struct {
+		issue  uuid.UUID
+		number int32
+		user   uuid.UUID
+	}
+	held, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (claim, error) {
+		var c claim
+		err := row.Scan(&c.issue, &c.number, &c.user)
+		return c, err
+	})
+	if err != nil {
+		return err
+	}
+	var stuck []claim
+	works := map[uuid.UUID]bool{}
+	for _, c := range held {
+		w, known := works[c.user]
+		if !known {
+			w = s.QueueAccess.Works(ctx, c.user, p.ID)
+			works[c.user] = w
+		}
+		if !w {
+			stuck = append(stuck, c)
+		}
+	}
+	if len(stuck) == 0 {
+		return nil
+	}
+	type freed struct {
+		number            int
+		agent, unassigned string
+	}
+	var done []freed
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.LockIssueRelations(ctx, "cola:"+p.ID.String()); err != nil {
+			return err
+		}
+		for _, c := range stuck {
+			e, err := q.QueueEntry(ctx, c.issue)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			// Entre la lectura y el cierre pudo soltarse, o tomarlo otro.
+			if e.Holder == "" || e.HolderUser == nil || *e.HolderUser != c.user {
+				continue
+			}
+			why := e.Holder + " ya no puede trabajar en el proyecto"
+			if err := s.keepState(ctx, q, p, c.issue, e, why); err != nil {
+				return err
+			}
+			if err := q.QueueFree(ctx, store.QueueFreeParams{IssueID: c.issue, ReleasedBy: "", Reason: why, Now: queueTime(s.Now())}); err != nil {
+				return err
+			}
+			f := freed{number: int(c.number), agent: e.Holder}
+			if e.HolderAssigned {
+				if f.unassigned, err = queueUnassign(ctx, q, p, f.number, c.issue, e.Holder); err != nil {
+					return err
+				}
+			}
+			done = append(done, f)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range done {
+		s.queueUnassigned(ctx, p, f.number, conv.System, f.unassigned)
+		s.queueMoved(ctx, p, QueueMove{Number: f.number, Kind: MoveTakenBack, Agent: f.agent})
+	}
+	return nil
 }
 
 // splitNames parte la lista «a, b» de QueueList (un nombre no lleva comas); nil si está vacía.

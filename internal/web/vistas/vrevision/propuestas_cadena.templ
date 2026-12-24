@@ -42,7 +42,7 @@ templ propChain(vm vbase.PropVM) {
 			<p class="mut" role="status">{ vm.Cadena.Status }</p>
 		}
 	}
-	if vm.SignedIn && vm.P.State == proposals.StateOpen {
+	if vm.SignedIn && vm.P.State == proposals.StateOpen && !vbase.ReceiveOnly(ctx) {
 		<p><a href={ templ.SafeURL(vm.CV.Proj.Base() + "/propuestas/nueva?sobre=" + strconv.Itoa(vm.P.Number)) }>Proponer encima de esta</a></p>
 	}
 }

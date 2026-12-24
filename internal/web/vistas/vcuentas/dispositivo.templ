@@ -8,8 +8,8 @@ import (
 	"jighub/internal/web/vistas/vbase"
 )
 
-// runnerIsolation es el aviso de que jig aún no encierra lo que un runner ejecuta.
-const runnerIsolation = "El código que prueba un runner todavía no está aislado: córrelo con un usuario del sistema aparte, sin tus claves ni tus archivos."
+// runnerIsolation es el aviso de que jig no encierra lo que un runner ejecuta.
+const runnerIsolation = "Un runner no aísla nada: ejecuta el código del proyecto con todos los permisos del usuario que lo corre. Úsalo en una máquina dedicada, sin tus claves ni tus archivos."
 
 // ---------- /dispositivo ----------
 
@@ -20,7 +20,7 @@ templ DeviceCodePage(vm DeviceCodeVM) {
 				<div>
 					<h1>Conectar una máquina</h1>
 					if vbase.JigUnreachable(ctx) {
-						<p>Trabajar desde tu máquina con <span class="mono">jig</span> llegará pronto. Si ejecutaste <code>{ terminalid.Nombre + " entrar" }</code>, escribe aquí el código que ves en la terminal.</p>
+						<p>{ vbase.NoJigAddress(vm.User) } Si ejecutaste <code>{ terminalid.Nombre + " entrar" }</code>, escribe aquí el código que ves en la terminal.</p>
 					} else {
 						<p>Escribe el código que ves en la terminal donde ejecutaste <code>jig login</code>, <code>jig runner login</code> o <code>{ terminalid.Nombre + " entrar" }</code>.</p>
 					}
@@ -70,7 +70,7 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 						<legend>Proyectos que puede probar</legend>
 						<p class="mut">Este runner ejecutará en tu máquina lo que entren en los proyectos que marques, lo escribas tú o quien tenga permiso en ellos. No atiende a ningún otro.</p>
 						if len(vm.Projects) == 0 {
-							<p class="mut">No administras ningún proyecto: hace falta ser mantenedor o dueño de uno.</p>
+							<p class="mut">No administras ningún proyecto: hace falta ser mantenedor o dueño de uno. { vbase.SignedInAs(vm.Handle) }</p>
 						}
 						<div class="opciones-lista">
 							for _, p := range vm.Projects {
@@ -129,6 +129,7 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 					</p>
 				} else if !vm.Req.Runner {
 					<p class="maq-falta">Todavía no tienes proyectos que marcar. «Todos» no viene marcado porque alcanza también los de organizaciones que te den después: elígelo si quieres que la máquina use los que crees o te den.</p>
+					<p class="maq-falta">Si esperabas ver proyectos, pide acceso a quien los administra. { vbase.SignedInAs(vm.Handle) }</p>
 				}
 				@ssoPendingNote(vm.SSOOrgs, true)
 				<div class="form-acciones">
@@ -187,6 +188,7 @@ templ DeviceDonePage(vm DeviceDoneVM) {
 						<p>Actuará como <span class="mono">{ "@" + vm.As }</span>. Recoge su sesión en unos segundos: vuelve a la terminal.</p>
 						if vm.Empty {
 							<p>Todavía no tienes proyectos. Cuando crees uno o te den acceso, esta máquina lo usará sin repetir <span class="mono">jig login</span>. Si te invitaron a uno, abre el enlace y pulsa Aceptar: crear la cuenta no lo acepta.</p>
+							<p>Si esperabas tener proyectos, comprueba la cuenta: para cambiarla, elige «Salir» en el menú de tu cuenta, entra con la otra y repite la orden en la terminal.</p>
 						}
 						if vm.ReadOnly {
 							<p><strong>Solo puede leer.</strong> La aprobaste sin «Entrar cambios al tronco», así que <span class="mono">jig land</span> fallará. Para cambiarlo, ejecuta otra vez <span class="mono">jig login</span> y deja la casilla marcada.</p>
@@ -215,7 +217,7 @@ templ MachinesPage(vm MachinesVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Máquinas conectadas</h1>
-					<p>Máquinas que entran con <code>jig</code> o con <code>{ terminalid.Nombre }</code>, y runners que verifican. Al revocar se deja de renovar su token; el de <code>jig</code> o el de un runner vale como mucho 5 minutos más y el de la terminal deja de valer al momento.</p>
+					<p>Máquinas que entran con <code>jig</code> o con <code>{ terminalid.Nombre }</code>, y runners que verifican. Al revocar se deja de renovar su token; el de <code>jig</code> o el de un runner vale como mucho 5 minutos más y el de la terminal deja de valer al momento. Revocar una máquina no para a tus agentes ni revoca sus tokens: se paran en <a href="/ajustes/agentes">Ajustes, Agentes</a>.</p>
 				</div>
 				if !vbase.JigUnreachable(ctx) {
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Escribir un código", Icon: "plus", Href: vbase.DevicePath})
@@ -226,7 +228,7 @@ templ MachinesPage(vm MachinesVM) {
 				<h2 id="sesiones-t">Sesiones de jig y de la terminal</h2>
 				if len(vm.Sessions) == 0 {
 					if vbase.JigUnreachable(ctx) {
-						<p class="mut">Ninguna. Conectar una máquina llegará pronto.</p>
+						<p class="mut">Ninguna. { vbase.NoJigAddress(vm.User) }</p>
 					} else {
 						<p class="mut">Ninguna. Se crean al aprobar el código de <code>jig login</code>.</p>
 					}
@@ -283,7 +285,7 @@ templ MachinesPage(vm MachinesVM) {
 				@ui.Flash("aviso", runnerIsolation)
 				if len(vm.Runners) == 0 {
 					if vbase.JigUnreachable(ctx) {
-						<p class="mut">Ninguno. Registrar un runner llegará pronto.</p>
+						<p class="mut">Ninguno. { vbase.NoJigAddress(vm.User) }</p>
 					} else {
 						<p class="mut">Ninguno. Se registran al aprobar el código de <code>jig runner login</code>.</p>
 					}
@@ -308,7 +310,12 @@ templ runnerList(rows []RunnerRow, showOwner bool) {
 			<li class="fila">
 				<div class="fila-id">
 					<div>
-						<b><a href={ templ.SafeURL(RunnerURL(x.ID)) }>{ x.Name }</a></b>
+						if x.Revoked {
+							<b>{ x.Name }</b>
+							<small>Revocado</small>
+						} else {
+							<b><a href={ templ.SafeURL(RunnerURL(x.ID)) }>{ x.Name }</a></b>
+						}
 						<small>{ x.Org }</small>
 						if showOwner {
 							<small>De <span class="mono">{ "@" + x.Owner }</span></small>
@@ -329,11 +336,13 @@ templ runnerList(rows []RunnerRow, showOwner bool) {
 						}
 					</span>
 				</div>
-				<div class="fila-acciones">
-					<form method="post" action={ templ.SafeURL(RunnerURL(x.ID) + "/revocar") }>
-						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Revocar el runner " + x.Name}})
-					</form>
-				</div>
+				if !x.Revoked {
+					<div class="fila-acciones">
+						<form method="post" action={ templ.SafeURL(RunnerURL(x.ID) + "/revocar") }>
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Revocar el runner " + x.Name}})
+						</form>
+					</div>
+				}
 			</li>
 		}
 	</ul>

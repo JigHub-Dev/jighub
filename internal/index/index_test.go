@@ -8,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/dbtest"
 	"jighub/internal/index"
@@ -22,6 +25,11 @@ func fakeLog(t *testing.T, n int) *jigd.Client {
 
 // fakeLogCut es fakeLog que corta: un rango que empieza después de cut (si cut no es 0) falla.
 func fakeLogCut(t *testing.T, n, cut int) *jigd.Client {
+	return fakeLogWith(t, n, cut, nil)
+}
+
+// fakeLogWith deja retocar cada registro antes de servirlo.
+func fakeLogWith(t *testing.T, n, cut int, edit func(tx int, rec map[string]any)) *jigd.Client {
 	t.Helper()
 	dir, _ := os.MkdirTemp("", "jh")
 	t.Cleanup(func() { os.RemoveAll(dir) })
@@ -58,10 +66,14 @@ func fakeLogCut(t *testing.T, n, cut int) *jigd.Client {
 				}
 				recs := []map[string]any{}
 				for tx := to; tx >= from && len(recs) < limit; tx-- {
-					recs = append(recs, map[string]any{
+					rec := map[string]any{
 						"tx": tx, "parent": tx - 1, "agent": "ana", "kind": map[string]any{"type": "land"}, "files": 1,
 						"folder": "f", "motive": "m", "task": "t", "links": 0, "has_notes": false, "time_unix_ms": 1797865682778,
-					})
+					}
+					if edit != nil {
+						edit(tx, rec)
+					}
+					recs = append(recs, rec)
 				}
 				b, _ := json.Marshal(map[string]any{"id": req.ID, "ok": true, "result": map[string]any{"tip": n, "records": recs}})
 				conn.Write(append(b, '\n'))
@@ -127,5 +139,37 @@ func TestRefreshKeepsProgress(t *testing.T) {
 	added, tip, err := index.Refresh(ctx, q, fakeLog(t, 900), p)
 	if err != nil || added != 300 || tip != 900 {
 		t.Fatalf("el resto: añadidos=%d punta=%d err=%v", added, tip, err)
+	}
+}
+
+// `jig push` a un proyecto recién creado sustituye su @1: lo indexado antes no puede quedarse.
+func TestRefreshReplacesFirstAfterPush(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "acme", Name: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "jig", Name: "jig", JigdProject: "jig", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// El @1 del proyecto vacío, con otra hora y otro motivo que el que llega después.
+	if err := q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: p.ID, Tx: 1, Kind: "land", Motive: "proyecto creado",
+		LandedAt: pgtype.Timestamptz{Time: time.UnixMilli(1), Valid: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetIndexState(ctx, store.SetIndexStateParams{ProjectID: p.ID, IndexedTip: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tip := range []int{1, 1} { // la segunda vez ya no hay nada que rehacer
+		if _, _, err := index.Refresh(ctx, q, fakeLog(t, tip), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, err := q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: 1})
+	if err != nil || row.Motive != "m" {
+		t.Fatalf("@1 = %q, %v", row.Motive, err)
 	}
 }

@@ -506,7 +506,8 @@ func TestSSORechazosEnLaWeb(t *testing.T) {
 		if first.Code != 303 || cookieOf(first, auth.CookieName) == nil {
 			t.Fatalf("la primera vez entra: %d", first.Code)
 		}
-		users++ // la primera vez dio de alta a «replay»
+		users++                      // la primera vez dio de alta a «replay»
+		e.srv.ForgetReturnsForTest() // pasados los segundos en que una petición repetida recibe la misma respuesta
 		rechazada(t, e.do(t, "GET", back.RequestURI(), nil, cer), "")
 	})
 	t.Run("el proveedor devuelve un error", func(t *testing.T) {

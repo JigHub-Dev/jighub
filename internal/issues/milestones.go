@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/labels"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
@@ -81,7 +82,7 @@ type MilestoneInput struct {
 
 func (in MilestoneInput) clean() (title, desc string, due pgtype.Date, err error) {
 	title = strings.TrimSpace(in.Title)
-	if n := len([]rune(title)); n < 1 || n > 80 || strings.ContainsAny(title, "\",\r\n\t") {
+	if n := len([]rune(title)); n < 1 || n > 80 || strings.ContainsAny(title, "\",\r\n\t") || !labels.HasVisible(title) {
 		return "", "", due, ErrMilestoneTit
 	}
 	desc = strings.TrimSpace(in.Description)
@@ -199,7 +200,11 @@ func (s *Service) UpdateMilestone(ctx context.Context, p conv.Project, actor con
 			if err != nil {
 				return err
 			}
-			if seen != [2]string{now.Title, now.Description} {
+			// Un formulario devuelve los saltos como CRLF, se hayan guardado como se hayan guardado.
+			lf := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+			// Mandar lo que ya hay (un doble clic) no es un choque.
+			changed := lf(seen[0]) != lf(now.Title) || lf(seen[1]) != lf(now.Description)
+			if changed && (lf(title) != lf(now.Title) || lf(desc) != lf(now.Description)) {
 				return conv.ErrStale
 			}
 		}

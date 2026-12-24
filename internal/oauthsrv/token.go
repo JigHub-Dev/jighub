@@ -35,6 +35,8 @@ type TokenResponse struct {
 	ExpiresIn    int    `json:"expires_in"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	Scope        string `json:"scope"`
+	// account es de quién es la concesión, para contarla.
+	account string
 }
 
 // readForm lee un cuerpo application/x-www-form-urlencoded pequeño (RFC 6749 §3.2). El cuerpo se vuelve a poder leer: r.Form y
@@ -119,6 +121,9 @@ func (s *Service) handleToken(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		writeError(w, e)
 		return
+	}
+	if s.Granted != nil && resp.account != "" {
+		s.Granted(r.Context(), ip, resp.account)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -296,6 +301,7 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 		return zero, serverErr()
 	}
 	accounts.MailPendingApproval(ctx, s.q, grant.ID)
+	resp.account = user.ID.String()
 	return resp, nil
 }
 
@@ -395,6 +401,7 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	if err := tx.Commit(ctx); err != nil {
 		return zero, serverErr()
 	}
+	resp.account = user.ID.String()
 	return resp, nil
 }
 

@@ -53,6 +53,9 @@ func convActor(u store.User) conv.Actor {
 }
 
 func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref vbase.ProjectRef) bool {
+	if (act == authz.ProjectComment || act == authz.ProjectPropose) && vbase.Blocked(ctx, ref.Project.ID) {
+		return false
+	}
 	if a, ok := ctxActor(ctx); ok { // petición con token: vale su alcance, no el de la cuenta entera
 		return s.authz.Can(ctx, a, act, authz.ProjectRes(ref.Project))
 	}
@@ -65,6 +68,7 @@ func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref v
 var flashTexts = map[string][2]string{
 	"vacio":            {"aviso", "Escribe algo antes de enviar."},
 	"largo":            {"aviso", "El texto es demasiado largo."},
+	"imagenes-muchas":  {"aviso", "El texto lleva demasiadas imágenes: como mucho 10. Quita alguna y vuelve a enviarlo."},
 	"etiqueta":         {"aviso", "No se pudo cambiar la etiqueta."},
 	"sin-reparo":       {"aviso", "Ese reparo ya está resuelto o ya no existe."},
 	"sin-hilo":         {"aviso", "Ese hilo ya no existe. Envía tu respuesta como un comentario nuevo."},
@@ -145,6 +149,8 @@ func flashFor(err error) string {
 	switch {
 	case errors.Is(err, conv.ErrEmpty):
 		return "vacio"
+	case errors.Is(err, conv.ErrImages): // antes que ErrTooLong, con el que también coincide
+		return "imagenes-muchas"
 	case errors.Is(err, conv.ErrTooLong):
 		return "largo"
 	case errors.Is(err, proposals.ErrModerated):
@@ -240,10 +246,10 @@ func (s *Server) mayWrite(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if act == authz.ProjectComment || act == authz.ProjectPropose {
 		if blocked, _ := s.com.BlockedInProject(r.Context(), ref.Project.ID, *up); blocked {
 			if wantsJSON(r) {
-				s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad."})
+				s.writeJSON(w, http.StatusForbidden, map[string]string{"error": vbase.BlockedMessage})
 				return r, false
 			}
-			s.avisoSet(w, "peligro", "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad.")
+			s.avisoSet(w, "peligro", vbase.BlockedMessage)
 			http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
 			return r, false
 		}
@@ -323,6 +329,8 @@ type commentIn struct {
 	Cell   int    `json:"cell"`  // celda (cuaderno) o fila (CSV/TSV) comentada, en lugar de line; 0, ninguna
 	// Pending: el comentario por línea queda como pendiente de una revisión por lotes (lote.go): solo su autor lo ve.
 	Pending bool `json:"pending"`
+	// Base: al editar, la revisión del texto que se tenía delante; 0, no se comprueba.
+	Base int `json:"base"`
 }
 
 // wholeFile dice si se comenta un archivo entero: con path y sin línea, rango ni celda.
@@ -587,6 +595,11 @@ func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.deny(w, r, ref)
 		return
 	}
+	if c.SubjectKind == "issue" {
+		if n, err := strconv.Atoi(c.SubjectKey); err == nil && s.movedWrite(w, r, ref, n) {
+			return
+		}
+	}
 	ctx, err := s.textWrite(r.Context(), ref, u, c)
 	if err != nil {
 		s.refuseIssueText(w, r, ref, err)
@@ -594,6 +607,13 @@ func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	r = r.WithContext(ctx)
 	in := s.parseComment(r)
+	// «base» es la revisión que se tenía delante al abrir «Editar»: sobre un texto que ya es otro no se guarda.
+	if in.Base == 0 {
+		in.Base, _ = strconv.Atoi(r.FormValue("base"))
+	}
+	if in.Base > 0 {
+		r = r.WithContext(conv.WithBase(r.Context(), in.Base))
+	}
 	if c.Role == "description" && c.SubjectKind == "proposal" {
 		n, _ := strconv.Atoi(c.SubjectKey)
 		_, err = s.props.Rewrite(r.Context(), ref.Project, u, n, nil, &in.Body) // con sus reglas, no solo las de un texto
@@ -601,6 +621,15 @@ func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref vbase.P
 		err = s.conv.SetDescription(r.Context(), conv.Subject{Project: convProject(ref), Kind: c.SubjectKind, Key: c.SubjectKey}, convActor(u), in.Body)
 	} else {
 		_, err = s.conv.EditComment(r.Context(), c.ID, convActor(u), in.Body)
+	}
+	if errors.Is(err, conv.ErrStale) && !wantsJSON(r) {
+		// Con htmx un 409 no cambia la página: lo escrito sigue en el campo.
+		s.fail(w, r, http.StatusConflict, "El comentario no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+		return
+	}
+	if errors.Is(err, conv.ErrNotFound) && !wantsJSON(r) {
+		s.fail(w, r, http.StatusNotFound, "El comentario no se guardó", "Se borró mientras lo editabas. Si quieres conservar lo que escribiste, cópialo.")
+		return
 	}
 	if err != nil {
 		s.commentFail(w, r, ref, err)
@@ -678,7 +707,11 @@ func (s *Server) deny(w http.ResponseWriter, r *http.Request, ref vbase.ProjectR
 		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "No tienes permiso para hacer eso."})
 		return
 	}
-	s.setFlash(w, "nopuedes")
+	if vbase.Blocked(r.Context(), ref.Project.ID) {
+		s.avisoSet(w, "peligro", vbase.BlockedMessage)
+	} else {
+		s.setFlash(w, "nopuedes")
+	}
 	http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
 }
 
@@ -904,6 +937,13 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 		active, section, label, back = "versiones", "Versiones", c.SubjectKey, ref.Base()+"/versiones/"+c.SubjectKey
 		where, volver = "la versión", "Volver a la versión"
 	}
+	// Las imágenes y adjuntos van con ruta relativa a la página del issue o de la discusión; desde aquí no llevarían a nada.
+	if c.SubjectKind == "issue" || c.SubjectKind == "discussion" {
+		rel := strings.NewReplacer(`="-/imagen/`, `="`+ref.Base()+"/"+active+`/-/imagen/`, `="-/archivo/`, `="`+ref.Base()+"/"+active+`/-/archivo/`)
+		for i := range hist {
+			hist[i].HTML = rel.Replace(hist[i].HTML)
+		}
+	}
 	vm := vrevision.HistoryVM{Page: vbase.Page{Title: "Historial de ediciones", User: up, Proj: &ref, Active: active, Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: section, Href: ref.Base() + "/" + active}, {Label: label, Href: back}, {Label: "Historial"}}},
 		Revisions: hist, Author: c.AuthorName, Description: c.Role == "description", Deleted: c.DeletedAt.Valid, Hidden: hidden, Withheld: withheld, Back: back + "#c-" + c.ID.String(), Where: where, BackLabel: volver,
 		Purged: c.PurgedAt.Valid, CanPurge: right.Can && !withheld, Kept: right.Kept, Right: right, Ask: s.askAbout(), Transferred: transferred && !withheld, Action: ref.Base() + "/comentarios/" + c.ID.String() + "/versiones/",
@@ -943,6 +983,7 @@ type jsonComment struct {
 	Photo    string     `json:"photo,omitempty"`    // dirección de la foto del autor; sin ella, iniciales
 	HTML     string     `json:"html"`
 	Raw      string     `json:"raw"`
+	Rev      int        `json:"rev,omitempty"` // la revisión de Raw: vuelve como «base» al guardar una edición
 	At       string     `json:"at"`
 	Title    string     `json:"title"`
 	Edited   bool       `json:"edited,omitempty"`
@@ -981,7 +1022,7 @@ type jsonThread struct {
 }
 
 func toJSONComment(c conv.Comment, base string) jsonComment {
-	j := jsonComment{ID: c.ID.String(), Author: ui.NombreVisible(c.Author.Name), AuthorID: c.Author.ID, Agent: c.Author.Kind == "agent", HTML: c.HTML, Raw: c.Raw, At: ui.Rel(c.CreatedAt),
+	j := jsonComment{ID: c.ID.String(), Author: ui.NombreVisible(c.Author.Name), AuthorID: c.Author.ID, Agent: c.Author.Kind == "agent", HTML: c.HTML, Raw: c.Raw, Rev: c.Rev, At: ui.Rel(c.CreatedAt),
 		Title: ui.FechaHora(c.CreatedAt.Local()), Edited: c.EditedAt != nil, Deleted: c.Deleted, CanEdit: c.CanEdit, Pending: c.Pending, Hidden: c.Hidden != nil, Mine: c.Mine, Creado: c.CreatedAt}
 	j.CanHistory = c.CanHistory
 	if c.EditedAt != nil {
@@ -1041,7 +1082,7 @@ func (s *Server) viewerOf(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 		actor = actorOf(u)
 	}
 	role, err := s.authz.HasRole(ctx, actor, authz.ProjectRes(ref.Project))
-	return conv.Viewer{UserID: &u.ID, Admin: admin, Moderator: admin && u.Kind != "agent", HasRole: err == nil && role, Member: s.isMember(ctx, ref.Project, u)}
+	return conv.Viewer{UserID: &u.ID, Admin: admin, Moderator: admin && u.Kind != "agent", HasRole: err == nil && role, Member: s.isMember(ctx, ref.Project, u), Frozen: vbase.Blocked(ctx, ref.Project.ID)}
 }
 
 func (s *Server) threadJSONFor(ctx context.Context, ref vbase.ProjectRef, tx uint64, u *store.User, root uuid.UUID) any {

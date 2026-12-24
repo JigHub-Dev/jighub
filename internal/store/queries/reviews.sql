@@ -84,11 +84,13 @@ UPDATE conv_notices SET read_at = now() WHERE request_id = $1 AND read_at IS NUL
 SELECT u.id, u.handle, u.display_name, u.kind, u.responsible_user_id, COALESCE(r.handle, '')::text AS responsible_handle
 FROM users u LEFT JOIN users r ON r.id = u.responsible_user_id
 WHERE u.disabled_at IS NULL
-  -- Se parte de los identificadores de la organización (índices) y no de todas las cuentas del sitio.
+  -- Se parte de los identificadores de la organización y del proyecto (índices) y no de todas las cuentas del sitio.
   AND u.id IN (
-    SELECT m.user_id FROM org_members m WHERE m.org_id = $1
-    UNION ALL SELECT a.id FROM users a WHERE a.responsible_org_id = $1 AND a.kind = 'agent'
-    UNION ALL SELECT a.id FROM org_members m JOIN users a ON a.responsible_user_id = m.user_id AND a.kind = 'agent' WHERE m.org_id = $1)
+    SELECT m.user_id FROM projects p JOIN org_members m ON m.org_id = p.org_id WHERE p.id = sqlc.arg(project_id)::uuid
+    UNION ALL SELECT a.id FROM projects p JOIN users a ON a.responsible_org_id = p.org_id AND a.kind = 'agent' WHERE p.id = sqlc.arg(project_id)::uuid
+    UNION ALL SELECT a.id FROM projects p JOIN org_members m ON m.org_id = p.org_id JOIN users a ON a.responsible_user_id = m.user_id AND a.kind = 'agent' WHERE p.id = sqlc.arg(project_id)::uuid
+    -- Quien tiene acceso directo al proyecto sin ser de la organización.
+    UNION ALL SELECT g.user_id FROM project_roles_live g WHERE g.project_id = sqlc.arg(project_id)::uuid AND g.user_id IS NOT NULL)
 ORDER BY u.kind, u.handle;
 
 -- name: UpsertFileView :exec

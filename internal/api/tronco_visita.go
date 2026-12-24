@@ -50,6 +50,7 @@ func (a *API) trunkVisitGet(w http.ResponseWriter, r *http.Request, c caller) {
 		out.Changes = append(out.Changes, a.changeView(base, rec))
 	}
 	a.markDeclared(r.Context(), p, out.Changes)
+	a.signChanges(r.Context(), p.ID, out.Changes)
 	ok(w, out)
 }
 

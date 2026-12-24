@@ -61,12 +61,18 @@ templ ForkFormView(vm ForkFormVM) {
 					@vbase.ScreenHelp("derivar")
 				</div>
 			</header>
-			if len(vm.Orgs) == 0 {
+			if vm.NoPlace != "" {
+				if vbase.ReceiveOnly(ctx) {
+					@ui.EmptyState("No tienes dónde crearlo", vm.NoPlace, ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir un issue", Href: vm.Ref.Base() + "/issues/nuevo"}))
+				} else {
+					@ui.EmptyState("No tienes dónde crearlo", vm.NoPlace, ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Proponer sin derivar", Href: vm.Ref.Base() + "/propuestas/nueva"}))
+				}
+			} else if len(vm.Orgs) == 0 {
 				@ui.EmptyState("No tienes dónde crearlo", "Lo que no es público solo se deriva dentro de su organización, y ahí necesitas ser mantenedor.", ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
 			} else {
 				<form class="form" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/derivar") } novalidate>
 					@vbase.OrgSelect(vm.Orgs)
-					@ui.TextInput(ui.FieldProps{ID: "d-nombre", Name: "nombre", Label: "Nombre del proyecto de jig", Value: vm.Slug, Required: true, Hint: "Letras minúsculas, números, punto, guion y guion bajo. El nombre del proyecto de jig es único en todo el servidor."})
+					@ui.TextInput(ui.FieldProps{ID: "d-nombre", Name: "nombre", Label: "Nombre del proyecto de jig", Value: vm.Slug, Required: true, Hint: "Letras minúsculas, números, punto, guion y guion bajo. No puede repetirse en la organización donde lo derivas."})
 					@ui.TextInput(ui.FieldProps{ID: "d-titulo", Name: "titulo", Label: "Título", Value: vm.Name, Optional: true})
 					@ui.TextInput(ui.FieldProps{ID: "d-corte", Name: "corte", Label: "Cortar en @N", Value: vm.Tx, Optional: true, Hint: "Vacío: la punta del tronco cuando se copie."})
 					<label class="marca-fila"><input type="checkbox" name="sin_notas"/> <span>No copiar las notas largas de los cambios (cada cambio conserva el hash y el tamaño de las suyas)</span></label>

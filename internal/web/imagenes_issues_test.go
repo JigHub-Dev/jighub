@@ -114,6 +114,12 @@ func TestIssueImagenesPermisos(t *testing.T) {
 		}
 	}
 
+	// En el historial de ediciones la imagen se pide donde existe: la ruta relativa del texto no vale desde esa página.
+	expect(t, w.as(w.carla).cpost(t, "/equipo/jig/comentarios/"+cid+"/editar", url.Values{"body": {"Mira otra vez " + md}}), http.StatusSeeOther)
+	if b := body(w.get(t, "/equipo/jig/comentarios/"+cid+"/historial")); !strings.Contains(b, `src="`+img+`"`) {
+		t.Error("el historial no enseña la imagen")
+	}
+
 	// Oculta por moderación: solo quien modera.
 	expect(t, w.as(w.ana).cpost(t, "/equipo/jig/comentarios/"+cid+"/ocultar", url.Values{"motivo": {"fuera-de-tema"}}), http.StatusSeeOther)
 	w.ve(t, img, nil, http.StatusNotFound)

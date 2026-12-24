@@ -19,6 +19,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -218,7 +219,11 @@ type hit struct {
 // holding son los proyectos de jighub que retienen sobre ese proyecto de jig. Se pregunta con la base abierta a todas las
 // organizaciones: sin la suya en el contexto las políticas no enseñarían nada y el cambio pasaría sin mirarse.
 func (s *Service) holding(ctx context.Context, project string) ([]store.Project, error) {
-	return s.Q.ListHoldingProjects(rls.Maintenance(ctx, "claves: quién retiene lo que va a entrar en jig"), project)
+	holding, err := s.Q.ListHoldingProjects(rls.Maintenance(ctx, "claves: quién retiene lo que va a entrar en jig"), project)
+	if err != nil || len(holding) == 0 || !reglaclaves.For(ctx, s.JD, project).Holds() { // con `[scan]` en jig.toml no se retiene
+		return nil, err
+	}
+	return holding, nil
 }
 
 // CheckLand implementa jigd.Guard: mira el contenido que se va a enviar.

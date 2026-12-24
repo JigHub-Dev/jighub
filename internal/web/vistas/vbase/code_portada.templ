@@ -119,7 +119,16 @@ templ socialActions(v SocialVM) {
 			<input type="hidden" name="volver" value={ v.Back }/>
 			if v.Starred {
 				<input type="hidden" name="accion" value="quitar"/>
-				<button type="submit" class="btn btn-pequeno btn-fantasma btn-estrella" aria-pressed="true" title="Quitar la estrella">
+				<button
+					type="submit"
+					class="btn btn-pequeno btn-fantasma btn-estrella"
+					aria-pressed="true"
+					title="Quitar la estrella"
+					if len(v.StarLists) > 0 {
+						hx-confirm={ unstarConfirm(v.StarLists) }
+						data-aceptar="Quitar la estrella"
+					}
+				>
 					@ui.Icon("star")
 					<span>Destacado</span>
 					<span class="btn-cuenta">{ ItoaC(v.Stars) }</span>

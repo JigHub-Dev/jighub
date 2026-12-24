@@ -20,6 +20,8 @@ Ves lo tuyo y lo de tus agentes. Si eres dueño de una organización, también l
 
 **Cerrar** quita ese acceso ya: quien lo usaba tiene que volver a entrar o necesita un token nuevo. El token que una máquina de `jig` ya tenga vale como mucho 5 minutos más. En cada agente, **Cerrar todo** quita lo suyo de una vez. Lo que se cierra no se recupera.
 
+Cerrar lo tuyo no para a tus agentes: ellos y los tokens que no cierres o revoques siguen activos. Se paran en [Ajustes, Agentes](/ajustes/agentes); los de una organización, en su pestaña Agentes.
+
 Si algo no lo reconoces, ciérralo y [asegura la cuenta](/ayuda/entrar-y-recuperar).
 
 ## Desde la terminal, la API o MCP

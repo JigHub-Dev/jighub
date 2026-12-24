@@ -63,7 +63,7 @@ func (s *Service) publishWithToken(ctx context.Context, c accounts.Caller, org s
 // Git. Sin orden, note dice por qué no se puede.
 func (s *Service) Upload(ctx context.Context, actor authz.Actor, p store.Project) (command, note string) {
 	if s.Remote == "" {
-		return "", "Esta instalación no recibe repositorios por red."
+		return "", "Esta instalación no recibe repositorios por red: eso lo abre quien la administra. Mientras, los archivos se suben con «jh escribir» (en MCP, write_files)."
 	}
 	if need, err := accounts.ReviewRequired(ctx, s.Q, p.JigdProject); err != nil || need {
 		return "", "Ahora no se puede subir un repositorio a este proyecto: exige revisión, y una subida de historia entra sin ella."

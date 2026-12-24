@@ -138,6 +138,7 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", "Vuelve a intentarlo en unos segundos.")
 		return
 	}
+	debajo.Firmar(ctx, s.q, p.ID, out.Changes)
 	vm.Under = &out
 	show()
 }

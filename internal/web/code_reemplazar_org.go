@@ -144,6 +144,7 @@ func (s *Server) replaceOrgPreview(w http.ResponseWriter, r *http.Request, org s
 			continue
 		}
 		row.Tx, row.Files, row.Matches, row.Detail = plan.Tx, len(plan.Files), plan.Matches, plan.Incomplete
+		row.Note = reemplazo.SkippedNote(plan.Skipped, plan.MoreSkipped) // aparte de Detail: no impide proponer
 		query := url.Values{"buscar": {vm.Form.Find}, "nuevo": {vm.Form.With}, "modo": {vm.Form.Mode}, "rutas": {vm.Form.Paths}, "excluir": {vm.Form.Exclude},
 			"en": {strconv.FormatUint(plan.Tx, 10)}} // el diff que se enseña es el de ese @N, el que se propondría
 		if vm.Form.IgnoreCase {

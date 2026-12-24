@@ -26,7 +26,7 @@ import (
 // transferBlockers es lo que se le dice a quien no puede traspasar todavía, por el motivo que da TransferBlocker.
 var transferBlockers = map[string]string{
 	"compartido": "Otra organización de esta instalación tiene registrado el mismo proyecto de jig: no se traspasa mientras sean dos.",
-	"nombre":     "En el destino ese nombre ya está ocupado, o reservado por un proyecto que se traspasó desde allí.",
+	"nombre":     "En el destino ese nombre no está disponible.",
 	"moderacion": "La administración tiene cerrado el proyecto o una de las dos organizaciones: no se traspasa hasta que se levante.",
 	"derivados":  "No es público y tiene copias (derivados), que no pueden quedar en una organización distinta de la de su original.",
 	"paquetes":   "Tiene paquetes publicados. Su dirección lleva la organización, así que todavía no se puede traspasar un proyecto con paquetes.",

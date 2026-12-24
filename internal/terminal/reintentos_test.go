@@ -42,6 +42,8 @@ func TestReintentos(t *testing.T) {
 			[]string{"corte", "ok"}, salidaBien, 2, []time.Duration{time.Second}, "Falló la red", "k-1"},
 		{"escritura cortada", unir, []string{"corte", "ok"}, salidaServidor, 1, nil, "No se sabe si llegó", ""},
 		{"escritura con 429", unir, []string{"429/1", "ok"}, salidaServidor, 1, nil, "Espera 1 s", ""},
+		// El de un límite de peticiones se niega sin atender: se repite cualquiera, aunque pida la ventana entera.
+		{"escritura frenada por el límite", unir, []string{"cupo", "ok"}, salidaBien, 2, []time.Duration{time.Minute}, "más despacio", ""},
 		{"borrado con 503", []string{"api", "/projects/o/p/issues/1", "--metodo", "DELETE"}, []string{"503/1", "ok"}, salidaServidor, 1, nil, "Espera 1 s", ""},
 	}
 	for _, c := range casos {
@@ -53,6 +55,10 @@ func TestReintentos(t *testing.T) {
 			switch paso {
 			case "ok":
 				_, _ = io.WriteString(w, vacia)
+			case "cupo":
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"error":{"code":"rate_limited","message":"Límite.","details":{"scope":"token","limit_per_minute":600}}}`)
 			case "corte":
 				panic(http.ErrAbortHandler)
 			case "ocupado":

@@ -64,7 +64,7 @@ if [ "$modo" = probar ]; then
   prueba="${PGDATABASE:-jighub}_prueba_$$"
   tmp=$(mktemp -d)
   limpiar() {
-    psql -d postgres -c "drop database if exists \"$prueba\" with (force)" >/dev/null 2>&1 || log "OJO: borra a mano la base «$prueba»"
+    psql -d postgres -c "drop database if exists \"$prueba\" with (force)" >/dev/null 2>&1 || log "OJO: borra a mano la base «${prueba}»"
     rm -rf "$tmp"
   }
   trap limpiar EXIT
@@ -184,8 +184,8 @@ fi
 
 if want db && [ -f "$src/jighub.pgdump" ]; then
   db="${PGDATABASE:-jighub}"
-  log "PostgreSQL: se recrea la base «$db» y se restaura (pg_restore --clean no sirve con tablas particionadas)"
-  # En modo cloud las tablas son del rol sin privilegios de la aplicación (docs/DESPLIEGUE.md «Primer arranque en la nube»):
+  log "PostgreSQL: se recrea la base «${db}» y se restaura (pg_restore --clean no sirve con tablas particionadas)"
+  # En modo cloud las tablas son del rol sin privilegios de la aplicación:
   # con BACKUP_APP_ROLE la base y sus objetos se recrean a su nombre, no al del superusuario que restaura.
   owner="${BACKUP_APP_ROLE:-}"
   psql -d postgres -v ON_ERROR_STOP=1 -c "drop database if exists \"$db\" with (force)" -c "create database \"$db\"${owner:+ owner \"$owner\"}"

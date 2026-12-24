@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
 	"jighub/internal/tope"
@@ -114,7 +115,11 @@ func (a *API) externalDefinitions(w http.ResponseWriter, r *http.Request, c call
 			a.t.IndexSymbols(r.Context(), x.ID, x.Tx)
 		}
 	}
-	okDiff(w, externalDefinitionsView(res))
+	out := externalDefinitionsView(res)
+	for i, d := range res.Found { // una definición de la respuesta por cada una hallada, en su orden
+		a.signSymbols(rls.WithOrg(r.Context(), d.OrgID), d.ID, out.Definitions[i].LastChange)
+	}
+	okDiff(w, out)
 }
 
 func externalDefinitionsView(res usos.Definitions) externalDefinitionsJSON {

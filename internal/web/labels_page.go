@@ -35,10 +35,11 @@ func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
 		return
 	}
+	open := !ref.Project.ArchivedAt.Valid // un archivado no ofrece formularios que luego rechaza
 	vm := vbase.LabelsVM{Page: pg, Labels: list, Swatches: Swatches, OrgName: ref.Org.Name,
-		CanEdit:    s.can(ctx, u, authz.ProjectSettings, ref),
-		CanAdd:     s.can(ctx, u, authz.ProjectSettings, ref) || s.can(ctx, u, authz.ProjectLand, ref),
-		CanEditOrg: s.authz.Can(ctx, actorOf(u), authz.OrgSettings, authz.OrgRes(ref.Org.ID)),
+		CanEdit:    open && s.can(ctx, u, authz.ProjectSettings, ref),
+		CanAdd:     open && (s.can(ctx, u, authz.ProjectSettings, ref) || s.can(ctx, u, authz.ProjectLand, ref)),
+		CanEditOrg: open && s.authz.Can(ctx, actorOf(u), authz.OrgSettings, authz.OrgRes(ref.Org.ID)),
 		Prefill:    labels.Input{Name: strings.TrimSpace(r.URL.Query().Get("nombre")), Color: vbase.FirstNonEmpty(r.URL.Query().Get("color"), Swatches[5]), Description: strings.TrimSpace(r.URL.Query().Get("descripcion"))},
 		PrefillOrg: r.URL.Query().Get("organizacion") == "1",
 	}
@@ -144,6 +145,12 @@ func (s *Server) labelEdit(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			s.deny(w, r, ref) // cambiar el nombre es de quien mantiene
 			return
 		}
+	}
+	current, err := s.labels.Effective(r.Context(), convProject(ref))
+	if at := slices.IndexFunc(current, func(l labels.Label) bool { return l.ID == id }); err == nil && at >= 0 &&
+		changedMeanwhile(r, map[string]string{"nombre": current[at].Name, "descripcion": current[at].Description}) {
+		s.fail(w, r, http.StatusConflict, "La etiqueta no se guardó", "Alguien la cambió mientras la editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+		return
 	}
 	l, err := s.labels.Update(r.Context(), convProject(ref), id, in)
 	if err != nil {

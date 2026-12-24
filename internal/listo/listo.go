@@ -18,6 +18,7 @@ import (
 
 	"jighub/internal/atasco"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/congelacion"
 	"jighub/internal/conv"
 	"jighub/internal/horario"
@@ -831,6 +832,6 @@ func machineItem(online, registered, waiting int) (Item, bool) {
 
 // line deja un texto ajeno en una línea y sin caracteres que no se ven.
 func line(s string) string {
-	s, _ = issues.VisibleLine(s)
+	s, _ = issues.VisibleLine(claves.Redact(s)) // antes de recortar: media clave ya no se reconoce
 	return strings.Join(strings.Fields(s), " ")
 }

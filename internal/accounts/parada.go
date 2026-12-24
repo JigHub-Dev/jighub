@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/store"
 )
 
@@ -44,7 +45,7 @@ func haltReason(reason string) (string, error) {
 	if utf8.RuneCountInString(reason) > MaxPauseReason {
 		return "", invalid("El motivo admite hasta %d caracteres.", MaxPauseReason)
 	}
-	return reason, nil
+	return redactReason(reason), nil
 }
 
 // webOnly es la regla de reanudar: una persona con su sesión en la web.
@@ -253,4 +254,13 @@ func (s *Service) ResumeAgents(ctx context.Context, c Caller) ([]string, error) 
 		resumed = append(resumed, a.Handle)
 	}
 	return resumed, nil
+}
+
+// redactReason tapa las claves del motivo de una parada o una pausa sin pasarse del tope de la columna.
+func redactReason(reason string) string {
+	out := claves.Redact(reason)
+	if r := []rune(out); len(r) > MaxPauseReason {
+		return string(r[:MaxPauseReason])
+	}
+	return out
 }

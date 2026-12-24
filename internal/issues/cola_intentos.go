@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -106,7 +107,7 @@ func attemptText(s string, max int, tooLong error) (string, bool, error) {
 	if utf8.RuneCountInString(clean) > max {
 		return "", false, tooLong
 	}
-	return clean, hidden, nil
+	return redactCap(clean, max), hidden, nil
 }
 
 // Attempts son los últimos intentos del issue, del más antiguo al más nuevo. Los permisos los decide quien llama.
@@ -131,8 +132,8 @@ func attemptsOf(ctx context.Context, q store.Querier, project, issue uuid.UUID) 
 	}
 	out := make([]Attempt, len(rows))
 	for k, r := range rows { // llegan del más nuevo al más antiguo
-		out[len(rows)-1-k] = Attempt{ID: r.ID, Erased: r.Erased, N: int(r.Total) - k, Agent: r.Agent, By: r.WrittenHandle, Outcome: r.Outcome, Tried: r.Tried,
-			Why: r.Why, Relay: r.Relay, Remaining: r.Remaining, Where: r.JigWhere, Hidden: r.Hidden, TakenAt: r.TakenAt.Time, EndedAt: r.EndedAt.Time}
+		out[len(rows)-1-k] = Attempt{ID: r.ID, Erased: r.Erased, N: int(r.Total) - k, Agent: r.Agent, By: r.WrittenHandle, Outcome: r.Outcome, Tried: claves.Redact(r.Tried),
+			Why: claves.Redact(r.Why), Relay: r.Relay, Remaining: claves.Redact(r.Remaining), Where: claves.Redact(r.JigWhere), Hidden: r.Hidden, TakenAt: r.TakenAt.Time, EndedAt: r.EndedAt.Time}
 	}
 	return out, nil
 }

@@ -9,17 +9,18 @@ import (
 	"jighub/internal/store"
 )
 
-// Una persona y sus agentes gastan del mismo cupo.
+// Cada token y cada agente tienen su cupo, y todos juntos no pasan del techo de la cuenta: otro token no lo sube.
 func TestRitmoDelResponsable(t *testing.T) {
 	f := setup(t)
-	lim := api.New(api.Deps{Q: f.q, Authz: authz.New(f.q), Tokens: f.tok, BaseURL: "https://x", TokenPerMinute: 2})
+	lim := api.New(api.Deps{Q: f.q, Authz: authz.New(f.q), Tokens: f.tok, BaseURL: "https://x", TokenPerMinute: 2, AccountPerMinute: 3})
 	ana := f.token(t, f.ana, f.ana, authz.UserRead)
 	bot := f.token(t, f.bot, f.ana, authz.UserRead)
+	otro := f.token(t, f.ana, f.ana, authz.UserRead)
 	f.h = lim
 	for i, c := range []struct {
 		tok  string
 		want int
-	}{{ana, 200}, {bot, 200}, {bot, 429}, {ana, 429}} {
+	}{{ana, 200}, {ana, 200}, {ana, 429}, {bot, 200}, {bot, 429}, {otro, 429}} {
 		if code, _, _, _ := f.get("/api/v1/user", c.tok); code != c.want {
 			t.Fatalf("petición %d: %d, se esperaba %d", i, code, c.want)
 		}

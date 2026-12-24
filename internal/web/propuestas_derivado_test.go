@@ -63,6 +63,13 @@ func TestProponerEligiendoElDerivadoYActualizar(t *testing.T) {
 	expect(t, e.get(t, derivedOne+".patch"), 200, "a.go")
 }
 
+// Un derivado recién hecho no tiene nada que proponer, y se dice así, no como un rango mal escrito.
+func TestProponerDesdeUnDerivadoSinCambiosLoDice(t *testing.T) {
+	e := newDeriveEnv(t)
+	fork := e.forked(t, "3")
+	expect(t, e.cpost(t, derivedList, derivedForm(fork.ID.String())), 422, "No hay nada que proponer", "después de @3")
+}
+
 func TestElDerivadoAjenoNoSirveParaActualizar(t *testing.T) {
 	e, fork := privateFork(t)
 	ctx := context.Background()

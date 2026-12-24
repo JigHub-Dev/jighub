@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -266,7 +267,7 @@ func (s *Service) AddErrand(ctx context.Context, p conv.Project, t ErrandTarget,
 }
 
 func errandFrom(r store.ErrandListRow) Errand {
-	e := Errand{ID: r.ID, ProjectID: r.ProjectID, Account: r.Account, AccountName: r.AccountHandle, Agent: r.Agent, Text: r.Body,
+	e := Errand{ID: r.ID, ProjectID: r.ProjectID, Account: r.Account, AccountName: r.AccountHandle, Agent: r.Agent, Text: claves.Redact(r.Body),
 		Hidden: r.Hidden, Author: r.Author, By: r.AuthorName, Relation: r.Relation, ViaToken: r.ViaToken, CreatedAt: r.CreatedAt.Time,
 		ExpiresAt: r.ExpiresAt.Time, DeliveredAt: r.DeliveredAt.Time, ReadAt: r.ReadAt.Time}
 	if r.IssueNumber != nil {

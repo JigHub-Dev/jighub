@@ -54,15 +54,19 @@ func (s *session) closeSession(ctx context.Context, in closeSessionInput) (strin
 	if err := s.call(ctx, http.MethodDelete, "/api/v1/user/sessions/"+url.PathEscape(kind)+"/"+url.PathEscape(id), nil, nil); err != nil {
 		return "", err
 	}
+	if s.c.pr.Actor.IsHuman() {
+		return "Cerrada. Eso no para a tus agentes: los tokens que no cierres siguen activos (se paran en /ajustes/agentes).", nil
+	}
 	return "Cerrada.", nil
 }
 
 func (s *session) closeAllSessions(ctx context.Context, in closeAllSessionsInput) (string, error) {
 	var got struct {
-		Closed int `json:"closed"`
+		Closed int    `json:"closed"`
+		Note   string `json:"note"`
 	}
 	if err := s.post(ctx, "/api/v1/user/sessions/close-all", in, &got); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Cerradas: %d.", got.Closed), nil
+	return strings.TrimSpace(fmt.Sprintf("Cerradas: %d. %s", got.Closed, got.Note)), nil
 }

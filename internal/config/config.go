@@ -242,7 +242,7 @@ type Config struct {
 	// APIOrgPerMinute (JIGHUB_API_ORG_PER_MINUTE, solo cloud) es el tope por organización de /api/v1; 0, sin tope.
 	APIOrgPerMinute int
 	// OrgAgentsPerMinute (JIGHUB_ORG_AGENTS_PER_MINUTE) son las peticiones por minuto a la API y /mcp que comparten los agentes
-	// de cada organización; uno solo puede llevarse la mitad. Por defecto 600 en `cloud` y 6000 en `single`. 0: sin tope.
+	// de cada organización; uno solo puede llevarse la mitad. Por defecto 6000. 0: sin tope.
 	OrgAgentsPerMinute int
 }
 
@@ -382,7 +382,7 @@ func FromEnv() (Config, error) {
 		NotesPerHour:             int(getInt("JIGHUB_INCIDENT_NOTES_PER_HOUR", cloudOnly(mode, 60))),
 		NotesPerDay:              int(getInt("JIGHUB_INCIDENT_NOTES_PER_DAY", cloudOnly(mode, 300))),
 
-		OrgAgentsPerMinute: int(getInt("JIGHUB_ORG_AGENTS_PER_MINUTE", defaultOrgAgentsPerMinute(mode))),
+		OrgAgentsPerMinute: int(getInt("JIGHUB_ORG_AGENTS_PER_MINUTE", defaultOrgAgentsPerMinute)),
 	}
 	for _, sw := range []struct {
 		key string
@@ -685,12 +685,9 @@ func joinEnvErrs() error {
 	return fmt.Errorf("hay variables mal escritas; corrígelas, o quítalas para usar el valor por omisión:\n%w", errors.Join(errs...))
 }
 
-func defaultOrgAgentsPerMinute(mode Mode) int64 {
-	if mode == ModeCloud {
-		return 600
-	}
-	return 6000
-}
+// defaultOrgAgentsPerMinute es el cupo común de los agentes de una organización: el mismo techo que el de una cuenta, para
+// que un enjambre de 50 (unas 900 por minuto) quepa de sobra.
+const defaultOrgAgentsPerMinute = 6000
 
 func defaultAgentsPerPerson(mode Mode) int64 {
 	if mode == ModeCloud {

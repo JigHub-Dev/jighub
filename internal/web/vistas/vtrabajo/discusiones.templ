@@ -489,7 +489,9 @@ templ DiscussionView_(vm vbase.DiscussionVM) {
 				} else if !vm.LoggedIn {
 					<p class="composer-nota"><a href="/entrar">Entra</a> para responder.</p>
 				} else {
-					<p class="mut">Tu rol o un bloqueo en este proyecto no permite participar.</p>
+					if !vbase.Blocked(ctx, vm.Ref.Project.ID) {
+						<p class="mut">Tu rol o un bloqueo en este proyecto no permite participar.</p>
+					}
 				}
 				@discussionSubscriptionPanel(vm)
 				if vm.LoggedIn {

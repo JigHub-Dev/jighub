@@ -94,7 +94,11 @@ func (s *Service) ToMerge(ctx context.Context, p store.Project, pr Proposal, who
 		add(MergeNeed{Key: "state", State: NeedDone, Title: fmt.Sprintf("Ya entró al tronco como @%d", pr.MergedTx)})
 		return out, nil
 	case StateClosed:
-		add(MergeNeed{Key: "state", State: NeedBlocked, Title: "Está cerrada sin unir", Who: whoAuthor, Action: "Reábrela."})
+		n := MergeNeed{Key: "state", State: NeedBlocked, Title: "Está cerrada sin unir", Who: whoAuthor, Action: "Reábrela."}
+		if s.TakesNew(ctx, p) != nil { // solo recibe: reabrirla se niega
+			n.Detail, n.Who, n.Action = authz.ReceiveOnlyPhrase, "quien mantiene el origen", "Lleva el cambio al origen: aquí no se puede reabrir."
+		}
+		add(n)
 		return out, nil
 	}
 	byName := map[string]Check{}
@@ -173,7 +177,7 @@ func (s *Service) ToMerge(ctx context.Context, p store.Project, pr Proposal, who
 		switch err := s.titleSeen(ctx, p, pr, ""); {
 		case errors.Is(err, ErrTitleChanged):
 			add(MergeNeed{Key: "title", State: NeedMissing, Optional: true, Title: "Revisa el título antes de unir", Detail: err.Error(),
-				Who: "quien la una", Action: "Al unir, manda en `title` el título que revisaste."})
+				Who: "quien la una", Action: "Comprueba que sea el que quieres en la historia. La web ya lo manda al unir; en jh va en `--titulo` y en la API en `title`."})
 		case err != nil:
 			return out, err
 		}
@@ -300,7 +304,7 @@ func needApplies(byName map[string]Check, pr Proposal, add func(MergeNeed)) {
 // needVerification sale de la verificación previa del tronco corto. Mientras no falle, no impide unir a mano.
 func needVerification(byName map[string]Check, pr Proposal, add func(MergeNeed)) {
 	c, ok := byName["verde"]
-	if !ok {
+	if !ok || strings.Contains(c.Detail, authz.ReceiveOnlyPhrase) { // solo recibe: no hay resultado que esperar ni nada que unir
 		return
 	}
 	n := MergeNeed{Key: "verification", Title: c.Title, Detail: c.Detail}
@@ -309,8 +313,14 @@ func needVerification(byName map[string]Check, pr Proposal, add func(MergeNeed))
 		n.State = NeedDone
 	case "fail":
 		n.State, n.Who, n.Action = NeedBlocked, "@"+pr.Author.Handle, "Arregla lo que falla y sube una versión nueva."
+	case "info": // nadie la está probando: no hay resultado que esperar
+		n.State, n.Optional, n.Action = NeedMissing, true, "Se puede unir sin él."
 	default:
 		n.State, n.Optional, n.Action = NeedMissing, true, "Espera el resultado; se puede unir sin él."
+		// Nadie la prueba, o no correrá hasta que alguien lo apruebe (otro punto de la lista): no hay qué esperar.
+		if strings.Contains(c.Detail, jigd.NadiePrueba) || strings.Contains(c.Detail, noTrunkRole) {
+			n.Action = "Se puede unir sin él."
+		}
 	}
 	add(n)
 }
@@ -342,7 +352,7 @@ func (s *Service) needReview(ctx context.Context, p store.Project, pr Proposal, 
 		case who.User.Kind == "agent":
 			n.Detail += " Un agente no puede unir por encima de ellos, tampoco con motivo."
 		case who.CanLand && errors.As(err, &ask):
-			n.Action += " O únela igualmente diciendo por qué (`override_reason`)."
+			n.Action += " O únela igualmente diciendo por qué (en jh, `--motivo`; en la API, `override_reason`)."
 		}
 	}
 	add(n)
@@ -352,6 +362,11 @@ func (s *Service) needReview(ctx context.Context, p store.Project, pr Proposal, 
 // needOpenDoor es si el tronco (y la cuenta) admiten cambios ahora: congelado u horario.
 func (s *Service) needOpenDoor(ctx context.Context, p store.Project, who Asker, add func(MergeNeed)) {
 	why := who.Gate
+	if why == authz.ReceiveOnlyPhrase { // no es un freno que se levante: esperar o pedir que «abran» no sirve
+		add(MergeNeed{Key: "frozen", State: NeedBlocked, Title: "Aquí no se puede unir: el proyecto solo recibe", Detail: why,
+			Who: "quien mantiene el origen", Action: "Lleva el cambio al origen y cierra la propuesta."})
+		return
+	}
 	if why == "" {
 		err := s.thaw(ctx, p)
 		var shut *jigd.ClosedGate

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
 )
@@ -63,11 +64,24 @@ func (p AgentLine) Says() string {
 	return "Dice: «" + p.Line + "»"
 }
 
+// bareSubagent es ErrQueueAgent diciendo cómo se nombra un subagente.
+type bareSubagent struct{ own, asked string }
+
+func (e bareSubagent) Error() string {
+	return "«" + e.asked + "» no es tu nombre: un subagente tuyo lleva el tuyo delante, «" + e.own + "/" + e.asked + "»"
+}
+
+func (bareSubagent) Unwrap() error { return ErrQueueAgent }
+
 // ProgressWriter decide con qué nombre habla quien llama: las reglas de la cola (QueueTaker) y, además, el subagente de un
 // nombre suyo («sesión/subagente»), que es como lo llama jig.
 func (s *Service) ProgressWriter(ctx context.Context, actor conv.Actor, owner uuid.UUID, asked string) (Taker, error) {
 	root, sub, nested := strings.Cut(strings.TrimPrefix(strings.TrimSpace(asked), "@"), "/")
 	t, err := s.QueueTaker(ctx, actor, owner, root)
+	// A un agente solo se le niega un nombre que no es el suyo: lo corriente es que sea el de un subagente sin el suyo delante.
+	if errors.Is(err, ErrQueueAgent) && !nested && actor.Kind == "agent" && agentName.MatchString(root) {
+		return t, bareSubagent{actor.Name, root}
+	}
 	if err != nil || !nested {
 		return t, err
 	}
@@ -166,7 +180,7 @@ func (s *Service) LiveProgress(ctx context.Context, project uuid.UUID) ([]AgentL
 	}
 	out := make([]AgentLine, len(rows))
 	for k, r := range rows {
-		out[k] = AgentLine{Account: r.Account, AccountName: r.AccountHandle, Agent: r.Agent, Line: r.Line, Stuck: r.Stuck, Hidden: r.Hidden,
+		out[k] = AgentLine{Account: r.Account, AccountName: r.AccountHandle, Agent: r.Agent, Line: claves.Redact(r.Line), Stuck: r.Stuck, Hidden: r.Hidden,
 			At: r.SaidAt.Time, ExpiresAt: r.ExpiresAt.Time, StuckSince: r.StuckSince.Time}
 	}
 	return out, nil

@@ -14,13 +14,15 @@ func RemoteSteps(site, server, page, jigdProject string) []Step {
 			Note: "Añade la línea a ~/.zshrc o ~/.bashrc para no repetirla."},
 		{Title: "Entra desde tu equipo", Command: "jig login " + server,
 			Note: "Te da un código que apruebas aquí, en «Conectar una máquina» (/dispositivo). Deja marcado «Entrar cambios al tronco». " +
-				"Un agente no puede aprobarlo: le pasa el código a quien responde por él, que en «En nombre de» elige el agente."},
+				"Un agente no puede aprobarlo: le pasa el código a quien responde por él, que en «En nombre de» elige el agente. " +
+				"Con un certificado propio de tu empresa, si jig no se fía, repite con --ca <archivo> (el certificado de su autoridad, " +
+				"que te da quien administra): queda guardado para las demás órdenes."},
 	}
 	if jigdProject == "" {
 		return steps
 	}
 	return append(steps,
-		Step{Title: "Trae el proyecto", Command: "jig clone " + cloneTarget(site, server, page, jigdProject),
+		Step{Title: "Trae el proyecto", Command: "jig clone " + cloneTarget(server, jigdProject),
 			Note: "Una vez por proyecto. Guarda una copia dentro de ~/.jig: en la carpeta donde estás no aparece nada. " +
 				"Si dice que no existe o que no tienes acceso, te falta un rol en el proyecto: si te invitaron, abre el enlace y pulsa Aceptar; si no, pídelo a quien lo mantiene."},
 		Step{Title: "Pide una carpeta para la tarea y entra en ella",
@@ -35,23 +37,23 @@ func RemoteSteps(site, server, page, jigdProject string) []Step {
 		Step{Title: "Libera la carpeta al terminar", Command: "jig release"})
 }
 
+// ByNet cambia las órdenes de quien trabaja en la máquina de jigd por las de cualquier otra: con jig abierto por red valen en
+// las dos, y en una instalación con contenedores son las únicas.
+func (g *Guide) ByNet(site, server, page, jigdProject string) {
+	g.Work = RemoteSteps(site, server, page, jigdProject)
+	if g.Config != nil {
+		g.Config.Steps[0].Command = "jig --server " + server + " --project " + jigdProject + " start \"jig.toml inicial\""
+	}
+}
+
 // CloneCommand es la orden que copia un proyecto a la máquina de quien la pega.
 func CloneCommand(site, server, page, jigdProject string) string {
-	return "jig clone " + cloneTarget(site, server, page, jigdProject)
+	return "jig clone " + cloneTarget(server, jigdProject)
 }
 
-// cloneTarget es lo que se le da a `jig clone` (jig @191): la dirección de la página del proyecto, a la que jig le pregunta
-// `/.well-known/jig-project`. Con jigd en otro origen, jig no seguiría esa respuesta hasta él: se le da la dirección de jigd
-// con el nombre que el proyecto tiene allí.
-func cloneTarget(site, server, page, jigdProject string) string {
-	if sameOrigin(site, server) {
-		return server + page
-	}
+// cloneTarget es lo que se le da a `jig clone`: la dirección de jigd con el nombre que el proyecto tiene allí. No va la de la
+// página (`/organización/proyecto`): jig le pregunta a jighub cómo se llama y, si su sesión es anterior al proyecto, no la renueva
+// ante ese «no existe» (jig @545). Con el nombre, jigd la renueva y un proyecto recién creado se clona a la primera.
+func cloneTarget(server, jigdProject string) string {
 	return server + "/" + jigdProject
-}
-
-// sameOrigin compara dos direcciones https sin ruta como lo hace jig: sin distinguir mayúsculas y con `:443` por omisión.
-func sameOrigin(a, b string) bool {
-	origin := func(u string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimRight(u, "/")), ":443") }
-	return origin(a) == origin(b)
 }

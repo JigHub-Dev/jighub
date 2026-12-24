@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/autoria"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/jigd"
@@ -232,6 +233,17 @@ func (c *changes) newID(ref trunkRef) int64 {
 	return id
 }
 
+// declaredKind: lo subido con jig se guarda como `import`, pero en una versión es un cambio o una reversión.
+func declaredKind(r store.TrunkIndex) store.TrunkIndex {
+	if r.DeclaredAt.Valid {
+		r.Kind = "land"
+		if r.OfTx != nil {
+			r.Kind = "revert"
+		}
+	}
+	return r
+}
+
 // gather lee los registros de un span.
 func (s *Service) gather(ctx context.Context, p store.Project, sp span) (changes, error) {
 	c := changes{own: map[int64]trunkRef{}, shipped: map[int64]bool{}, brought: map[int64]bool{}, dropped: map[int64]trunkRef{}}
@@ -239,7 +251,7 @@ func (s *Service) gather(ctx context.Context, p store.Project, sp span) (changes
 	add := func(r store.TrunkIndex) {
 		if !seen[r.Tx] {
 			seen[r.Tx] = true
-			c.rows = append(c.rows, r)
+			c.rows = append(c.rows, declaredKind(r))
 		}
 	}
 	// El seguimiento de injertos se arma una vez y solo si hay un tronco de versión de por medio.
@@ -337,6 +349,9 @@ func (s *Service) gather(ctx context.Context, p store.Project, sp span) (changes
 			c.shipped[*r.OfTx] = c.had(*r.OfTx)
 		}
 	}
+	// Lo unido desde una propuesta se cuenta a quien la propuso. Lo de un tronco de versión lleva un número negativo.
+	autoria.Firmar(ctx, s.q, p.ID, c.rows, func(r *store.TrunkIndex) uint64 { return uint64(max(r.Tx, 0)) },
+		func(r *store.TrunkIndex, f autoria.Firma) { r.Agent = f.Autor })
 	return c, c.hadErr
 }
 

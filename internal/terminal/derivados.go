@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/firmado"
 	"jighub/internal/terminalid"
 )
 
@@ -66,6 +67,7 @@ func (p *peticion) proyectoPorTraer() error {
 			Tx     uint64 `json:"tx"`
 			Agent  string `json:"agent"`
 			Motive string `json:"motive"`
+			firmado.Otros
 		} `json:"changes"`
 		Files []struct {
 			Path string `json:"path"`
@@ -85,7 +87,7 @@ func (p *peticion) proyectoPorTraer() error {
 		}
 		p.di("De @%d a @%d:", v.From, v.To)
 		for _, c := range v.Changes {
-			p.di("  @%d %s: %s", c.Tx, linea(c.Agent), linea(c.Motive))
+			p.di("  @%d %s: %s", c.Tx, linea(c.Junto(c.Agent)), linea(c.Motive))
 		}
 		for _, f := range v.Files {
 			p.di("  %s %s", linea(f.Op), linea(f.Path))

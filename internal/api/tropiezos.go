@@ -206,6 +206,10 @@ func (a *API) cutResolve(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusForbidden, "forbidden", "Se da también fuera de este proyecto: lo marca como resuelto quien administra el servidor de jig.")
 		return
 	}
+	if a.t.JD.PastTip(ctx, p.JigdProject, in.Change) {
+		fail(w, http.StatusUnprocessableEntity, "invalid", badChange)
+		return
+	}
 	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: c.actor.Handle})
 	ctx, cancel := jigd.Uncut(ctx) // jig puede dar el corte por resuelto aunque se corte la petición, y tiene que constar
 	defer cancel()

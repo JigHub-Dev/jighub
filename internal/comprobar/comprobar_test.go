@@ -46,6 +46,7 @@ func TestAjustes(t *testing.T) {
 	}{
 		{"completos", func(*config.Config, *notify.MailConfig) {}, comprobar.Bien, "https://jighub.ejemplo.test"},
 		{"dirección local", func(c *config.Config, _ *notify.MailConfig) { c.BaseURL = "http://localhost:8080" }, comprobar.Aviso, "local"},
+		{"dirección IP", func(c *config.Config, _ *notify.MailConfig) { c.BaseURL = "https://192.168.1.10" }, comprobar.Aviso, "passkeys"},
 		{"sin https", func(c *config.Config, _ *notify.MailConfig) { c.BaseURL = "http://jighub.ejemplo.test" }, comprobar.Mal, "https"},
 		{"sin proxy declarado", func(c *config.Config, _ *notify.MailConfig) { c.TrustedProxies = nil }, comprobar.Aviso, "proxy"},
 		{"modo desarrollo a la vista", func(c *config.Config, _ *notify.MailConfig) { c.Dev = true }, comprobar.Mal, "JIGHUB_DEV"},

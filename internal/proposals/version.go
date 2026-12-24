@@ -37,7 +37,7 @@ func (e *ErrVersionChanged) Error() string {
 	if e.Upload {
 		return msg + fmt.Sprintf(" Rehaz el cambio sobre la versión %d y súbelo diciendo que parte de ella.", e.Current)
 	}
-	return msg + " Revisa la versión de ahora en «Archivos» y vuelve a pulsar."
+	return msg + " Mira la versión de ahora (en la web, en «Archivos») y repite con ella."
 }
 
 // Unwrap la hace un fallo que se enseña tal cual (IsUserError).

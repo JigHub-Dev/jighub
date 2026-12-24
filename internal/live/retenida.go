@@ -1,0 +1,73 @@
+package live
+
+// Avisos de las reversiones retenidas: lo que el verificador sospecha y deja a una persona (jigd.Held).
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"strings"
+
+	"jighub/internal/enclaro"
+	"jighub/internal/jigd"
+	"jighub/internal/notify"
+	"jighub/internal/store"
+)
+
+// heldNotices avisa una vez de cada cambio retenido que sigue en rojo y cierra los avisos de los demás. Solo vuelve a mirar
+// cuando cambia cuáles son; si algo falla, lo repite en la pasada siguiente.
+func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projState, held []jigd.Held) {
+	var open []jigd.Held
+	var keep []string
+	for _, h := range held {
+		if h.StillRed {
+			open, keep = append(open, h), append(keep, heldSubject(h))
+		}
+	}
+	sig := strings.Join(keep, ",")
+	if st.held != nil && *st.held == sig {
+		return
+	}
+	ok := true
+	for _, h := range open {
+		n := "@" + strconv.FormatUint(h.Tx, 10)
+		human := ""
+		if rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(h.Tx)}); err == nil && rec.Human != nil {
+			human = *rec.Human
+		}
+		body := "El verificador sospecha de este cambio y no lo revierte solo."
+		if len(h.Tests) > 0 {
+			body += " Falla: " + strings.Join(h.Tests, ", ")
+		}
+		if err := w.Hub.HeldRevert(ctx, notify.Event{
+			Project: p, OrgSlug: w.orgSlug(p), Tx: h.Tx, Actor: h.Agent, Subject: heldSubject(h),
+			Title: heldTitle(h, n, w.fullName(p)), Body: short(body, 280), Href: w.base(p) + "/verificacion",
+		}, human); err != nil {
+			slog.Warn("vivo: aviso de reversión retenida", "proyecto", p.Slug, "cambio", n, "error", err)
+			ok = false
+		}
+	}
+	if err := w.Hub.ResolveHeldExcept(ctx, p, keep); err != nil {
+		slog.Warn("vivo: avisos de reversiones retenidas sin cerrar", "proyecto", p.Slug, "error", err)
+		ok = false
+	}
+	if ok {
+		st.held = &sig
+	}
+}
+
+// heldSubject es otro cuando lo ya revertido vuelve: el aviso de antes de revertirlo no vale y este se manda.
+func heldSubject(h jigd.Held) string {
+	if h.RevertedBy == 0 {
+		return notify.HeldSubject(h.Tx)
+	}
+	return notify.HeldSubject(h.Tx) + " por @" + strconv.FormatUint(h.BackBy, 10)
+}
+
+// heldTitle va sin rutas: el aviso sale también por correo.
+func heldTitle(h jigd.Held, n, project string) string {
+	if back := enclaro.Volvio(h.RevertedBy, h.BackBy, nil, nil); back != "" {
+		return n + " de " + project + " " + back
+	}
+	return n + " sin revertir en " + project + ": decide si se deshace"
+}

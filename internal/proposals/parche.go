@@ -3,7 +3,11 @@ package proposals
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
+
+	"jighub/internal/jigd"
+	"jighub/internal/mensaje"
 )
 
 // Patch arma el diff de una versión con las cabeceras de git: lo entienden `git apply`, `git am` y «pegar un parche». cs son las
@@ -53,6 +57,19 @@ func patchPath(prefix, path string) string {
 		return prefix + path + "\t"
 	}
 	return prefix + path
+}
+
+// PatchMailOfChange es PatchMail para un cambio del tronco, con la ficha que da jigd: el índice de jighub puede no tenerlo
+// todavía recién entrado y no guarda los de otros troncos. Sin ficha (nil) queda solo el @N.
+func PatchMailOfChange(tx uint64, rec *jigd.Record) string {
+	pr := Proposal{Title: "@" + strconv.FormatUint(tx, 10)}
+	if rec != nil {
+		pr.Title, pr.CreatedAt, pr.Author.Handle = mensaje.Titulo(rec.ListedMotive()), rec.Time(), rec.Agent
+		if rec.Human != nil && *rec.Human != "" {
+			pr.Author.Handle = *rec.Human
+		}
+	}
+	return PatchMail(pr)
 }
 
 // PatchMail es la cabecera de correo que `git am` necesita delante del diff para crear el commit con el título y el nombre de

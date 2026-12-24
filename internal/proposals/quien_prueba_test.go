@@ -68,6 +68,16 @@ func TestLaPromesaDePruebasSoloConQuienPruebe(t *testing.T) {
 			t.Errorf("sin quien pruebe hay que decirlo: %s", got)
 		}
 	}
+	// Sin tronco todavía tampoco queda «pendiente»: «qué falta» mandaría esperar un resultado que no va a llegar.
+	if cs, err := svc.Checks(e.ctx, e.p, borrador); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, c := range cs {
+			if c.Name == "verde" && c.State != "info" {
+				t.Errorf("sin quien pruebe: %+v", c)
+			}
+		}
+	}
 
 	// Una máquina asignada y apagada desde anoche no es «nadie»; vista hace más de una semana, sí.
 	var runner string

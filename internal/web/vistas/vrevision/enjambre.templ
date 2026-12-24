@@ -19,9 +19,9 @@ import (
 // Va FUERA del contenedor que reemplaza: los atributos hx-* se heredan, y si el contenedor llevara hx-get/hx-target, los enlaces
 // de dentro (que htmx «boostea») heredarían ese destino y pintarían la página entera dentro de él.
 // emptySwarm no nombra órdenes de jig mientras no se pueda conectar una máquina.
-func emptySwarm(unreachable bool) string {
+func emptySwarm(unreachable bool, noAddress string) string {
 	if unreachable {
-		return "Aquí se ve quién está trabajando, en qué tarea y con qué archivos. Trabajar desde tu máquina llegará pronto."
+		return "Aquí se ve quién está trabajando, en qué tarea y con qué archivos. " + noAddress
 	}
 	return "Cuando un agente empiece una tarea con «jig start», aparece aquí con la tarea, desde cuándo y los archivos que lleva."
 }
@@ -88,7 +88,7 @@ templ SwarmLive(vm SwarmVM) {
 				@swarmHot(vm)
 			}
 			if len(vm.Cards) == 0 {
-				@ui.EmptyState("Nadie está trabajando ahora", emptySwarm(vbase.JigUnreachable(ctx)), nil)
+				@ui.EmptyState("Nadie está trabajando ahora", emptySwarm(vbase.JigUnreachable(ctx), vbase.NoJigAddress(vm.User)), nil)
 			} else if len(vm.Cards) >= compactFrom {
 				@swarmRows(vm)
 			} else {
@@ -140,7 +140,7 @@ templ swarmRows(vm SwarmVM) {
 						@ui.Agent(c.Agent)
 						<span class="fila-tarea">
 							if c.Task != "" {
-								{ c.Task }
+								{ ui.NombreVisible(c.Task) }
 							} else {
 								<span class="mut">sin tarea declarada</span>
 							}
@@ -356,7 +356,7 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 		</header>
 		<p class="tarjeta-tarea">
 			if c.Task != "" {
-				{ c.Task }
+				{ ui.NombreVisible(c.Task) }
 			} else {
 				<span class="mut">sin tarea declarada</span>
 			}
@@ -372,7 +372,7 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 					Lo lanzó la carpeta <span class="mono">{ c.Parent }</span>, que ya no está ocupada.
 				}
 				if c.Subtask != "" {
-					{ " Subtarea: " + c.Subtask }
+					{ " Subtarea: " + ui.NombreVisible(c.Subtask) }
 				}
 			</p>
 		}
@@ -406,7 +406,7 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 				<p class="mut">{ Plural2(c.Draft, "archivo en el borrador", "archivos en el borrador") }: { vbase.Burbuja(c.Draft) }</p>
 				<ul class="rutas" role="list">
 					for _, p := range c.Paths {
-						<li class="mono">{ p }</li>
+						<li class="mono">{ ui.NombreVisible(p) }</li>
 					}
 					if c.PathsMore > 0 {
 						<li class="mut">… y { vbase.Burbuja(c.PathsMore) } más</li>

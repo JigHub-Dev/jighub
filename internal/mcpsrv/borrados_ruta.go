@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"jighub/internal/firmado"
 )
 
 // deleted_files: qué archivos ya no están y por qué. Es GET …/deleted-files, con sus permisos.
@@ -48,6 +50,7 @@ func (s *session) deletedFiles(ctx context.Context, in deletedFilesInput) (strin
 			Agent   string `json:"agent"`
 			Motive  string `json:"motive"`
 			MovedTo string `json:"moved_to"`
+			firmado.Otros
 		} `json:"data"`
 		NextCursor string `json:"next_cursor"`
 	}
@@ -66,7 +69,7 @@ func (s *session) deletedFiles(ctx context.Context, in deletedFilesInput) (strin
 		if f.MovedTo != "" {
 			moved = ", movido a " + t.path(f.MovedTo)
 		}
-		t.line("- %s: borrado en @%d%s, estaba en @%d. %s: %s", t.path(f.Path), f.Tx, moved, f.LastRef, t.inline(f.Agent, 80), t.inline(f.Motive, 200))
+		t.line("- %s: borrado en @%d%s, estaba en @%d. %s: %s", t.path(f.Path), f.Tx, moved, f.LastRef, t.inline(f.Junto(f.Agent), 200), t.inline(f.Motive, 200))
 	}
 	t.close()
 	if d.NextCursor != "" {

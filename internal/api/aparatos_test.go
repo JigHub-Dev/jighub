@@ -162,7 +162,7 @@ func TestSesionesYAparatosSoloLosPropios(t *testing.T) {
 		t.Fatalf("el agente cierra todo lo de su responsable: %d %v", code, obj)
 	}
 	other := m.token(t, m.bot, m.ana, authz.ProjectRead, authz.UserRead)
-	if code, obj, _ := m.send("POST", route+"/close-all", bot, `{}`); code != http.StatusOK || obj["closed"].(float64) != 2 {
+	if code, obj, _ := m.send("POST", route+"/close-all", bot, `{}`); code != http.StatusOK || obj["closed"].(float64) != 2 || obj["note"] != nil {
 		t.Fatalf("el agente cierra lo suyo: %d %v", code, obj)
 	}
 	if works(other) || !works(bot) || alive("sessions", botWeb) || !works(ana) || !alive("sessions", anaWeb) || !works(orgBotToken) {
@@ -174,8 +174,12 @@ func TestSesionesYAparatosSoloLosPropios(t *testing.T) {
 	if code, obj, _ := m.send("DELETE", route+"/web/"+botWeb2, ana, ""); code != http.StatusNoContent || alive("sessions", botWeb2) {
 		t.Fatalf("cerrar la del agente: %d %v", code, obj)
 	}
-	if code, obj, _ := m.send("POST", route+"/close-all", ana, `{}`); code != http.StatusOK {
+	code, obj, _ := m.send("POST", route+"/close-all", ana, `{}`)
+	if code != http.StatusOK {
 		t.Fatalf("cerrar todo: %d %v", code, obj)
+	}
+	if note, _ := obj["note"].(string); !strings.Contains(note, "siguen activos") || !strings.Contains(note, "/ajustes/agentes") {
+		t.Fatalf("no dice que los agentes siguen: %v", obj)
 	}
 	if !works(ana) || works(plain) || alive("sessions", anaWeb) || alive("oauth_grants", anaJh) || !works(bot) || !works(beto) {
 		t.Fatal("cerrar todo lo propio: quedó algo abierto o se llevó lo que no era")

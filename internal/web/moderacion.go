@@ -78,7 +78,13 @@ func (s *Server) readReport(w http.ResponseWriter, r *http.Request) (reason, det
 	if err := r.ParseForm(); err != nil {
 		return "", "", false
 	}
-	return r.PostFormValue("motivo"), r.PostFormValue("detalle"), true
+	return r.PostFormValue("motivo"), formText(r, "detalle"), true
+}
+
+// formText lee un campo de varias líneas. El navegador manda CR LF y para su maxlength cada salto cuenta uno: se deja en LF
+// antes de contar, para no rechazar ni cortar un texto que el campo dejó escribir.
+func formText(r *http.Request, k string) string {
+	return strings.ReplaceAll(r.PostFormValue(k), "\r\n", "\n")
 }
 
 func (s *Server) reportUserForm(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -643,7 +649,7 @@ func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref vb
 	if level == "" {
 		level = community.StepBlock
 	}
-	sn, err := s.com.Sanction(ctx, community.SanctionInput{ProjectID: ref.Project.ID, By: *u, Target: target, Level: level, Duration: formVal(r, "plazo"), Note: vbase.FirstNonEmpty(formVal(r, "nota"), formVal(r, "motivo"))})
+	sn, err := s.com.Sanction(ctx, community.SanctionInput{ProjectID: ref.Project.ID, By: *u, Target: target, Level: level, Duration: formVal(r, "plazo"), Note: vbase.FirstNonEmpty(strings.TrimSpace(formText(r, "nota")), formVal(r, "motivo"))})
 	if err != nil {
 		s.finish(w, r, to, comErr(err), "")
 		return

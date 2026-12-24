@@ -35,6 +35,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/notify"
+	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
@@ -216,6 +217,8 @@ type Proposal struct {
 	MilestoneID uuid.UUID
 	// SourceGone: traía un cambio de otro proyecto que ya se borró (entonces Source es nil).
 	SourceGone bool
+	// AlreadyOpen: solo en lo que devuelve Create: ya estaba abierta y no se abrió otra (repetida.go).
+	AlreadyOpen bool
 	// SplitPart: es una parte de una repartida y Source es el rango entero, no solo lo suyo (repartir.go).
 	SplitPart bool
 	CreatedAt time.Time
@@ -340,6 +343,8 @@ type Input struct {
 	// Applying: el parche se va a aplicar (quizá al tronco, sin propuesta); solo cambia lo que se le dice a la persona.
 	Applying bool
 
+	released     bool       // solo al crear: sale de la cola de primera contribución, aprobada por una persona (retenidas.go)
+	keep         *kept      // en una revisión desde un derivado: lo escrito en la propuesta que hay que conservar (conservar.go)
 	under        []Proposal // las de debajo sin entrar, sobre las que se calcula
 	onLatest     bool       // en una revisión: sobre la versión actual de la de abajo, no sobre la de antes
 	unstack      bool       // en una revisión: deja de ir encima de otra
@@ -490,7 +495,11 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 	switch {
 	case in.Source != nil:
 		if ts, err = s.fromSource(ctx, p, base, *in.Source); err == nil {
-			err = brakeSecrets(WithSecretsAllowed(ctx, in.AllowSecrets), sourceEdits(ts))
+			rule := reglaclaves.For(ctx, s.jig, p.JigdProject)
+			err = brakeSecrets(WithSecretsAllowed(ctx, in.AllowSecrets), rule, sourceEdits(rule, ts))
+		}
+		if err == nil && in.keep != nil { // después del freno: lo de la propuesta ya pasó por él al escribirse
+			ts, err = s.keepEdits(ctx, p, base, in.keep, ts)
 		}
 	case strings.TrimSpace(in.Patch) != "":
 		ts, err = s.fromPatch(WithSecretsAllowed(ctx, in.AllowSecrets), p, base, in.Patch)
@@ -629,6 +638,7 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 	var out []target
 	var edits []SecretEdit
 	var read budget
+	rule := reglaclaves.For(ctx, s.jig, p.JigdProject)
 	leaves := map[string]bool{} // lo que el parche quita o mueve: su sitio queda libre
 	for _, fp := range fps {
 		switch fp.Op {
@@ -684,7 +694,7 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 			}
 			t.op, t.next = "modify", []byte(next)
 			// El freno sobre las líneas del parche no ve que cambia el cuerpo de una clave: hace falta el archivo de antes.
-			if !udiff.BlockedName(fp.Path) { // a esos los rechaza checkPaths, con su porqué
+			if !rule.Blocks(fp.Path) { // a esos los rechaza checkPaths, con su porqué
 				edits = append(edits, SecretEdit{Path: fp.Path, Old: cur, New: t.next})
 			}
 			if fp.Op == "rename" {
@@ -708,7 +718,7 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 			out = append(out, target{path: fp.OldPath, op: "delete", base: cur, baseExists: exists})
 		}
 	}
-	if err := brakeSecrets(ctx, edits); err != nil {
+	if err := brakeSecrets(ctx, rule, edits); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -858,8 +868,11 @@ func openCountOfOrgAgents(ctx context.Context, q store.Querier, p store.Project,
 	return total, nil
 }
 
-// Create guarda una propuesta nueva con su primera versión.
+// Create guarda una propuesta nueva con su primera versión. Repetir una abierta la devuelve (Proposal.AlreadyOpen; repetida.go).
 func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in Input) (Proposal, error) {
+	if err := s.TakesNew(ctx, p); err != nil {
+		return Proposal{}, err
+	}
 	if err := s.braked(ctx, p, u.ID, u.Kind); err != nil {
 		return Proposal{}, err
 	}
@@ -886,8 +899,20 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 	if len(in.Body) > conv.MaxBody {
 		return Proposal{}, badField(campoerr.Dato{Field: "body", Expected: "bytes", Max: conv.MaxBody}, "La descripción admite hasta %d KiB.", conv.MaxBody>>10)
 	}
-	if err := s.checkPolicy(ctx, p, u); err != nil {
+	if err := s.mayStillPropose(ctx, p, u); err != nil {
 		return Proposal{}, err
+	}
+	// Repetir una abierta no abre nada: habiendo alguna del mismo origen, el cupo de abiertas se mira solo al guardar.
+	var twins []store.Proposal
+	if !in.released {
+		if twins, err = sameOrigin(ctx, s.q, p, u, in, title); err != nil {
+			return Proposal{}, err
+		}
+	}
+	if len(twins) == 0 {
+		if err := s.openFits(ctx, s.q, p, u, s.openCap(ctx, p, u)); err != nil {
+			return Proposal{}, err
+		}
 	}
 	if s.community != nil { // «exige issue aceptada» del interruptor del proyecto (comunidad/policy.go)
 		if err := s.community.CheckProposalIssue(ctx, p, u, title+"\n"+in.Body); err != nil {
@@ -936,9 +961,21 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		return Proposal{}, err
 	}
 	var row store.Proposal
+	var again *store.Proposal
 	err = s.keep(ctx, pay, "", changes, s.capped(ctx, who, true, func(ctx context.Context, q store.Querier) error {
 		if err := q.LockProposalLimit(ctx, who.account); err != nil {
 			return err
+		}
+		// Con el candado de la cuenta: de dos aperturas iguales a la vez, la segunda ve la primera.
+		if !in.released {
+			old, err := s.repeated(ctx, q, p, u, in, title, changes)
+			if err != nil {
+				return err
+			}
+			if old != nil {
+				again = old
+				return errRepeated
+			}
 		}
 		if err := s.openFits(ctx, q, p, u, open); err != nil {
 			return err
@@ -983,6 +1020,9 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		// Si sale de la cola, su fila se cierra en esta misma transacción: no se abre dos veces.
 		return s.conv.MarkReleased(ctx, strconv.Itoa(n))
 	}))
+	if errors.Is(err, errRepeated) {
+		return s.already(ctx, p, u, *again, in, title)
+	}
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -1095,6 +1135,9 @@ func (s *Service) insertRevision(ctx context.Context, q store.Querier, row store
 
 // AddRevision sube una versión nueva de una propuesta abierta (por ejemplo rehecha contra la punta). La conversación se conserva.
 func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User, number int, in Input) (Proposal, error) {
+	if err := s.TakesNew(ctx, p); err != nil {
+		return Proposal{}, err
+	}
 	if err := s.braked(ctx, p, u.ID, u.Kind); err != nil {
 		return Proposal{}, err
 	}
@@ -1170,9 +1213,17 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 			return Proposal{}, fail("#%d ya entró como @%d: pon al día #%d (o súbela desde @%d o posterior).", low.Number, low.MergedTx, number, low.MergedTx)
 		}
 	}
+	if in.Source != nil {
+		if in.keep, err = s.editsToKeep(ctx, cur, *in.Source); err != nil {
+			return Proposal{}, err
+		}
+	}
 	changes, base, err := s.Prepare(ctx, p, in)
 	if err != nil {
 		return Proposal{}, err
+	}
+	if in.keep != nil {
+		in.Note = noteKept(in.Note, in.keep.paths)
 	}
 	if in.Source != nil {
 		var authors []string
@@ -1339,6 +1390,9 @@ type rebaseOpts struct {
 }
 
 func (s *Service) rebase(ctx context.Context, p store.Project, u store.User, number, version int, opts rebaseOpts) (Proposal, error) {
+	if err := s.TakesNew(ctx, p); err != nil { // antes de «ya está al día» y de leer de jig
+		return Proposal{}, err
+	}
 	ctx, release, err := s.reserveChangeOf(ctx, p, number)
 	if err != nil {
 		return Proposal{}, err

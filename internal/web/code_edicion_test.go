@@ -23,6 +23,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"jighub/internal/auth"
 	"jighub/internal/config"
 	"jighub/internal/dbtest"
@@ -50,7 +51,10 @@ type edToy struct {
 	reverts  []map[string]any // los `revert` recibidos, sin contar ensayos (revertir_test.go)
 	noRevert bool             // un jigd sin la operación `revert`
 	linked   bool             // enlazado por `jig push`: `push_state` da su origen
+	v308     bool             // sabe desenlazar: `push_state` trae `unlinked` y hay `push_unlink`
+	unlinked bool             // ya desenlazado
 	hold     bool             // `land` retiene el cambio en una zona protegida (retener)
+	warnings []any            // los avisos con que entra cada `land`
 	used     int64            // bytes que `usage` dice que ocupa el proyecto (code_subir_test.go)
 	quota    int64            // el tope que puso `project_quota`
 	grows    int64            // lo que ocupa de más cada `land`, que así respeta el tope (subida_tope_test.go)
@@ -245,10 +249,24 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 	case "projects":
 		return map[string]any{"projects": []string{"jig"}}, nil
 	case "push_state":
+		out := map[string]any{"linked_origin": nil}
 		if j.linked {
-			return map[string]any{"linked_origin": "otro"}, nil
+			out["linked_origin"] = "otro"
 		}
-		return map[string]any{"linked_origin": nil}, nil
+		if j.v308 {
+			out["unlinked"] = j.unlinked
+		}
+		return out, nil
+	case "push_unlink":
+		if !j.v308 || !j.linked || args["confirm"] != args["project"] {
+			return nil, &jigd.Error{Code: "Conflict", Message: "no"}
+		}
+		j.unlinked = true
+		return map[string]any{"project": "jig", "unlinked": true}, nil
+	case "project_info":
+		if j.v308 {
+			return map[string]any{"project": "jig"}, nil
+		}
 	case "approval_policy": // sin zonas: nada que avisar
 		return map[string]any{"project": "jig", "enabled": false, "zones": []any{}}, nil
 	case "usage":
@@ -495,7 +513,7 @@ func (j *edToy) land(args map[string]any) (any, *jigd.Error) {
 	agent, _ := args["agent"].(string)
 	motive, _ := args["motive"].(string)
 	tx := j.push(agent, motive, next)
-	return map[string]any{"landed": true, "tx": tx, "parent": tx - 1}, nil
+	return map[string]any{"landed": true, "tx": tx, "parent": tx - 1, "warnings": j.warnings}, nil
 }
 
 func (j *edToy) mode(p string) string {
@@ -547,9 +565,13 @@ func (j *edToy) client(t *testing.T) *jigd.Client {
 }
 
 // newEdEnv arranca jighub contra el juguete y entra como ana, dueña de la organización (puede entrar cambios al tronco).
-func newEdEnv(t *testing.T) (*env, *edToy) {
+// antes prepara la base antes de montar el servidor, que guarda un rato lo que lee de ella.
+func newEdEnv(t *testing.T, antes ...func(*pgxpool.Pool)) (*env, *edToy) {
 	t.Helper()
 	pool := dbtest.Pool(t)
+	for _, f := range antes {
+		f(pool)
+	}
 	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}
 	toy := newEdToy(t)
 	srv, err := web.New(context.Background(), cfg, pool, toy.client(t))
@@ -844,9 +866,9 @@ func TestEdicionRechazaBinarios(t *testing.T) {
 	// Abrir un binario en el editor se niega con el motivo.
 	expect(t, e.get(t, "/equipo/jig/editar/logo.png"), 422, "No se puede editar como texto", "binario")
 
-	// Guardar texto con bytes nulos también.
+	// Guardar texto con bytes nulos también: lo para antes la capa que no deja entrar lo que no es texto (400).
 	f := edForm("guardar", 2, edHash(edA2), "a.go", "a.go", "package a\x00\n", "m")
-	expect(t, e.postForm(t, "/equipo/jig/editar", f), 422, "binario")
+	expect(t, e.postForm(t, "/equipo/jig/editar", f), 400, "binario")
 	edNoCambio(t, toy, 2)
 	if n := toy.lands(); n != 0 {
 		t.Errorf("no debe llegar a jig: %d land", n)

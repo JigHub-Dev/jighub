@@ -367,6 +367,30 @@ func (x *contextRun) describe(selected []string) {
 		}
 		x.pack.Files = append(x.pack.Files, out)
 	}
+	x.sign()
+}
+
+// sign pone de autor, en lo unido desde una propuesta, a quien la propuso (firma.go).
+func (x *contextRun) sign() {
+	var changes []*contexto.Change
+	for i := range x.pack.Files {
+		f := &x.pack.Files[i]
+		if f.LastChange != nil {
+			changes = append(changes, f.LastChange)
+		}
+		for j := range f.History {
+			changes = append(changes, &f.History[j])
+		}
+	}
+	signed := make([]signedJSON, len(changes))
+	rows := make([]int, len(changes))
+	for i := range rows {
+		rows[i] = i
+	}
+	signRows(x.ctx, x.a, x.p.ID, rows, func(i *int) shown { return shown{changes[*i].Tx, &changes[*i].Agent, &changes[*i].Motive, &signed[*i]} })
+	for i, c := range changes {
+		c.Otros = signed[i].Otros
+	}
 }
 
 // outline pone las definiciones del archivo: primero las que casan y luego las demás, en su orden.

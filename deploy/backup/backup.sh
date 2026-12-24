@@ -3,7 +3,7 @@
 # (secret.key y claves) y archivos S3 (RustFS local). Cada respaldo es una carpeta autónoma con MANIFEST.sha256.
 # Lo que no cambió desde el respaldo anterior (blobs de jigd, versiones publicadas, paquetes, S3) se guarda una sola vez: es un
 # enlace duro al mismo archivo. Cada carpeta sigue entera y se restaura, se copia o se borra sola. Un enlace duro no protege de un
-# archivo dañado en el disco: lo comparten las copias que lo tienen (la de otra máquina, no: docs/DESPLIEGUE.md). Nada escribe
+# archivo dañado en el disco: lo comparten las copias que lo tienen (la de otra máquina, no). Nada escribe
 # encima de un archivo de un respaldo.
 #   backup.sh loop       espera a BACKUP_HORA (UTC, por omisión 03:17) y respalda cada día; el comando por omisión del contenedor
 #   backup.sh once       un respaldo ahora

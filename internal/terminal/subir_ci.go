@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -31,6 +32,12 @@ var (
 
 // reintentoCanje es cuánto se espera para pedir otra vez un token que no se pudo renovar.
 const reintentoCanje = 15 * time.Second
+
+// Ante un 503 en el canje: cuántas veces se repite y cuánto se espera en total como mucho.
+const (
+	esperasCanje    = 4
+	topeEsperaCanje = 45 * time.Second
+)
 
 // tokenDelEntorno lee el token y lo quita del entorno antes de que se arranque ningún otro programa.
 func (p *peticion) tokenDelEntorno() (string, error) {
@@ -134,7 +141,30 @@ type canje struct {
 	clave                ed25519.PrivateKey
 }
 
+// pide canjea el token y, si el servidor no puede atender (503), espera lo que diga su Retry-After y repite: el canje solo
+// emite un token de minutos, así que repetirlo no duplica nada. Cada envío lleva su prueba, porque la anterior pudo quedar
+// gastada. La renovación corre sin reintentos en el contexto: ella ya repite a su ritmo.
 func (c canje) pide(ctx context.Context) (tokenOAuth, *respuesta, error) {
+	con := reintentosDe(ctx)
+	var esperado time.Duration
+	for esperas := 0; ; esperas++ {
+		t, r, err := c.pideUnaVez(ctx)
+		if err != nil || r.estado != http.StatusServiceUnavailable || con.dormir == nil || esperas >= esperasCanje {
+			return t, r, err
+		}
+		espera, porque := pideEsperar(r, true)
+		if porque == "" || esperado+espera > topeEsperaCanje {
+			return t, r, nil
+		}
+		esperado += espera
+		fmt.Fprintf(con.aviso, "%s: se repite en %d s.\n", porque, int(espera/time.Second))
+		if err := con.dormir(ctx, espera); err != nil {
+			return t, nil, err
+		}
+	}
+}
+
+func (c canje) pideUnaVez(ctx context.Context) (tokenOAuth, *respuesta, error) {
 	var t tokenOAuth
 	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:token-exchange"}, "subject_token": {c.largo},
 		"subject_token_type": {"urn:ietf:params:oauth:token-type:access_token"}, "scope": {c.alcance}}
@@ -167,7 +197,12 @@ func errorDeCanje(r *respuesta, t tokenOAuth) error {
 	if r.estado == http.StatusOK {
 		return fallo(salidaServidor, "El servidor no dio un token para jig. ¿Está su jighub al día?")
 	}
-	return errorOAuth(r, t)
+	f := errorOAuth(r, t)
+	if r.estado == http.StatusServiceUnavailable {
+		f.msg += "\nSin el token para jig no se arrancó y no cambió nada: repite la misma orden dentro de un rato. Si sigue igual, " +
+			"avisa a quien administra la instalación."
+	}
+	return f
 }
 
 // ponerEnEntorno pone esas variables a este proceso, y con él a jig; lo que devuelve las deja como estaban.

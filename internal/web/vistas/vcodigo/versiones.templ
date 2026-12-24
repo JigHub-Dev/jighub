@@ -105,7 +105,9 @@ templ RelListView(vm RelListVM) {
 					}
 				</div>
 			</header>
-			@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
+			if vm.Status != nil {
+				@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
+			}
 			if len(vm.Items) == 0 {
 				@ui.EmptyState("Todavía no hay versiones", "Cuando el tronco llegue a un punto que valga la pena nombrar, crea una versión: queda fija en ese @N, con sus notas y sus archivos descargables.", nil)
 			} else {
@@ -651,6 +653,7 @@ templ relSummaryBox(sum releases.Summary, c SummaryCtx, title string) {
 									<a class="mono" href={ templ.SafeURL(RelTxHref(c.ProjBase, it.Trunk, it.Tx)) }>{ releases.TxRef(it.Trunk, it.Tx) }</a>
 									<span class="rel-motivo">{ it.Motive }</span>
 									@ui.Agent(it.Agent)
+									@relDeclared(it)
 									for _, l := range it.Labels {
 										<span class="pill">{ l }</span>
 									}
@@ -678,6 +681,7 @@ templ relSummaryBox(sum releases.Summary, c SummaryCtx, title string) {
 								<a class="mono" href={ templ.SafeURL(RelTxHref(c.ProjBase, it.Trunk, it.Tx)) }>{ releases.TxRef(it.Trunk, it.Tx) }</a>
 								<span class="rel-motivo">{ it.Motive }</span>
 								@ui.Agent(it.Agent)
+								@relDeclared(it)
 								<span class="mut">deshecho en <a class="mono" href={ templ.SafeURL(RelTxHref(c.ProjBase, it.UndoneByTrunk, it.UndoneBy)) }>{ releases.TxRef(it.UndoneByTrunk, it.UndoneBy) }</a></span>
 							</li>
 						}
@@ -686,6 +690,16 @@ templ relSummaryBox(sum releases.Summary, c SummaryCtx, title string) {
 			}
 		</div>
 	</section>
+}
+
+// relDeclared dice que el cambio se subió con jig, con su fecha del origen.
+templ relDeclared(it releases.Item) {
+	if it.Declared {
+		<span class="mut">declarado</span>
+		if it.At != nil {
+			@ui.TimeEl(*it.At)
+		}
+	}
 }
 
 func relChoiceLabel(c releases.Release) string {

@@ -49,12 +49,13 @@ var pendientesDeAgente = map[string]string{}
 // de la organización.
 type mundo struct {
 	*fixture
-	t   *testing.T
-	bot string // token del agente
-	ana string // token de quien responde por él
-	com *community.Service
-	dep *deployments.Service
-	pkg *packages.Service
+	t        *testing.T
+	bot      string // token del agente
+	abiertas int    // propuestas que abrió propuesta(): cada una con su título, o sería la misma
+	ana      string // token de quien responde por él
+	com      *community.Service
+	dep      *deployments.Service
+	pkg      *packages.Service
 }
 
 // llama hace la petición y falla si no contesta want (0: cualquier 2xx). Un 403 porque al token le falta un permiso no prueba
@@ -502,11 +503,12 @@ func analisisDeAgente(m *mundo) {
 	m.llama(m.bot, "POST", proy+"/analysis/findings/dismiss", fmt.Sprintf(`{"ids":["%v"],"reason":"estorba"}`, found[0].(map[string]any)["id"]), 403)
 }
 
-// propuesta abre una de beto y devuelve su dirección.
+// propuesta abre una de beto, distinta cada vez, y devuelve su dirección.
 func (m *mundo) propuesta() string {
 	m.t.Helper()
 	beto := m.token(m.t, m.beto, m.beto, authz.ProjectRead, authz.ProjectPropose)
-	o := m.llama(beto, "POST", proy+"/proposals", `{"title":"Una guía","files":[{"path":"docs/guia.md","content":"x\n"}]}`, 0)
+	m.abiertas++
+	o := m.llama(beto, "POST", proy+"/proposals", fmt.Sprintf(`{"title":"Una guía %d","files":[{"path":"docs/guia.md","content":"x\n"}]}`, m.abiertas), 0)
 	return proy + "/proposals/" + num(o)
 }
 

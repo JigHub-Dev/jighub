@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -380,4 +381,26 @@ func TestWaitersDoNotInheritTheFirstError(t *testing.T) {
 	if err := <-second; err != nil {
 		t.Errorf("quien esperaba heredó el fallo: %v", err)
 	}
+}
+
+// El recorrido del árbol es un trabajo masivo: si jig está ocupado espera y sigue, no falla.
+func TestWalkWaitsWhenJigIsAtItsLimit(t *testing.T) {
+	var tries atomic.Int64
+	s, err := Walk(context.Background(), topado{&tries}, "jig", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Files) != 1 || tries.Load() != 2 {
+		t.Fatalf("archivos %d, intentos %d", len(s.Files), tries.Load())
+	}
+}
+
+type topado struct{ tries *atomic.Int64 }
+
+func (a topado) Tree(context.Context, string, uint64, string) (jigd.Tree, error) {
+	if a.tries.Add(1) == 1 {
+		return jigd.Tree{}, &jigd.Error{Code: "Busy", Message: "al tope"}
+	}
+	h := "aa"
+	return jigd.Tree{Tx: 1, Entries: []jigd.TreeEntry{{Name: "a.go", Path: "a.go", Kind: "file", Hash: &h, Size: 1}}}, nil
 }

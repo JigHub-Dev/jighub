@@ -63,7 +63,7 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 					{ " " }
 					<a href={ templ.SafeURL(commentURL(vm, c, "historial")) }>Ver el texto en el historial</a>
 				}
-				if c.Mine && c.DeletedBy != c.Author.Name {
+				if c.Mine && c.DeletedBy != c.Author.Name && !vm.ProjectArchived() {
 					{ " " }
 					<a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a>
 				}
@@ -71,7 +71,11 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 		} else if c.Hidden != nil && !vm.X.Conv.Moderator {
 			<p class="com-cuerpo mut com-oculto-aviso">@ui.Icon("eye-off")<span>Comentario oculto por moderación.</span></p>
 			if c.Mine {
-				<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a> · <a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a></p>
+				<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a>
+					if !vm.ProjectArchived() {
+						· <a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a>
+					}
+				</p>
 			}
 		} else if c.Hidden != nil {
 			@hiddenForModerator(vm, c, "Comentario oculto por moderación")
@@ -153,7 +157,7 @@ templ CommentMenu(vm vbase.ChangeVM, c conv.Comment, label, anchor string) {
 
 // offerReport: con cuenta se reporta lo que escribió otra persona. Las discusiones ya traen el suyo en extra.
 func offerReport(vm vbase.ChangeVM, c conv.Comment) bool {
-	return vm.User != nil && !c.Mine && !c.Pending && !c.Deleted && c.Author.Kind != "system" && vm.ExtraV(c) == nil
+	return vm.User != nil && !vm.ProjectArchived() && !c.Mine && !c.Pending && !c.Deleted && c.Author.Kind != "system" && vm.ExtraV(c) == nil
 }
 
 // deleteCommentConfirm dice lo que pasa de verdad al borrar: un pendiente se elimina; uno publicado deja de verse y su texto
@@ -177,7 +181,11 @@ templ HiddenDescription(vm vbase.ChangeVM, d conv.Comment) {
 	} else {
 		<p class="mut com-oculto-aviso">@ui.Icon("eye-off")<span>Descripción oculta por moderación.</span></p>
 		if d.Mine {
-			<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a> · <a href={ templ.SafeURL(commentURL(vm, d, "reportar")) }>Reportar</a></p>
+			<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a>
+				if !vm.ProjectArchived() {
+					· <a href={ templ.SafeURL(commentURL(vm, d, "reportar")) }>Reportar</a>
+				}
+			</p>
 		}
 	}
 }
@@ -269,7 +277,7 @@ templ ThreadView(vm vbase.ChangeVM, t conv.Thread) {
 			<div class="hilo-pie">
 				<details class="editor">
 					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("corner-down-right")<span>Responder</span></summary>
-					<form class="form-com" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "comentarios")) }>
+					<form class="form-com" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "comentarios")) } hx-sync="this:drop" hx-disinherit="hx-sync">
 						<input type="hidden" name="thread" value={ idStr(t.Root) }/>
 						<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 						<textarea class="entrada" id={ "hilo-resp-" + idStr(t.Root) } name="body" rows="3" required maxlength="40000" data-enviar-con-cmd aria-label="Tu respuesta" placeholder="Responde en este hilo"></textarea>
@@ -943,9 +951,11 @@ templ Composer(vm vbase.ChangeVM) {
 	} else if vm.X.Conv.Lock != nil && !vm.X.Conv.Moderator {
 		<p class="composer-nota mut">La conversación está bloqueada: no se pueden añadir comentarios.</p>
 	} else if !vm.X.CanComment {
-		<p class="composer-nota mut">Tu rol en este proyecto no permite comentar.</p>
+		if vm.Proj == nil || !vbase.Blocked(ctx, vm.Proj.Project.ID) {
+			<p class="composer-nota mut">Tu rol en este proyecto no permite comentar.</p>
+		}
 	} else {
-		<form class="composer" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "comentarios")) }>
+		<form class="composer" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "comentarios")) } hx-sync="this:drop" hx-disinherit="hx-sync">
 			<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 			<label class="sr" for="nuevo-comentario">Comentario</label>
 			<textarea class="entrada" id="nuevo-comentario" name="body" rows="4" required maxlength="40000" data-enviar-con-cmd placeholder="Comenta este cambio. Markdown; @nombre avisa a alguien, @12 y #7 enlazan."></textarea>
@@ -1631,6 +1641,10 @@ func usoLabel(l labels.Label) string {
 
 templ labelForm(vm vbase.LabelsVM, path, name, color, desc, submit string, canOrg bool) {
 	<form class="form-etq" method="post" action={ templ.SafeURL(vm.Proj.Base() + path) }>
+		if strings.HasSuffix(path, "/editar") {
+			<input type="hidden" name="nombre_antes" value={ name }/>
+			<input type="hidden" name="descripcion_antes" value={ desc }/>
+		}
 		<div class="campo">
 			<label for={ "nombre-" + path }>Nombre</label>
 			<input class="entrada" id={ "nombre-" + path } type="text" name="nombre" value={ name } required maxlength="50" autocomplete="off"/>

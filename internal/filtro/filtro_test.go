@@ -55,3 +55,36 @@ func TestAvisosYExcluidos(t *testing.T) {
 		t.Error("sin avisos no hay nada")
 	}
 }
+
+// Los avisos y rechazos de `[scan]` dicen la ruta y la clase, y no repiten lo que diga jig (podría llevar el valor).
+func TestAvisosYRechazosDeScan(t *testing.T) {
+	w := filtro.Warnings(json.RawMessage(`[{"code":"public_secret","path":"web/.env","type":"env","line":null,"message":"VALOR","next":"VALOR"},
+		{"code":"scan_warn","path":null,"field":"motive","type":"email","line":null,"message":"VALOR"},"public_secret: k/a.pem","scan_warn: campo:notas"]`))
+	if len(w) != 4 || !strings.Contains(w[3], "«notas»") || !strings.Contains(w[0], "web/.env: .env") || !strings.Contains(w[1], "«motive»: correo") || !strings.Contains(w[2], "k/a.pem: clave") ||
+		strings.Contains(strings.Join(w, " "), "VALOR") {
+		t.Errorf("avisos: %q", w)
+	}
+	msg, ok := filtro.Refusal(&jigd.Error{Op: "land", Code: "BlockedPath", Message: "VALOR",
+		Details: json.RawMessage(`{"reason":"scan","findings":[{"path":"a.txt","field":null,"type":"key","line":3}]}`)})
+	if !ok || !strings.Contains(msg, "a.txt: clave en la línea 3") || strings.Contains(msg, "VALOR") {
+		t.Errorf("rechazo: %v %q", ok, msg)
+	}
+}
+
+// Lo hallado en los textos no trae ruta, y de un nombre o de una palabra privada solo se dice la clase.
+func TestScanEnTextos(t *testing.T) {
+	err := &jigd.Error{Op: "land", Code: "BlockedPath", Message: "VALOR",
+		Details: json.RawMessage(`{"reason":"scan","findings":[{"path":null,"field":"motivo","type":"people","line":2},{"path":null,"field":"notas","type":"private","line":1}]}`)}
+	found := filtro.Findings(err)
+	msg, ok := filtro.Refusal(err)
+	if len(found) != 2 || found[0].Path != "" || !ok || !strings.Contains(msg, "nombre de persona en el texto «motivo», línea 2") ||
+		!strings.Contains(msg, "palabra privada en el texto «notas»") || strings.Contains(msg, "scan.allow") || strings.Contains(msg, "VALOR") {
+		t.Errorf("rechazo: %v %q", ok, msg)
+	}
+	w := filtro.Warnings(json.RawMessage(`[{"code":"scan_warn","path":null,"field":"tarea","type":"home","line":4,"message":"VALOR"},
+		{"code":"scan_warn","path":"a.txt","field":null,"type":"private","line":7,"message":"VALOR"}]`))
+	if len(w) != 2 || !strings.Contains(w[0], "«tarea», línea 4: ruta de una cuenta") || !strings.Contains(w[1], "a.txt:7: palabra privada") ||
+		strings.Contains(strings.Join(w, " "), "VALOR") {
+		t.Errorf("avisos: %q", w)
+	}
+}

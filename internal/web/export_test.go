@@ -18,6 +18,7 @@ import (
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/rls"
+	"jighub/internal/runners"
 	"jighub/internal/sites"
 	"jighub/internal/social"
 	"jighub/internal/store"
@@ -101,6 +102,13 @@ func (s *Server) AttachingForTest() int {
 // SetBillingProviderForTest pone un proveedor de pagos; en el servidor solo existe `sim`, que no cobra.
 func (s *Server) SetBillingProviderForTest(p billing.Provider) {
 	s.billing = billing.New(s.pool, s.authz, p, s.quota)
+}
+
+// ForgetReturnsForTest hace como si ya hubieran pasado los segundos en que un retorno repetido recibe la misma respuesta.
+func (s *Server) ForgetReturnsForTest() {
+	s.returns.mu.Lock()
+	defer s.returns.mu.Unlock()
+	clear(s.returns.m)
 }
 
 // SetSocialForTest pone un proveedor de identidad falso en lugar de GitHub y Google.
@@ -208,3 +216,6 @@ var AnalysisPickFor = analysisPick
 
 // AnalysisIssueHref es la dirección de «Abrir un issue» de un resultado.
 var AnalysisIssueHref = vcodigo.AnalysisIssueHrefV
+
+// RunnersForTest es el registro de runners del servidor.
+func (s *Server) RunnersForTest() *runners.Service { return s.runners }
