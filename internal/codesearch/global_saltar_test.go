@@ -32,7 +32,7 @@ func TestSaltarProyectosSinCoincidencias(t *testing.T) {
 		t.Error("sin índice no se sabe")
 	}
 	content := "package a\n"
-	if err := save(ctx, pool, id, "h1", &content, int64(len(content)), ""); err != nil {
+	if err := save(ctx, pool, id, "h1", &content, int64(len(content)), "", true); err != nil {
 		t.Fatal(err)
 	}
 	state := func(bytes int64) {

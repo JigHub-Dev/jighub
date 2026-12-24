@@ -454,18 +454,23 @@ func (c *Client) CanStream() bool { return c.net != nil }
 var ErrNoAllStream = errors.New("el jigd conectado no admite el flujo de eventos de todos los proyectos (all=1, jig @224 o posterior)")
 
 // StreamAll abre GET /v1/events?all=1, los diarios de todos los proyectos y troncos en una sola conexión, y llama a fn por cada
-// evento, en orden; los de un nombre en duda no le llegan (en_duda.go). after es el cursor (el `id` del SSE, que se reenvía tal
+// evento, en orden; de un nombre en duda (en_duda.go) solo llega `reset`, sin decir qué pasó. after es el cursor (el `id` del SSE, que se reenvía tal
 // cual); vacío empieza desde ahora. opened, si está, se llama una vez cuando jigd ya fijó desde dónde envía: lo anterior a ese
 // momento que no esté tras el cursor no va a llegar. Devuelve el cursor al que se llegó y por qué terminó: ErrReauth si caducó el
 // token, ErrNoAllStream, o el error de conexión. Un cursor vacío tras pasar uno quiere decir que jigd ya no lo admite. Lo que se
-// perdiera de un proyecto llega como evento `reset` sin cortar el flujo.
+// perdiera de un proyecto llega como evento `reset` sin cortar el flujo; sin proyecto, puede ser de cualquiera (también el de un
+// evento que no se entiende).
 func (c *Client) StreamAll(ctx context.Context, after string, opened func(), fn func(Event) error) (string, error) {
 	if c.net == nil {
 		return after, ErrNoStream
 	}
 	return c.net.sse(ctx, after, opened, func(ev Event) error {
 		if ev.Project != "" && c.holds("events", ev.Project, nil) != nil {
-			return nil
+			if ev.Type == "access" {
+				return nil
+			}
+			// Lo que pasó no sale, pero sí que pasó algo: el cursor sigue adelante y no se va a repetir cuando deje de estar en duda.
+			ev = Event{Type: "reset", Project: ev.Project}
 		}
 		return fn(ev)
 	})
@@ -568,10 +573,10 @@ func (t *netTransport) sse(ctx context.Context, after string, opened func(), fn 
 		}
 		var ev Event
 		var mismatch *json.UnmarshalTypeError
-		// Con un campo de otra forma queda lo demás, que basta para despertar a su proyecto.
-		if err := json.Unmarshal([]byte(data), &ev); err != nil && !errors.As(err, &mismatch) {
-			advance()
-			return nil // un evento que no se entiende no corta el flujo
+		// Con un campo de otra forma queda lo demás, que basta para despertar a su proyecto. Si no se sabe ni de qué proyecto es, no
+		// corta el flujo, pero cuenta como un hueco: puede ser de cualquiera.
+		if err := json.Unmarshal([]byte(data), &ev); err != nil && (!errors.As(err, &mismatch) || ev.Project == "") {
+			ev = Event{Type: "reset"}
 		}
 		if ev.Type == "" {
 			ev.Type = evName

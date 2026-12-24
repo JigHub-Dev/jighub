@@ -126,7 +126,7 @@ const decisionGap = 15 * time.Minute
 
 // recentDecisions avisa de lo decidido hace poco sobre aprobaciones que sí se anunciaron (la clave del aviso evita repetirlo) y
 // deja en cur las aprobadas que todavía están entrando, para avisar de cómo acaban.
-func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []approvals.Held, cur map[string]bool) {
+func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []approvals.Held, cur map[string]bool) (failed error) {
 	for _, a := range list {
 		subject := approvals.Subject(a.Trunk, a.ID)
 		if a.Pending() || a.Decision == nil || time.Since(time.UnixMilli(a.Decision.Time)) > decisionGap {
@@ -140,10 +140,11 @@ func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []a
 			continue
 		}
 		if err := w.decisionEvent(ctx, p, a); err != nil {
-			slog.Warn("vivo: aviso de decisión; se reintenta", "proyecto", p.Slug, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err))
 			cur[subject] = false
 		}
 	}
+	return failed
 }
 
 // clip recorta por caracteres, sin partir uno en dos.

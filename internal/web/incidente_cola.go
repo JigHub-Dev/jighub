@@ -7,6 +7,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -34,13 +35,12 @@ func (s *Server) mayCommandQueue(ctx context.Context, p store.Project, u store.U
 
 // onTrunkVerify lo llama el vigilante con cada lectura del verificador de un tronco de versión: sus incidentes van a la cola y
 // salen de ella como los de principal.
-func (s *Server) onTrunkVerify(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull) {
+func (s *Server) onTrunkVerify(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull) error {
 	org, err := s.q.GetOrg(ctx, p.OrgID)
 	if err != nil {
-		slog.WarnContext(ctx, "incidente a la cola: organización del proyecto", "proyecto", p.Slug, "error", err)
-		return
+		return fmt.Errorf("incidente a la cola: organización del proyecto: %w", err)
 	}
-	s.incidentQueue(jigd.WithTrunk(ctx, trunk), p, conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}, v)
+	return s.incidentQueue(jigd.WithTrunk(ctx, trunk), p, conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}, v)
 }
 
 // onTrunkClosed lo llama el vigilante con cada tronco de versión cerrado: sus incidentes ya no tienen quien los ponga en verde.
@@ -52,44 +52,45 @@ func (s *Server) onTrunkClosed(ctx context.Context, p store.Project, trunk strin
 	return s.issues.CloseIncidentsOfClosedTrunk(ctx, conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}, trunk)
 }
 
-// incidentQueue es lo que hace cada lectura del verificador con los incidentes y la cola. El tronco es el de ctx.
-func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Project, v jigd.VerifyFull) {
+// incidentQueue es lo que hace cada lectura del verificador con los incidentes y la cola. El tronco es el de ctx. Con un error, el
+// vigilante repite la lectura.
+func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Project, v jigd.VerifyFull) (failed error) {
 	warn := func(msg string, err error) {
-		slog.WarnContext(ctx, "incidente a la cola: "+msg, "proyecto", p.Slug, "error", err)
+		failed = errors.Join(failed, fmt.Errorf("incidente a la cola: %s: %w", msg, err))
 	}
 	if err := s.issues.CloseGreenIncidents(ctx, cp, v); err != nil {
 		warn("no se pudo cerrar lo que volvió a verde", err)
 	}
 	if v.Incident == nil {
-		return
+		return failed
 	}
 	by, err := s.issues.IncidentAuto(ctx, cp)
 	if err != nil {
 		warn("no se pudo leer el ajuste", err)
-		return
+		return failed
 	}
 	if by == uuid.Nil {
-		return
+		return failed
 	}
 	if n, err := s.issues.IncidentIssue(ctx, cp, v.Incident.ID); err != nil || n != 0 {
 		if err != nil {
 			warn("no se pudo leer si ya se mandó", err)
 		}
-		return
+		return failed
 	}
 	u, err := s.q.GetUser(ctx, by)
 	if err != nil {
 		warn("no se pudo leer quién lo encendió", err)
-		return
+		return failed
 	}
 	// A nombre de quien lo encendió y solo mientras siga pudiendo ordenar la cola.
 	if !s.mayCommandQueue(ctx, p, u) {
-		return
+		return failed
 	}
 	trunk := jigd.TrunkOf(ctx)
 	n, created, err := s.issues.QueueIncident(jigd.WithTrunk(ctx, ""), cp, conv.User(u.ID, u.Handle), issues.IncidentTaskOf(cp, *v.Incident).OnTrunk(trunk))
 	switch {
-	case errors.Is(err, issues.ErrQueueFull), errors.Is(err, issues.ErrSectionOff):
+	case errors.Is(err, issues.ErrSectionOff):
 		// Se reintenta en la próxima lectura, mientras el incidente siga abierto.
 		slog.DebugContext(ctx, "incidente a la cola: ahora no cabe", "proyecto", p.Slug, "error", err)
 	case err != nil:
@@ -102,6 +103,7 @@ func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Pro
 		s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "incident.queue", ResourceKind: "incident", ResourceID: p.Slug + "/" + strconv.FormatInt(v.Incident.ID, 10),
 			Detail: detail}.By(authz.ActorOf(u)))
 	}
+	return failed
 }
 
 // queueIncident manda el incidente abierto a la cola con prioridad alta.

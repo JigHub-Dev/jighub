@@ -197,6 +197,13 @@ templ ContribPage(vm ContribVM) {
 					<p class="campo-ayuda">Abre Ajustes, Tokens con el nombre, los permisos y este proyecto ya marcados. Revisa y pulsa «Crear token»: el secreto se muestra una sola vez.</p>
 				}
 			</section>
+			if len(vm.FromFolder) > 0 {
+			<section class="seccion contrib-sec" aria-labelledby="carpeta-t">
+				<h2 id="carpeta-t">Proponer desde tu carpeta de jig</h2>
+				<p>No hace falta poder entrar cambios ni derivar: trae el proyecto con <span class="mono">jig clone</span> (si es público, sin iniciar sesión), cambia lo que quieras en la carpeta de <span class="mono">jig start</span> y propón eso.</p>
+				@vbase.StepList(vm.FromFolder)
+			</section>
+			}
 			<section class="seccion contrib-sec" aria-labelledby="web-t">
 				<h2 id="web-t">Proponer desde la web</h2>
 				if vm.Role == "anonimo" {

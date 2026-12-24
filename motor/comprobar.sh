@@ -6,7 +6,7 @@
 # dice red-de-jig.tsv (lee el código de jig que descargó cargo; si no está, lo descarga).
 # Mientras jighubd use algo de jig que aún no tiene etiqueta pública, red-de-jig.tsv lo declara en una línea
 # «# exportacion: v<C>@<K>» (o «@<N>» del tronco principal, mientras no haya tronco de versión) y la red se compara
-# con esa exportación (JIG_EXPORT=<carpeta> si ya está hecha; si no, se exporta con JIG_BIN). La línea sobra, y se
+# con esa exportación (JIG_EXPORT=<carpeta> si ya está hecha; si no, se trae de jighub.dev). La línea sobra, y se
 # rechaza, cuando la etiqueta fijada llega a <C> (o a <N>).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -44,10 +44,11 @@ if [ -n "$exportacion" ]; then
   if [ -n "${JIG_EXPORT:-}" ]; then
     red="$JIG_EXPORT/crates/jig-server/src/net"
   else
-    jig_bin="${JIG_BIN:-$(command -v jig || echo "$HOME/.jig/bin/jig")}"
+    exportar=../scripts/release/exportar-jig.sh
+    [ -f "$exportar" ] || fallo "aquí no está $exportar: da JIG_EXPORT=<carpeta con jig $exportacion>"
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
-    "$jig_bin" export --skip-export-scan --project jig "$exportacion" "$tmp/jig" >/dev/null ||
+    bash "$exportar" "$exportacion" "$tmp/jig" >/dev/null ||
       fallo "no pude exportar $exportacion de jig para comparar su red (o da JIG_EXPORT=<carpeta>)"
     red="$tmp/jig/crates/jig-server/src/net"
   fi

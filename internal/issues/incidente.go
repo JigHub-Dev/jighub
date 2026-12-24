@@ -286,6 +286,9 @@ func (s *Service) SetIncidentAuto(ctx context.Context, p conv.Project, by uuid.U
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO incident_queue_auto (project_id, user_id) VALUES ($1, $2)
 ON CONFLICT (project_id) DO UPDATE SET user_id = EXCLUDED.user_id, since = now()`, p.ID, by)
+	if err == nil && s.OnIncidentAuto != nil {
+		s.OnIncidentAuto(p.ID)
+	}
 	return err
 }
 

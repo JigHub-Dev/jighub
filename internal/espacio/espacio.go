@@ -70,6 +70,8 @@ type Service struct {
 	PlanWait time.Duration
 	// Total es el tope de todo el contenido de la instalación, en bytes (0: sin él; instalacion.go). Se fija antes de usarlo.
 	Total int64
+	// ProjectQuota es el tope con el que nace un proyecto en jig, en bytes: al dejar de repartir vuelve a ese (0: sin tope).
+	ProjectQuota int64
 
 	mu      sync.Mutex
 	gates   map[Owner]*gate // turno.go
@@ -96,13 +98,15 @@ type Service struct {
 	MaxProjects int
 	floors      map[uuid.UUID]int64   // con mu: hasta dónde llega cada proyecto sin sitio
 	uploading   map[uuid.UUID]*upload // con mu: las subidas en marcha (en_marcha.go)
+	told        map[string]bool       // con mu: proyectos de jig con aviso de subida sin atender
+	wake        chan struct{}         // hay algo en told
 	diskWasFull atomic.Bool
 }
 
 // New crea el servicio y lo conecta a las cuotas, para que «Plan y facturación» enseñe el total del dueño.
 func New(pool *pgxpool.Pool, jig Jig, q *quota.Service) *Service {
 	s := &Service{pool: pool, jig: jig, quota: q, gates: map[Owner]*gate{}, global: make(chan struct{}, 1), pledges: map[Owner]int64{},
-		spreading: make(chan struct{}, 1)}
+		spreading: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 	q.StorageUsed = s.usedByOwnerOf
 	return s
 }
@@ -721,14 +725,14 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 	// admitiendo lo que solo borra, también de quien entra directo con `jig`.
 	diskFull := authz.DiskFull()
 	if st.Limit == nil && st.global == nil && !diskFull {
-		// Se quitan solo los topes que puso jighub: uno puesto a mano en jig se respeta.
+		// Vuelven al de nacimiento solo los topes que puso jighub: uno puesto a mano en jig se respeta.
 		for i := range st.Projects {
 			p := &st.Projects[i]
 			if p.saved > 0 && p.Quota > 0 {
-				if err := s.jig.SetProjectQuota(ctx, p.JigdProject, 0); err != nil {
+				if err := s.jig.SetProjectQuota(ctx, p.JigdProject, s.ProjectQuota); err != nil {
 					return 0, fmt.Errorf("%w: quitando el tope de %s: %w", ErrUnmeasured, p.JigdProject, err)
 				}
-				p.Quota = 0
+				p.Quota = s.ProjectQuota
 			}
 			p.saved = 0
 		}

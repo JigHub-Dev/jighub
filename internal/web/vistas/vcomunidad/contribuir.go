@@ -55,6 +55,8 @@ type ContribVM struct {
 	OriginHref   string
 	// OtherMachine son `jig login` y `jig clone` en la instalación propia con jigd expuesto; en la nube los da «Primeros pasos».
 	OtherMachine []onboarding.Step
+	// FromFolder son las órdenes para proponer desde una carpeta de jig; vacío si la instalación no reparte jh.
+	FromFolder []onboarding.Step
 	// AsksHelp: el proyecto marcó que busca ayuda (ofrecimientos.go). ManagesHelp: quien mira puede marcarlo.
 	AsksHelp    bool
 	ManagesHelp bool

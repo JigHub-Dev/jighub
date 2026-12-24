@@ -6,8 +6,8 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -39,19 +39,16 @@ func (st *projState) trunkSubjects() []string {
 }
 
 // trunkEvents publica y cierra los incidentes de los troncos que no son el principal, y avisa de sus reversiones.
-func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projState) error {
+func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projState, trunks []jigd.TrunkInfo) error {
 	on, err := w.JD.FreezeWindows(ctx)
 	if err != nil {
 		return err
 	}
-	trunks, err := w.JD.Trunks(ctx, p.JigdProject)
-	if err != nil {
-		return err
-	}
+	var failed error
 	open := map[string]*jigd.Incident{}
 	reverts := map[string][]jigd.Revert{}
 	read := map[string]jigd.VerifyFull{}
-	for _, t := range trunks.Trunks {
+	for _, t := range trunks {
 		if t.Name == jigd.Principal || t.IsClosed() {
 			continue
 		}
@@ -80,13 +77,13 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 	if st.trunkClosed == nil {
 		st.trunkClosed = map[string]bool{}
 	}
-	for _, t := range trunks.Trunks {
+	for _, t := range trunks {
 		// Los de propuesta no mandan incidentes a la cola.
 		if w.OnTrunkClosed == nil || t.Name == jigd.Principal || !t.IsClosed() || st.trunkClosed[t.Name] || strings.HasPrefix(t.Name, "propuesta/") {
 			continue
 		}
 		if err := w.OnTrunkClosed(ctx, p, t.Name); err != nil {
-			slog.Warn("vivo: tronco cerrado sin recoger", "proyecto", p.Slug, "tronco", t.Name, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("tronco %s cerrado sin recoger: %w", t.Name, err))
 			continue
 		}
 		st.trunkClosed[t.Name] = true
@@ -101,7 +98,7 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 			Key:  fmt.Sprintf("incidente-cerrado:%s:%s:%d", p.ID, trunk, id),
 			Data: map[string]any{"trunk": trunk},
 		}); err != nil {
-			slog.Warn("vivo: incidente cerrado sin publicar", "proyecto", p.Slug, "tronco", trunk, "incidente", id, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("incidente %d de %s cerrado sin publicar: %w", id, trunk, err))
 		} else {
 			delete(st.trunkIncident, trunk)
 		}
@@ -128,17 +125,20 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 		}
 	}
 	for trunk, list := range reverts {
-		w.revertNotices(ctx, p, st, trunk, list)
+		failed = errors.Join(failed, w.revertNotices(ctx, p, st, trunk, list))
 	}
 	st.trunksRead = true
+	if !st.incSet { // el verificador lo esperaba para cerrar lo que terminó antes de este arranque
+		st.owe |= readVerify
+	}
 	w.versionRuns(ctx, p, st, read)
 	// Después de los avisos, como OnVerify.
 	if w.OnTrunkVerify != nil {
 		for trunk, v := range read {
-			w.OnTrunkVerify(ctx, p, trunk, v)
+			failed = errors.Join(failed, w.OnTrunkVerify(ctx, p, trunk, v))
 		}
 	}
-	return nil
+	return failed
 }
 
 func frozenTitle(where string) string {

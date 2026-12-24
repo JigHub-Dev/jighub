@@ -1,11 +1,9 @@
 // Package live es la capa en vivo de jighub: observa jigd, convierte lo que cambia en eventos (notify) y avisa a la web.
 //
 // El Watcher sigue el diario de eventos de jig (P4.1: por red un solo flujo SSE de todos los proyectos, por el socket `events` con
-// long-poll) y, cuando llega algo, vuelve a leer `folders`, `verify_status`, `board`
-// y `approvals` para publicar lo que cambió; mientras el diario no responde, sondea (rápido si alguien mira, lento si no). El resto
-// de jighub no lo sabe: consume el Bus, que entrega señales con un cursor (el `id` de la tabla
-// `events` de jighub). Para pasar a eventos tipados de jig sin releer el estado basta cambiar el Step; el Bus, el endpoint SSE
-// y las páginas no cambian.
+// long-poll) y, con cada aviso, vuelve a leer solo la parte que cambió para publicarla (lecturas.go); mientras el diario no
+// responde, sondea lo que alguien mira. El resto de jighub no lo sabe: consume el Bus, que entrega señales con un cursor (el `id`
+// de la tabla `events` de jighub).
 package live
 
 import (
@@ -35,9 +33,10 @@ type Bus struct {
 	// la página que pide el fragmento al recibir la señal no lea un dato de hace menos de 3 s. Se fija antes de usar el Bus.
 	Before func(Signal)
 
-	mu   sync.Mutex
-	subs map[uuid.UUID]map[chan Signal]struct{}
-	n    atomic.Int64
+	mu    sync.Mutex
+	subs  map[uuid.UUID]map[chan Signal]struct{}
+	watch func(project uuid.UUID) // quién se entera de que alguien empezó a mirar un proyecto
+	n     atomic.Int64
 }
 
 // NewBus crea un Bus vacío.
@@ -48,12 +47,17 @@ func NewBus() *Bus { return &Bus{subs: map[uuid.UUID]map[chan Signal]struct{}{}}
 func (b *Bus) Subscribe(project uuid.UUID) (<-chan Signal, func()) {
 	ch := make(chan Signal, 16)
 	b.mu.Lock()
+	first := len(b.subs[project]) == 0
 	if b.subs[project] == nil {
 		b.subs[project] = map[chan Signal]struct{}{}
 	}
 	b.subs[project][ch] = struct{}{}
+	watch := b.watch
 	b.mu.Unlock()
 	b.n.Add(1)
+	if first && watch != nil {
+		watch(project)
+	}
 	return ch, func() {
 		b.mu.Lock()
 		if _, ok := b.subs[project][ch]; ok {
@@ -62,6 +66,13 @@ func (b *Bus) Subscribe(project uuid.UUID) (<-chan Signal, func()) {
 		}
 		b.mu.Unlock()
 	}
+}
+
+// watchWith fija a quién se avisa cuando un proyecto pasa a tener quien lo mire.
+func (b *Bus) watchWith(fn func(project uuid.UUID)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.watch = fn
 }
 
 // Watching dice si alguien escucha ese proyecto.

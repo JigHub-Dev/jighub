@@ -85,7 +85,7 @@ func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject 
 	}()
 	hashes := snap.Hashes()
 	pr.Unique = len(hashes)
-	known, err := indexed(ctx, ix.DB, projectID, hashes)
+	known, stale, err := indexedTree(ctx, ix.DB, projectID, hashes, ix.Tip)
 	if err != nil {
 		return pr, err
 	}
@@ -106,7 +106,7 @@ func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject 
 		}
 		f := rep[h]
 		if f.Size > MaxIndexBytes && !authz.DiskFull() { // no hace falta leerlo para saber que se omite
-			if err := save(ctx, ix.DB, projectID, h, nil, f.Size, SkipLarge); err != nil {
+			if err := save(ctx, ix.DB, projectID, h, nil, f.Size, SkipLarge, ix.Tip); err != nil {
 				return pr, err
 			}
 			known[h] = SkipLarge
@@ -114,7 +114,7 @@ func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject 
 		}
 		todo = append(todo, f)
 	}
-	if err := touch(ctx, ix.DB, projectID, hashes); err != nil {
+	if err := touch(ctx, ix.DB, projectID, stale, ix.Tip); err != nil {
 		return pr, err
 	}
 	// Con el disco casi lleno no se escribe índice (tampoco al buscar desde una página): se busca en lo que ya está.
@@ -277,11 +277,11 @@ func (ix *Indexer) room(ctx context.Context, project uuid.UUID, hashes []string,
 func (ix *Indexer) one(ctx context.Context, projectID uuid.UUID, f File, data []byte) (string, error) {
 	size := int64(len(data))
 	if size > MaxIndexBytes {
-		return SkipLarge, save(ctx, ix.DB, projectID, f.Hash, nil, size, SkipLarge)
+		return SkipLarge, save(ctx, ix.DB, projectID, f.Hash, nil, size, SkipLarge, ix.Tip)
 	}
 	if skip := Classify(data); skip != "" {
-		return skip, save(ctx, ix.DB, projectID, f.Hash, nil, size, skip)
+		return skip, save(ctx, ix.DB, projectID, f.Hash, nil, size, skip, ix.Tip)
 	}
 	s := string(data)
-	return "", save(ctx, ix.DB, projectID, f.Hash, &s, size, "")
+	return "", save(ctx, ix.DB, projectID, f.Hash, &s, size, "", ix.Tip)
 }

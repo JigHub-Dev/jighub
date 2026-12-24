@@ -16,7 +16,7 @@ import (
 )
 
 // rebuilt son las cachés de lo leído de jig que se borran al decidir el enlace de una fila.
-var rebuilt = []string{"trunk_index", "trunk_index_state", "trunk_counts", "path_touch", "path_current", "blame_cache", "symbol_file", "symbol_def",
+var rebuilt = []string{"trunk_index", "trunk_index_state", "trunk_counts", "path_touch", "path_current", "blame_cache", "move_diff_cache", "symbol_file", "symbol_def",
 	"code_file", "code_index_state", "project_gallery", "project_facets", "project_figures",
 	"deps_state", "deps_file", "deps_package"}
 
@@ -35,6 +35,8 @@ func fillRead(t *testing.T, e *env, id uuid.UUID) {
 	must(e.q.SetIndexState(ctx, store.SetIndexStateParams{ProjectID: id, IndexedTip: 1}))
 	must(e.q.InsertPathTouches(ctx, store.InsertPathTouchesParams{ProjectID: id, Tx: 1, Touches: []byte(`[{"path":"SECRETO.md","op":"add","size":1}]`)}))
 	must(e.q.PutBlame(ctx, store.PutBlameParams{ProjectID: id, Path: "SECRETO.md", Tx: 1, NLines: 1, Runs: []byte(`[]`), RenamedFrom: []string{}}))
+	_, perr := e.q.PutMoveDiff(ctx, store.PutMoveDiffParams{ProjectID: id, Scope: "web", Tx: 1, Path: "SECRETO.md", Data: []byte("secreto")})
+	must(perr)
 	must(e.q.SymbolIndexFile(ctx, store.SymbolIndexFileParams{ProjectID: id, Path: "secreto.go", Tx: 1, Lang: "go", NSymbols: 1, Words: []string{"secreto"},
 		Defs: []byte(`[{"ord":0,"name":"Secreto","kind":"func","line":1,"col":1,"scope":"","sig":""}]`)}))
 	_, err := e.pool.Exec(ctx, `INSERT INTO code_file (project_id, hash, content, size) VALUES ($1, 'h', 'secreto', 7) ON CONFLICT DO NOTHING`, id)

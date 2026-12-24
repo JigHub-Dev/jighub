@@ -147,6 +147,9 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		// Sin el paso del instalador: /install.sh no lo sirve toda instalación propia.
 		vm.OtherMachine = onboarding.RemoteSteps(s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)[2:4]
 	}
+	if jhDir() != "" && !vbase.ReceiveOnly(ctx) {
+		vm.FromFolder = onboarding.ProposeSteps(s.cfg.BaseURL, slug)
+	}
 	vm.TokenHref = "/ajustes/tokens?" + url.Values{"nombre": {"Propuestas a " + slug}, "permiso": {string(authz.ProjectRead), string(authz.ProjectPropose)}, "proyecto": {slug}}.Encode()
 	if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil && !s.jd.ReceiveOnly(ctx, op.JigdProject) {
 		vm.OriginName = org.Slug + "/" + op.Slug

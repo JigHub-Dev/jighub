@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,8 +45,9 @@ var ReservedTags = map[string]bool{"nueva": true, "comparar": true}
 // Jig es lo que Versiones necesita de jigd.
 type Jig interface {
 	Tree(ctx context.Context, project string, tx uint64, path string) (jigd.Tree, error)
-	Cat(ctx context.Context, project string, tx uint64, path string) (jigd.CatInfo, error)
-	OpenContent(ctx context.Context, project string, tx uint64, path string) (jigd.ReadSeekCloser, jigd.CatInfo, error)
+	// Blobs da contenidos por la huella que da Tree (el de un enlace es su destino); StreamContent, uno por trozos.
+	Blobs(ctx context.Context, project string, tx uint64, hashes []string) (map[string][]byte, error)
+	StreamContent(ctx context.Context, project string, tx uint64, path string, w io.Writer) (int64, error)
 }
 
 // Storage aparta sitio para un adjunto y corre insert solo si cabe (*espacio.Service).

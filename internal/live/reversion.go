@@ -4,6 +4,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -26,7 +27,7 @@ func (t trunkTx) String() string { return t.trunk + "@" + strconv.FormatUint(t.t
 
 // revertNotices avisa de cada reversión del verificador en un tronco ("" es principal) a quien responde por el agente autor. La
 // Key lo hace una sola vez, también tras reiniciar.
-func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projState, trunk string, reverts []jigd.Revert) {
+func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projState, trunk string, reverts []jigd.Revert) (failed error) {
 	read := jigd.WithTrunk(ctx, trunk)
 	for _, r := range reverts {
 		// Una reversión de hace más de un día, vista por primera vez, es historia, no una novedad que avisar.
@@ -35,7 +36,11 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		// El aviso dice «el servidor revirtió»: lo que alguien pidió revertir no se le atribuye.
 		revert := trunkTx{trunk, r.RevertTx}
-		if mine, known := w.serverReverted(read, p, st, revert); !known || !mine {
+		mine, known := w.serverReverted(read, p, st, revert)
+		if !known {
+			failed = errors.Join(failed, fmt.Errorf("no se pudo leer la reversión %s", revert))
+		}
+		if !mine {
 			continue
 		}
 		ref := trunkTx{trunk, r.Tx}.String()
@@ -51,11 +56,12 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 			key = fmt.Sprintf("reversion:%s:%s:%d", p.ID, trunk, r.RevertTx)
 			data["trunk"], data["revert_tx"] = trunk, r.RevertTx
 		}
-		ok, _ := w.Hub.Publish(ctx, notify.Event{
+		ok, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindRevert, Tx: tx, Actor: r.Agent, Subject: ref,
 			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(w.removedText(read, p, st, revert)+mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
 			Href: href, Data: data, Key: key,
 		})
+		failed = errors.Join(failed, err)
 		// Los resúmenes por tarea solo cuentan lands del principal.
 		if ok && trunk == "" {
 			if rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(r.Tx)}); err == nil {
@@ -63,6 +69,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 			}
 		}
 	}
+	return failed
 }
 
 // removedText dice cuántos archivos quitó la reversión, para su aviso (jig la entra aunque sean muchos); «» si no quitó ninguno

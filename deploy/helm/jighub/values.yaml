@@ -1,8 +1,8 @@
 # Valores del esqueleto. Los secretos NO van aquí: crea un Secret con las claves de abajo y pon su nombre en existingSecret.
 image:
-  jighub: ghcr.io/commonriskpro/jighub
-  jigd: ghcr.io/commonriskpro/jigd
-  backup: ghcr.io/commonriskpro/jighub-backup   # solo si backup.enabled
+  jighub: ghcr.io/jighub-dev/jighub
+  jigd: ghcr.io/jighub-dev/jigd
+  backup: ghcr.io/jighub-dev/jighub-backup   # solo si backup.enabled
   tag: dev
   jigdTag: ""           # la imagen de jigd con otra etiqueta que las demás (volver a la de jigd guardada); "" = tag
   pullSecret: ""        # imagePullSecret si el registro es privado

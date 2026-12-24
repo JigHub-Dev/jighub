@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Corre cargo sobre motor/ con las bibliotecas de jig de una exportación local, mientras la versión que las trae
-# separadas no esté publicada. La ruta solo existe mientras dura la orden: nunca queda escrita en el proyecto.
-#   motor/con-jig.sh <carpeta de «jig export --project jig @N <carpeta>»> <orden de cargo> [argumentos]
-# Por ejemplo: motor/con-jig.sh ../jig-294 test -j 3 -- --test-threads=3
+# Corre cargo sobre motor/ con las bibliotecas de un @N del tronco de jig: entre versiones, motor/ trabaja contra él y no
+# contra la última etiqueta. La ruta solo existe mientras dura la orden: nunca queda escrita en el proyecto.
+#   motor/con-jig.sh <carpeta con jig @N> <orden de cargo> [argumentos]
+# La carpeta sale de jighub.dev, siempre con el número (el proyecto local «jig» está parado en @608):
+#   scripts/release/exportar-jig.sh @618 /tmp/jig-618
+#   JIGHUBD_JIG_N=618 motor/con-jig.sh /tmp/jig-618 test -j 3 -- --test-threads=3
 # El «jig @N» de «jighubd --version» sale de JIGHUBD_JIG_N.
 set -euo pipefail
-[ $# -ge 2 ] || { sed -n '2,6p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,8p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 motor="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 jig="$(cd "$1" 2>/dev/null && pwd)" || { echo "con-jig: no existe la carpeta $1" >&2; exit 2; }
 shift

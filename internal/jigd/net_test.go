@@ -274,7 +274,7 @@ func TestNetStreamAllResumesWithTheFullCursor(t *testing.T) {
 			case 1: // cortado antes de ningún evento: ya tiene dónde retomar
 				fmt.Fprint(w, "retry: 3000\n\nid: v3.09\n\n")
 			case 2:
-				fmt.Fprint(w, ": keepalive\n\nid: v3.09\n\nid: v3.0a1\nevent: land_entered\ndata: {\"project\":\"a\",\"seq\":1,\"type\":\"land_entered\"}\n\nid: v3.0b7\nevent: reset\ndata: {\"project\":\"b\"}\n\nid: v3.0c0\nevent: raro\ndata: {\"project\":\"b\",\"trunk\":\"principal\",\"tx\":\"no es un número\"}\n\nid: v3.0c1\n\nevent: reauth\ndata: {}\n\n")
+				fmt.Fprint(w, ": keepalive\n\nid: v3.09\n\nid: v3.0a1\nevent: land_entered\ndata: {\"project\":\"a\",\"seq\":1,\"type\":\"land_entered\"}\n\nid: v3.0b7\nevent: reset\ndata: {\"project\":\"b\"}\n\nid: v3.0c0\nevent: raro\ndata: {\"project\":\"b\",\"trunk\":\"principal\",\"tx\":\"no es un número\"}\n\nid: v3.0c1\nevent: land_entered\ndata: {\"project\":\"b\n\nid: v3.0c2\nevent: land_entered\ndata: {\"project\":7}\n\nid: v3.0c3\n\nevent: reauth\ndata: {}\n\n")
 			}
 		})
 	})
@@ -287,7 +287,7 @@ func TestNetStreamAllResumesWithTheFullCursor(t *testing.T) {
 		t.Fatalf("primer flujo: cursor=%q err=%v abierto=%d eventos=%v", first, err, opened, got)
 	}
 	last, err := c.StreamAll(context.Background(), first, open, keep)
-	if !errors.Is(err, jigd.ErrReauth) || last != "v3.0c1" || opened != 2 || strings.Join(got, ",") != "a:land_entered,b:reset,b:raro" {
+	if !errors.Is(err, jigd.ErrReauth) || last != "v3.0c3" || opened != 2 || strings.Join(got, ",") != "a:land_entered,b:reset,b:raro,:reset,:reset" {
 		t.Fatalf("segundo flujo: cursor=%q err=%v abierto=%d eventos=%v", last, err, opened, got)
 	}
 	if strings.Join(cursors, "|") != "|v3.09" {
@@ -295,18 +295,18 @@ func TestNetStreamAllResumesWithTheFullCursor(t *testing.T) {
 	}
 }
 
-// Los eventos de un nombre en duda no salen del cliente (también su `reset`), y el cursor sigue avanzando.
+// De un nombre en duda no sale qué pasó, solo que pasó algo: el cursor sigue avanzando y ese evento no vuelve a llegar.
 func TestNetStreamAllLeavesOutHeldNames(t *testing.T) {
 	c, _, _ := newNet(t, func(s *netServer, m *http.ServeMux) {
 		m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "id: v3.1\nevent: land_entered\ndata: {\"project\":\"dudoso\",\"type\":\"land_entered\"}\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"sano\",\"type\":\"land_entered\"}\n\nid: v3.3\nevent: reset\ndata: {\"type\":\"reset\",\"reason\":\"project_gone\",\"project\":\"dudoso\"}\n\nid: v3.4\nevent: reset\ndata: {\"type\":\"reset\",\"reason\":\"cursor_expired\"}\n\n")
+			fmt.Fprint(w, "id: v3.0\nevent: access\ndata: {\"project\":\"dudoso\",\"type\":\"access\"}\n\nid: v3.1\nevent: land_entered\ndata: {\"project\":\"dudoso\",\"type\":\"land_entered\",\"agent\":\"ana\"}\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"sano\",\"type\":\"land_entered\"}\n\nid: v3.3\nevent: reset\ndata: {\"type\":\"reset\",\"reason\":\"project_gone\",\"project\":\"dudoso\"}\n\nid: v3.4\nevent: reset\ndata: {\"type\":\"reset\",\"reason\":\"cursor_expired\"}\n\n")
 		})
 	})
 	c.SetHeld([]string{"dudoso"})
 	var got []string
-	last, err := c.StreamAll(context.Background(), "", nil, func(e jigd.Event) error { got = append(got, e.Project+":"+e.Type); return nil })
-	if !errors.Is(err, io.EOF) || last != "v3.4" || strings.Join(got, ",") != "sano:land_entered,:reset" {
+	last, err := c.StreamAll(context.Background(), "", nil, func(e jigd.Event) error { got = append(got, e.Project+":"+e.Type+e.Agent); return nil })
+	if !errors.Is(err, io.EOF) || last != "v3.4" || strings.Join(got, ",") != "dudoso:reset,sano:land_entered,dudoso:reset,:reset" {
 		t.Fatalf("cursor=%q err=%v eventos=%v", last, err, got)
 	}
 }

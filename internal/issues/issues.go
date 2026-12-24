@@ -124,6 +124,9 @@ type Service struct {
 	// OnState avisa de que un issue se cerró (state = closed) o se reabrió (open), a mano o por un land. Los tableros
 	// de planificación lo usan para su automatización. Nil lo ignora.
 	OnState func(ctx context.Context, projectID uuid.UUID, number int, state string)
+	// OnIncidentAuto avisa de que se encendió que los incidentes de un proyecto vayan solos a la cola: el que ya esté abierto también
+	// va. Nil lo ignora.
+	OnIncidentAuto func(projectID uuid.UUID)
 	// OnAssigned avisa de que un issue abierto ganó un asignado (a mano, en lote, por la API o por una automatización).
 	OnAssigned func(ctx context.Context, projectID uuid.UUID, number int)
 	// CanUserRead dice si una cuenta puede leer un proyecto (la capa web lo pone con authz.Can). Decide a quién se le avisa y qué

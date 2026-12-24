@@ -26,7 +26,11 @@ func TestEnjambreDeUnaOrganizacion(t *testing.T) {
 	f.a.SetCommunity(api.CommunityTools{Com: community.New(f.pool, f.q), Pool: f.pool})
 	now := time.Now()
 	green := uint64(7)
-	if err := panorama.Save(ctx, f.pool, f.pub.ID, jigd.Folders{Tip: 7, Trunk: jigd.Trunk{Tip: 7, Green: &green}}, nil, 0, 0, 0, now); err != nil {
+	// Leído hace más de lo que vale una lectura, y confirmado ahora: su diario no se movió.
+	if err := panorama.Save(ctx, f.pool, f.pub.ID, jigd.Folders{Tip: 7, Trunk: jigd.Trunk{Tip: 7, Green: &green}}, nil, 0, 0, 0, now.Add(-2*panorama.Fresh)); err != nil {
+		t.Fatal(err)
+	}
+	if err := panorama.Confirm(ctx, f.pool, []uuid.UUID{f.pub.ID}, now); err != nil {
 		t.Fatal(err)
 	}
 	red := jigd.Folders{Tip: 9, Trunk: jigd.Trunk{Tip: 9, Incident: json.RawMessage(`{"id":3}`)}}

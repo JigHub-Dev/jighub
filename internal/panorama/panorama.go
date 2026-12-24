@@ -465,3 +465,10 @@ func Save(ctx context.Context, pool *pgxpool.Pool, project uuid.UUID, f jigd.Fol
 		project, red, incident, redSince, green, int64(f.Tip), busy, idle, approvals, held, now, rewrite.Seconds(), scripts)
 	return err
 }
+
+// Confirm dice que esos proyectos siguen como los dejó Save.
+func Confirm(ctx context.Context, pool *pgxpool.Pool, projects []uuid.UUID, now time.Time) error {
+	ctx = rls.Maintenance(ctx, "vivo: los proyectos sin novedades siguen como estaban")
+	_, err := pool.Exec(ctx, "UPDATE project_now SET read_at = $2 WHERE project_id = ANY($1) AND read_at < $2", projects, now)
+	return err
+}

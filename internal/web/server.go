@@ -119,7 +119,8 @@ type Server struct {
 	designKeyOld  [][]byte        // las de la clave anterior mientras se rota: solo verifican
 	sites         *siteHost       // sitios web de los proyectos (sitios_host.go); nil: la función no existe
 	cfg           config.Config
-	acerca        acercaEstado // panel «Acerca de» de la portada (code_acerca.go)
+	acerca        acercaEstado  // panel «Acerca de» de la portada (code_acerca.go)
+	arboles       arbolesEstado // carpetas ya listadas de cada @N (arbol_lista.go)
 	pool          *pgxpool.Pool
 	gate          *mantenimiento.Gate // modo de solo lectura
 	limits        *ritmo.Live         // límites de peticiones que cambia quien administra (ritmo); nil en pruebas
@@ -289,6 +290,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	space := espacio.New(pool, jd, qs)
 	space.BaseURL = cfg.BaseURL
 	space.Total = cfg.StorageTotalMB << 20
+	space.ProjectQuota = cfg.ProjectQuotaMB << 20
 	space.SmallRoom = quota.SmallChange
 	if cfg.Mode == config.ModeCloud {
 		space.MaxProjects = jigdProjects

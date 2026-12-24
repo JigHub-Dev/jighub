@@ -47,7 +47,7 @@ func (h Hallazgo) String() string {
 // grandes son las tablas que crecen sin tope: en ellas, lo que las bloquea mientras las recorre deja a la web esperando.
 var grandes = map[string]bool{
 	"audit_events": true, "audit_events_default": true, "blame_cache": true, "change_authorship": true, "change_check_history": true,
-	"change_checks": true, "code_file": true, "conv_comments": true, "conv_events": true, "events": true, "notifications": true,
+	"change_checks": true, "code_file": true, "conv_comments": true, "conv_events": true, "events": true, "move_diff_cache": true, "notifications": true,
 	"river_job": true, "source_commits": true, "symbol_def": true, "symbol_file": true, "trunk_index": true, "webhook_deliveries": true,
 }
 

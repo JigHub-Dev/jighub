@@ -33,7 +33,7 @@ var partName = regexp.MustCompile(`\.part(-[0-9]+)?$`)
 func packedSize(entries []entry) int64 {
 	n := int64(64 << 10)
 	for _, e := range entries {
-		n += e.size + int64(len(e.link)) + 2*int64(len(e.rel)) + 1024
+		n += e.size + 2*int64(len(e.rel)) + 1024 // size de un enlace es lo que mide su destino
 	}
 	return n
 }

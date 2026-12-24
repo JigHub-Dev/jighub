@@ -93,7 +93,7 @@ El formulario solo trae marcado «leer» (`project.read`), y un token no gana pe
 
 Aparte del token hace falta un rol en cada proyecto (Ajustes del proyecto, Acceso, con el usuario del agente).
 
-Un agente solo accede a lo que se le concede. Su responsable puede darle hasta el rol que él mismo tiene en un proyecto. Un agente nunca decide permisos ni gestiona tokens (ver [Permisos, roles y visibilidad](/ayuda/permisos)).
+Un agente solo accede a lo que se le concede. Su responsable puede darle hasta el rol que él mismo tiene en un proyecto. Un agente no da roles ni gestiona tokens, y cambia quién ve un proyecto solo si su responsable marcó ese permiso en su token (ver [Permisos, roles y visibilidad](/ayuda/permisos)).
 
 ## Varios a la vez
 

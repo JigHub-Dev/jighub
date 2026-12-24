@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +37,10 @@ func AssetName(project, tag, format string) string { return project + "-" + tag 
 
 func (s *Service) assetDir(projectID, relID uuid.UUID) string {
 	return filepath.Join(s.dir, "releases", projectID.String(), relID.String())
+}
+
+func assetKey(projectID, relID uuid.UUID, name string) string {
+	return filepath.Join("releases", projectID.String(), relID.String(), name)
 }
 
 // StartBuild pide los archivos de la versión y los construye en segundo plano (un solo proceso por versión a la vez). Vuelve en seguida.
@@ -146,23 +151,27 @@ func (s *Service) Build(ctx context.Context, p store.Project, rel Release, mtime
 	if err := os.MkdirAll(s.assetDir(p.ID, rel.ID), 0o755); err != nil {
 		return s.failAll(ctx, assets, err)
 	}
-	prefix := p.Slug + "-" + rel.Tag
-	var firstErr error
+	var todo []store.ReleaseAsset
+	var outs []*output
 	for _, a := range assets {
-		if a.State == "ready" {
-			continue
+		if a.State != "ready" {
+			todo = append(todo, a)
+			outs = append(outs, newOutput(a.Format, filepath.Join(s.dir, assetKey(p.ID, rel.ID, a.Name)), p.Slug+"-"+rel.Tag, mtime))
 		}
-		key := filepath.Join("releases", p.ID.String(), rel.ID.String(), a.Name)
-		size, sum, err := pack(ctx, a.Format, entries, filepath.Join(s.dir, key), prefix, mtime)
-		if err != nil {
+	}
+	s.pack(ctx, p.JigdProject, rel.Tx, entries, outs)
+	var firstErr error
+	for i, a := range todo {
+		o, key := outs[i], assetKey(p.ID, rel.ID, a.Name)
+		if o.err != nil {
 			_ = os.Remove(filepath.Join(s.dir, key))
-			_ = s.q.FailReleaseAsset(ctx, store.FailReleaseAssetParams{ID: a.ID, Error: buildFailed(err)})
+			_ = s.q.FailReleaseAsset(ctx, store.FailReleaseAssetParams{ID: a.ID, Error: buildFailed(o.err)})
 			if firstErr == nil {
-				firstErr = err
+				firstErr = o.err
 			}
 			continue
 		}
-		if err := s.q.FinishReleaseAsset(ctx, store.FinishReleaseAssetParams{ID: a.ID, Size: size, Sha256: sum, StorageKey: key}); err != nil {
+		if err := s.q.FinishReleaseAsset(ctx, store.FinishReleaseAssetParams{ID: a.ID, Size: o.sum.n, Sha256: hex.EncodeToString(o.sum.h.Sum(nil)), StorageKey: key}); err != nil {
 			return err
 		}
 	}
@@ -188,23 +197,26 @@ func (s *Service) failAll(ctx context.Context, assets []store.ReleaseAsset, err 
 }
 
 type entry struct {
-	rel   string
-	mode  fs.FileMode
-	link  string
-	isDir bool
-	size  int64
-	write func(ctx context.Context, w io.Writer) error // escribe el contenido en w, por trozos si jig lo permite
+	rel     string
+	mode    fs.FileMode
+	isDir   bool
+	symlink bool
+	link    string // el destino de un enlace: llega con su contenido, al empaquetar
+	size    int64
+	hash    string // la huella de su contenido, con la que se pide a jig
 }
 
-// collect lista el árbol de @tx leyéndolo por el protocolo (`tree` y `cat`): no necesita compartir disco con jigd, y se puede
-// pedir por red. Sin seguir enlaces simbólicos; ordenado por ruta para que el empaquetado sea reproducible.
+// batched dice si su contenido se pide junto con el de otros; uno grande se lee por trozos.
+func (e entry) batched() bool { return e.symlink || !e.isDir && e.size <= jigd.BlobsBytesPerCall }
+
+// collect lista el árbol de @tx leyéndolo por el protocolo (`tree`, una pregunta por carpeta): no necesita compartir disco con
+// jigd. Sin seguir enlaces simbólicos; ordenado por ruta para que el empaquetado sea reproducible.
 func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]entry, error) {
 	var out []entry
 	var walkDir func(dir string) error
 	walkDir = func(dir string) error {
-		// Cada archivo es una pregunta a jig: al ritmo común de los trabajos masivos.
 		var t jigd.Tree
-		err := jigd.Paced(ctx, func() (err error) {
+		err := jigd.Paced(ctx, func() (err error) { // al ritmo común de los trabajos masivos
 			t, err = s.jig.Tree(ctx, project, tx, dir)
 			return err
 		})
@@ -212,54 +224,29 @@ func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]ent
 			return err
 		}
 		for _, e := range t.Entries {
-			e := e
-			switch e.Kind {
-			case "dir":
+			if e.Kind == "dir" {
 				out = append(out, entry{rel: e.Path, mode: 0o755, isDir: true})
 				if err := walkDir(e.Path); err != nil {
 					return err
 				}
-			case "symlink":
-				var info jigd.CatInfo
-				err := jigd.Paced(ctx, func() (err error) {
-					info, err = s.jig.Cat(ctx, project, tx, e.Path)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				out = append(out, entry{rel: e.Path, mode: 0o777, link: info.Target})
-			default:
-				var info jigd.CatInfo
-				err := jigd.Paced(ctx, func() (err error) {
-					info, err = s.jig.Cat(ctx, project, tx, e.Path)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				mode := fs.FileMode(0o644)
-				if info.Executable {
-					mode = 0o755
-				}
-				path := e.Path
-				out = append(out, entry{rel: path, mode: mode, size: e.Size, write: func(ctx context.Context, w io.Writer) error {
-					if err := jigd.Turn(ctx); err != nil {
-						return err
-					}
-					if sc, ok := s.jig.(contentStreamer); ok {
-						_, err := sc.StreamContent(ctx, project, tx, path, w)
-						return err
-					}
-					r, _, err := s.jig.OpenContent(ctx, project, tx, path)
-					if err != nil {
-						return err
-					}
-					defer r.Close()
-					_, err = io.Copy(w, r)
-					return err
-				}})
+				continue
 			}
+			if e.Hash == nil {
+				return fmt.Errorf("%s: jig no dio la huella de su contenido", e.Path)
+			}
+			it := entry{rel: e.Path, mode: 0o644, size: e.Size, hash: *e.Hash, symlink: e.Kind == "symlink"}
+			if it.symlink {
+				it.mode = 0o777
+			} else {
+				m, err := strconv.ParseUint(e.Mode, 8, 32)
+				if err != nil {
+					return fmt.Errorf("%s: jig no dio sus permisos", e.Path)
+				}
+				if m&0o111 != 0 {
+					it.mode = 0o755
+				}
+			}
+			out = append(out, it)
 		}
 		return nil
 	}
@@ -286,116 +273,247 @@ func (hw *hashWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// pack escribe el empaquetado en dst y devuelve su tamaño y su SHA-256.
-func pack(ctx context.Context, format string, entries []entry, dst, prefix string, mtime time.Time) (int64, string, error) {
+// archiver es un empaquetado al que se le van añadiendo entradas.
+type archiver interface {
+	// add escribe la cabecera de e y devuelve dónde va su contenido (nil si no lleva: una carpeta o un enlace).
+	add(e entry) (io.Writer, error)
+	Close() error
+}
+
+// output es uno de los empaquetados que se escriben a la vez. Con err ya no se le escribe más, y los otros siguen.
+type output struct {
+	dst  string
+	file *os.File
+	sum  *hashWriter
+	arc  archiver
+	body io.Writer // donde va el contenido de la entrada en curso
+	err  error
+}
+
+func newOutput(format, dst, prefix string, mtime time.Time) *output {
+	o := &output{dst: dst}
 	// Con nombre propio: durante una actualización los dos procesos pueden construir el mismo archivo a la vez.
-	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".part-*")
-	if err != nil {
-		return 0, "", err
+	if o.file, o.err = os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".part-*"); o.err != nil {
+		return o
 	}
-	hw := &hashWriter{w: f, h: sha256.New()}
+	o.sum = &hashWriter{w: o.file, h: sha256.New()}
 	switch format {
 	case "tar.gz":
-		err = packTar(ctx, hw, entries, prefix, mtime, gzip.BestCompression)
+		o.arc, o.err = newTarArchive(o.sum, prefix, mtime)
 	case "zip":
-		err = packZip(ctx, hw, entries, prefix, mtime)
+		o.arc = &zipArchive{zw: zip.NewWriter(o.sum), prefix: prefix, mtime: mtime}
 	default:
-		err = fmt.Errorf("formato desconocido: %s", format)
+		o.err = fmt.Errorf("formato desconocido: %s", format)
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
-		return 0, "", err
-	}
-	if err := os.Chmod(f.Name(), 0o644); err != nil {
-		return 0, "", err
-	}
-	if err := os.Rename(f.Name(), dst); err != nil {
-		return 0, "", err
-	}
-	return hw.n, hex.EncodeToString(hw.h.Sum(nil)), nil
+	return o
 }
 
-func packTar(ctx context.Context, w io.Writer, entries []entry, prefix string, mtime time.Time, level int) error {
-	gz, _ := gzip.NewWriterLevel(w, level)
-	gz.ModTime = time.Time{}
-	tw := tar.NewWriter(gz)
-	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: prefix + "/", Mode: 0o755, ModTime: mtime, Format: tar.FormatPAX}); err != nil {
+// finish cierra el empaquetado y lo deja en su sitio; si algo falló, no deja nada.
+func (o *output) finish() {
+	if o.file == nil {
+		return
+	}
+	if o.err == nil {
+		o.err = o.arc.Close()
+	}
+	if err := o.file.Close(); o.err == nil {
+		o.err = err
+	}
+	if o.err == nil {
+		o.err = os.Chmod(o.file.Name(), 0o644)
+	}
+	if o.err == nil {
+		o.err = os.Rename(o.file.Name(), o.dst)
+	}
+	if o.err != nil {
+		_ = os.Remove(o.file.Name())
+	}
+}
+
+// outputs reparte lo mismo a todos los empaquetados. Uno que falla (su disco, su formato) no estropea a los demás: Write solo
+// falla cuando ya no queda ninguno.
+type outputs []*output
+
+func (all outputs) failed() error {
+	var first error
+	for _, o := range all {
+		if o.err == nil {
+			return nil
+		}
+		if first == nil {
+			first = o.err
+		}
+	}
+	return first
+}
+
+func (all outputs) Write(b []byte) (int, error) {
+	for _, o := range all {
+		if o.err == nil && o.body != nil {
+			_, o.err = o.body.Write(b)
+		}
+	}
+	if err := all.failed(); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func (all outputs) add(e entry) error {
+	for _, o := range all {
+		if o.err == nil {
+			if o.body, o.err = o.arc.add(e); o.err != nil {
+				o.err = fmt.Errorf("%s: %w", e.rel, o.err)
+			}
+		}
+	}
+	return all.failed()
+}
+
+// pack escribe todos los empaquetados en una sola pasada: cada contenido se lee de jig una vez. Lo que falle queda en el err de
+// cada uno; si lo que falla es leer, en el de todos.
+func (s *Service) pack(ctx context.Context, project string, tx uint64, entries []entry, outs outputs) {
+	err := s.packEntries(ctx, project, tx, entries, outs)
+	for _, o := range outs {
+		if o.err == nil {
+			o.err = err
+		}
+		o.finish()
+	}
+}
+
+func (s *Service) packEntries(ctx context.Context, project string, tx uint64, entries []entry, outs outputs) error {
+	if err := outs.failed(); err != nil {
 		return err
 	}
+	var hashes []string
+	var sizes []int64
 	for _, e := range entries {
-		h := &tar.Header{Name: prefix + "/" + e.rel, Mode: int64(e.mode), ModTime: mtime, Format: tar.FormatPAX}
-		switch {
-		case e.isDir:
-			h.Typeflag, h.Name = tar.TypeDir, h.Name+"/"
-		case e.link != "":
-			h.Typeflag, h.Linkname = tar.TypeSymlink, e.link
-		default:
-			h.Typeflag, h.Size = tar.TypeReg, e.size
+		if e.batched() {
+			hashes, sizes = append(hashes, e.hash), append(sizes, e.size)
 		}
-		if err := tw.WriteHeader(h); err != nil {
+	}
+	var blobs map[string][]byte
+	left := 0 // entradas que faltan por usar de blobs
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if h.Typeflag == tar.TypeReg {
-			if err := copyEntry(ctx, tw, e); err != nil {
-				return err
+		var data []byte
+		if e.batched() {
+			if left == 0 {
+				blobs = nil // la tanda anterior se suelta antes de traer otra
+				left = jigd.Tanda(len(hashes), func(i int) int64 { return sizes[i] })
+				var err error
+				if blobs, err = s.jig.Blobs(ctx, project, tx, hashes[:left]); err != nil {
+					return fmt.Errorf("%s: %w", e.rel, err)
+				}
+				hashes, sizes = hashes[left:], sizes[left:]
+			}
+			left--
+			var ok bool
+			if data, ok = blobs[e.hash]; !ok {
+				return fmt.Errorf("%s: jig no dio su contenido", e.rel)
+			}
+			if e.symlink {
+				if e.link = string(data); e.link == "" {
+					return fmt.Errorf("%s: jig no dio el destino del enlace", e.rel)
+				}
+			} else if int64(len(data)) != e.size {
+				return fmt.Errorf("%s: jig dio %d bytes y son %d", e.rel, len(data), e.size)
 			}
 		}
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	return gz.Close()
-}
-
-func packZip(ctx context.Context, w io.Writer, entries []entry, prefix string, mtime time.Time) error {
-	zw := zip.NewWriter(w)
-	for _, e := range entries {
-		h := &zip.FileHeader{Name: prefix + "/" + e.rel, Method: zip.Deflate, Modified: mtime}
-		switch {
-		case e.isDir:
-			h.Name += "/"
-			h.Method = zip.Store
-			h.SetMode(fs.ModeDir | e.mode)
-		case e.link != "":
-			h.Method = zip.Store
-			h.SetMode(fs.ModeSymlink | 0o777)
-		default:
-			h.SetMode(e.mode)
-		}
-		fw, err := zw.CreateHeader(h)
-		if err != nil {
+		if err := outs.add(e); err != nil {
 			return err
 		}
 		switch {
-		case e.isDir:
-		case e.link != "":
-			if _, err := io.WriteString(fw, e.link); err != nil {
-				return err
+		case e.isDir, e.symlink:
+		case e.batched():
+			if _, err := outs.Write(data); err != nil {
+				return fmt.Errorf("%s: %w", e.rel, err)
 			}
 		default:
-			if err := copyEntry(ctx, fw, e); err != nil {
+			if err := jigd.Turn(ctx); err != nil {
 				return err
 			}
+			if n, err := s.jig.StreamContent(ctx, project, tx, e.rel, outs); err != nil {
+				return fmt.Errorf("%s: %w", e.rel, err)
+			} else if n != e.size {
+				return fmt.Errorf("%s: jig dio %d bytes y son %d", e.rel, n, e.size)
+			}
 		}
-	}
-	return zw.Close()
-}
-
-func copyEntry(ctx context.Context, w io.Writer, e entry) error {
-	if err := e.write(ctx, w); err != nil {
-		return fmt.Errorf("%s: %w", e.rel, err)
 	}
 	return nil
 }
 
-// contentStreamer es lo que añade el cliente real de jigd: entregar un archivo por trozos y sin tope (OpenContent lo tiene). Si el
-// Jig no lo tiene, se usa OpenContent.
-type contentStreamer interface {
-	StreamContent(ctx context.Context, project string, tx uint64, path string, w io.Writer) (int64, error)
+type tarArchive struct {
+	gz     *gzip.Writer
+	tw     *tar.Writer
+	prefix string
+	mtime  time.Time
 }
+
+func newTarArchive(w io.Writer, prefix string, mtime time.Time) (*tarArchive, error) {
+	gz, _ := gzip.NewWriterLevel(w, gzip.BestCompression)
+	gz.ModTime = time.Time{}
+	a := &tarArchive{gz: gz, tw: tar.NewWriter(gz), prefix: prefix, mtime: mtime}
+	return a, a.tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: prefix + "/", Mode: 0o755, ModTime: mtime, Format: tar.FormatPAX})
+}
+
+func (a *tarArchive) add(e entry) (io.Writer, error) {
+	h := &tar.Header{Name: a.prefix + "/" + e.rel, Mode: int64(e.mode), ModTime: a.mtime, Format: tar.FormatPAX}
+	switch {
+	case e.isDir:
+		h.Typeflag, h.Name = tar.TypeDir, h.Name+"/"
+	case e.symlink:
+		h.Typeflag, h.Linkname = tar.TypeSymlink, e.link
+	default:
+		h.Typeflag, h.Size = tar.TypeReg, e.size
+	}
+	if err := a.tw.WriteHeader(h); err != nil || h.Typeflag != tar.TypeReg {
+		return nil, err
+	}
+	return a.tw, nil
+}
+
+func (a *tarArchive) Close() error {
+	if err := a.tw.Close(); err != nil {
+		return err
+	}
+	return a.gz.Close()
+}
+
+type zipArchive struct {
+	zw     *zip.Writer
+	prefix string
+	mtime  time.Time
+}
+
+func (a *zipArchive) add(e entry) (io.Writer, error) {
+	h := &zip.FileHeader{Name: a.prefix + "/" + e.rel, Method: zip.Deflate, Modified: a.mtime}
+	switch {
+	case e.isDir:
+		h.Name += "/"
+		h.Method = zip.Store
+		h.SetMode(fs.ModeDir | e.mode)
+	case e.symlink:
+		h.Method = zip.Store
+		h.SetMode(fs.ModeSymlink | 0o777)
+	default:
+		h.SetMode(e.mode)
+	}
+	w, err := a.zw.CreateHeader(h)
+	if err != nil || e.isDir {
+		return nil, err
+	}
+	if e.symlink {
+		_, err := io.WriteString(w, e.link)
+		return nil, err
+	}
+	return w, nil
+}
+
+func (a *zipArchive) Close() error { return a.zw.Close() }
 
 // OpenAsset abre un archivo listo para descargar. name es el nombre exacto de la fila (nunca una ruta).
 func (s *Service) OpenAsset(ctx context.Context, p store.Project, rel Release, name string) (*os.File, Asset, error) {

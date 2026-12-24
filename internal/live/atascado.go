@@ -2,8 +2,8 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,8 +30,26 @@ func (w *Watcher) queueEvents(ctx context.Context, p store.Project, st *projStat
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
-	w.stuckEvents(ctx, p, &st.stuck, q, time.Now())
-	return nil
+	now := time.Now()
+	st.queueAt = stuckAt(q, now)
+	return w.stuckEvents(ctx, p, &st.stuck, q, now)
+}
+
+// stuckAt es cuándo estará atascado lo primero que se atasque de la cola; cero si no hay nada en marcha que no lo esté ya.
+func stuckAt(q jigd.Queue, now time.Time) (at time.Time) {
+	soonest := func(waitedMs int64) {
+		left := notify.StuckAfter - time.Duration(waitedMs)*time.Millisecond
+		if t := now.Add(left + time.Second); left >= 0 && (at.IsZero() || t.Before(at)) {
+			at = t
+		}
+	}
+	if q.Running != nil {
+		soonest(q.Running.ElapsedMs)
+	}
+	for _, wt := range q.Waiting {
+		soonest(wt.SinceMs)
+	}
+	return at
 }
 
 // stuckEvents publica un `atascado` una sola vez por lote en curso que lleva más de notify.StuckAfter, y por land que espera ese tiempo
@@ -40,7 +58,7 @@ func (w *Watcher) queueEvents(ctx context.Context, p store.Project, st *projStat
 // Si el lote en curso ya está atascado, su aviso nombra a quienes esperan detrás: no se publica además uno por cada uno de ellos (pero
 // los que ya tenían aviso lo conservan hasta salir de la espera). La clave identifica el lote (`batch_id`) o el comienzo de la espera, no
 // el momento en que se mira: reiniciar jighub no repite el aviso.
-func (w *Watcher) stuckEvents(ctx context.Context, p store.Project, ss *stuckState, q jigd.Queue, now time.Time) {
+func (w *Watcher) stuckEvents(ctx context.Context, p store.Project, ss *stuckState, q jigd.Queue, now time.Time) (failed error) {
 	limit := notify.StuckAfter.Milliseconds()
 	cur, unsent := map[string]bool{}, map[string]bool{}
 	told := func(subject string) bool { return ss.open[subject] && !ss.unsent[subject] }
@@ -79,7 +97,7 @@ func (w *Watcher) stuckEvents(ctx context.Context, p store.Project, ss *stuckSta
 				Body:  body, Href: w.base(p) + "/cola#lote-" + id, Data: map[string]any{"agents": agents, "verified": verified, "batch": r.BatchID, "phase": r.Phase},
 				Key: fmt.Sprintf("atascado:%s:lote:%d", p.ID, r.BatchID),
 			}); err != nil {
-				slog.Warn("vivo: evento de lote atascado", "lote", r.BatchID, "error", err)
+				failed = errors.Join(failed, fmt.Errorf("lote atascado %d: %w", r.BatchID, err))
 				unsent[subject] = true
 			}
 		}
@@ -111,7 +129,7 @@ func (w *Watcher) stuckEvents(ctx context.Context, p store.Project, ss *stuckSta
 			// Los milisegundos exactos bailan entre lecturas: se agrupan de 10 en 10 s para que sea la misma espera.
 			Key: fmt.Sprintf("atascado:%s:espera:%s:%d", p.ID, wt.Folder, since/10000),
 		}); err != nil {
-			slog.Warn("vivo: evento de espera atascada", "carpeta", wt.Folder, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("espera atascada de %s: %w", wt.Folder, err))
 			unsent[subject] = true
 		}
 	}
@@ -132,6 +150,7 @@ func (w *Watcher) stuckEvents(ctx context.Context, p store.Project, ss *stuckSta
 		}
 	}
 	ss.open, ss.unsent = cur, unsent
+	return failed
 }
 
 func namesOf(ms []jigd.BatchMember) []string {

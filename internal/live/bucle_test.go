@@ -23,7 +23,7 @@ func TestElBucleParaCuandoLaFilaDesaparece(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &Watcher{Q: q, JD: jigd.New("/nonexistent/jigd.sock"), Fast: 20 * time.Millisecond, Slow: 20 * time.Millisecond}
+	w := &Watcher{Q: q, JD: jigd.New("/nonexistent/jigd.sock"), Fast: 20 * time.Millisecond}
 	if !w.start(p.ID) || w.start(p.ID) {
 		t.Fatal("un bucle por fila")
 	}

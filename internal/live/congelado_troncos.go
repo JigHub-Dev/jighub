@@ -17,7 +17,7 @@ import (
 // otherTrunkPage es cuántos cambios de un tronco se miran por pasada.
 const otherTrunkPage = 100
 
-func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *projState) error {
+func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *projState, trunks []jigd.TrunkInfo) error {
 	if st.otherBorn.IsZero() {
 		st.otherBorn = time.Now()
 	}
@@ -32,14 +32,10 @@ func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *proj
 	if !frozen && w.OnVersionLand == nil {
 		return nil
 	}
-	trunks, err := w.JD.Trunks(ctx, p.JigdProject)
-	if err != nil {
-		return err
-	}
 	if st.otherSeen == nil {
 		st.otherSeen = map[string]uint64{}
 	}
-	for _, t := range trunks.Trunks {
+	for _, t := range trunks {
 		seen := st.otherSeen[t.Name]
 		if t.Origin != nil && seen < 1 {
 			seen = 1 // cada tronco numera lo suyo, y su @1 es el nacimiento

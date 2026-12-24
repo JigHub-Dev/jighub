@@ -134,6 +134,10 @@ func RepairPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project 
 		if err := q.InsertPathTouches(ctx, store.InsertPathTouchesParams{ProjectID: project.ID, Tx: tx, Touches: touches}); err != nil {
 			return done, fmt.Errorf("@%d: %w", tx, err)
 		}
+		// rutas nuevas en un @N ya pasado: mirar solo lo posterior no las vería
+		if err := q.ResetSymbolState(ctx, project.ID); err != nil {
+			return done, err
+		}
 	}
 	if len(txs) == 0 {
 		return 0, nil

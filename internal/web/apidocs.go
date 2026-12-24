@@ -56,7 +56,7 @@ def verify(secret: str, header: str, body: bytes, tolerance: int = 300) -> bool:
         return False
     mine = hmac.new(secret.encode(), parts["t"].encode() + b"." + body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(mine, parts.get("v1", ""))`,
-		"go": `import "github.com/commonriskpro/jighub-go/jighub/webhooks"
+		"go": `import "github.com/jighub-dev/jighub/sdk/go/jighub/webhooks"
 
 err := webhooks.Verify(secret, r.Header.Get("Jighub-Signature"), body, time.Now(), 5*time.Minute)`,
 		"badge": "[![tronco](" + base + "/mi-org/mi-proyecto/insignia/verde.svg)](" + base + "/mi-org/mi-proyecto)",

@@ -48,7 +48,7 @@ func (s *Server) followLines(ctx context.Context, vm *vbase.FileVM, p store.Proj
 		}
 		defer free()
 		lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-		return histlineas.FollowMoves(cctx, s.jd, p.JigdProject, histlineas.MoveInput{Path: rel, Renamed: renamed, Lines: lines, LineTx: lineTx})
+		return histlineas.FollowMoves(cctx, histlineas.Saved(cctx, s.q, s.jd, p), p.JigdProject, histlineas.MoveInput{Path: rel, Renamed: renamed, Lines: lines, LineTx: lineTx})
 	})
 	if err != nil || len(res.LineTx) != len(lineTx) {
 		vm.Movidas.Note = "Ahora no pudimos seguir el código movido: esas líneas salen a nombre de quien las movió. Recarga para reintentar."

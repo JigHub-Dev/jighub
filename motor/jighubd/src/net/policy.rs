@@ -1,5 +1,5 @@
-// Copiado de jig 310, crates/jig-server/src/net/policy.rs (Apache-2.0).
-// Cambios: `redact_event` deja en cada evento solo lo que cada quien puede ver.
+// Copiado de jig 311, crates/jig-server/src/net/policy.rs (Apache-2.0).
+// Cambios: `redact_event` deja en cada evento solo lo que cada quien puede ver. Con lo de @607 y @608: subidas y `diaries`.
 
 //! What the network layer does to a request before the server sees it, and to the answer after: the
 //! scope check, the identity taken from the token (never from the arguments), and the HTTP status of
@@ -760,7 +760,7 @@ pub(crate) fn redact_event(scopes: &[String], event: &mut Value) {
         .is_some_and(|p| scope::writes_on(scopes, p));
     if !writes && let Some(fields) = event.as_object_mut() {
         match fields.get("type").and_then(Value::as_str) {
-            Some("access") => {
+            Some("access" | "upload_started" | "upload_ended") => {
                 for key in ["sub", "human", "act"] {
                     fields.remove(key);
                 }
@@ -858,6 +858,10 @@ pub(crate) fn finish(prepared: &Prepared, who: &Principal, response: &mut Value)
                 });
             }
             if let Some(map) = result.get_mut("origins").and_then(Value::as_object_mut) {
+                map.retain(|name, _| scope::can_read(&who.scopes, name));
+            }
+            // How far each diary reaches, from jig @608.
+            if let Some(map) = result.get_mut("diaries").and_then(Value::as_object_mut) {
                 map.retain(|name, _| scope::can_read(&who.scopes, name));
             }
             // The id of a public project is part of what anybody is told about it.
@@ -2072,6 +2076,38 @@ mod tests {
         finish(&prepared(&everyone), &everyone, &mut seen);
         assert_eq!(seen["result"]["runners"].as_array().unwrap().len(), 2);
         assert_eq!(seen["result"]["runners"][0]["job"]["project"], "otro");
+    }
+
+    #[test]
+    fn who_uploads_is_told_only_to_who_may_write() {
+        for kind in ["upload_started", "upload_ended"] {
+            let event = json!({"seq": 7, "type": kind, "project": "a", "upload": "x", "sub": "s", "human": "ana"});
+            let seen = |scopes: &[&str]| {
+                let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
+                let mut event = event.clone();
+                redact_event(&scopes, &mut event);
+                event
+            };
+            let reader = seen(&["project:a:read"]);
+            assert_eq!(
+                reader,
+                json!({"seq": 7, "type": kind, "project": "a", "upload": "x"})
+            );
+            assert_eq!(seen(&["project:a:land"]), event);
+        }
+    }
+
+    #[test]
+    fn projects_says_how_far_only_the_diaries_that_may_be_read_reach() {
+        let mark = json!({"principal": {"epoch": "e", "seq": 3}});
+        let reader = who(&["project:a:read"], None);
+        let asked = body("projects", json!({"diaries": true}));
+        let prepared = prepare(Approvers::Human, &reader, "projects", asked).unwrap();
+        assert_eq!(prepared.request["args"]["diaries"], true);
+        let mut seen = json!({"ok": true, "result": {"projects": ["a", "b"], "public": ["b"],
+            "diaries": {"a": mark, "b": mark}}});
+        finish(&prepared, &reader, &mut seen);
+        assert_eq!(seen["result"]["diaries"], json!({"a": mark}));
     }
 
     #[test]

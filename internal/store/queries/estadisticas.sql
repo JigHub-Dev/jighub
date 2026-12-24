@@ -64,3 +64,12 @@ SELECT seq FROM land_diary_cursor WHERE project_id = $1;
 -- name: SaveDiaryCursor :exec
 INSERT INTO land_diary_cursor (project_id, seq) VALUES (sqlc.arg(project_id), sqlc.arg(seq))
 ON CONFLICT (project_id) DO UPDATE SET seq = EXCLUDED.seq;
+
+-- name: ListDiaryMarks :many
+-- Hasta dónde quedó leído cada proyecto y qué versión de jighub lo leyó (internal/live/marcas.go).
+SELECT project_id, marks::jsonb AS marks, COALESCE(marked_by, '')::text AS marked_by FROM land_diary_cursor WHERE marks IS NOT NULL;
+
+-- name: SaveDiaryMarks :exec
+INSERT INTO land_diary_cursor (project_id, seq, marks, marked_by)
+VALUES (sqlc.arg(project_id), 0, sqlc.arg(marks)::jsonb, sqlc.arg(marked_by)::text)
+ON CONFLICT (project_id) DO UPDATE SET marks = EXCLUDED.marks, marked_by = EXCLUDED.marked_by;

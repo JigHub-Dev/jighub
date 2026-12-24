@@ -58,7 +58,7 @@ services:
       RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${SERVICE_PASSWORD_S3}
 
   jigd:
-    image: ${JIGD_IMAGE:?imagen de jigd, por ejemplo ghcr.io/commonriskpro/jigd:0.1.0}
+    image: ${JIGD_IMAGE:?imagen de jigd, por ejemplo ghcr.io/jighub-dev/jigd:0.1.0}
     environment:
       JIGD_PUBLIC_URL: ${JIGD_PUBLIC_URL:-http://jigd:7080}
       JIGHUB_BASE_URL: ${SERVICE_URL_JIGHUB}
@@ -81,7 +81,7 @@ services:
     pids_limit: 512
 
   jighub:
-    image: ${JIGHUB_IMAGE:?imagen de jighub, por ejemplo ghcr.io/commonriskpro/jighub:0.1.0}
+    image: ${JIGHUB_IMAGE:?imagen de jighub, por ejemplo ghcr.io/jighub-dev/jighub:0.1.0}
     depends_on:
       db:
         condition: service_healthy
@@ -222,7 +222,7 @@ services:
     pids_limit: 256
 
   backup:
-    image: ${BACKUP_IMAGE:?imagen de respaldos, por ejemplo ghcr.io/commonriskpro/jighub-backup:0.1.0}
+    image: ${BACKUP_IMAGE:?imagen de respaldos, por ejemplo ghcr.io/jighub-dev/jighub-backup:0.1.0}
     depends_on:
       db:
         condition: service_healthy

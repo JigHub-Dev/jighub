@@ -399,12 +399,13 @@ func TestUnaDecisionQueNoSePudoAvisarSeReintenta(t *testing.T) {
 	broken.tipo, broken.fallos = string(notify.KindDecision), 1
 	landed := func() { f.decide("A3", "landed", map[string]any{"by": "ana", "human": "ana", "time": 6}, 41) }
 	landed()
-	step()
+	if err := w.Step(ctx, p); err == nil {
+		t.Fatal("una decisión sin avisar debe salir como error del paso")
+	}
 	if n := len(countKind(t, q, bea, "decision")); n != 0 {
 		t.Fatalf("con la base caída no hay aviso: %d", n)
 	}
 	for range 2 {
-		landed() // otro cambio de estado: el tablero se vuelve a leer
 		step()
 	}
 	if n := len(countKind(t, q, bea, "decision")); n != 1 {

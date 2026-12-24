@@ -157,7 +157,7 @@ require_client_id = true
 	go func() { defer close(done); w.followAll(fctx) }()
 	defer func() { cancel(); <-done }()
 
-	// recibe espera a que a esos proyectos les pidan releer todo (lo que hacen un land, un `reset` y la primera conexión).
+	// recibe espera a que a esos proyectos les pidan leer el tronco (lo que hacen un land, un `reset` y la primera conexión).
 	// `lento` nunca atiende.
 	recibe := func(caso string, names ...string) {
 		t.Helper()
@@ -167,7 +167,7 @@ require_client_id = true
 		}
 		aguarda(t, caso+": faltan avisos", func() bool {
 			for n := range missing {
-				if _, full := loops[n].despertado(w); full {
+				if loops[n].pedido(w).reads&readVerify != 0 {
 					delete(missing, n)
 				}
 			}
@@ -226,15 +226,15 @@ require_client_id = true
 	llegado("al volver")
 	quieto("al volver se retoma, no se relee todo", "callado")
 
-	// En duda mientras estaba cortado: lo suyo no llega; lo de los demás sí.
+	// En duda mientras estaba cortado: qué pasó no llega, pero sí que algo pasó, y se relee; lo de los demás, entero.
 	cortar()
 	jd.Land("a", "", "en duda", map[string]string{"z.txt": "1\n"})
 	jd.Land("b", "", "en duda", map[string]string{"z.txt": "1\n"})
 	c.SetHeld([]string{"a"})
 	wire.set(false)
-	recibe("con un nombre en duda", "b")
+	recibe("con un nombre en duda", "a", "b")
 	llegado("en duda")
-	quieto("el nombre en duda", "a", "callado")
+	quieto("en duda", "callado")
 
 	if k, full := loops["lento"].despertado(w); !k || !full {
 		t.Errorf("el que no atendía se queda con un aviso pendiente y los demás siguieron: %v %v", k, full)

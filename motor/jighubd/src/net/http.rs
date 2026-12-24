@@ -1,4 +1,4 @@
-// Copiado de jig 310, crates/jig-server/src/net/http.rs (Apache-2.0).
+// Copiado de jig 311, crates/jig-server/src/net/http.rs (Apache-2.0).
 // Cambios: sin `hold`, `project_server_exec` se rechaza antes de llegar al motor, y `presence` tiene tope de filas
 // por persona y de cuerpo.
 

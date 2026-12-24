@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -27,27 +26,29 @@ var relTree = map[string]string{"README.md": "# app\n", "src/main.go": "package 
 
 func (relJig) Tree(_ context.Context, _ string, tx uint64, path string) (jigd.Tree, error) {
 	t := jigd.Tree{Tx: tx, Path: path}
+	file := func(name, path string) jigd.TreeEntry {
+		hash := "h:" + path
+		return jigd.TreeEntry{Name: name, Path: path, Kind: "file", Size: int64(len(relTree[path])), Hash: &hash}
+	}
 	if path == "" {
-		t.Entries = []jigd.TreeEntry{
-			{Name: "README.md", Path: "README.md", Kind: "file", Size: int64(len(relTree["README.md"]))},
-			{Name: "src", Path: "src", Kind: "dir"},
-		}
+		t.Entries = []jigd.TreeEntry{file("README.md", "README.md"), {Name: "src", Path: "src", Kind: "dir"}}
 	} else if path == "src" {
-		t.Entries = []jigd.TreeEntry{{Name: "main.go", Path: "src/main.go", Kind: "file", Size: int64(len(relTree["src/main.go"]))}}
+		t.Entries = []jigd.TreeEntry{file("main.go", "src/main.go")}
 	}
 	return t, nil
 }
 
-func (relJig) Cat(_ context.Context, _ string, tx uint64, path string) (jigd.CatInfo, error) {
-	return jigd.CatInfo{Tx: tx, Path: path, Kind: "file"}, nil
+func (relJig) Blobs(_ context.Context, _ string, _ uint64, hashes []string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, h := range hashes {
+		out[h] = []byte(relTree[strings.TrimPrefix(h, "h:")])
+	}
+	return out, nil
 }
 
-type bytesRSC struct{ *bytes.Reader }
-
-func (bytesRSC) Close() error { return nil }
-
-func (relJig) OpenContent(_ context.Context, _ string, tx uint64, path string) (jigd.ReadSeekCloser, jigd.CatInfo, error) {
-	return bytesRSC{bytes.NewReader([]byte(relTree[path]))}, jigd.CatInfo{Tx: tx, Path: path}, nil
+func (relJig) StreamContent(_ context.Context, _ string, _ uint64, path string, w io.Writer) (int64, error) {
+	n, err := io.WriteString(w, relTree[path])
+	return int64(n), err
 }
 
 // markJig guarda los marcadores que crea y los troncos de jig (P1); los marcadores de un tronco que no es `principal` van aparte.

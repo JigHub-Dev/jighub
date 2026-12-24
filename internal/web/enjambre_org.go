@@ -58,6 +58,16 @@ func (s *Server) recordNow(ctx context.Context, p store.Project, f jigd.Folders,
 	}
 }
 
+// stillNow confirma los proyectos que siguen como los dejó recordNow.
+func (s *Server) stillNow(ctx context.Context, projects []uuid.UUID) {
+	if s.pool == nil {
+		return
+	}
+	if err := panorama.Confirm(ctx, s.pool, projects, time.Now()); err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "vivo: no se pudieron confirmar los proyectos sin novedades", "error", err)
+	}
+}
+
 const (
 	// scriptsEvery es cada cuánto se vuelven a mirar las tareas que esperan, con la punta quieta.
 	scriptsEvery = time.Minute

@@ -1,11 +1,13 @@
 package codesearch
 
-// Qué se queda en el índice. Guarda la punta del tronco; lo que alguien pidió mirar en un @N antiguo dura SweepGrace desde que se
-// vio, cada proyecto tiene un tope de texto y la instalación otro, pasado el cual no entran proyectos nuevos. Todo lo que se borra
-// se rehace desde jigd al pedirlo.
+// Qué se queda en el índice. Guarda la punta del tronco; lo que deja de estar en ella, y lo que alguien pidió mirar en un @N
+// antiguo, dura SweepGrace desde que salió o se pidió (`off_tip_at`: solo lo llevan esas filas, así un cambio de la punta no
+// reescribe las demás), cada proyecto tiene un tope de texto y la instalación otro, pasado el cual no entran proyectos
+// nuevos. Todo lo que se borra se rehace desde jigd al pedirlo.
 //
-// La limpieza corre con el trabajo de la punta, por tandas, y decide por el estado de las filas: `swept_tx` y `swept_at` solo las
-// escribe ella, así que otra instancia (o la versión anterior, mientras se despliega) no puede darla por hecha.
+// La limpieza corre con el trabajo de la punta. Primero marca lo que salió y desmarca lo que volvió; después borra por tandas lo
+// que venció. Cortada en cualquier punto no pierde nada: una fila sin marca no vence. `swept_tx` solo la escribe ella, así que
+// otra instancia no puede darla por hecha.
 
 import (
 	"context"
@@ -20,7 +22,7 @@ import (
 const (
 	// DefaultMaxProjectBytes es el texto que guarda el índice de cada proyecto si no se configura (JIGHUB_SEARCH_INDEX_MB).
 	DefaultMaxProjectBytes = 256 << 20
-	// SweepGrace es cuánto dura, desde que se vio, un contenido que no está en la punta.
+	// SweepGrace es cuánto dura un contenido que no está en la punta desde que salió de ella o se pidió.
 	SweepGrace = time.Hour
 	// Una pasada borra como mucho sweepBatches tandas de sweepBatch filas, cada una en su transacción; lo demás queda para la
 	// siguiente.
@@ -84,20 +86,41 @@ func textBytes(ctx context.Context, db DB, project uuid.UUID) (n int64, err erro
 	return n, err
 }
 
-// deleteBatch borra hasta sweepBatch filas del proyecto: las que no están en keep y no se ven desde cutoff, y el texto que pasa
-// del tope (primero lo que no está en keep y después lo más grande, el mismo orden con que Ensure lo deja fuera).
+// markOffTip pone la marca a lo que no está en keep y la quita de lo que sí; solo escribe las filas que cambian de lado. Con
+// keep vacío o nulo no queda nada dentro.
+const markOffTip = `UPDATE code_file c SET off_tip_at = CASE WHEN c.off_tip_at IS NULL THEN now() END
+	FROM (
+		SELECT f.hash, k.h IS NOT NULL AS kept
+		FROM code_file f LEFT JOIN unnest($2::text[]) AS k(h) ON k.h = f.hash
+		WHERE f.project_id = $1
+	) t
+	WHERE c.project_id = $1 AND c.hash = t.hash AND t.kept = (c.off_tip_at IS NOT NULL)`
+
+// pruneDue dice, sin mandar otra vez la lista, si deleteBatch tiene algo que borrar.
+const pruneDue = `SELECT EXISTS (SELECT 1 FROM code_file WHERE project_id = $1 AND off_tip_at < $2::timestamptz)
+	OR (SELECT coalesce(sum(size), 0) FROM code_file WHERE project_id = $1 AND content IS NOT NULL) > $3::bigint`
+
+// deleteBatch borra hasta sweepBatch filas del proyecto: las que no están en keep y tienen la marca desde antes de cutoff, y el
+// texto que pasa del tope (primero lo que no está en keep y después lo más grande, el mismo orden con que Ensure lo deja fuera).
 const deleteBatch = `DELETE FROM code_file WHERE project_id = $1 AND hash IN (
 	SELECT hash FROM (
-		SELECT c.hash, c.last_seen_at, c.content IS NOT NULL AS has_text, k.h IS NOT NULL AS kept,
+		SELECT c.hash, c.off_tip_at, c.content IS NOT NULL AS has_text, k.h IS NOT NULL AS kept,
 			sum(CASE WHEN c.content IS NULL THEN 0 ELSE c.size END) OVER (ORDER BY (k.h IS NOT NULL) DESC, c.size, c.hash) AS upto
 		FROM code_file c LEFT JOIN unnest($2::text[]) AS k(h) ON k.h = c.hash
 		WHERE c.project_id = $1
 	) f
-	WHERE (NOT kept AND last_seen_at < $3::timestamptz) OR (has_text AND upto > $4::bigint)
+	WHERE (NOT kept AND off_tip_at < $3::timestamptz) OR (has_text AND upto > $4::bigint)
 	LIMIT $5)`
 
 // prune borra por tandas; done dice que no quedó nada por borrar. keep son los hashes del árbol que se quiere conservar.
 func (ix *Indexer) prune(ctx context.Context, project uuid.UUID, keep []string, cutoff time.Time) (deleted int64, done bool, err error) {
+	if _, err := ix.DB.Exec(ctx, markOffTip, project, keep); err != nil {
+		return 0, false, err
+	}
+	var due bool
+	if err := ix.DB.QueryRow(ctx, pruneDue, project, cutoff, ix.limit()).Scan(&due); err != nil || !due {
+		return 0, err == nil, err
+	}
 	for range sweepBatches {
 		tag, err := ix.DB.Exec(ctx, deleteBatch, project, keep, cutoff, ix.limit(), sweepBatch)
 		if err != nil {
@@ -112,11 +135,10 @@ func (ix *Indexer) prune(ctx context.Context, project uuid.UUID, keep []string, 
 }
 
 // SweepDue dice si el índice del proyecto puede guardar algo de más con la punta en tip: no se limpió para esa punta, hay filas
-// vistas desde la última limpieza que ya pasaron su plazo, o el texto pasa del tope.
+// fuera de ella que ya pasaron su plazo, o el texto pasa del tope.
 func (ix *Indexer) SweepDue(ctx context.Context, project uuid.UUID, tip uint64) (due bool, err error) {
 	err = ix.DB.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM code_index_state WHERE project_id = $1 AND swept_tx = $2)
-		OR EXISTS (SELECT 1 FROM code_file c JOIN code_index_state s ON s.project_id = c.project_id
-			WHERE c.project_id = $1 AND c.last_seen_at >= s.swept_at AND c.last_seen_at < now() - make_interval(secs => $3))
+		OR EXISTS (SELECT 1 FROM code_file WHERE project_id = $1 AND off_tip_at < now() - make_interval(secs => $3))
 		OR (SELECT coalesce(sum(size), 0) FROM code_file WHERE project_id = $1 AND content IS NOT NULL) > $4::bigint`,
 		project, int64(tip), SweepGrace.Seconds(), ix.limit()).Scan(&due)
 	return due, err
@@ -136,7 +158,7 @@ func (ix *Indexer) Sweep(ctx context.Context, project uuid.UUID, tip *Snapshot) 
 	if err != nil || !done {
 		return deleted, err
 	}
-	_, err = ix.DB.Exec(ctx, `INSERT INTO code_index_state (project_id, tx, swept_tx, swept_at) VALUES ($1, 0, $2, $3)
-		ON CONFLICT (project_id) DO UPDATE SET swept_tx = EXCLUDED.swept_tx, swept_at = EXCLUDED.swept_at`, project, int64(tip.Tx), cutoff)
+	_, err = ix.DB.Exec(ctx, `INSERT INTO code_index_state (project_id, tx, swept_tx) VALUES ($1, 0, $2)
+		ON CONFLICT (project_id) DO UPDATE SET swept_tx = EXCLUDED.swept_tx`, project, int64(tip.Tx))
 	return deleted, err
 }

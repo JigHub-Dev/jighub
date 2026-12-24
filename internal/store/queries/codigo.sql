@@ -20,7 +20,11 @@ WHERE i.project_id = $1 AND i.files > 1000
 ORDER BY i.tx;
 
 -- name: SetTouchTip :exec
-UPDATE trunk_index_state SET touch_tip = $2 WHERE project_id = $1;
+-- Si retrocede (se sustituyó la historia o se volvió atrás), lo apuntado del índice de símbolos deja de valer.
+UPDATE trunk_index_state SET touch_tip = $2,
+    symbol_tx = CASE WHEN $2 < symbol_tx THEN 0 ELSE symbol_tx END,
+    symbol_epoch = symbol_epoch + CASE WHEN $2 < touch_tip THEN 1 ELSE 0 END
+WHERE project_id = $1;
 
 -- name: LastTouchByEntry :many
 -- Por cada entrada hija de una carpeta (prefijo "" o "dir/"), el último @N ≤ tx que tocó algo dentro de ella.
@@ -114,6 +118,35 @@ INSERT INTO blame_cache (project_id, path, tx, n_lines, runs, truncated, renamed
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (project_id, path, tx) DO UPDATE SET n_lines = EXCLUDED.n_lines, runs = EXCLUDED.runs,
     truncated = EXCLUDED.truncated, renamed_from = EXCLUDED.renamed_from, computed_at = now();
+
+-- name: GetMoveDiff :one
+SELECT data, (used_at < now() - interval '1 day')::boolean AS stale FROM move_diff_cache
+WHERE project_id = $1 AND scope = $2 AND tx = $3 AND path = $4;
+
+-- name: TouchMoveDiff :exec
+UPDATE move_diff_cache SET used_at = now() WHERE project_id = $1 AND scope = $2 AND tx = $3 AND path = $4;
+
+-- name: TrimMoveDiffs :execrows
+-- Deja de un proyecto lo usado más recientemente que quepa en @keep bytes; solo recorre lo suyo.
+DELETE FROM move_diff_cache c USING (
+    SELECT o.scope, o.tx, o.path,
+        sum(octet_length(o.data)) OVER (ORDER BY o.used_at DESC, o.computed_at DESC, o.scope, o.tx, o.path) AS held
+    FROM move_diff_cache o WHERE o.project_id = @project_id
+) k
+WHERE c.project_id = @project_id AND c.scope = k.scope AND c.tx = k.tx AND c.path = k.path AND k.held > @keep::bigint;
+
+-- name: PutMoveDiff :one
+-- El diff de un @N no cambia: quien llega segundo no escribe nada. Devuelve lo que ocupa ahora el proyecto, 0 si no escribió.
+WITH put AS (
+    INSERT INTO move_diff_cache (project_id, scope, tx, path, data) VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (project_id, scope, tx, path) DO NOTHING
+    RETURNING project_id, octet_length(data) AS n
+), total AS (
+    INSERT INTO move_diff_size AS s (project_id, bytes) SELECT project_id, n FROM put
+    ON CONFLICT (project_id) DO UPDATE SET bytes = s.bytes + EXCLUDED.bytes
+    RETURNING bytes
+)
+SELECT coalesce((SELECT bytes FROM total), 0)::bigint AS bytes;
 
 -- name: DirHistory :many
 -- Cambios que tocaron algo dentro de una carpeta (prefijo "dir/"; "" es la raíz), con cuántos archivos suyos tocaron. Se recorre

@@ -902,6 +902,7 @@ func (s *Service) Reconcile(ctx context.Context, p store.Project) ([]int, error)
 	if err != nil || len(rows) == 0 {
 		return changed, err
 	}
+	var failed error
 	for _, row := range rows {
 		id := *row.PendingApproval
 		a, err := s.jig.Approval(ctx, p.JigdProject, id)
@@ -909,8 +910,8 @@ func (s *Service) Reconcile(ctx context.Context, p store.Project) ([]int, error)
 		case err != nil && jigd.IsNotFound(err):
 			a = jigd.Approval{ID: id, State: "rejected", Decision: &jigd.ApprovalDecision{Reason: "jig ya no conoce esa aprobación"}}
 		case err != nil:
-			slog.Debug("propuestas: no se pudo leer la aprobación", "proyecto", p.Slug, "aprobacion", id, "error", err)
-			continue // jig no contesta ahora: se vuelve a mirar en el siguiente paso
+			failed = errors.Join(failed, fmt.Errorf("aprobación %s: %w", id, err))
+			continue // jig no contesta ahora: quien llama lo repite
 		}
 		switch a.State {
 		case "landed":
@@ -967,7 +968,7 @@ func (s *Service) Reconcile(ctx context.Context, p store.Project) ([]int, error)
 			}
 		}
 	}
-	return changed, nil
+	return changed, failed
 }
 
 func derefStr(p *string) string {

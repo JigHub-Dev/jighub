@@ -47,24 +47,28 @@ func (fakeJig) Tree(_ context.Context, _ string, tx uint64, path string) (jigd.T
 			continue
 		}
 		seen[name] = true
-		e := jigd.TreeEntry{Name: name, Path: prefix + name, Kind: "file", Size: int64(len(c))}
+		hash := "h:" + prefix + name
+		e := jigd.TreeEntry{Name: name, Path: prefix + name, Kind: "file", Size: int64(len(c)), Mode: "0644", Hash: &hash}
+		if strings.HasPrefix(e.Path, "bin/") {
+			e.Mode = "0755"
+		}
 		if nested {
-			e.Kind = "dir"
+			e.Kind, e.Hash = "dir", nil
 		}
 		t.Entries = append(t.Entries, e)
 	}
 	return t, nil
 }
-func (fakeJig) Cat(_ context.Context, _ string, tx uint64, path string) (jigd.CatInfo, error) {
-	return jigd.CatInfo{Tx: tx, Path: path, Kind: "file", Executable: strings.HasPrefix(path, "bin/")}, nil
+func (fakeJig) Blobs(_ context.Context, _ string, _ uint64, hashes []string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, h := range hashes {
+		out[h] = []byte(tree[strings.TrimPrefix(h, "h:")])
+	}
+	return out, nil
 }
-
-type rsc struct{ *bytes.Reader }
-
-func (rsc) Close() error { return nil }
-
-func (fakeJig) OpenContent(_ context.Context, _ string, tx uint64, path string) (jigd.ReadSeekCloser, jigd.CatInfo, error) {
-	return rsc{bytes.NewReader([]byte(tree[path]))}, jigd.CatInfo{Tx: tx, Path: path}, nil
+func (fakeJig) StreamContent(_ context.Context, _ string, _ uint64, path string, w io.Writer) (int64, error) {
+	n, err := io.WriteString(w, tree[path])
+	return int64(n), err
 }
 
 // markJig guarda los marcadores que crea (P2) y no tiene troncos (P1).

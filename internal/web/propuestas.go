@@ -1901,31 +1901,33 @@ func (s *Server) canWithdraw(ctx context.Context, p store.Project, u *store.User
 }
 
 // propWatch lo llama el Watcher: resuelve las aprobaciones de zona que jig ya decidió, recalcula las comprobaciones si el tronco
-// avanzó y avisa a quien tenga abierta una propuesta que cambió.
-func (s *Server) propWatch(ctx context.Context, p store.Project, tipMoved bool) {
+// avanzó y avisa a quien tenga abierta una propuesta que cambió. Con un error, el Watcher lo repite.
+func (s *Server) propWatch(ctx context.Context, p store.Project, tipMoved bool) error {
 	changed, err := s.props.Reconcile(ctx, p)
+	var failed error
 	if err != nil {
-		slog.Warn("propuestas: no se pudieron resolver las aprobaciones de zona", "proyecto", p.Slug, "error", err)
+		failed = fmt.Errorf("aprobaciones de zona: %w", err)
 	}
-	if more, err := s.props.ReconcileTrunks(ctx, p); err != nil {
-		slog.Debug("propuestas: no se pudieron leer los troncos cortos", "proyecto", p.Slug, "error", err)
-	} else {
-		changed = append(changed, more...)
+	more, err := s.props.ReconcileTrunks(ctx, p)
+	if err != nil {
+		failed = errors.Join(failed, fmt.Errorf("troncos cortos: %w", err))
 	}
+	changed = append(changed, more...)
 	if tipMoved {
 		more, err := s.props.RefreshChecks(ctx, p)
 		if err != nil {
-			slog.Debug("propuestas: no se pudieron recalcular las comprobaciones", "proyecto", p.Slug, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("comprobaciones: %w", err))
 		}
 		changed = append(changed, more...)
 	}
 	// Lo pedido «cuando pase» que ya tiene algo decidido (verde, rojo, choque, versión nueva) va a la cola.
 	if err := s.props.KickAutoMerges(ctx, p); err != nil {
-		slog.Debug("propuestas: no se pudieron mirar las uniones pedidas", "proyecto", p.Slug, "error", err)
+		failed = errors.Join(failed, fmt.Errorf("uniones pedidas: %w", err))
 	}
 	if s.vivo.bus != nil {
 		for _, n := range changed {
 			s.vivo.bus.Send(live.Signal{Project: p.ID, Kind: "conversacion:proposal", Tx: uint64(n)})
 		}
 	}
+	return failed
 }

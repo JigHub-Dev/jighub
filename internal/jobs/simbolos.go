@@ -117,7 +117,7 @@ func (w *indexSymbolsWorker) Work(ctx context.Context, job *river.Job[IndexSymbo
 		}
 		tx = uint64(st.TouchTip)
 	}
-	n, left, err := w.svc.IndexUpTo(ctx, p, tx, symbolsPerRun, symbolsBudget)
+	n, left, err := w.svc.IndexPending(ctx, p, tx, symbolsPerRun, symbolsBudget)
 	if err != nil {
 		return err
 	}

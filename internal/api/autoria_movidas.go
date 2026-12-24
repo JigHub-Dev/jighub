@@ -41,7 +41,7 @@ func (a *API) followMovedLines(w http.ResponseWriter, r *http.Request, p store.P
 			}
 		}
 	}
-	res, err := histlineas.FollowMoves(r.Context(), a.t.JD, p.JigdProject, histlineas.MoveInput{Path: br.Path, Renamed: br.RenamedFrom, Lines: lines, LineTx: lineTx})
+	res, err := histlineas.FollowMoves(r.Context(), histlineas.Saved(r.Context(), a.d.Q, a.t.JD, p), p.JigdProject, histlineas.MoveInput{Path: br.Path, Renamed: br.RenamedFrom, Lines: lines, LineTx: lineTx})
 	if err != nil {
 		a.failJD(w, err)
 		return false

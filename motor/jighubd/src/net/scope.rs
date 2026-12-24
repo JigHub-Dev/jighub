@@ -1,4 +1,4 @@
-// Copiado de jig 310, crates/jig-server/src/net/scope.rs (Apache-2.0).
+// Copiado de jig 311, crates/jig-server/src/net/scope.rs (Apache-2.0).
 // Cambios: ninguno.
 
 //! What a token may do: every operation belongs to a class, and a scope grants a class (or one

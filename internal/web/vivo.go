@@ -67,7 +67,8 @@ func (s *Server) SetVivo(h *notify.Hub, b *live.Bus, w *live.Watcher) {
 		w.OnRun = s.bridge.VerifyRun
 		// Los webhooks de los troncos de versión.
 		w.OnVersionLand, w.OnVersionRun = s.bridge.VersionLand, s.bridge.VersionRun
-		w.OnNow = s.recordNow   // enjambre_org.go
+		w.OnNow, w.OnStill = s.recordNow, s.stillNow // enjambre_org.go
+		s.issues.OnIncidentAuto = w.Reread
 		w.OnState = s.propWatch // propuestas: aprobaciones de zona resueltas y comprobaciones al día
 	}
 }

@@ -110,7 +110,7 @@ mod caller {
 }
 
 mod events {
-    pub(crate) use jig_server::{DELETED_KEPT, Leave, cut, stamp};
+    pub(crate) use jig_server::{DELETED_KEPT, Leave, cut, deletions, news, news_past, stamp};
 }
 
 mod project {

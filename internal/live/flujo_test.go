@@ -32,49 +32,83 @@ func apunta(w *Watcher, jigdProject string) bucle {
 
 // despertado vacía lo pendiente de un bucle: si lo despertaron y si pidieron releer todo.
 func (b bucle) despertado(w *Watcher) (kicked, full bool) {
+	r := b.pedido(w)
+	return r.despierto, r.reads == readAll
+}
+
+type pedido struct {
+	despierto bool
+	reads     reads
+	look      bool
+}
+
+func (b bucle) pedido(w *Watcher) pedido {
+	var out pedido
 	select {
 	case <-b.kick:
-		kicked = true
+		out.despierto = true
 	default:
 	}
-	return kicked, w.takeForced(b.id)
+	got := w.take(b.id, true)
+	out.reads, out.look = got.reads, got.look
+	return out
 }
 
 // Un solo flujo para todos: cada evento despierta a los bucles de su proyecto (dos filas pueden seguir el mismo) y a ningún otro,
-// y un bucle que no atiende no frena a los demás.
+// pide solo lo que cambió, y un bucle que no atiende no frena a los demás.
 func TestDeliverWakesOnlyTheProjectOfTheEvent(t *testing.T) {
 	w := &Watcher{}
 	a, a2, b := apunta(w, "a"), apunta(w, "a"), apunta(w, "b")
-	check := func(caso string, want map[string][2]bool) {
+	check := func(caso string, want map[string]reads) {
 		t.Helper()
 		for name, x := range map[string]bucle{"a": a, "a2": a2, "b": b} {
-			kicked, full := x.despertado(w)
-			if got := [2]bool{kicked, full}; got != want[name] {
-				t.Errorf("%s: %s = %v, se esperaba %v", caso, name, got, want[name])
+			got := x.pedido(w)
+			if got.reads != want[name] || got.despierto != (want[name] != 0) || got.look {
+				t.Errorf("%s: %s = %+v, se esperaba %b", caso, name, got, want[name])
 			}
 		}
 	}
-	for _, ev := range []jigd.Event{
-		{Project: "a", Type: "access"},
-		{Project: "a", Type: "land_entered", Trunk: "propuesta/1"},
-		{Project: "a", Type: "reset", Trunk: "propuesta/1"},
-		{Project: "ajeno", Type: "land_entered"},
-		{Type: "folder_started"},
-	} {
-		_ = w.deliver(ev)
+	send := func(evs ...jigd.Event) {
+		for _, ev := range evs {
+			_ = w.deliver(ev)
+		}
 	}
-	check("nada que despertar", nil)
-	_ = w.deliver(jigd.Event{Project: "a", Type: "folder_snapshot"})
-	_ = w.deliver(jigd.Event{Project: "a", Type: "folder_snapshot"}) // con un paso pendiente no se bloquea
-	check("foto", map[string][2]bool{"a": {true, false}, "a2": {true, false}})
-	_ = w.deliver(jigd.Event{Project: "a", Type: "land_entered", Trunk: "principal"}) // `a` y `a2` sin atender
-	_ = w.deliver(jigd.Event{Project: "b", Type: "reset", Trunk: "principal"})
-	check("reset relee todo ese proyecto", map[string][2]bool{"a": {true, true}, "a2": {true, true}, "b": {true, true}})
-	_ = w.deliver(jigd.Event{Type: "reset"})
-	check("un reset sin proyecto relee todos", map[string][2]bool{"a": {true, true}, "a2": {true, true}, "b": {true, true}})
+	both := func(r reads) map[string]reads { return map[string]reads{"a": r, "a2": r} }
+	send(jigd.Event{Project: "a", Type: "access"}, jigd.Event{Project: "ajeno", Type: "land_entered"}, jigd.Event{Type: "folder_started"},
+		jigd.Event{Project: "a", Type: "folder_photo"}, jigd.Event{Project: "a", Type: "upload_started"}, jigd.Event{Project: "a", Type: "upload_ended"})
+	check("nada que leer: ni la foto de un proyecto que nadie mira", nil)
+	send(jigd.Event{Project: "a", Type: "note_added"}, jigd.Event{Project: "a", Type: "folder_started"}) // con un paso pendiente no se bloquea
+	check("lo de cada evento, junto", both(readBoard|readFolders))
+	send(jigd.Event{Project: "a", Type: "tipo_nuevo"}, jigd.Event{Project: "b", Type: "reset", Trunk: "principal"})
+	check("lo que no se conoce y un reset lo piden todo", map[string]reads{"a": readAll, "a2": readAll, "b": readAll})
+	send(jigd.Event{Type: "reset"})
+	check("un reset sin proyecto relee todos", map[string]reads{"a": readAll, "a2": readAll, "b": readAll})
 	w.stop(b.id)
-	_ = w.deliver(jigd.Event{Type: "reset"})
-	check("un bucle que terminó ya no se apunta", map[string][2]bool{"a": {true, true}, "a2": {true, true}})
+	send(jigd.Event{Type: "reset"})
+	check("un bucle que terminó ya no se apunta", both(readAll))
+
+	w.Touch("a")
+	a.pedido(w)
+	a2.pedido(w)
+	send(jigd.Event{Project: "a", Type: "folder_photo"})
+	if got := a.pedido(w); !got.despierto || !got.look || got.reads != 0 {
+		t.Errorf("con alguien mirando, la foto refresca la pantalla y nada más: %+v", got)
+	}
+}
+
+// Lo que pasa en otro tronco no se pierde: pide leer los troncos, sus aprobaciones o lo que le toque.
+func TestLosAvisosDeOtrosTroncosNoSePierden(t *testing.T) {
+	for typ, want := range map[string]reads{
+		"land_entered": readTrunks | readState, "verify_finished": readTrunks | readState, "incident_opened": readTrunks | readState,
+		"tx_reverted": readTrunks | readState | readNotices, "revert_held": readTrunks, "approval_pending": readApprovals | readBoard,
+		"approval_decided": readApprovals | readBoard | readState, "notice_created": readNotices, "reset": readAll, "tipo_nuevo": readAll,
+	} {
+		if got := readsFor(jigd.Event{Type: typ, Trunk: "v1", CheckSkipped: "x"}); got&want != want {
+			t.Errorf("%s en otro tronco pide %b, falta algo de %b", typ, got, want)
+		} else if got != readAll && got&(readVerify|readQueue|readDiary) != 0 {
+			t.Errorf("%s en otro tronco lee cosas del principal: %b", typ, got)
+		}
+	}
 }
 
 type fichaFija struct{}
@@ -156,7 +190,7 @@ func TestFollowAllResumesAndReloads(t *testing.T) {
 	c, cursors := flujoDeJuguete(t, []respuesta{
 		{200, "id: v3.1\n\nid: v3.2\nevent: land_entered\ndata: {\"project\":\"a\",\"type\":\"land_entered\"}\n\n", nil},
 		{503, "no", mirado1},
-		{200, "id: v3.2\n\nid: v3.3\nevent: folder_snapshot\ndata: {\"project\":\"a\",\"type\":\"folder_snapshot\"}\n\n", nil},
+		{200, "id: v3.2\n\nid: v3.3\nevent: folder_started\ndata: {\"project\":\"a\",\"type\":\"folder_started\"}\n\n", nil},
 		{400, `{"ok":false,"error":{"code":"InvalidArgument","message":"el cursor no sirve","details":{"reason":"cursor_unusable"}}}`, mirado2},
 	})
 	w := &Watcher{JD: c, StreamBackoff: time.Millisecond}
@@ -186,7 +220,7 @@ func TestFollowAllResumesAndReloads(t *testing.T) {
 		t.Fatalf("retoma en %q", got)
 	}
 	if k, full := a.despertado(w); !k || full {
-		t.Fatalf("la foto de a lo despierta: %v %v", k, full)
+		t.Fatalf("lo de a lo despierta: %v %v", k, full)
 	}
 	if k, full := quiet.despertado(w); k || full {
 		t.Fatalf("retomar no relee a los callados: %v %v", k, full)

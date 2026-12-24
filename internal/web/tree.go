@@ -54,25 +54,9 @@ func listTree(ctx context.Context, jd *jigd.Client, project string, tx uint64, r
 func listTramo(ctx context.Context, jd *jigd.Client, project string, tx uint64, rel string, limit int, after string) (Listing, error) {
 	tr, err := jd.TreePage(ctx, project, tx, rel, limit, after)
 	if err != nil {
-		var je *jigd.Error
-		if jigd.IsNotFound(err) {
-			return Listing{}, fmt.Errorf("%s no existe en @%d: %w", rel, tx, os.ErrNotExist)
-		}
-		if errors.As(err, &je) && je.Code == "InvalidArgument" { // la ruta es un archivo
-			return Listing{}, fmt.Errorf("%s no es una carpeta de @%d: %w", rel, tx, os.ErrNotExist)
-		}
-		return Listing{}, err
+		return Listing{}, errDeArbol(err, rel, tx)
 	}
-	out := make([]vcodigo.Entry, 0, len(tr.Entries))
-	for _, e := range tr.Entries {
-		out = append(out, vcodigo.Entry{Name: e.Name, Path: e.Path, Dir: e.Kind == "dir", Symlink: e.Kind == "symlink", Size: e.Size, LastTx: e.LastTx, Files: e.Files})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Dir != out[j].Dir {
-			return out[i].Dir
-		}
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-	})
+	out := entradasDe(tr.Entries)
 	l := Listing{Entries: out, Total: len(out)}
 	if tr.Total != nil {
 		l.Total = *tr.Total
@@ -81,4 +65,31 @@ func listTramo(ctx context.Context, jd *jigd.Client, project string, tx uint64, 
 		l.Next = *tr.Next
 	}
 	return l, nil
+}
+
+// errDeArbol traduce el fallo de `tree`: una ruta que no existe en ese @N, o que es un archivo, es os.ErrNotExist.
+func errDeArbol(err error, rel string, tx uint64) error {
+	var je *jigd.Error
+	if jigd.IsNotFound(err) {
+		return fmt.Errorf("%s no existe en @%d: %w", rel, tx, os.ErrNotExist)
+	}
+	if errors.As(err, &je) && je.Code == "InvalidArgument" { // la ruta es un archivo
+		return fmt.Errorf("%s no es una carpeta de @%d: %w", rel, tx, os.ErrNotExist)
+	}
+	return err
+}
+
+// entradasDe son las entradas de `tree` como las enseña el explorador: carpetas primero y por nombre.
+func entradasDe(es []jigd.TreeEntry) []vcodigo.Entry {
+	out := make([]vcodigo.Entry, 0, len(es))
+	for _, e := range es {
+		out = append(out, vcodigo.Entry{Name: e.Name, Path: e.Path, Dir: e.Kind == "dir", Symlink: e.Kind == "symlink", Size: e.Size, LastTx: e.LastTx, Files: e.Files})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Dir != out[j].Dir {
+			return out[i].Dir
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out
 }

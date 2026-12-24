@@ -231,11 +231,15 @@ type descargaCaminante struct {
 	files    atomic.Int64
 	bytes    atomic.Int64
 	vuelo    *singleflight.Group
+	arbol    *arbolLeido // lo ya listado de @tx, que comparte con el conteo de lenguajes
 	maxFiles int64
 	maxBytes int64
 }
 
 func (c *descargaCaminante) tree(ctx context.Context, abs string) ([]jigd.TreeEntry, error) {
+	if es, ok := c.arbol.carpeta(abs); ok {
+		return es, ctx.Err()
+	}
 	select {
 	case c.sem <- struct{}{}:
 		defer func() { <-c.sem }()
@@ -243,7 +247,7 @@ func (c *descargaCaminante) tree(ctx context.Context, abs string) ([]jigd.TreeEn
 		return nil, ctx.Err()
 	}
 	key := fmt.Sprintf("tree\x00%s\x00%s\x00%d\x00%s", c.ProjectV, jigd.TrunkOf(ctx), c.tx, abs)
-	return unaVez(ctx, c.vuelo, key, func(ctx context.Context) (entries []jigd.TreeEntry, err error) {
+	es, err := unaVez(ctx, c.vuelo, key, func(ctx context.Context) (entries []jigd.TreeEntry, err error) {
 		err = jigd.Paced(ctx, func() error {
 			tr, err := c.jd.Tree(ctx, c.ProjectV, c.tx, abs)
 			entries = tr.Entries
@@ -251,6 +255,10 @@ func (c *descargaCaminante) tree(ctx context.Context, abs string) ([]jigd.TreeEn
 		})
 		return entries, err
 	})
+	if err == nil {
+		c.arbol.apunta(abs, es)
+	}
+	return es, err
 }
 
 // recorre devuelve, en orden de nombre y de profundidad primero, todo lo que hay bajo una carpeta ya listada.
@@ -749,21 +757,27 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 	defer soltar()
 
 	// Raíz de lo que se descarga: un solo `tree` da lo que pesa por adelantado y confirma que la carpeta existe en ese @N.
-	rootEntries, err := s.jd.Tree(ctx, p.JigdProject, rf.Tx, rel)
-	if err != nil {
-		if ctx.Err() != nil {
+	leido := s.arbolLeido(ctx, p, rf.Tx)
+	raiz, ya := leido.carpeta(rel)
+	if !ya {
+		tr, err := s.jd.Tree(ctx, p.JigdProject, rf.Tx, rel)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if jigd.IsNotFound(err) || isInvalidArgument(err) {
+				no.Refuse(http.StatusNotFound, "Esa carpeta no existe en @"+strconv.FormatUint(rf.Tx, 10), "Puede que se creara o se borrara en otro cambio. Descarga el proyecto entero o elige otra carpeta.")
+				return
+			}
+			no.Fail(err)
 			return
 		}
-		if jigd.IsNotFound(err) || isInvalidArgument(err) {
-			no.Refuse(http.StatusNotFound, "Esa carpeta no existe en @"+strconv.FormatUint(rf.Tx, 10), "Puede que se creara o se borrara en otro cambio. Descarga el proyecto entero o elige otra carpeta.")
-			return
-		}
-		no.Fail(err)
-		return
+		raiz = tr.Entries
+		leido.apunta(rel, raiz)
 	}
 	var wantBytes int64
 	var wantFiles int
-	for _, e := range rootEntries.Entries {
+	for _, e := range raiz {
 		switch e.Kind {
 		case "dir":
 			wantBytes += e.Size
@@ -779,8 +793,24 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		descargaGrande(no, rf.Tx, rel, &errDescargaGrande{Bytes: wantBytes, Files: wantFiles}, maxBytes, maxFiles)
 		return
 	}
-	wk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: rf.Tx, sem: make(chan struct{}, descargaListaPar), vuelo: &s.descargas.vuelo, maxFiles: int64(maxFiles), maxBytes: maxBytes}
-	items, err := wk.recorre(ctx, rel, "", rootEntries.Entries)
+	slug := p.Slug
+	if trunk != "" {
+		slug += "-" + strings.ReplaceAll(trunk, "/", "-")
+	}
+	nombre := descargaNombre(slug, rel, mark, rf.Tx)
+	// Con la raíz ya se sabe que la carpeta existe y que cabe: las cabeceras no piden recorrer lo demás.
+	if r.Method == http.MethodHead {
+		h := w.Header()
+		cabecerasDescarga(h, soloSuma, format, nombre, cache, etag, atTip)
+		if soloSuma { // la suma no cambia el largo de la línea
+			h.Set("Content-Length", strconv.Itoa(len(api.SumLine(make([]byte, sha256.Size), nombre+"."+format))))
+		}
+		no.Stream()
+		return
+	}
+	wk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: rf.Tx, sem: make(chan struct{}, descargaListaPar), vuelo: &s.descargas.vuelo, arbol: leido, maxFiles: int64(maxFiles), maxBytes: maxBytes}
+	items, err := wk.recorre(ctx, rel, "", raiz)
+	leido.guarda() // antes de enviar: el envío puede durar minutos
 	if err != nil {
 		var big *errDescargaGrande
 		switch {
@@ -795,11 +825,6 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		return
 	}
 
-	slug := p.Slug
-	if trunk != "" {
-		slug += "-" + strings.ReplaceAll(trunk, "/", "-")
-	}
-	nombre := descargaNombre(slug, rel, mark, rf.Tx)
 	h := w.Header()
 	if soloSuma {
 		sum := sha256.New()
@@ -810,31 +835,12 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 			}
 			return
 		}
-		h.Set("Content-Type", "text/plain; charset=utf-8")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", cache)
-		if !atTip {
-			h.Set("ETag", etag)
-		}
+		cabecerasDescarga(h, soloSuma, format, nombre, cache, etag, atTip)
 		_, _ = io.WriteString(no.Stream(), api.SumLine(sum.Sum(nil), nombre+"."+format))
 		return
 	}
-	if format == "zip" {
-		h.Set("Content-Type", "application/zip")
-	} else {
-		h.Set("Content-Type", "application/gzip")
-	}
-	h.Set("Content-Disposition", descargaDisposition(nombre+"."+format))
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("Cache-Control", cache)
-	if !atTip {
-		h.Set("ETag", etag)
-	}
+	cabecerasDescarga(h, soloSuma, format, nombre, cache, etag, atTip)
 	out := no.Stream()
-	if r.Method == http.MethodHead {
-		return
-	}
 	mod := s.txTime(ctx, p, rf.Tx).UTC().Truncate(time.Second)
 	if err := s.escribeDescarga(ctx, p.JigdProject, rf.Tx, rel, nombre, items, nuevoEscritor(format, out, mod)); err != nil {
 		if ctx.Err() == nil {
@@ -842,6 +848,27 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		}
 		// ya salieron cabeceras y parte del cuerpo: cortar la conexión es la única forma de que el cliente sepa que quedó incompleta
 		panic(http.ErrAbortHandler)
+	}
+}
+
+// cabecerasDescarga son las de la respuesta que sale bien, iguales con GET y con HEAD.
+func cabecerasDescarga(h http.Header, soloSuma bool, format, nombre, cache, etag string, atTip bool) {
+	switch {
+	case soloSuma:
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+	case format == "zip":
+		h.Set("Content-Type", "application/zip")
+	default:
+		h.Set("Content-Type", "application/gzip")
+	}
+	if !soloSuma {
+		h.Set("Content-Disposition", descargaDisposition(nombre+"."+format))
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", cache)
+	if !atTip {
+		h.Set("ETag", etag)
 	}
 }
 

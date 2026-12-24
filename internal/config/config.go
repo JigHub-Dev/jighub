@@ -130,6 +130,9 @@ type Config struct {
 	// del disco (con copia local, unas tres veces este número). Por defecto 30720 en `cloud` (Despliegue lo calcula con el disco real) y sin tope en
 	// `single`. 0: sin tope.
 	StorageTotalMB int64
+	// ProjectQuotaMB (JIGHUB_PROJECT_QUOTA_MB) es el tope, en MiB, con el que nace cada proyecto en jig (lo pone el instalador en
+	// su configuración). jighub repone ese al dejar de repartir los suyos. 0: sin tope.
+	ProjectQuotaMB int64
 	// ProjectsPerDay (JIGHUB_PROJECTS_PER_DAY) es cuántos proyectos puede crear, importar o derivar cada persona en 24 horas (los de
 	// sus agentes cuentan; la administración está exenta). Por defecto 10 en `cloud` y sin tope en `single`. 0: sin tope.
 	ProjectsPerDay int
@@ -365,6 +368,7 @@ func FromEnv() (Config, error) {
 		OwnerStorageMB:         getInt("JIGHUB_OWNER_STORAGE_MB", ownerStorage(mode)),
 		MergedFreeMB:           getInt("JIGHUB_MERGED_FREE_MB", 100),
 		StorageTotalMB:         getInt("JIGHUB_STORAGE_TOTAL_MB", cloudOnly(mode, 30*1024)),
+		ProjectQuotaMB:         getInt("JIGHUB_PROJECT_QUOTA_MB", 0),
 		ProjectsPerDay:         int(getInt("JIGHUB_PROJECTS_PER_DAY", defaultProjectsPerDay(mode))),
 		AnonReportsPerHour:     int(getInt("JIGHUB_ANON_REPORTS_PER_HOUR", defaultAnonReportsPerHour(mode))),
 		SnippetsPerHour:        int(getInt("JIGHUB_SNIPPETS_PER_HOUR", cloudOnly(mode, 60))),

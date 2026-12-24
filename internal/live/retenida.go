@@ -4,7 +4,8 @@ package live
 
 import (
 	"context"
-	"log/slog"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -15,8 +16,8 @@ import (
 )
 
 // heldNotices avisa una vez de cada cambio retenido que sigue en rojo y cierra los avisos de los demás. Solo vuelve a mirar
-// cuando cambia cuáles son; si algo falla, lo repite en la pasada siguiente.
-func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projState, held []jigd.Held) {
+// cuando cambia cuáles son o si algo falló.
+func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projState, held []jigd.Held) (failed error) {
 	var open []jigd.Held
 	var keep []string
 	for _, h := range held {
@@ -26,9 +27,8 @@ func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projStat
 	}
 	sig := strings.Join(keep, ",")
 	if st.held != nil && *st.held == sig {
-		return
+		return nil
 	}
-	ok := true
 	for _, h := range open {
 		n := "@" + strconv.FormatUint(h.Tx, 10)
 		human := ""
@@ -43,17 +43,16 @@ func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projStat
 			Project: p, OrgSlug: w.orgSlug(p), Tx: h.Tx, Actor: h.Agent, Subject: heldSubject(h),
 			Title: heldTitle(h, n, w.fullName(p)), Body: short(body, 280), Href: w.base(p) + "/verificacion",
 		}, human); err != nil {
-			slog.Warn("vivo: aviso de reversión retenida", "proyecto", p.Slug, "cambio", n, "error", err)
-			ok = false
+			failed = errors.Join(failed, fmt.Errorf("aviso de %s sin revertir: %w", n, err))
 		}
 	}
 	if err := w.Hub.ResolveHeldExcept(ctx, p, keep); err != nil {
-		slog.Warn("vivo: avisos de reversiones retenidas sin cerrar", "proyecto", p.Slug, "error", err)
-		ok = false
+		failed = errors.Join(failed, fmt.Errorf("avisos de reversiones retenidas sin cerrar: %w", err))
 	}
-	if ok {
+	if failed == nil {
 		st.held = &sig
 	}
+	return failed
 }
 
 // heldSubject es otro cuando lo ya revertido vuelve: el aviso de antes de revertirlo no vale y este se manda.

@@ -30,7 +30,7 @@ func (s *Service) OwnChange(ctx context.Context, p conv.Project, tx uint64, acto
 	if err != nil {
 		return false, err
 	}
-	who, err := actorsOf(ctx, s.q, p, actor)
+	who, err := actorsOf(ctx, s.q, p, actor, time.Now())
 	if err != nil {
 		return false, err
 	}
@@ -38,8 +38,8 @@ func (s *Service) OwnChange(ctx context.Context, p conv.Project, tx uint64, acto
 }
 
 // Parties dice quiénes de people (lo que da Candidates) no pueden dar el visto bueno a @tx (clave: el nombre en minúsculas): no se
-// les pide revisión. Usa lo que la lista ya trae y pregunta de una vez quién lanzó a los agentes: las lecturas no crecen con las
-// personas de la organización.
+// les pide revisión. Usa lo que la lista ya trae y pregunta de una vez quién lanzó a los agentes y a qué cuenta está vinculado
+// cada carril: las lecturas no crecen con las personas de la organización ni con los nombres que han trabajado en el proyecto.
 func (s *Service) Parties(ctx context.Context, p conv.Project, tx uint64, people []Person) (map[string]bool, error) {
 	q := newMemoQ(s.q)
 	landed, err := landedOf(ctx, q, p, tx)
@@ -62,11 +62,15 @@ func (s *Service) Parties(ctx context.Context, p conv.Project, tx uint64, people
 			launchers[r.AgentID] = append(launchers[r.AgentID], authz.Actor{ID: r.ID, Handle: r.Handle})
 		}
 	}
+	if err := q.recordarVinculos(ctx, p.OrgID, people); err != nil {
+		return nil, err
+	}
+	now := time.Now() // el mismo para todos: con uno por carril, las credenciales del agente vinculado se volverían a pedir
 	out := map[string]bool{}
 	for _, c := range people {
 		var who []authz.Actor
 		if c.UserID == nil { // un carril sin cuenta: puede tener un vínculo
-			if who, err = actorsOf(ctx, q, p, c.actor()); err != nil {
+			if who, err = actorsOf(ctx, q, p, c.actor(), now); err != nil {
 				return nil, err
 			}
 		} else {
@@ -117,8 +121,8 @@ func anyOwn(ctx context.Context, q store.Querier, p conv.Project, landed approva
 }
 
 // actorsOf son las personas y agentes por los que actor es parte: él y, si es un agente, quien responde por él y quien le dio una
-// credencial que sigue viva. De un nombre sin cuenta cuentan él, su sesión y la cuenta vinculada.
-func actorsOf(ctx context.Context, q store.Querier, p conv.Project, actor conv.Actor) ([]authz.Actor, error) {
+// credencial que sigue viva en at. De un nombre sin cuenta cuentan él, su sesión y la cuenta vinculada.
+func actorsOf(ctx context.Context, q store.Querier, p conv.Project, actor conv.Actor, at time.Time) ([]authz.Actor, error) {
 	var err error
 	var who []authz.Actor
 	account := actor.UserID
@@ -138,8 +142,7 @@ func actorsOf(ctx context.Context, q store.Querier, p conv.Project, actor conv.A
 		}
 		who = append(who, authz.ActorOf(u))
 		if u.Kind == "agent" {
-			now := time.Now().UnixMilli()
-			live := approvals.SpanOf(now, now)
+			live := approvals.SpanOf(at.UnixMilli(), at.UnixMilli())
 			ids, err := q.ListAgentLaunchers(ctx, store.ListAgentLaunchersParams{Agent: u.ID, Since: live.From, Until: live.To})
 			if err != nil {
 				return nil, err

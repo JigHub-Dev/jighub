@@ -37,12 +37,13 @@ LIMIT @lim::int;
 -- name: SymbolCoverage :one
 -- Qué parte de los archivos de código de @tx está en el índice y qué se ha saltado, para decirlo: `over` son los que quedan
 -- fuera por el tope del proyecto, `missing` los que faltan dentro de él, `skipped` los que no se indexan (grandes, generados,
--- minificados…) y `cut` los indexados solo en parte.
+-- minificados…), `cut` los indexados solo en parte y `bytes` lo que pesan para el tope.
 SELECT count(*)::bigint AS files,
        (count(*) FILTER (WHERE f.path IS NULL AND (e.n > @max_files::bigint OR e.bytes > @max_bytes::bigint)))::bigint AS over,
        (count(*) FILTER (WHERE f.path IS NULL AND e.n <= @max_files::bigint AND e.bytes <= @max_bytes::bigint))::bigint AS missing,
        (count(*) FILTER (WHERE f.skip <> '' AND f.skip <> 'recortado'))::bigint AS skipped,
-       (count(*) FILTER (WHERE f.skip = 'recortado'))::bigint AS cut
+       (count(*) FILTER (WHERE f.skip = 'recortado'))::bigint AS cut,
+       COALESCE(max(e.bytes), 0)::bigint AS bytes
 FROM (
     SELECT l.path, l.tx, row_number() OVER (ORDER BY l.path) AS n,
            sum(CASE WHEN l.size > 1048576 THEN 0 ELSE l.size END) OVER (ORDER BY l.path) AS bytes
@@ -54,6 +55,36 @@ FROM (
     WHERE l.op <> 'delete'
 ) e
 LEFT JOIN symbol_file f ON f.project_id = @project_id AND f.path = e.path AND f.tx = e.tx;
+
+-- name: SymbolChangedSince :many
+-- Las rutas de código tocadas después de @since y hasta @tx: su versión vigente en @tx (y si ya está indexada) y la que tenían
+-- en @since, para ajustar las cuentas del tope sin recorrer el resto de la historia.
+SELECT c.path, n.tx, n.op, n.size,
+       COALESCE(o.op, 'delete')::text AS old_op, COALESCE(o.size, 0)::bigint AS old_size,
+       EXISTS (SELECT 1 FROM symbol_file f WHERE f.project_id = @project_id AND f.path = c.path AND f.tx = n.tx) AS indexed
+FROM (
+    SELECT DISTINCT p.path FROM path_touch p
+    WHERE p.project_id = @project_id AND p.tx > @since::bigint AND p.tx <= @tx::bigint
+      AND lower(substring(p.path from '\.[^./]+$')) = ANY(@exts::text[])
+) c
+CROSS JOIN LATERAL (
+    SELECT t.tx, t.op, t.size FROM path_touch t
+    WHERE t.project_id = @project_id AND t.path = c.path AND t.tx <= @tx::bigint ORDER BY t.tx DESC LIMIT 1
+) n
+LEFT JOIN LATERAL (
+    SELECT t.op, t.size FROM path_touch t
+    WHERE t.project_id = @project_id AND t.path = c.path AND t.tx <= @since::bigint ORDER BY t.tx DESC LIMIT 1
+) o ON true
+ORDER BY c.path;
+
+-- name: SetSymbolState :exec
+-- El índice quedó completo hasta @tx. No se apunta si mientras tanto se invalidó (@epoch) o las rutas no llegan hasta @tx.
+UPDATE trunk_index_state SET symbol_tx = @tx::bigint, symbol_files = @files::bigint, symbol_bytes = @bytes::bigint, symbol_rules = @rules::text
+WHERE project_id = @project_id AND symbol_epoch = @epoch::bigint AND symbol_tx <= @tx::bigint AND touch_tip >= @tx::bigint;
+
+-- name: ResetSymbolState :exec
+-- Cambió lo que path_touch dice de la historia ya indexada: la próxima vez se mira entera.
+UPDATE trunk_index_state SET symbol_tx = 0, symbol_epoch = symbol_epoch + 1 WHERE project_id = $1;
 
 -- name: SymbolTotals :one
 -- Definiciones y archivos con definiciones en @tx.

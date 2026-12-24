@@ -51,24 +51,57 @@ func indexed(ctx context.Context, db DB, project uuid.UUID, hashes []string) (ma
 	return out, rows.Err()
 }
 
-// save guarda un archivo (content nil con el motivo, si se omite). Si ya estaba, solo marca que se volvió a ver.
-func save(ctx context.Context, db DB, project uuid.UUID, hash string, content *string, size int64, skipped string) error {
+// indexedTree es indexed para quien indexa un árbol: además devuelve las filas cuya marca de fuera de la punta hay que cambiar.
+// En la punta son las que tienen marca; en otro árbol, las que la tienen desde hace más de 10 minutos, bastante menos que
+// SweepGrace: lo que se está usando no vence.
+func indexedTree(ctx context.Context, db DB, project uuid.UUID, hashes []string, tip bool) (map[string]string, []string, error) {
+	known := make(map[string]string, len(hashes))
+	if len(hashes) == 0 {
+		return known, nil, nil
+	}
+	rows, err := db.Query(ctx, `SELECT hash, coalesce(skipped, ''),
+		off_tip_at IS NOT NULL AND ($3::boolean OR off_tip_at < now() - interval '10 minutes')
+		FROM code_file WHERE project_id = $1 AND hash = ANY($2::text[])`, project, hashes, tip)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var stale []string
+	for rows.Next() {
+		var h, skip string
+		var old bool
+		if err := rows.Scan(&h, &skip, &old); err != nil {
+			return nil, nil, err
+		}
+		known[h] = skip
+		if old {
+			stale = append(stale, h)
+		}
+	}
+	return known, stale, rows.Err()
+}
+
+// save guarda un archivo (content nil con el motivo, si se omite). Fuera de la punta nace con la marca (limpieza.go); si ya
+// estaba y la tenía, la renueva o, en la punta, la quita.
+func save(ctx context.Context, db DB, project uuid.UUID, hash string, content *string, size int64, skipped string, tip bool) error {
 	var skip *string
 	if skipped != "" {
 		skip = &skipped
 	}
-	_, err := db.Exec(ctx, `INSERT INTO code_file (project_id, hash, content, size, skipped) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (project_id, hash) DO UPDATE SET last_seen_at = now()`, project, hash, content, size, skip)
+	_, err := db.Exec(ctx, `INSERT INTO code_file (project_id, hash, content, size, skipped, off_tip_at)
+		VALUES ($1, $2, $3, $4, $5, CASE WHEN NOT $6::boolean THEN now() END)
+		ON CONFLICT (project_id, hash) DO UPDATE SET off_tip_at = EXCLUDED.off_tip_at WHERE code_file.off_tip_at IS NOT NULL`,
+		project, hash, content, size, skip, tip)
 	return err
 }
 
-// touch marca como vistos los hashes de un árbol, para la limpieza (limpieza.go). Renueva cada 10 minutos, bastante menos que
-// SweepGrace: lo que se está usando no vence.
-func touch(ctx context.Context, db DB, project uuid.UUID, hashes []string) error {
+// touch renueva la marca de las filas que dio indexedTree o, en la punta, se la quita.
+func touch(ctx context.Context, db DB, project uuid.UUID, hashes []string, tip bool) error {
 	if len(hashes) == 0 {
 		return nil
 	}
-	_, err := db.Exec(ctx, `UPDATE code_file SET last_seen_at = now() WHERE project_id = $1 AND hash = ANY($2::text[]) AND last_seen_at < now() - interval '10 minutes'`, project, hashes)
+	_, err := db.Exec(ctx, `UPDATE code_file SET off_tip_at = CASE WHEN NOT $3::boolean THEN now() END
+		WHERE project_id = $1 AND hash = ANY($2::text[]) AND off_tip_at IS NOT NULL`, project, hashes, tip)
 	return err
 }
 

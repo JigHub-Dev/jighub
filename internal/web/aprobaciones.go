@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"sort"
@@ -250,7 +251,9 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	// La propuesta deja de esperar ahora, no en el siguiente paso del vigilante.
 	s.cache.drop("approvals:" + jigKey(ref.Project))
-	s.propWatch(r.Context(), ref.Project, false)
+	if err := s.propWatch(r.Context(), ref.Project, false); err != nil { // el Watcher lo repite al llegarle la decisión
+		slog.WarnContext(r.Context(), "propuestas: poner al día tras decidir", "proyecto", ref.Project.Slug, "error", err)
+	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 

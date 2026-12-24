@@ -555,6 +555,22 @@ func TestSinTope(t *testing.T) {
 	}
 }
 
+// Con un tope de nacimiento, dejar de repartir vuelve a ese: ningún proyecto se queda sin tope.
+func TestSinRepartoVuelveAlTopeDeNacimiento(t *testing.T) {
+	e := newEnv(t, 5)
+	ana := e.person("ana")
+	e.project(e.org("ana", "gratis", ana), "app")
+	e.svc.ProjectQuota = 2 * mb
+	e.balance(espacio.Person(ana.ID))
+	e.qs.StorageBaseMB = 0
+	for range 2 {
+		e.balance(espacio.Person(ana.ID))
+		if got := e.jig.quota["ana-app"]; got != 2*mb {
+			t.Fatalf("sin reparto queda en %d", got)
+		}
+	}
+}
+
 // El tope que la administración pone a una persona vale en su espacio y en sus organizaciones gratis, y en ninguna otra.
 func TestTopeSubidoPorLaAdministracion(t *testing.T) {
 	e := newEnv(t, 8)

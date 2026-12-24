@@ -11,9 +11,11 @@
 //
 // El rol de una persona en la organización vale también como rol base en los proyectos públicos e internos de esa
 // organización; en uno privado no cuenta (salvo el dueño de la organización, que es dueño de todo lo suyo).
-// Las acciones que deciden sobre permisos (acceso, visibilidad, borrar, miembros, agentes, tokens) son de personas:
-// un agente nunca las hace, tenga el rol que tenga. Un token solo puede lo que su titular puede Y lo que su alcance
-// declara (permisos y, si los hay, proyectos concretos).
+// Las acciones que deciden sobre permisos (acceso, borrar, miembros, agentes, tokens) son de personas: un agente no las
+// hace, tenga el rol que tenga. La excepción son las de TokenMarked (visibilidad, renombrar, archivar, invitaciones y
+// otras): un agente las hace solo si una persona marcó ese permiso en su token y quien responde por él puede hacerlo ahora
+// (marcados.go). Un agente nunca pasa del rol de su responsable. Un token solo puede lo que su titular puede Y lo que su
+// alcance declara (permisos y, si los hay, proyectos concretos).
 package authz
 
 import (
@@ -148,7 +150,7 @@ const (
 	ProjectSecurityReports Action = "project.security_reports"
 	ProjectSettings        Action = "project.settings"
 	ProjectAccess          Action = "project.access"
-	ProjectVisibility      Action = "project.visibility" // quién ve el proyecto, y nada más: en un token solo la lleva `jh` (TerminalOnly)
+	ProjectVisibility      Action = "project.visibility" // quién ve el proyecto, y nada más: en un token, solo si una persona la marca (TokenMarked)
 	// ProjectArchive (archivar, reabrir y decidir sobre el enlace con jig) y ProjectCredentials (tokens y llaves de los
 	// espejos y el secreto de su webhook) son del dueño. Las credenciales no van en ningún token; archivar, solo en `jh`.
 	ProjectArchive     Action = "project.archive"

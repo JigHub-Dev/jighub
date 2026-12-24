@@ -295,12 +295,12 @@ func e2eStream(t *testing.T, c *jigd.Client, jd *jigdtest.Server) {
 	})
 	t.Logf("retomado desde %s: %v", cursor, seen)
 
-	// En duda mientras estaba cortado: nada suyo llega, lo de los demás sí.
+	// En duda mientras estaba cortado: de lo suyo solo llega que algo pasó, lo de los demás entero.
 	c.SetHeld([]string{"flujo-a"})
 	defer c.SetHeld(nil)
 	_, seen = follow(cursor, nil, func() []string { return []string{b, n, r} })
 	for _, s := range seen {
-		if strings.HasPrefix(s, "flujo-a:") {
+		if strings.HasPrefix(s, "flujo-a:") && s != "flujo-a:reset" {
 			t.Fatalf("un nombre en duda no sale: %v", seen)
 		}
 	}

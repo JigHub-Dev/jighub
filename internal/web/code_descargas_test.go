@@ -82,6 +82,7 @@ type dlJigd struct {
 	muchos int          // archivos pequeños de más en la raíz, para las descargas grandes
 	// Lecturas de contenido que se pidieron, y cuántas de las próximas tandas contestan «ocupado».
 	cats, tandas, ocupado atomic.Int64
+	arboles               atomic.Int64 // carpetas listadas con `tree`
 }
 
 func (d *dlJigd) tree(tx int) map[string]dlNode {
@@ -156,6 +157,7 @@ func newDlJigd(t *testing.T) *dlJigd {
 				"time_unix_ms": dlTimeMs(tx), "files": 1, "links": map[string]any{"in": []any{}, "out": []any{}},
 				"agent_says": map[string]any{"motive": r["motive"]}, "server_saw": map[string]any{"batch_size": 1}, "changes": []any{}}, nil
 		case "tree":
+			d.arboles.Add(1)
 			p, _ := args["path"].(string)
 			files := d.tree(tx)
 			if n, ok := files[p]; ok && p != "" {
@@ -690,5 +692,126 @@ func TestDescargaGrandeNoAgotaAJig(t *testing.T) {
 	// 1200 archivos en tandas de 500: tres llamadas, más las rechazadas. `cat`, solo el archivo grande, por trozos.
 	if tandas, cats := d.tandas.Load(), d.cats.Load(); tandas > 5+3 || cats > 4 {
 		t.Errorf("tandas=%d cats=%d", tandas, cats)
+	}
+}
+
+// HEAD contesta con la raíz: las mismas cabeceras y códigos que GET, sin listar las demás carpetas ni leer contenidos.
+func TestDescargaHeadNoRecorreElArbol(t *testing.T) {
+	for _, u := range []string{"/equipo/jig/descargar/@2.zip", "/equipo/jig/descargar/@2.tar.gz.sha256"} {
+		e, d := newDlEnv(t)
+		head := func(url string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodHead, "http://localhost:8080"+url, nil)
+			r.AddCookie(e.cookie)
+			w := httptest.NewRecorder()
+			e.h.ServeHTTP(w, r)
+			return w
+		}
+		arboles, tandas, cats := d.arboles.Load(), d.tandas.Load(), d.cats.Load()
+		h := head(u)
+		if h.Code != http.StatusOK || h.Body.Len() != 0 {
+			t.Fatalf("HEAD %s: %d con %d bytes", u, h.Code, h.Body.Len())
+		}
+		if arboles, tandas, cats = d.arboles.Load()-arboles, d.tandas.Load()-tandas, d.cats.Load()-cats; arboles != 1 || tandas != 0 || cats != 0 {
+			t.Errorf("HEAD %s: %d tree, %d trunk_blobs y %d cat; quería solo el tree de la raíz", u, arboles, tandas, cats)
+		}
+		g := e.get(t, u)
+		for _, name := range []string{"Content-Type", "Content-Disposition", "Content-Security-Policy", "X-Content-Type-Options", "Cache-Control", "ETag"} {
+			if h.Header().Get(name) != g.Header().Get(name) {
+				t.Errorf("%s: %s es %q en HEAD y %q en GET", u, name, h.Header().Get(name), g.Header().Get(name))
+			}
+		}
+		if strings.HasSuffix(u, ".sha256") && h.Header().Get("Content-Length") != strconv.Itoa(g.Body.Len()) {
+			t.Errorf("%s: Content-Length %q en HEAD, GET manda %d bytes", u, h.Header().Get("Content-Length"), g.Body.Len())
+		}
+		if w := head("/equipo/jig/descargar/@2.zip?ruta=no-existe"); w.Code != http.StatusNotFound {
+			t.Errorf("HEAD de una carpeta que no existe: %d", w.Code)
+		}
+		e.srv.SetDescargaTopes(0, 5, 0)
+		if w := head("/equipo/jig/descargar/@2.zip"); w.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("HEAD por encima del tope: %d", w.Code)
+		}
+	}
+}
+
+// pideArboles baja url y dice cuántas carpetas listó jig para servirla.
+func pideArboles(t *testing.T, e *env, d *dlJigd, url string) (*httptest.ResponseRecorder, int64) {
+	t.Helper()
+	antes := d.arboles.Load()
+	w := e.get(t, url)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%s: %d %s", url, w.Code, body(w))
+	}
+	return w, d.arboles.Load() - antes
+}
+
+// Un @N ya recorrido no se vuelve a listar, y lo recordado conserva el permiso de ejecución y los enlaces.
+func TestDescargaRecuerdaElArbolDeUnCambio(t *testing.T) {
+	e, d := newDlEnv(t)
+	primera, n := pideArboles(t, e, d, "/equipo/jig/descargar/@2.zip")
+	if n != 6 { // la raíz, bin, docs, src, src/util y ñandú
+		t.Fatalf("primera descarga: %d tree", n)
+	}
+	otra, n := pideArboles(t, e, d, "/equipo/jig/descargar/@2.zip")
+	if n != 0 {
+		t.Errorf("segunda descarga: %d tree, quería 0", n)
+	}
+	if !bytes.Equal(primera.Body.Bytes(), otra.Body.Bytes()) {
+		t.Error("lo recordado da otro archivo")
+	}
+	names, got := readZip(t, otra.Body.Bytes())
+	dlCompare(t, "segunda descarga", names, got, dlWant("jig-@2", 2, ""))
+	for _, u := range []string{"/equipo/jig/descargar/@2.tar.gz", "/equipo/jig/descargar/@2.zip?ruta=src"} {
+		if _, n := pideArboles(t, e, d, u); n != 0 {
+			t.Errorf("%s: %d tree, quería 0", u, n)
+		}
+	}
+	if _, n := pideArboles(t, e, d, "/equipo/jig/descargar/@1.zip"); n == 0 {
+		t.Error("@1 es otro árbol: no sirve la lista de @2")
+	}
+}
+
+func TestPortadaYDescargaCompartenElArbol(t *testing.T) {
+	const lenguajes = "/equipo/jig/acerca/lenguajes?tx=2" // espera a que termine el conteo
+	e, d := newDlEnv(t)
+	pideArboles(t, e, d, "/equipo/jig/")
+	w, _ := pideArboles(t, e, d, lenguajes)
+	mustContain(t, "lenguajes", body(w), "Go")
+	g, n := pideArboles(t, e, d, "/equipo/jig/descargar/@2.zip")
+	if n != 1 { // la raíz: el explorador no guarda modos ni huellas
+		t.Errorf("descarga tras la portada: %d tree, quería 1", n)
+	}
+	names, got := readZip(t, g.Body.Bytes())
+	dlCompare(t, "descarga tras la portada", names, got, dlWant("jig-@2", 2, ""))
+
+	e, d = newDlEnv(t)
+	pideArboles(t, e, d, "/equipo/jig/descargar/@2.zip")
+	w, n = pideArboles(t, e, d, lenguajes)
+	mustContain(t, "lenguajes tras la descarga", body(w), "Go")
+	if n > 1 { // como mucho, la raíz del explorador
+		t.Errorf("lenguajes tras la descarga: %d tree, quería 1", n)
+	}
+}
+
+// Cada lista tiene un tope en bytes: lo que no cabe se vuelve a pedir y la descarga sale igual.
+func TestListaDelArbolRespetaElTope(t *testing.T) {
+	const u = "/equipo/jig/descargar/@2.zip"
+	e, d := newDlEnv(t)
+	e.srv.SetTopeArbol(1)
+	pideArboles(t, e, d, u)
+	if _, n := pideArboles(t, e, d, u); n != 6 || e.srv.PesoArbol() != 0 {
+		t.Errorf("sin sitio: %d tree y %d bytes guardados, quería 6 y 0", n, e.srv.PesoArbol())
+	}
+	const tope = 1500 // la raíz y alguna carpeta más, no todas
+	e.srv.SetTopeArbol(tope)
+	primera, _ := pideArboles(t, e, d, u)
+	otra, n := pideArboles(t, e, d, u)
+	if n == 0 || n >= 6 {
+		t.Errorf("con sitio para parte: %d tree, quería entre 1 y 5", n)
+	}
+	if peso := e.srv.PesoArbol(); peso == 0 || peso > tope {
+		t.Errorf("la lista pesa %d bytes, con un tope de %d", peso, tope)
+	}
+	if !bytes.Equal(primera.Body.Bytes(), otra.Body.Bytes()) {
+		t.Error("completar la lista a medias da otro archivo")
 	}
 }

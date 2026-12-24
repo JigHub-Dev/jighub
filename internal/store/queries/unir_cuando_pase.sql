@@ -41,6 +41,16 @@ WHERE a.project_id = $1
 ORDER BY a.created_at
 LIMIT 100;
 
+-- name: ListProjectsWithProposalsToAttend :many
+-- Los proyectos con una unión pedida o con una versión que todavía no se ha intentado subir a su tronco (como
+-- ListProposalsWithoutTrunkTry): lo que les falta no llega por el diario de jig. Lo pregunta el vigilante, una vez para todos.
+SELECT pr.id FROM projects pr
+WHERE pr.jigd_unlinked_name IS NULL AND pr.jigd_doubt_ms IS NULL
+  AND (EXISTS (SELECT 1 FROM proposal_auto_merges a WHERE a.project_id = pr.id)
+       OR EXISTS (SELECT 1 FROM proposals p
+                  WHERE p.project_id = pr.id AND p.state = 'open' AND NOT p.draft AND p.pending_approval IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM proposal_checks k WHERE k.proposal_id = p.id AND k.rev = p.rev AND k.name = 'tronco-sync')));
+
 -- name: ListProposalAutoMergesRequestedBy :many
 -- Las que me esperan en «Para mirar»: las que pedí yo o un agente del que respondo, todavía abiertas y en la versión pedida. Cruza
 -- proyectos: quien llama enseña solo las de los proyectos que la persona puede ver.

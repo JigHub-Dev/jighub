@@ -13,7 +13,52 @@ import (
 	"jighub/internal/store"
 )
 
-// uncheckedEvents guarda por qué entró sin `check` cada cambio nuevo: jig (@234) lo dice en su evento `land_entered`; uno
+// diaryEvents apunta lo que el diario trae y jig no conserva siempre: los choques y por qué un @N entró sin `check`. Si el flujo
+// llegó seguido desde la última vez, lo que hay que guardar ya vino en sus eventos; si pudo faltar algo, se lee de jig.
+func (w *Watcher) diaryEvents(ctx context.Context, p store.Project, st *projState) error {
+	if st.tail.gap || st.diary == nil {
+		if err := w.uncheckedEvents(ctx, p, st); err != nil {
+			return err
+		}
+		st.tail = diaryTail{}
+		return nil
+	}
+	if err := w.still(ctx, p); err != nil {
+		return err
+	}
+	for _, ev := range st.tail.events {
+		if ev.Seq > *st.diary {
+			if err := w.recordDiary(ctx, p, ev); err != nil {
+				return err
+			}
+		}
+	}
+	if err := w.saveDiaryCursor(ctx, p, st, max(st.tail.seen, *st.diary)); err != nil {
+		return err
+	}
+	st.tail = diaryTail{}
+	return nil
+}
+
+// recordDiary guarda un suceso del diario, si es de los que se guardan. Repetirlo no lo duplica.
+func (w *Watcher) recordDiary(ctx context.Context, p store.Project, ev jigd.Event) error {
+	switch {
+	case ev.Type == "conflict":
+		if err := w.recordClash(ctx, p, ev); err != nil {
+			return fmt.Errorf("choque %d: %w", ev.Seq, err)
+		}
+	case ev.Type == "land_entered" && ev.CheckSkipped != "" && ev.Tx != 0:
+		if err := w.Q.RecordCheckSkip(ctx, store.RecordCheckSkipParams{ProjectID: p.ID, Tx: int64(ev.Tx), Reason: ev.CheckSkipped, SeenMs: ev.TimeUnixMs}); err != nil {
+			return fmt.Errorf("motivo de @%d sin comprobar: %w", ev.Tx, err)
+		}
+	}
+	return nil
+}
+
+// diaryPage es cuántos eventos se piden de una vez: el máximo de jig.
+const diaryPage = 1000
+
+// uncheckedEvents lee el diario de jig y guarda por qué entró sin `check` cada cambio nuevo: jig (@234) lo dice en su evento `land_entered`; uno
 // anterior no, y no se guarda nada. Lee el diario con un cursor propio que empieza la primera vez que se mira el proyecto y se
 // guarda: tras un arranque se sigue desde ahí, así lo que pasó con jighub parado también queda apuntado (si jig aún lo tiene).
 //
@@ -29,47 +74,40 @@ func (w *Watcher) uncheckedEvents(ctx context.Context, p store.Project, st *proj
 			st.diary, st.diarySaved = &seq, seq
 		}
 	}
-	for range 10 { // lo que quede se lee en la próxima pasada
-		after := int64(-1)
-		if st.diary != nil {
-			after = *st.diary
+	for {
+		if st.diary == nil { // desde ahora
+			res, err := w.JD.Events(ctx, p.JigdProject, -1, 0)
+			if err != nil {
+				return err
+			}
+			return w.saveDiaryCursor(ctx, p, st, res.Cursor)
 		}
-		res, err := w.JD.Events(ctx, p.JigdProject, after, 0)
+		res, err := w.JD.EventsAfter(ctx, p.JigdProject, *st.diary, diaryPage)
 		if jigd.IsGone(err) {
 			st.diary = nil
-			return nil
+			continue
 		}
 		if err != nil {
 			return err
-		}
-		if st.diary == nil {
-			return w.saveDiaryCursor(ctx, p, st, res.Cursor)
 		}
 		if err := w.still(ctx, p); err != nil {
 			return err
 		}
 		for _, ev := range res.Events {
-			if ev.Type == "conflict" {
-				if err := w.recordClash(ctx, p, ev); err != nil {
-					return fmt.Errorf("choque %d: %w", ev.Seq, err) // el cursor no avanza: se reintenta
-				}
-				continue
-			}
-			if ev.Type != "land_entered" || ev.CheckSkipped == "" || ev.Tx == 0 {
-				continue
-			}
-			if err := w.Q.RecordCheckSkip(ctx, store.RecordCheckSkipParams{ProjectID: p.ID, Tx: int64(ev.Tx), Reason: ev.CheckSkipped, SeenMs: ev.TimeUnixMs}); err != nil {
-				return fmt.Errorf("motivo de @%d sin comprobar: %w", ev.Tx, err) // el cursor no avanza: se reintenta
+			if err := w.recordDiary(ctx, p, ev); err != nil {
+				return err // el cursor no avanza: se reintenta
 			}
 		}
 		if err := w.saveDiaryCursor(ctx, p, st, res.Cursor); err != nil {
 			return err
 		}
 		if !res.More {
-			break
+			return nil
+		}
+		if err := jigd.Turn(ctx); err != nil {
+			return err
 		}
 	}
-	return nil
 }
 
 // saveDiaryCursor avanza el cursor y, si cambió, lo apunta para seguir desde él tras un arranque.

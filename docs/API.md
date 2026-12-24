@@ -1090,7 +1090,7 @@ La página `/api/` (`internal/web/apidocs.go`, `apidocs.templ`) pinta la misma `
 
 ## SDK de Go
 
-`sdk/go` es un módulo aparte (`github.com/commonriskpro/jighub-go`, solo biblioteca estándar, Go 1.23+) con el cliente generado desde la misma especificación:
+`sdk/go` es un módulo aparte (`github.com/jighub-dev/jighub/sdk/go`, solo biblioteca estándar, Go 1.23+) con el cliente generado desde la misma especificación:
 tipos por esquema, un método por operación agrupado por etiqueta (`c.Changes.List`), `ListAll` con iterador (`iter.Seq2`), errores tipados (`*jighub.Error`, `errors.As`),
 reintento en 429 según `Retry-After`, ETag opcional (`WithIfNoneMatch`, `WithETagCache`) y `webhooks.Sign`/`webhooks.Verify` (la misma cuenta que `internal/webhooks`).
 

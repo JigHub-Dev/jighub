@@ -1,4 +1,4 @@
-// Copiado de jig 310, crates/jig-server/src/net/config.rs (Apache-2.0).
+// Copiado de jig 311, crates/jig-server/src/net/config.rs (Apache-2.0).
 // Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni los cargadores que jig publica
 // (`load_memory`, `load_delegates`…); los tipos de los topes son los del motor. El archivo se acepta entero, como en `jigd`, aunque aquí
 // esas claves no hagan nada. `public_reads` va apagado por omisión.

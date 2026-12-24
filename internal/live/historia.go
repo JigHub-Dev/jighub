@@ -43,7 +43,12 @@ func (w *Watcher) historyEvent(ctx context.Context, p store.Project, st *projSta
 	if quiet == 0 {
 		quiet = historyQuiet
 	}
-	if st.brought == 0 || time.Since(st.broughtSeen) < quiet {
+	st.historyAt = time.Time{}
+	if st.brought == 0 {
+		return nil
+	}
+	if left := quiet - time.Since(st.broughtSeen); left > 0 {
+		st.historyAt = time.Now().Add(left)
 		return nil
 	}
 	from, at, declared, err := w.historyBlock(ctx, p.ID, st.brought)

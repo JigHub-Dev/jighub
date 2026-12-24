@@ -75,7 +75,7 @@ func TestLoQueEntraEnUnTroncoDeVersionSeAvisaUnaVez(t *testing.T) {
 	}
 	st := &projState{}
 	for range 2 {
-		if err := w.otherTrunkLands(ctx, p, st); err != nil {
+		if err := w.trunkReads(ctx, p, st); err != nil {
 			t.Fatal(err)
 		}
 	}

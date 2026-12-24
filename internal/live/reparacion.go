@@ -3,7 +3,7 @@ package live
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
@@ -39,6 +39,7 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
+	var failed error
 	open, covered := map[string]bool{}, map[trunkTx]bool{}
 	for _, n := range list {
 		open[n.ID] = true
@@ -74,7 +75,7 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 		}
 		fresh, err := w.Hub.Publish(ctx, ev)
 		if err != nil {
-			slog.Warn("vivo: aviso de reparación", "aviso", n.ID, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", n.ID, err))
 			continue
 		}
 		if fresh {
@@ -91,7 +92,7 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 		w.Hub.ResolveExcept(ctx, p, notify.KindRepair, slices.Collect(maps.Keys(open)))
 	}
 	st.repairs, st.covered = open, covered
-	return nil
+	return failed
 }
 
 // noticeTrunk es el tronco de un aviso de jig, "" si es el principal: fuera de él el id termina en `.<tronco>` (R7.entrega). El

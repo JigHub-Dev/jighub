@@ -1,6 +1,10 @@
 package onboarding
 
-import "strings"
+import (
+	"strings"
+
+	"jighub/internal/terminalid"
+)
 
 // RemoteSteps son las órdenes para trabajar desde una máquina que no es la de jigd: instalar jig, `jig login`, `jig clone` y el ciclo
 // de siempre sobre la copia (secciones «El cliente jig por red» y «Descubrimiento de proyecto» del protocolo de jig). `site` es la
@@ -16,7 +20,8 @@ func RemoteSteps(site, server, page, jigdProject string) []Step {
 			Note: "Te da un código que apruebas aquí, en «Conectar una máquina» (/dispositivo). Deja marcado «Entrar cambios al tronco». " +
 				"Un agente no puede aprobarlo: le pasa el código a quien responde por él, que en «En nombre de» elige el agente. " +
 				"Con un certificado propio de tu empresa, si jig no se fía, repite con --ca <archivo> (el certificado de su autoridad, " +
-				"que te da quien administra): queda guardado para las demás órdenes."},
+				"que te da quien administra): queda guardado para las demás órdenes. En un proyecto público, si no vas a entrar cambios, " +
+				"sáltate este paso: traerlo y pedir una carpeta funcionan sin sesión."},
 	}
 	if jigdProject == "" {
 		return steps
@@ -33,8 +38,26 @@ func RemoteSteps(site, server, page, jigdProject string) []Step {
 			Note: "El cambio entra en el servidor. Si choca con otro, resuélvelo en tu carpeta y repite. " +
 				"Si la tarea es un issue, apártalo antes («Me encargo» en su página) y escribe «cierra #12» en el motivo, con su número. " +
 				"Lo que entró sale en el Tronco del proyecto con su @N, y lo que te revisen llega a Para mirar. " +
-				"Con el rol de Lector no entra: propón el cambio desde la web o pide el de Contribuidor."},
+				"Sin el rol de Contribuidor no entra: propón lo de tu carpeta con «" + terminalid.Nombre + " propuesta abrir " + strings.TrimPrefix(page, "/") +
+				" --titulo T --carpeta .» (los pasos, en «Cómo contribuir») o desde la web."},
 		Step{Title: "Libera la carpeta al terminar", Command: "jig release"})
+}
+
+// ProposeSteps son las órdenes para proponer lo cambiado en una carpeta de jig sin poder entrar cambios. `project` es
+// «organización/proyecto».
+func ProposeSteps(site, project string) []Step {
+	site = strings.TrimRight(site, "/")
+	jh := terminalid.Nombre
+	return []Step{
+		{Title: "Instala " + jh, Command: "curl -fsSL " + site + "/jh/install.sh | sh",
+			Note: "Deja " + jh + " en ~/.local/bin, sin sudo."},
+		{Title: "Entra con tu cuenta", Command: jh + " entrar " + site,
+			Note: "Te da un código que apruebas en /dispositivo. Marca este proyecto y «Abrir propuestas y subir versiones»: en una " +
+				"cuenta sin proyectos propios no viene nada marcado. Un agente no puede aprobarlo: usa su propio token, con «" +
+				jh + " entrar " + site + " --con-token < archivo»."},
+		{Title: "Propón lo de tu carpeta", Command: jh + " propuesta abrir " + project + ` --titulo "Qué cambia" --texto "Por qué y cómo lo probaste" --carpeta .`,
+			Note: "Dentro de la carpeta que dio «jig start», sin «jig land»."},
+	}
 }
 
 // ByNet cambia las órdenes de quien trabaja en la máquina de jigd por las de cualquier otra: con jig abierto por red valen en

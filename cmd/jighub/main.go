@@ -252,11 +252,12 @@ func serve() error {
 	mailCfg.PerHour = notify.NoticesPerHour
 	mailer := &notify.Mailer{Q: q, Cfg: mailCfg, Transport: mailCfg.SMTPSender(), Subject: srv.MailSubject, Resummarize: srv.RebuildSummary}
 	srv.SetUnsubscribe(mailCfg.UnsubKey)
-	watcher := &live.Watcher{Q: q, JD: jd, Hub: hub, Bus: bus, OrgSlug: cfg.OrgSlug, Fast: cfg.PollEvery, Lider: lider.Es}
+	watcher := &live.Watcher{Q: q, JD: jd, Hub: hub, Bus: bus, OrgSlug: cfg.OrgSlug, Fast: cfg.PollEvery, Lider: lider.Es, Version: version}
 	srv.SetVivo(hub, bus, watcher)
 	srv.Space().Mail = mailer
 	srv.Space().Incremental = true
-	go srv.Space().Watch(ctx, lider.Es) // las subidas de historia van directas a jigd (internal/espacio/en_marcha.go)
+	watcher.OnUpload = srv.Space().Uploading
+	go srv.Space().Watch(ctx, lider.Es, watcher.TellsUploads) // las subidas de historia van directas a jigd (internal/espacio/en_marcha.go)
 	srv.SetMail(mailCfg.Enabled())
 	if mailCfg.Enabled() {
 		srv.SetAccessMail(mailer)

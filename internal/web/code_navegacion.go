@@ -36,16 +36,24 @@ func (s *Server) treeKey(ctx context.Context, p store.Project, tx uint64, rel st
 	return fmt.Sprintf("tree:%s:%d:%s", s.ambito(ctx, p), tx, rel)
 }
 
-// treeSeen es la lectura de un recorrido del árbol entero: aprovecha lo que treeMemo ya tiene, pero no guarda lo que lee, porque
-// miles de carpetas echarían de la memoria todo lo demás.
-func (s *Server) treeSeen(ctx context.Context, p store.Project, tx uint64, rel string) ([]vcodigo.Entry, error) {
+// treeSeen es la lectura de un recorrido del árbol entero: aprovecha lo que treeMemo ya tiene, pero no guarda cada carpeta
+// aparte, porque miles de ellas echarían de la memoria todo lo demás; lo que pide va a la lista del @N (arbol_lista.go).
+func (s *Server) treeSeen(ctx context.Context, leido *arbolLeido, p store.Project, tx uint64, rel string) ([]vcodigo.Entry, error) {
 	if es, ok := peek[[]vcodigo.Entry](s.cache, s.treeKey(ctx, p, tx, rel)); ok {
 		return es, nil
 	}
 	if l, ok := peek[Listing](s.cache, s.tramoKey(ctx, p, tx, 0, rel)); ok && l.Whole() {
 		return l.Entries, nil
 	}
-	return listTree(ctx, s.jd, p.JigdProject, tx, rel)
+	if es, ok := leido.carpeta(rel); ok {
+		return entradasDe(es), nil
+	}
+	tr, err := s.jd.Tree(ctx, p.JigdProject, tx, rel)
+	if err != nil {
+		return nil, errDeArbol(err, rel, tx)
+	}
+	leido.apunta(rel, tr.Entries)
+	return entradasDe(tr.Entries), nil
 }
 
 // ---------- carpetas por tramos ----------

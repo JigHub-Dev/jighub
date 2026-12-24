@@ -162,6 +162,8 @@ var Scoped = []string{
 	"migration_steps",
 	"migrations",
 	"milestones",
+	"move_diff_cache",
+	"move_diff_size",
 	"notifications",
 	"oauth_grant_org_approvals",
 	"oauth_grant_org_cuts",

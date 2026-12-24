@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,6 +73,8 @@ type Service struct {
 	JD  Jig
 	Hub Publisher
 	Now func() time.Time
+
+	seen sync.Map // proyecto (uuid.UUID) -> seenTrunk
 }
 
 func (s *Service) clock() time.Time {
@@ -129,6 +132,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.forgetTrunks(ids)
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -229,13 +233,12 @@ func (s *Service) gather(ctx context.Context, p store.Project, set Settings, st 
 		}
 	}
 
-	var records []jigd.Record
+	var records []entry
 	if set.NoLandMinutes > 0 || set.RevertPercent > 0 {
-		log, err := s.JD.Log(ctx, p.JigdProject, 0, 0, logDepth)
-		if err != nil {
+		var err error
+		if records, err = s.trunk(ctx, p); err != nil {
 			unknown("el tronco", err, NoLand, Reverts)
 		}
-		records = log.Records
 	}
 	if set.NoLandMinutes <= 0 {
 		st.workingSince = time.Time{}
@@ -309,13 +312,13 @@ func (s *Service) runnerQueue(ctx context.Context, p store.Project, margin time.
 
 // lastEntry es cuándo entró lo último. Una reversión no cuenta como que entra algo. Si todo lo leído son reversiones, lo último
 // es anterior a la más vieja.
-func lastEntry(records []jigd.Record) time.Time {
+func lastEntry(records []entry) time.Time {
 	var oldest int64
 	for _, r := range records { // del más nuevo al más viejo
-		if r.Kind.Type != "revert" {
-			return time.UnixMilli(r.TimeUnixMs)
+		if r.kind != "revert" {
+			return time.UnixMilli(r.ms)
 		}
-		oldest = r.TimeUnixMs
+		oldest = r.ms
 	}
 	if oldest == 0 {
 		return time.Time{}
@@ -324,27 +327,27 @@ func lastEntry(records []jigd.Record) time.Time {
 }
 
 // lastHour cuenta lo entrado y lo revertido en la última hora.
-func lastHour(records []jigd.Record, now time.Time) Hour {
+func lastHour(records []entry, now time.Time) Hour {
 	var h Hour
 	authors := map[uint64]string{}
 	for _, r := range records {
-		authors[r.Tx] = r.Agent
+		authors[r.tx] = r.agent
 	}
 	cutoff := now.Add(-time.Hour).UnixMilli()
 	for _, r := range records {
-		if r.TimeUnixMs < cutoff {
+		if r.ms < cutoff {
 			continue
 		}
-		switch r.Kind.Type {
+		switch r.kind {
 		case "land":
 			h.Lands++
 		case "revert":
 			h.Reverts++
-			if at := time.UnixMilli(r.TimeUnixMs); h.Since.IsZero() || at.Before(h.Since) {
+			if at := time.UnixMilli(r.ms); h.Since.IsZero() || at.Before(h.Since) {
 				h.Since = at
 			}
-			if r.Kind.Of != nil {
-				h.Agents = addName(h.Agents, authors[*r.Kind.Of])
+			if r.of != nil {
+				h.Agents = addName(h.Agents, authors[*r.of])
 			}
 		}
 	}

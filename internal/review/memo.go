@@ -3,8 +3,10 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/store"
@@ -52,12 +54,49 @@ func (m *memoQ) GetUserByHandleLower(ctx context.Context, h string) (store.User,
 	return remember(m, "handle", h, func() (store.User, error) { return m.Querier.GetUserByHandleLower(ctx, h) })
 }
 
+func (m *memoQ) GetUserByFormerHandle(ctx context.Context, h string) (store.User, error) {
+	return remember(m, "former", h, func() (store.User, error) { return m.Querier.GetUserByFormerHandle(ctx, h) })
+}
+
 func (m *memoQ) ListDeletedUsersByHandle(ctx context.Context, h string) ([]store.User, error) {
 	return remember(m, "deleted", h, func() ([]store.User, error) { return m.Querier.ListDeletedUsersByHandle(ctx, h) })
 }
 
 func (m *memoQ) LinkedAccountForName(ctx context.Context, a store.LinkedAccountForNameParams) (uuid.UUID, error) {
 	return remember(m, "link", a, func() (uuid.UUID, error) { return m.Querier.LinkedAccountForName(ctx, a) })
+}
+
+// recordarVinculos trae en una consulta los vínculos de los carriles sin cuenta de people: LinkedAccountForName contesta después
+// sin preguntar, también «sin vínculo». El nombre es el que pregunta autoria.CuentaDeNombre (la sesión, en minúsculas); si no
+// coincidiera, solo se volvería a consultar.
+func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, people []Person) error {
+	var names []string
+	for _, c := range people {
+		if c.UserID == nil {
+			root, _, _ := strings.Cut(c.Name, "/")
+			names = append(names, strings.ToLower(root))
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	rows, err := m.Querier.ListNameLinksByName(ctx, store.ListNameLinksByNameParams{OrgID: org, Names: names})
+	if err != nil {
+		return err
+	}
+	linked := make(map[string]uuid.UUID, len(rows))
+	for _, r := range rows {
+		linked[r.Name] = r.UserID
+	}
+	for _, name := range names {
+		remember(m, "link", store.LinkedAccountForNameParams{OrgID: org, Agent: name}, func() (uuid.UUID, error) {
+			if id, ok := linked[name]; ok {
+				return id, nil
+			}
+			return uuid.Nil, pgx.ErrNoRows
+		})
+	}
+	return nil
 }
 
 func (m *memoQ) ListAgentLaunchers(ctx context.Context, a store.ListAgentLaunchersParams) ([]uuid.UUID, error) {

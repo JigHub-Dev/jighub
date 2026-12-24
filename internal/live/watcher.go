@@ -28,8 +28,9 @@ import (
 	"jighub/internal/web/ui"
 )
 
-// Watcher sondea jigd y publica los hechos nuevos. Sondea cada Fast mientras alguien mira el proyecto (hubo una petición de
-// su franja hace poco, o hay un suscriptor del Bus) y cada Slow si nadie mira, para no cargar a jigd sin motivo.
+// Watcher sigue el diario de jigd y publica los hechos nuevos, leyendo solo lo que cada aviso cambia (lecturas.go). Con el diario
+// cortado sondea cada Fast lo que alguien mira (hubo una petición de su franja hace poco, o hay un suscriptor del Bus); lo demás se
+// pone al día cuando el flujo vuelve y se retoma donde iba.
 type Watcher struct {
 	Q       store.Querier
 	JD      *jigd.Client
@@ -50,22 +51,30 @@ type Watcher struct {
 	OnVersionLand func(ctx context.Context, p store.Project, trunk string, r jigd.Record)
 	OnVersionRun  func(ctx context.Context, p store.Project, trunk string, ok bool, scope string, tip uint64, durationMs int64)
 	// OnVerify se llama con cada lectura de verify_status que salió bien (issues cierra los `fixes` y reabre al revertir).
-	OnVerify func(ctx context.Context, p store.Project, v jigd.VerifyFull)
+	// Si falla, se repite la lectura; igual en OnTrunkVerify y OnState.
+	OnVerify func(ctx context.Context, p store.Project, v jigd.VerifyFull) error
 	// OnTrunkVerify, lo mismo de cada tronco de versión que se conserva (issues cierra los de sus incidentes).
-	OnTrunkVerify func(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull)
+	OnTrunkVerify func(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull) error
 	// OnTrunkClosed se llama con cada tronco de versión ya cerrado, una vez desde que se arranca (issues cierra los de sus
 	// incidentes: ya no van a volver a verde). Si falla, se repite en la próxima lectura.
 	OnTrunkClosed func(ctx context.Context, p store.Project, trunk string) error
-	// OnState se llama cuando algo del proyecto cambió (o cada 15 s) con tipMoved = el tronco avanzó desde la última vez (o es la
-	// primera pasada). Propuestas lo usa para resolver las aprobaciones de zona pendientes y recalcular sus comprobaciones.
-	OnState func(ctx context.Context, p store.Project, tipMoved bool)
+	// OnState se llama cuando cambió algo de lo que dependen las propuestas (una aprobación, un land, un tronco) y en cada repaso,
+	// con tipMoved = el tronco avanzó desde la última vez (o es la primera pasada). Propuestas lo usa para resolver las aprobaciones
+	// de zona pendientes y recalcular sus comprobaciones.
+	OnState func(ctx context.Context, p store.Project, tipMoved bool) error
 	// OnRun se llama con cada corrida nueva del verificador (verde o rojo) vista por primera vez y reciente.
 	OnRun func(ctx context.Context, p store.Project, ok bool, scope string, tip uint64, durationMs int64)
-	// OnNow, si no es nil, recibe en cada paso del líder cómo está el proyecto ahora (internal/panorama): `folders`, el
+	// OnNow, si no es nil, recibe en cada paso del líder, y cada pulseEvery aunque no haya novedades, cómo está el proyecto ahora (internal/panorama): `folders`, el
 	// incidente abierto, las aprobaciones pendientes en principal y los cambios en rojo sin revertir.
 	OnNow func(ctx context.Context, p store.Project, f jigd.Folders, in *jigd.Incident, approvals, held int)
-	Fast  time.Duration
-	Slow  time.Duration
+	// OnStill, si no es nil, recibe los proyectos que siguen como los dejó el último OnNow, aunque fuera de otro proceso.
+	OnStill func(ctx context.Context, projects []uuid.UUID)
+	// OnUpload, si no es nil, recibe el proyecto de jig en el que empezó o terminó una subida; vacío, que pudo perderse el aviso de
+	// cualquiera. No debe esperar a nada. Solo vale mientras TellsUploads.
+	OnUpload func(jigdProject string)
+	// Version es la de este jighub: lo que dejó leído otra se vuelve a leer en el primer repaso.
+	Version string
+	Fast    time.Duration
 	// HistoryQuiet es cuánto se espera a que una subida de historia deje de crecer antes de anunciarla; 0: historyQuiet.
 	HistoryQuiet time.Duration
 	// StreamBackoff es la primera espera antes de volver a pedir el diario tras un fallo (luego se dobla); 0: un segundo.
@@ -79,44 +88,15 @@ type Watcher struct {
 	mu      sync.Mutex
 	seen    map[string]time.Time // proyecto -> última vez que alguien lo miró
 	state   map[uuid.UUID]*projState
-	running map[uuid.UUID]bool // filas con su bucle
-	forced  map[uuid.UUID]bool // filas cuyo próximo paso debe releer verify_status, board y aprobaciones ya
-	wakes   map[uuid.UUID]wake // solo con jig por red: a quién despierta el flujo de todos los proyectos
+	running map[uuid.UUID]bool  // filas con su bucle
+	wakes   map[uuid.UUID]*wake // el bucle de cada fila y lo que se le ha pedido
+	turns   chan struct{}       // reparte las lecturas que pueden esperar (giveTurns)
+	round   chan struct{}       // pide comparar las marcas del diario (giveRounds)
+	saved   map[uuid.UUID]savedSeen
+
+	marked atomic.Bool // jig da las marcas del diario
 
 	streaming atomic.Bool // el flujo de todos los proyectos está abierto
-}
-
-// wake es el bucle de una fila a ojos del flujo: el proyecto de jig que sigue y por dónde despertarlo. Dos filas pueden seguir el
-// mismo.
-type wake struct {
-	jigd string
-	kick chan<- struct{}
-}
-
-// fullEvents son los eventos de jig tras los cuales conviene releer el estado completo sin esperar los 15 s: una aprobación decidida o
-// pendiente, un land que entró y una reversión. (Las fotos de las carpetas son frecuentes y no lo piden.)
-var fullEvents = map[string]bool{"approval_pending": true, "approval_decided": true, "land_entered": true, "tx_reverted": true}
-
-// force anota que el próximo paso de la fila debe releer todo.
-func (w *Watcher) force(id uuid.UUID) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.forceLocked(id)
-}
-
-func (w *Watcher) forceLocked(id uuid.UUID) {
-	if w.forced == nil {
-		w.forced = map[uuid.UUID]bool{}
-	}
-	w.forced[id] = true
-}
-
-func (w *Watcher) takeForced(id uuid.UUID) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	f := w.forced[id]
-	delete(w.forced, id)
-	return f
 }
 
 type projState struct {
@@ -124,11 +104,23 @@ type projState struct {
 	nowIncident           *jigd.Incident
 	nowApprovals, nowHeld int
 
+	owe      reads // lo que falta por leer y publicar: se borra al conseguirlo
+	tail     diaryTail
+	tipMoved bool // el tronco avanzó y OnState todavía no lo sabe
+	// Lo último de `folders`, para confirmarlo sin volver a preguntar, y si hay alguien trabajando.
+	folders jigd.Folders
+	busy    bool
+	// Cuándo toca mirar otra vez lo que depende del reloj; cero: nada que esperar.
+	boardAt, queueAt, historyAt, pulseAt time.Time
+	fullAt                               time.Time       // última lectura entera
+	saved                                jigd.DiaryMarks // lo último guardado por saveSeen
+
 	started    bool
 	lastTip    uint64
-	sig        string
-	indexed    bool // el índice del tronco se puso al día al armar este estado
-	pushed     bool // ya se vio enlazado por `jig push` con la punta en @1
+	sig        string // de las pantallas (signature)
+	trunkSig   string // del tronco (trunkSignature)
+	indexed    bool   // el índice del tronco se puso al día al armar este estado
+	pushed     bool   // ya se vio enlazado por `jig push` con la punta en @1
 	incidentID int64
 	pending    map[string]bool // aprobaciones pendientes vistas
 	approvSet  bool            // ya se cerraron los avisos de aprobaciones que se decidieron antes de este arranque
@@ -143,7 +135,6 @@ type projState struct {
 	stalledSet     bool            // ya se cerraron los avisos de paradas que terminaron antes de este arranque
 	stuck          stuckState      // avisos de cola atascada abiertos (atascado.go)
 	lastRunMs      int64
-	nextFull       time.Time
 	lider          bool    // con qué papel se armó este estado: al cambiar se empieza de cero
 	lastEvent      int64   // suplente: último evento durable repetido al Bus
 	link           string  // el nombre de jig con el que se armó
@@ -167,39 +158,56 @@ type projState struct {
 	broughtSeen time.Time
 }
 
-// Touch anota que alguien mira el proyecto: el sondeo pasa a ser rápido unos segundos.
+// Touch anota que alguien mira el proyecto unos segundos.
 func (w *Watcher) Touch(jigdProject string) {
 	w.mu.Lock()
 	if w.seen == nil {
 		w.seen = map[string]time.Time{}
 	}
+	fresh := time.Since(w.seen[jigdProject]) >= touchFor
 	w.seen[jigdProject] = time.Now()
 	w.mu.Unlock()
+	if fresh {
+		w.glance(func(p store.Project) bool { return p.JigdProject == jigdProject })
+	}
 }
 
+// touchFor es cuánto vale un Touch.
+const touchFor = 30 * time.Second
+
 func (w *Watcher) watched(p store.Project) bool {
-	if w.Bus != nil && w.Bus.Watching(p.ID) {
-		return true
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return time.Since(w.seen[p.JigdProject]) < 30*time.Second
+	return w.watchedLocked(p)
+}
+
+func (w *Watcher) watchedLocked(p store.Project) bool {
+	return w.Bus != nil && w.Bus.Watching(p.ID) || time.Since(w.seen[p.JigdProject]) < touchFor
 }
 
 // Run corre hasta que el contexto termine. Cada proyecto tiene su propio bucle (cada uno dueño de su estado).
 //
-// Con jig P4.1 el bucle no sondea: espera a que el diario de eventos traiga algo y vuelve a leer el estado, con un margen de
-// seguridad de 30 s. Por red hay un solo flujo SSE para todos los proyectos (followAll); por el socket, cada bucle sigue el suyo con
-// long-poll (`events` con cursor y `wait_ms`). Mientras el diario no responde, sondea a Fast/Slow.
+// El bucle no sondea: espera a que el diario de eventos traiga algo y vuelve a leer lo que ese aviso cambia. Por red hay un solo
+// flujo SSE para todos los proyectos (followAll); por el socket, cada bucle sigue el suyo con long-poll (`events` con cursor y
+// `wait_ms`).
 func (w *Watcher) Run(ctx context.Context) {
 	if w.Fast == 0 {
 		w.Fast = 3 * time.Second
 	}
-	if w.Slow == 0 {
-		w.Slow = 20 * time.Second
+	w.turns, w.round = make(chan struct{}), make(chan struct{}, 1)
+	if w.Bus != nil {
+		w.Bus.watchWith(func(id uuid.UUID) { w.glance(func(p store.Project) bool { return p.ID == id }) })
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait() // quien apaga espera a que termine lo que se estaba repartiendo
+	w.recall(ctx)
+	wg.Add(2)
+	go func() { defer wg.Done(); w.giveTurns(ctx) }()
+	go func() { defer wg.Done(); w.giveRounds(ctx) }()
+	if w.Lider != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); w.followLead(ctx) }()
+	}
 	if w.JD.CanStream() {
 		wg.Add(1)
 		go func() { defer wg.Done(); w.followAll(ctx) }()
@@ -217,6 +225,10 @@ func (w *Watcher) Run(ctx context.Context) {
 			slog.Info("vivo: la lista de proyectos volvió", "fallos_seguidos", listFails)
 			listFails = 0
 		}
+		if err == nil {
+			w.recheck(projects)
+			w.attend(ctx)
+		}
 		for _, p := range projects {
 			// Ni en duda ni desligada (su nombre ya no es de jig).
 			if p.JigdDoubtMs == nil && p.JigdUnlinkedName == nil && w.start(p.ID) {
@@ -228,6 +240,55 @@ func (w *Watcher) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(listDelay(listFails)):
+		}
+	}
+}
+
+// recheck despierta los bucles cuya fila ya no es la que seguían (desapareció, quedó en duda, se desligó o es otro proyecto de jig):
+// sin avisos de ella no se enterarían hasta el repaso.
+func (w *Watcher) recheck(projects []store.Project) {
+	now := make(map[uuid.UUID]store.Project, len(projects))
+	for _, p := range projects {
+		now[p.ID] = p
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, l := range w.wakes {
+		if cur, ok := now[id]; !ok || moved(l.p, cur) {
+			l.ask(readAll, true)
+		}
+	}
+}
+
+// attend despierta los proyectos con una propuesta que espera algo de jighub y no de jig: una unión pedida o una versión que no se
+// ha intentado subir a su tronco. Es una sola consulta para todos.
+func (w *Watcher) attend(ctx context.Context) {
+	if w.OnState == nil || w.Lider != nil && !w.Lider() {
+		return
+	}
+	ids, err := w.Q.ListProjectsWithProposalsToAttend(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("vivo: no se pudo mirar qué propuestas esperan", "error", err)
+		}
+		return
+	}
+	for _, id := range ids {
+		w.want(id, readState, true)
+	}
+}
+
+// followLead comprueba todo al tomar el relevo de otro proceso: hasta entonces los avisos los escribía él, y lo que dejó leído
+// está en la base.
+func (w *Watcher) followLead(ctx context.Context) {
+	was := w.Lider()
+	for backoff.Sleep(ctx, 2*time.Second) {
+		if is := w.Lider(); is != was {
+			was = is
+			if is {
+				w.recall(ctx)
+			}
+			w.checkAll()
 		}
 	}
 }
@@ -256,7 +317,6 @@ func (w *Watcher) stop(id uuid.UUID) {
 	delete(w.running, id)
 	delete(w.state, id)
 	delete(w.wakes, id)
-	delete(w.forced, id)
 }
 
 // reread es la fila como está ahora; errChanged si desapareció, quedó en duda o apunta a otro proyecto de jig.
@@ -268,11 +328,16 @@ func (w *Watcher) reread(ctx context.Context, p store.Project) (store.Project, e
 	if err != nil {
 		return p, err
 	}
-	if cur.JigdDoubtMs != nil || cur.JigdProject != p.JigdProject ||
-		p.JigdCreatedMs != nil && (cur.JigdCreatedMs == nil || *cur.JigdCreatedMs != *p.JigdCreatedMs) {
+	if moved(p, cur) {
 		return p, errChanged
 	}
 	return cur, nil
+}
+
+// moved dice si la fila, como está ahora, quedó en duda, se desligó o apunta a otro proyecto de jig que el que se seguía.
+func moved(was, cur store.Project) bool {
+	return cur.JigdDoubtMs != nil || cur.JigdUnlinkedName != nil || cur.JigdProject != was.JigdProject ||
+		was.JigdCreatedMs != nil && (cur.JigdCreatedMs == nil || *cur.JigdCreatedMs != *was.JigdCreatedMs)
 }
 
 // still se llama entre leer de jig y publicar: la comparación pudo dejar la fila en duda mientras tanto.
@@ -305,14 +370,14 @@ func stepDelay(every time.Duration, fails int) time.Duration {
 // (2, 4, 8…), para que una caída larga no llene el registro.
 func logStreak(n int) bool { return n > 0 && n&(n-1) == 0 }
 
-// safeStep corre Step y convierte un pánico en error: un bug en el procesado de un proyecto no tumba el proceso.
-func (w *Watcher) safeStep(ctx context.Context, p store.Project) (err error) {
+// safeStep corre un paso y convierte un pánico en error: un bug en el procesado de un proyecto no tumba el proceso.
+func (w *Watcher) safeStep(ctx context.Context, p store.Project, want wanted) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("pánico en el paso: %v", r)
 		}
 	}()
-	return w.Step(ctx, p)
+	return w.step(ctx, p, want)
 }
 
 func (w *Watcher) runProject(ctx context.Context, p store.Project) {
@@ -320,68 +385,48 @@ func (w *Watcher) runProject(ctx context.Context, p store.Project) {
 	ctx, cancel := context.WithCancel(ctx) // al terminar también deja de seguir el diario
 	defer cancel()
 	kick := make(chan struct{}, 1)
-	following := &w.streaming // por red hay un solo flujo para todos (followAll)
-	if w.JD.CanStream() {
-		w.listen(p, kick) // antes del primer paso: lo que llegue mientras lee lo vuelve a despertar
-	} else {
-		following = new(atomic.Bool)
-		go w.follow(ctx, p, kick, following) // con su copia: solo usa la fila y el nombre
+	l := &loop{kick: kick, following: &w.streaming, every: reviewEvery} // por red hay un solo flujo para todos (followAll)
+	w.listen(p, kick)                                                   // antes del primer paso: lo que llegue mientras lee lo vuelve a despertar
+	if !w.JD.CanStream() {
+		l.following, l.every = new(atomic.Bool), reviewSocket
+		go w.follow(ctx, p, l.following) // con su copia: solo usa la fila y el nombre
 	}
-	fails := 0
-	// step corre un paso y lleva la cuenta de fallos seguidos: el registro cuenta el primero, las potencias de dos y la recuperación.
-	// step relee la fila antes de cada paso; false: el bucle termina.
-	step := func() bool {
+	now := time.Now()
+	l.review, l.deep = now.Add(l.every/2+spread(l.every/2)), now
+	if w.remember(p.ID) {
+		l.deep = now.Add(spread(deepEvery))
+	}
+	w.check(func(id uuid.UUID) bool { return id == p.ID })
+	var pending wanted // lo pedido que todavía no llegó a un paso
+	for {
+		turn, ok := w.await(ctx, p, l)
+		if !ok {
+			return
+		}
+		pending.add(w.take(p.ID, turn))
+		// La fila se relee antes de cada paso.
 		cur, err := w.reread(ctx, p)
 		if err == nil {
 			p.OrgID, p.Slug, p.Name, p.Visibility, p.JigdCreatedMs = cur.OrgID, cur.Slug, cur.Name, cur.Visibility, cur.JigdCreatedMs
-			err = w.safeStep(ctx, cur)
+			err = w.safeStep(ctx, cur, pending)
+			pending = wanted{} // lo que no se consiguió queda anotado en su estado
 		}
+		l.last = time.Now()
+		// El registro cuenta el primer fallo, las potencias de dos y la recuperación.
 		switch {
 		case errors.Is(err, errChanged):
-			return false
+			return
 		case err == nil:
-			if fails > 0 {
-				slog.Info("vivo: el proyecto volvió a responder", "proyecto", p.Slug, "fallos_seguidos", fails)
+			if l.fails > 0 {
+				slog.Info("vivo: el proyecto volvió a responder", "proyecto", p.Slug, "fallos_seguidos", l.fails)
 			}
-			fails = 0
+			l.fails = 0
 		case ctx.Err() == nil:
-			fails++
+			l.fails++
 			obs.BackgroundErrors.Inc("vivo")
-			if logStreak(fails) {
-				slog.Warn("vivo: paso fallido; se reintenta con retroceso", "proyecto", p.Slug, "error", err, "fallos_seguidos", fails)
+			if logStreak(l.fails) {
+				slog.Warn("vivo: paso fallido; se reintenta con retroceso", "proyecto", p.Slug, "error", err, "fallos_seguidos", l.fails)
 			}
-		}
-		return true
-	}
-	if !step() {
-		return
-	}
-	for {
-		every := w.Slow
-		switch {
-		case following.Load():
-			every = 30 * time.Second // red de seguridad: lo normal es que llegue un evento antes
-		case w.watched(p):
-			every = w.Fast
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-kick:
-			// Junta los eventos que lleguen en medio segundo (las fotos de las carpetas son frecuentes).
-			select {
-			case <-time.After(500 * time.Millisecond):
-			case <-ctx.Done():
-				return
-			}
-			select {
-			case <-kick:
-			default:
-			}
-		case <-time.After(stepDelay(every, fails)):
-		}
-		if !step() {
-			return
 		}
 	}
 }
@@ -395,46 +440,13 @@ func (w *Watcher) streamWait(fails *int, err error) time.Duration {
 	return max(d, jigd.Jitter(after))
 }
 
-// listen apunta el bucle de una fila al flujo de todos los proyectos.
-func (w *Watcher) listen(p store.Project, kick chan<- struct{}) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.wakes == nil {
-		w.wakes = map[uuid.UUID]wake{}
-	}
-	w.wakes[p.ID] = wake{p.JigdProject, kick}
-}
-
-// nudge despierta a los bucles que siguen ese proyecto de jig (vacío: a todos); con full, su próximo paso relee todo. No espera a
-// nadie: un proyecto lento o que falla no frena a los demás.
-func (w *Watcher) nudge(jigdProject string, full bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for id, l := range w.wakes {
-		if jigdProject != "" && l.jigd != jigdProject {
-			continue
-		}
-		if full {
-			w.forceLocked(id)
-		}
-		select {
-		case l.kick <- struct{}{}:
-		default: // ya hay un paso pendiente
-		}
-	}
-}
-
 // deliver reparte un evento del flujo. El diario es solo el aviso: lo que se publica lo lee después cada bucle.
 func (w *Watcher) deliver(ev jigd.Event) error {
 	switch {
-	case ev.Type == "access": // jigd anota cada acceso por red; si despertara al Watcher, sus propias lecturas lo harían girar
-	case ev.Type == "reset" && ev.Project == "": // un hueco que puede ser de cualquiera
-		w.nudge("", true)
-	case ev.Project != "" && ev.Trunk != "" && ev.Trunk != "principal" && (ev.Type == "approval_pending" || ev.Type == "approval_decided"):
-		w.nudge(ev.Project, true) // lo retenido en otro tronco también se avisa
-	case ev.Project == "" || ev.Trunk != "" && ev.Trunk != "principal": // las pantallas en vivo y los avisos son del tronco principal
-	default: // con `reset` se perdieron eventos de ese proyecto: se relee todo
-		w.nudge(ev.Project, fullEvents[ev.Type] || ev.Type == "reset")
+	case ev.Project != "":
+		w.hear(ev)
+	case ev.Type == "reset": // un hueco que puede ser de cualquiera
+		w.checkAll()
 	}
 	return nil
 }
@@ -455,7 +467,7 @@ func (w *Watcher) followAll(ctx context.Context) {
 				broken, tooOld = 0, 0
 			}
 			if fresh {
-				w.nudge("", true) // lo anterior a esta conexión no va a llegar: cada proyecto relee su estado
+				w.checkAll() // lo anterior a esta conexión no va a llegar
 			}
 		}, w.deliver)
 		if time.Since(started) >= time.Second || next != cursor && errors.Is(err, jigd.ErrReauth) {
@@ -490,8 +502,8 @@ func (w *Watcher) followAll(ctx context.Context) {
 	}
 }
 
-// follow lee el diario de eventos de un proyecto con long-poll (socket local) y avisa por kick cuando hay algo nuevo.
-func (w *Watcher) follow(ctx context.Context, p store.Project, kick chan<- struct{}, following *atomic.Bool) {
+// follow lee el diario de eventos de un proyecto con long-poll (socket local) y reparte lo que llega.
+func (w *Watcher) follow(ctx context.Context, p store.Project, following *atomic.Bool) {
 	after := int64(-1)
 	fails := 0
 	for ctx.Err() == nil {
@@ -511,25 +523,15 @@ func (w *Watcher) follow(ctx context.Context, p store.Project, kick chan<- struc
 		}
 		fails = 0
 		following.Store(true)
-		if after < 0 {
-			after = res.Cursor // empezar desde ahora
+		if after < 0 { // empezar desde ahora: lo anterior no va a llegar
+			after = res.Cursor
+			w.check(func(id uuid.UUID) bool { return id == p.ID })
 			continue
 		}
-		if len(res.Events) > 0 {
-			after = res.Cursor
-			real := false
-			for _, ev := range res.Events {
-				real = real || ev.Type != "access"
-				if fullEvents[ev.Type] {
-					w.force(p.ID)
-				}
-			}
-			if real {
-				select {
-				case kick <- struct{}{}:
-				default:
-				}
-			}
+		after = res.Cursor
+		for _, ev := range res.Events {
+			ev.Project = p.JigdProject
+			w.hear(ev)
 		}
 	}
 }
@@ -556,8 +558,14 @@ func (w *Watcher) orgSlug(p store.Project) string {
 	return org.Slug
 }
 
-// Step hace una pasada sobre un proyecto: compara con lo visto y publica lo nuevo.
+// Step lee un proyecto entero: compara con lo visto y publica lo nuevo.
 func (w *Watcher) Step(ctx context.Context, p store.Project) error {
+	return w.step(ctx, p, wanted{reads: readAll, tail: diaryTail{gap: true}})
+}
+
+// step hace una pasada sobre un proyecto: lee lo pedido, lo que se debía de antes y lo que venció por reloj, y publica lo nuevo.
+// Devuelve lo que falló, que se sigue debiendo: el bucle lo repite con retroceso.
+func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) error {
 	lider := w.Lider == nil || w.Lider()
 	w.mu.Lock()
 	if w.state == nil {
@@ -567,27 +575,48 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 	// Al tomar el relevo, o si la fila pasó a apuntar a otro proyecto de jig, se lee como tras un arranque.
 	link := p.JigdProject
 	if st == nil || st.lider != lider || st.link != link {
-		st = &projState{pending: map[string]bool{}, lider: lider, link: link}
+		st = &projState{pending: map[string]bool{}, lider: lider, link: link, owe: readAll, tail: diaryTail{gap: true}}
 		w.state[p.ID] = st
 	}
 	w.mu.Unlock()
-	if w.takeForced(p.ID) {
-		st.nextFull = time.Time{}
+	st.owe |= want.reads
+	st.tail.add(want.tail)
+	now := time.Now()
+	if due(st.boardAt, now) {
+		st.owe |= readBoard
+	}
+	if due(st.queueAt, now) {
+		st.owe |= readQueue
+	}
+	if lider && st.owe == 0 && !want.look && !st.busy { // venció algo que no necesita preguntar a jig
+		err := w.historyEvent(ctx, p, st)
+		if err != nil {
+			st.owe |= readFolders
+		}
+		w.tellNow(ctx, p, st)
+		w.saveSeen(ctx, p, st, want.seen)
+		return err
+	}
+	if st.owe == readAll {
+		st.fullAt = now
 	}
 	f, err := w.JD.Folders(ctx, p.JigdProject)
 	if err != nil {
+		st.owe |= readFolders
 		return err
 	}
+	st.owe &^= readFolders
 	sig := signature(f)
 	changed := sig != st.sig
 	st.sig = sig
 	if !lider {
+		st.owe = 0
 		if changed && w.Bus != nil {
 			w.Bus.Send(Signal{Project: p.ID, Kind: "estado", Tx: f.Tip})
 		}
 		return w.relay(ctx, p, st)
 	}
-	tipMoved := !st.started || f.Tip > st.lastTip
+	w.compare(st, f, now)
 	starting := !st.started
 	if !st.started {
 		// Primera vez en este proceso: seguir desde el último land ya registrado; sin historia, desde la punta (no inundar).
@@ -599,22 +628,23 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 		st.started = true
 		changed = true
 	}
-	var stepErr error // lo que falle de la base o del índice se devuelve al final: el bucle espera con retroceso y lo registra
+	var failed error // lo que falle se devuelve al final: el bucle espera con retroceso y lo registra
 	// Sin lands avisados se sigue desde la punta y landEvents no corre: el índice (del que salen los `fixes`) se pone al día
 	// aquí, sin esperar a la pasada de refresco.
 	// `jig push` sustituye el @1 de un proyecto recién creado sin mover la punta: al verlo enlazado se vuelve a mirar el índice.
-	if f.Tip == 1 && !st.pushed && w.JD.ReceiveOnly(ctx, p.JigdProject) {
+	// Solo se pregunta cuando entró algo.
+	if f.Tip == 1 && !st.pushed && st.owe&readVerify != 0 && w.JD.ReceiveOnlyNow(ctx, p.JigdProject) {
 		st.pushed, st.indexed = true, false
 	}
 	if !st.indexed {
 		if _, _, err := index.Refresh(ctx, w.Q, w.JD, p); err != nil {
-			stepErr = fmt.Errorf("índice: %w", err)
+			failed = fmt.Errorf("índice: %w", err)
 		} else {
 			st.indexed = true
 		}
 	}
 	if f.Tip > st.lastTip {
-		stepErr = w.landEvents(ctx, p, st, f.Tip)
+		failed = w.landEvents(ctx, p, st, f.Tip)
 	}
 	// Una subida que entró mientras nadie miraba (un proyecto recién creado, un reinicio) se ve en la punta.
 	if starting && st.brought == 0 && st.indexed {
@@ -623,66 +653,117 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 		}
 	}
 	if err := w.historyEvent(ctx, p, st); err != nil {
-		stepErr = errors.Join(stepErr, err)
+		failed = errors.Join(failed, err)
 	}
-	// El verificador y el tablero se miran cuando algo cambió o cada 15 s: son más caros que `folders`.
-	if changed || time.Now().After(st.nextFull) {
-		st.nextFull = time.Now().Add(15 * time.Second)
+	for _, x := range []struct {
+		what reads
+		name string
+		read func() error
+	}{
 		// Antes que el verificador: así una reversión con aviso de reparación no avisa dos veces.
-		if err := w.repairEvents(ctx, p, st); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: notices", "proyecto", p.Slug, "error", err)
+		{readNotices, "avisos de reparación", func() error { return w.repairEvents(ctx, p, st) }},
+		// También antes: el verificador, al arrancar, cierra los avisos de incidentes que ya no están.
+		{readTrunks, "otros troncos", func() error { return w.trunkReads(ctx, p, st) }},
+		{readVerify, "verificador", func() error { return w.verifyEvents(ctx, p, st) }},
+		{readDiary, "diario", func() error { return w.diaryEvents(ctx, p, st) }},
+		{readBoard, "tablero", func() error { return w.boardEvents(ctx, p, st, f) }},
+		{readApprovals, "aprobaciones", func() error { return w.approvalEvents(ctx, p, st) }},
+		{readQueue, "cola", func() error { return w.queueEvents(ctx, p, st) }},
+		{readState, "propuestas", func() error { return w.stateEvents(ctx, p, st) }},
+	} {
+		if st.owe&x.what == 0 {
+			continue
 		}
-		if err := w.otherTrunkLands(ctx, p, st); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: troncos congelados", "proyecto", p.Slug, "error", err)
-		}
-		// Antes que el verificador, que al arrancar cierra los avisos de incidentes que ya no están.
-		if err := w.trunkEvents(ctx, p, st); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: incidentes de otros troncos", "proyecto", p.Slug, "error", err)
-		}
-		if err := w.verifyEvents(ctx, p, st); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: verify_status", "proyecto", p.Slug, "error", err)
-		}
-		if err := w.uncheckedEvents(ctx, p, st); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: diario", "proyecto", p.Slug, "error", err)
-		}
-		if err := w.boardEvents(ctx, p, st, f); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: board", "proyecto", p.Slug, "error", err)
-		}
-		if err := w.queueEvents(ctx, p, st); err != nil {
-			if errors.Is(err, errChanged) {
-				return err
-			}
-			slog.Debug("vivo: queue", "proyecto", p.Slug, "error", err)
-		}
-		if w.OnState != nil && w.still(ctx, p) == nil {
-			w.OnState(ctx, p, tipMoved)
+		switch err := x.read(); {
+		case errors.Is(err, errChanged):
+			return err
+		case outdated(err): // repetirlo no sirve: se vuelve a preguntar en el repaso
+			slog.Warn("vivo: jigd no tiene esta lectura", "proyecto", p.Slug, "lectura", x.name, "error", err)
+			st.owe &^= x.what
+		case err != nil:
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", x.name, err))
+		default:
+			st.owe &^= x.what
 		}
 	}
-	if w.OnNow != nil {
-		w.OnNow(ctx, p, f, st.nowIncident, st.nowApprovals, st.nowHeld)
+	if failed != nil {
+		st.owe |= readFolders // un land o el índice sin terminar se ven en la punta
 	}
+	w.tellNow(ctx, p, st)
+	w.saveSeen(ctx, p, st, want.seen)
 	if changed && w.Bus != nil {
 		w.Bus.Send(Signal{Project: p.ID, Kind: "estado", Tx: f.Tip})
 	}
-	return stepErr
+	return failed
+}
+
+// outdated dice si jigd es anterior a lo que se le pidió.
+func outdated(err error) bool {
+	var je *jigd.Error
+	return errors.As(err, &je) && je.Code == jigd.CodeOutdated
+}
+
+func due(at, now time.Time) bool { return !at.IsZero() && !now.Before(at) }
+
+// compare anota lo que se ve en `folders` y pide lo que haya cambiado, venga de un aviso o no.
+func (w *Watcher) compare(st *projState, f jigd.Folders, now time.Time) {
+	st.folders = f
+	if !st.started || f.Tip > st.lastTip {
+		st.tipMoved = true
+		st.owe |= readVerify | readState
+	}
+	if sig := trunkSignature(f); sig != st.trunkSig {
+		st.trunkSig = sig
+		st.owe |= readVerify | readNotices
+	}
+	st.busy = false
+	working := map[string]bool{}
+	for _, x := range f.Folders {
+		if x.State == "busy" {
+			st.busy, working["parado:"+x.Folder] = true, true
+		}
+	}
+	for subject := range st.stalled {
+		if !working[subject] { // se liberó la carpeta de una parada avisada
+			st.owe |= readBoard
+		}
+	}
+	if st.busy && st.boardAt.IsZero() {
+		st.boardAt = now.Add(notify.StalledAfter)
+	}
+}
+
+// tellNow dice cómo está el proyecto, según lo último leído.
+func (w *Watcher) tellNow(ctx context.Context, p store.Project, st *projState) {
+	st.pulseAt = time.Time{}
+	if w.OnNow != nil {
+		w.OnNow(ctx, p, st.folders, st.nowIncident, st.nowApprovals, st.nowHeld)
+		st.pulseAt = time.Now().Add(pulseEvery + spread(time.Minute))
+	}
+}
+
+// stateEvents pone al día las propuestas.
+func (w *Watcher) stateEvents(ctx context.Context, p store.Project, st *projState) error {
+	if w.OnState == nil {
+		return nil
+	}
+	if err := w.still(ctx, p); err != nil {
+		return err
+	}
+	if err := w.OnState(ctx, p, st.tipMoved); err != nil {
+		return err
+	}
+	st.tipMoved = false
+	return nil
+}
+
+// trunkReads mira los troncos que no son el principal: lo que entró en ellos y sus incidentes.
+func (w *Watcher) trunkReads(ctx context.Context, p store.Project, st *projState) error {
+	res, err := w.JD.Trunks(ctx, p.JigdProject)
+	if err != nil {
+		return err
+	}
+	return errors.Join(w.otherTrunkLands(ctx, p, st, res.Trunks), w.trunkEvents(ctx, p, st, res.Trunks))
 }
 
 // relay es el paso del suplente: los avisos los escribe el líder, así que repite en su Bus los que aparezcan en la base para
@@ -699,6 +780,12 @@ func (w *Watcher) relay(ctx context.Context, p store.Project, st *projState) err
 	return nil
 }
 
+// trunkSignature cambia cuando cambia lo que dice el verificador.
+func trunkSignature(f jigd.Folders) string {
+	return fmt.Sprintf("%d|%d|%s", ptr(f.Trunk.Green), ptr(f.Trunk.GreenFull), string(f.Trunk.Incident))
+}
+
+// signature cambia con todo lo que enseñan las pantallas en vivo, también con cada foto de una carpeta.
 func signature(f jigd.Folders) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d|%v|%v|%s|%d|%d|%v|", f.Tip, ptr(f.Trunk.Green), ptr(f.Trunk.GreenFull), string(f.Trunk.Incident), f.Trunk.Unverified, f.Trunk.Unfull, f.Trunk.Verifying)
@@ -768,7 +855,7 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 	return nil
 }
 
-func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projState) error {
+func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projState) (failed error) {
 	v, err := w.JD.VerifyFull(ctx, p.JigdProject)
 	if err != nil {
 		return err
@@ -796,7 +883,7 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 	}
 	st.nowIncident, st.nowHeld = v.Incident, len(v.Held)
 	if w.OnVerify != nil {
-		defer w.OnVerify(ctx, p, v)
+		defer func() { failed = errors.Join(failed, w.OnVerify(ctx, p, v)) }()
 	}
 	if !st.incSet && st.trunksRead { // sin saber qué hay en los demás troncos no se cierra nada
 		// Primera lectura: un incidente que se cerró mientras nadie miraba ya no vuelve a salir por ningún sitio.
@@ -814,7 +901,7 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncidentClosed, Subject: subject, Resolves: notify.KindIncident,
 			Title: "Incidente cerrado en " + w.fullName(p), Href: w.base(p) + "/verificacion", Key: fmt.Sprintf("incidente-cerrado:%s:%d", p.ID, id),
 		}); err != nil {
-			slog.Warn("vivo: incidente cerrado sin publicar", "proyecto", p.Slug, "incidente", id, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("incidente %d cerrado sin publicar: %w", id, err))
 		} else {
 			st.incidentID = 0
 		}
@@ -831,18 +918,17 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 		if in.Reason == reasonFrozenIncident {
 			title = frozenTitle(w.fullName(p))
 		}
-		_, _ = w.Hub.Publish(ctx, notify.Event{
+		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncident, Tx: firstTx(in.Suspects), Actor: actor, Task: task, Subject: subject,
 			Title: title, Body: short(in.Summary, 280), Href: w.base(p) + "/verificacion",
 			Data: map[string]any{"human": human, "tests": in.Tests, "suspects": in.Suspects}, Key: fmt.Sprintf("incidente:%s:%d", p.ID, in.ID),
 		})
+		failed = errors.Join(failed, err)
 	}
-	w.revertNotices(ctx, p, st, "", v.Reverts)
-	w.heldNotices(ctx, p, st, v.Held)
-	return nil
+	return errors.Join(failed, w.revertNotices(ctx, p, st, "", v.Reverts), w.heldNotices(ctx, p, st, v.Held))
 }
 
-func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projState, f jigd.Folders) error {
+func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projState, f jigd.Folders) (failed error) {
 	b, err := w.JD.Board(ctx, p.JigdProject)
 	if err != nil {
 		return err
@@ -862,12 +948,13 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 				human = *rec.Human
 			}
 		}
-		_, _ = w.Hub.Publish(ctx, notify.Event{
+		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindConcern, Tx: c.Tx, Actor: actor, Subject: c.ID,
 			Title: c.By + " dejó reparos en @" + strconv.FormatUint(c.Tx, 10), Body: short(c.Text, 400),
 			Href: w.base(p) + "/cambio/" + strconv.FormatUint(c.Tx, 10), Data: map[string]any{"human": human, "by": c.By, "responsible": c.Responsible.VerifiedID()},
 			Key: fmt.Sprintf("reparo:%s:%s:%d", p.ID, c.ID, c.Tx),
 		})
+		failed = errors.Join(failed, err)
 	}
 	// Se cierra lo que ya no está abierto en jig. También en la primera lectura: lo que se resolvió con jighub apagado no
 	// vuelve a salir por ningún evento.
@@ -875,15 +962,22 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 		w.Hub.ResolveExcept(ctx, p, notify.KindConcern, slices.Collect(maps.Keys(now)))
 	}
 	st.concerns = now
-	w.stalledEvents(ctx, p, st, b, f)
-	// Aprobaciones pendientes de zona: las de principal y las de los demás troncos, que el tablero no cuenta.
+	return errors.Join(failed, w.stalledEvents(ctx, p, st, b, f))
+}
+
+// approvalEvents avisa de las aprobaciones pendientes de zona, las del principal y las de los demás troncos, que el tablero no
+// cuenta, y de cómo acaban.
+func (w *Watcher) approvalEvents(ctx context.Context, p store.Project, st *projState) (failed error) {
+	if st.owe&readBoard != 0 {
+		return errors.New("falta el tablero, que dice cuántas hay")
+	}
 	others, oerr := approvals.Others(ctx, w.JD, p.JigdProject)
 	if oerr != nil {
-		slog.Debug("vivo: aprobaciones de otros troncos", "proyecto", p.Slug, "error", oerr)
+		failed = fmt.Errorf("de otros troncos: %w", oerr)
 	}
 	otherPending := slices.ContainsFunc(others, func(h approvals.Held) bool { return h.Pending() })
-	if st.approvSet && b.Approvals.Pending == 0 && len(st.pending) == 0 && !otherPending {
-		return nil
+	if st.approvSet && st.nowApprovals == 0 && len(st.pending) == 0 && !otherPending {
+		return failed
 	}
 	list, err := w.JD.Approvals(ctx, p.JigdProject)
 	if err != nil {
@@ -912,10 +1006,11 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 			title += " (tronco " + a.Trunk + ")"
 			data = map[string]any{"tronco": a.Trunk, "aprobacion": a.ID}
 		}
-		_, _ = w.Hub.Publish(ctx, notify.Event{
+		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindApproval, Actor: a.Agent, Task: a.Task, Subject: subject,
 			Title: title, Body: short(mensaje.Titulo(a.Motive), 300), Href: w.base(p) + "/aprobaciones", Data: data, Key: pendingKey(p, a),
 		})
+		failed = errors.Join(failed, err)
 	}
 	if oerr != nil { // sin saber cómo están, los avisos de otros troncos no se cierran
 		for subject, waiting := range st.pending {
@@ -933,7 +1028,7 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 			keep = append(keep, id)
 		}
 		w.Hub.ResolveExcept(ctx, p, notify.KindApproval, keep)
-		w.recentDecisions(ctx, p, held, cur)
+		failed = errors.Join(failed, w.recentDecisions(ctx, p, held, cur))
 	}
 	for id, wasPending := range st.pending {
 		if cur[id] || oerr != nil && strings.Contains(id, ":") {
@@ -949,18 +1044,24 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 			cur[id] = false
 		default:
 			if err := w.decisionEvent(ctx, p, a); err != nil {
-				slog.Warn("vivo: aviso de decisión; se reintenta", "proyecto", p.Slug, "error", err)
+				failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err))
 				cur[id] = false // se sigue vigilando; la Key impide repetirlo
 			}
 		}
 	}
 	st.pending = cur
-	return nil
+	return failed
 }
 
 // stalledEvents avisa una sola vez de cada carpeta ocupada que lleva más de notify.StalledAfter sin foto (`board.folders[].idle_s`)
-// y cierra el aviso cuando vuelve la actividad o se libera la carpeta.
-func (w *Watcher) stalledEvents(ctx context.Context, p store.Project, st *projState, b jigd.Board, f jigd.Folders) {
+// y cierra el aviso cuando vuelve la actividad o se libera la carpeta. Deja en st.boardAt cuándo hay que volver a mirar.
+func (w *Watcher) stalledEvents(ctx context.Context, p store.Project, st *projState, b jigd.Board, f jigd.Folders) (failed error) {
+	var next time.Duration // cero: nadie trabajando
+	again := func(d time.Duration) {
+		if next == 0 || d < next {
+			next = d
+		}
+	}
 	if st.stalled == nil {
 		st.stalled = map[string]bool{}
 	}
@@ -974,15 +1075,18 @@ func (w *Watcher) stalledEvents(ctx context.Context, p store.Project, st *projSt
 			bf.IdleS = int64(bf.Idle(b.NowMs) / time.Second)
 			if bf.Expired && st.stalled["parado:"+bf.Folder] {
 				cur["parado:"+bf.Folder] = true // sin señal no se sabe si volvió: el aviso sigue abierto
+				again(alertEvery)
 			}
-		}
-		if bf.IdleS < int64(notify.StalledAfter/time.Second) {
-			continue
 		}
 		fo, known := busy[bf.Folder]
 		if known && fo.State != "busy" {
 			continue // la carpeta ya se liberó
 		}
+		if left := notify.StalledAfter - time.Duration(bf.IdleS)*time.Second; left > 0 {
+			again(left + time.Second)
+			continue
+		}
+		again(alertEvery)
 		subject := "parado:" + bf.Folder
 		cur[subject] = true
 		// La clave identifica la parada (la última foto), no el momento en que se mira: reiniciar no repite el aviso.
@@ -1014,7 +1118,7 @@ func (w *Watcher) stalledEvents(ctx context.Context, p store.Project, st *projSt
 			Body:  body, Href: w.base(p) + "/enjambre", Data: map[string]any{"folder": bf.Folder, "responsible": fo.Responsible.VerifiedID()},
 			Key: fmt.Sprintf("parado:%s:%s:%d", p.ID, bf.Folder, since),
 		}); err != nil {
-			slog.Warn("vivo: evento de agente parado", "carpeta", bf.Folder, "error", err)
+			failed = errors.Join(failed, fmt.Errorf("agente parado en %s: %w", bf.Folder, err))
 		}
 	}
 	if !st.stalledSet {
@@ -1033,6 +1137,11 @@ func (w *Watcher) stalledEvents(ctx context.Context, p store.Project, st *projSt
 		}
 	}
 	st.stalled = cur
+	st.boardAt = time.Time{}
+	if next > 0 {
+		st.boardAt = time.Now().Add(next)
+	}
+	return failed
 }
 
 // duration dice un lapso en segundos como «2 h 13 min» o «45 min».

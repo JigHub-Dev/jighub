@@ -2,13 +2,17 @@ package codesearch_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/codesearch"
@@ -417,16 +421,12 @@ func rows(t *testing.T, pool *pgxpool.Pool, project uuid.UUID) (n, text int64) {
 	return n, text
 }
 
-// age hace como si hubieran pasado horas: las filas se vieron hace dos y la última limpieza miró desde hace tres.
+// age hace como si hubieran pasado horas: lo que está fuera de la punta lleva así dos.
 func age(t *testing.T, pool *pgxpool.Pool, project uuid.UUID) {
 	t.Helper()
-	for _, q := range []string{
-		`UPDATE code_file SET last_seen_at = now() - interval '2 hours' WHERE project_id = $1`,
-		`UPDATE code_index_state SET swept_at = now() - interval '3 hours' WHERE project_id = $1`,
-	} {
-		if _, err := pool.Exec(context.Background(), q, project); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := pool.Exec(context.Background(), `UPDATE code_file SET off_tip_at = now() - interval '2 hours'
+		WHERE project_id = $1 AND off_tip_at IS NOT NULL`, project); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -602,14 +602,210 @@ func caseEnsureRenewsWhatIsInUse(t *testing.T, pool *pgxpool.Pool) {
 	ctx := context.Background()
 	f := newFixture(t, pool)
 	f.index(t, 1)
-	if _, err := pool.Exec(ctx, `UPDATE code_file SET last_seen_at = now() - interval '20 minutes' WHERE project_id = $1`, f.pid); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE code_file SET off_tip_at = now() - interval '20 minutes' WHERE project_id = $1`, f.pid); err != nil {
 		t.Fatal(err)
 	}
 	f.index(t, 1)
 	var stale int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM code_file WHERE project_id = $1 AND last_seen_at < now() - interval '10 minutes'`, f.pid).Scan(&stale); err != nil || stale != 0 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM code_file WHERE project_id = $1 AND off_tip_at < now() - interval '10 minutes'`, f.pid).Scan(&stale); err != nil || stale != 0 {
 		t.Errorf("sin renovar: %d %v", stale, err)
 	}
+}
+
+// spy cuenta las veces que se manda a la base una lista larga de huellas y puede hacer que todo falle desde una llamada, como
+// cuando el proceso se corta.
+type spy struct {
+	codesearch.DB
+	mu           sync.Mutex
+	calls, lists int
+	cut          int // falla desde la llamada cut+1; negativo: no falla
+}
+
+var errCut = errors.New("cortado")
+
+func (s *spy) call(args []any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cut >= 0 && s.calls >= s.cut {
+		return errCut
+	}
+	s.calls++
+	for _, a := range args {
+		if l, ok := a.([]string); ok && len(l) >= 10 {
+			s.lists++
+		}
+	}
+	return nil
+}
+
+func (s *spy) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := s.call(args); err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return s.DB.Exec(ctx, sql, args...)
+}
+
+func (s *spy) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := s.call(args); err != nil {
+		return nil, err
+	}
+	return s.DB.Query(ctx, sql, args...)
+}
+
+func (s *spy) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := s.call(args); err != nil {
+		return cutRow{err}
+	}
+	return s.DB.QueryRow(ctx, sql, args...)
+}
+
+type cutRow struct{ err error }
+
+func (r cutRow) Scan(...any) error { return r.err }
+
+// writes da la versión de cada fila del índice de un proyecto: una fila escrita cambia de xmin.
+func writes(t *testing.T, pool *pgxpool.Pool, project uuid.UUID) map[string]string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), `SELECT hash, xmin::text FROM code_file WHERE project_id = $1`, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	var h, v string
+	if _, err := pgx.ForEachRow(rows, []any{&h, &v}, func() error { out[h] = v; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func caseOneLineChangeWritesOnlyWhatChanges(t *testing.T, pool *pgxpool.Pool) {
+	const files = 40
+	v1, v2 := map[string]string{}, map[string]string{}
+	for i := range files {
+		name := fmt.Sprintf("f%02d.txt", i)
+		v1[name] = fmt.Sprintf("archivo %d\n", i)
+		v2[name] = v1[name]
+	}
+	v2["f00.txt"] = "otra línea\n"
+	fj := fakejigd.New(t, fakejigd.Repo{Project: "jig", Versions: []fakejigd.Version{{Files: v1}, {Files: v2}}})
+	ctx := context.Background()
+	pid := newProject(t, pool)
+	db := &spy{DB: pool, cut: -1}
+	ix := &codesearch.Indexer{DB: db, Jigd: fj.Client, Tip: true}
+	// lo que hace el trabajo de la punta
+	pass := func(tx uint64) {
+		t.Helper()
+		s, err := codesearch.Walk(ctx, fj.Client, "jig", tx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		due, err := ix.SweepDue(ctx, pid, tx)
+		if err == nil && due {
+			_, err = ix.Sweep(ctx, pid, s)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr, err := ix.Ensure(ctx, pid, "jig", s); err != nil || !pr.Done() {
+			t.Fatalf("@%d: %+v %v", tx, pr, err)
+		}
+	}
+	written := func(before map[string]string) (n int) {
+		for h, v := range writes(t, pool, pid) {
+			if before[h] != v {
+				n++
+			}
+		}
+		return n
+	}
+	pass(1)
+	if _, err := pool.Exec(ctx, `UPDATE code_file SET last_seen_at = now() - interval '2 hours' WHERE project_id = $1`, pid); err != nil {
+		t.Fatal(err)
+	}
+	before := writes(t, pool, pid)
+	db.lists = 0
+	pass(2)
+	// la fila nueva y la que salió de la punta, que aún no se borra
+	if n := written(before); n != 2 || len(writes(t, pool, pid)) != files+1 {
+		t.Errorf("filas escritas = %d (esperadas 2), filas = %d", n, len(writes(t, pool, pid)))
+	}
+	// la lista de huellas: una vez para saber cuáles hay y otra para la limpieza
+	if db.lists != 2 {
+		t.Errorf("listas de huellas mandadas = %d, se esperaban 2", db.lists)
+	}
+	before = writes(t, pool, pid)
+	pass(2)
+	if n := written(before); n != 0 {
+		t.Errorf("sin cambios se escribieron %d filas", n)
+	}
+}
+
+func caseInterruptedSweepLosesNothing(t *testing.T, pool *pgxpool.Pool) {
+	fj := fakejigd.New(t, fakejigd.Repo{Project: "jig", Versions: []fakejigd.Version{
+		{Files: map[string]string{"a.txt": "uno", "b.txt": "dos"}},
+		{Files: map[string]string{"a.txt": "uno bis", "b.txt": "dos"}},
+		{Files: map[string]string{"a.txt": "uno bis", "b.txt": "dos bis"}},
+	}})
+	ctx := context.Background()
+	pid := newProject(t, pool)
+	db := &spy{DB: pool, cut: -1}
+	ix := &codesearch.Indexer{DB: db, Jigd: fj.Client, Tip: true}
+	var snaps []*codesearch.Snapshot
+	for tx := uint64(1); tx <= 3; tx++ {
+		s, err := codesearch.Walk(ctx, fj.Client, "jig", tx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ix.Ensure(ctx, pid, "jig", s); err != nil {
+			t.Fatal(err)
+		}
+		snaps = append(snaps, s)
+	}
+	// como recién migrada: nada tiene marca, así que la primera limpieza no borra aunque las filas sean viejas
+	if _, err := pool.Exec(ctx, `UPDATE code_file SET last_seen_at = now() - interval '2 hours' WHERE project_id = $1`, pid); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ix.Sweep(ctx, pid, snaps[2]); err != nil || n != 0 {
+		t.Fatalf("primera limpieza: %d %v", n, err)
+	}
+	age(t, pool, pid) // vencen «uno» y «dos»
+	ix.Tip = false    // alguien mira @2, donde está «dos»
+	if _, err := ix.Ensure(ctx, pid, "jig", snaps[1]); err != nil {
+		t.Fatal(err)
+	}
+	has := func(contents ...string) {
+		t.Helper()
+		got := writes(t, pool, pid)
+		for _, c := range contents {
+			if _, ok := got[fakejigd.Hash(c)]; !ok {
+				t.Fatalf("llamada %d: se perdió %q", db.cut, c)
+			}
+		}
+	}
+	for cut := 0; ; cut++ {
+		db.cut, db.calls = cut, 0
+		_, err := ix.Sweep(ctx, pid, snaps[2])
+		has("uno bis", "dos bis", "dos")
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errCut) || cut > 20 {
+			t.Fatalf("llamada %d: %v", cut, err)
+		}
+	}
+	db.cut = -1
+	if got := writes(t, pool, pid); len(got) != 3 {
+		t.Errorf("quedan %d filas, se esperaban 3", len(got))
+	}
+	// la punta vuelve a @2: «dos» deja de estar marcado y «dos bis», recién salido, no se borra
+	if n, err := ix.Sweep(ctx, pid, snaps[1]); err != nil || n != 0 {
+		t.Fatalf("vuelta atrás: %d %v", n, err)
+	}
+	age(t, pool, pid)
+	if n, err := ix.Sweep(ctx, pid, snaps[1]); err != nil || n != 1 {
+		t.Fatalf("vencido «dos bis»: %d %v", n, err)
+	}
+	has("uno bis", "dos")
 }
 
 // Todas las pruebas comparten un esquema migrado (migrar cuesta segundos) y cada una crea su propio proyecto.
@@ -629,6 +825,8 @@ func TestCodeSearch(t *testing.T) {
 	t.Run("TotalLimitStopsNewProjectsOnly", func(t *testing.T) { caseTotalLimitStopsNewProjectsOnly(t, pool) })
 	t.Run("BinariesDoNotUseTheLimit", func(t *testing.T) { caseBinariesDoNotUseTheLimit(t, pool) })
 	t.Run("EnsureRenewsWhatIsInUse", func(t *testing.T) { caseEnsureRenewsWhatIsInUse(t, pool) })
+	t.Run("OneLineChangeWritesOnlyWhatChanges", func(t *testing.T) { caseOneLineChangeWritesOnlyWhatChanges(t, pool) })
+	t.Run("InterruptedSweepLosesNothing", func(t *testing.T) { caseInterruptedSweepLosesNothing(t, pool) })
 	t.Run("TipDisplacesWhatItNoLongerUses", func(t *testing.T) { caseTipDisplacesWhatItNoLongerUses(t, pool) })
 	t.Run("EnsureStopsWithContextAndResumes", func(t *testing.T) { caseEnsureStopsWithContextAndResumes(t, pool) })
 	t.Run("MigrationUsesPublicTrigramOpclass", func(t *testing.T) { caseMigrationUsesPublicTrigramOpclass(t, pool) })

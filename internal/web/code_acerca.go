@@ -362,6 +362,7 @@ type caminante struct {
 	p       store.Project
 	tx      uint64
 	sem     chan struct{}
+	arbol   *arbolLeido         // lo ya listado de @tx, que comparte con la descarga
 	attrs   lenguajes.Atributos // el .gitattributes de la raíz
 	marca   string              // cuándo cambió: el reparto de una carpeta depende de él
 	vistas  atomic.Int64
@@ -369,7 +370,7 @@ type caminante struct {
 }
 
 func (s *Server) recorrerLenguajes(ctx context.Context, p store.Project, tx uint64, root []vcodigo.Entry) (lenguajes.Desglose, bool, error) {
-	c := &caminante{s: s, p: p, tx: tx, sem: make(chan struct{}, paralelismoCalc)}
+	c := &caminante{s: s, p: p, tx: tx, sem: make(chan struct{}, paralelismoCalc), arbol: s.arbolLeido(ctx, p, tx)}
 	for _, e := range root {
 		if e.Path != lenguajes.ArchivoAtributos || e.Dir || e.Symlink {
 			continue
@@ -386,6 +387,7 @@ func (s *Server) recorrerLenguajes(ctx context.Context, p store.Project, tx uint
 		c.marca = strconv.FormatUint(last, 10)
 	}
 	d, err := c.entradas(ctx, root)
+	c.arbol.guarda()
 	return d, c.parcial.Load(), err
 }
 
@@ -453,7 +455,7 @@ func (c *caminante) carpeta(ctx context.Context, e vcodigo.Entry) (lenguajes.Des
 	var sub []vcodigo.Entry
 	// Un recorrido del árbol entero es un trabajo masivo: a su turno, y si jig está ocupado espera.
 	err := jigd.Paced(ctx, func() (err error) {
-		sub, err = c.s.treeSeen(ctx, c.p, c.tx, e.Path)
+		sub, err = c.s.treeSeen(ctx, c.arbol, c.p, c.tx, e.Path)
 		return err
 	})
 	<-c.sem

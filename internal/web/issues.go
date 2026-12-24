@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -422,11 +423,10 @@ func (s *Server) accountCan(ctx context.Context, u store.User, act authz.Action,
 }
 
 // onVerify lo llama el vigilante cada vez que lee el estado del verificador de un proyecto.
-func (s *Server) onVerify(ctx context.Context, p store.Project, v jigd.VerifyFull) {
+func (s *Server) onVerify(ctx context.Context, p store.Project, v jigd.VerifyFull) (failed error) {
 	org, err := s.q.GetOrg(ctx, p.OrgID)
 	if err != nil {
-		slog.Warn("issues: organización del proyecto", "proyecto", p.Slug, "error", err)
-		return
+		return fmt.Errorf("issues: organización del proyecto: %w", err)
 	}
 	cp := conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}
 	verde := issues.Verde{Pruebas: jigd.QuienPrueba(ctx, v.Status(), nil, runners.TestersOf(s.q), p.ID), Tip: v.Tip}
@@ -435,13 +435,14 @@ func (s *Server) onVerify(ctx context.Context, p store.Project, v jigd.VerifyFul
 		verde.Green = &g
 	}
 	if err := s.issues.Reconcile(ctx, p, cp, verde); err != nil {
-		slog.Warn("issues: reconciliar con jig", "proyecto", p.Slug, "error", err)
+		failed = fmt.Errorf("issues: reconciliar con jig: %w", err)
 	}
-	s.incidentQueue(ctx, p, cp, v) // incidente_cola.go; después de Reconcile: lo que cierra un `fixes` ya está cerrado
-	// Con el índice ya al día: a quién le revirtieron demasiado. Si falla se mira en la pasada siguiente.
+	failed = errors.Join(failed, s.incidentQueue(ctx, p, cp, v)) // incidente_cola.go; después de Reconcile: lo que cierra un `fixes` ya está cerrado
+	// Con el índice ya al día: a quién le revirtieron demasiado.
 	if err := s.issues.SweepBreaker(ctx, cp); err != nil {
-		slog.Warn("cortacircuitos: pasada", "proyecto", p.Slug, "error", err)
+		failed = errors.Join(failed, fmt.Errorf("cortacircuitos: %w", err))
 	}
+	return failed
 }
 
 // ---------- lista ----------
