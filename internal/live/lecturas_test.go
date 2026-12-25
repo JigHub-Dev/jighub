@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,8 @@ type jigdContado struct {
 	tip      int
 	folder   map[string]any // la única carpeta; nil: ninguna
 	marks    map[string]any // las marcas del diario de «jig»; nil: jigd no las da
+	fijo     map[string]any // por operación, una respuesta que sustituye a la de la escena
+	veces    map[string]int // cuántas veces se pidió cada operación de fijo
 }
 
 func (j *jigdContado) with(fn func()) {
@@ -46,6 +49,14 @@ func (j *jigdContado) preguntado() []string {
 }
 
 func (j *jigdContado) answer(op, trunk string) any {
+	if res, ok := j.fijo[op]; ok {
+		if j.veces == nil {
+			j.veces = map[string]int{}
+		}
+		if j.veces[op]++; j.veces[op] <= 20 { // después vuelve lo de siempre, para que un bucle sin salida acabe
+			return res
+		}
+	}
 	origin := map[string]any{"trunk": "principal", "tx": 1}
 	switch op {
 	case "folders":
@@ -355,5 +366,41 @@ func TestSoloEsperaTurnoLoQueNadieEspera(t *testing.T) {
 	w.Touch("a")
 	if turn, ok := try(20 * time.Second); !ok || !turn {
 		t.Fatalf("si alguien mira no espera turno: %v %v", turn, ok)
+	}
+}
+
+// Un jig que repite la misma página, en el diario o en la historia de un tronco, se corta y no se da por leído.
+func TestVivoSinAvance(t *testing.T) {
+	e := nuevaEscena(t) // el diario quedó leído hasta el 10
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	e.jig.with(func() {
+		e.jig.fijo = map[string]any{
+			"events": map[string]any{"events": []any{}, "cursor": 10, "more": true},
+			"log":    map[string]any{"records": []any{}, "more": true, "next_before": 50},
+		}
+	})
+	veces := func(op string) (n int) {
+		e.jig.with(func() { n = e.jig.veces[op] })
+		return
+	}
+	err := e.w.uncheckedEvents(ctx, e.p, e.w.state[e.p.ID])
+	if err == nil || !strings.Contains(err.Error(), "no avanza") || veces("events") > 2 {
+		t.Errorf("diario: %d llamadas, %v", veces("events"), err)
+	}
+	lands, err := e.w.landsAfter(ctx, "jig", "0", 1)
+	if err == nil || !strings.Contains(err.Error(), "no avanza") || len(lands) != 0 || veces("log") > 2 {
+		t.Errorf("tronco: %d llamadas, %d lands, %v", veces("log"), len(lands), err)
+	}
+
+	// El seguidor del diario espera en vez de repetir la petición sin pausa.
+	e.jig.with(func() { e.jig.veces = nil })
+	e.w.StreamBackoff = time.Hour
+	short, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	var following atomic.Bool
+	e.w.follow(short, e.p, &following)
+	if veces("events") > 2 || following.Load() {
+		t.Errorf("seguidor: %d llamadas, siguiendo %v", veces("events"), following.Load())
 	}
 }

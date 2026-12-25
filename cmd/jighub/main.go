@@ -62,6 +62,7 @@ import (
 	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/timbre"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 	"jighub/internal/web"
@@ -233,9 +234,14 @@ func serve() error {
 	srv.Bootstrap(ctx)
 	// Con dos procesos sobre la misma base (una actualización) solo uno hace el trabajo de fondo que no se puede repetir.
 	lider := candado.NuevoLider(pool, "jighub:fondo")
+	bell := timbre.Nuevo(pool)
+	lider.AlTomar(func() { bell.Tocar(timbre.Cierres) })
 	lider.Intentar(ctx)
+	go bell.Run(ctx)
+	go devolverMemoria(ctx)
 	go lider.Correr(ctx)
 	srv.SetLeader(lider.Es)
+	srv.SetTimbre(bell)
 	go srv.WarmSearch(ctx)
 	go srv.RebuildPendingReleases(ctx) // los archivos de versión que quedaron pendientes, de uno en uno
 
@@ -306,7 +312,7 @@ func serve() error {
 		jobs.WithScimGroups(srv.Accounts()),       // altas de grupo SCIM que quedaron a medias
 		jobs.WithUpdateCheck(cfg.UpdateCheckURL),
 		jobs.WithCuts(srv.Cuts()),
-		jobs.WithStopping(ctx))
+		jobs.WithStopping(ctx), jobs.WithBell())
 	if err != nil {
 		return err
 	}

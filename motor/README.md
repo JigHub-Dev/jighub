@@ -6,10 +6,10 @@ Ocupa el sitio de `jigd`: mismo hogar, socket, `jigd.toml` y argumentos (salvo `
 
 ## Compilar y probar
 
-`Cargo.toml` fija la etiqueta `312` de jig y `Cargo.lock` la confirmación. Desde esta carpeta, con la versión de Rust de `rust-toolchain.toml`:
+`Cargo.toml` fija la etiqueta `313` de jig y `Cargo.lock` la confirmación. Desde esta carpeta, con la versión de Rust de `rust-toolchain.toml`:
 
 ```sh
-JIGHUBD_JIG_N=312 cargo build -j 3 --release --locked
+JIGHUBD_JIG_N=313 cargo build -j 3 --release --locked
 cargo test -j 3 --locked -- --test-threads=3
 ```
 

@@ -34,9 +34,9 @@ func (w *expireCIWorker) Work(ctx context.Context, _ *river.Job[ExpireCIArgs]) e
 	return err
 }
 
-func registerCIExpiry(workers *river.Workers, q store.Querier) *river.PeriodicJob {
+func registerCIExpiry(workers *river.Workers, gate *compuerta, q store.Querier) *river.PeriodicJob {
 	river.AddWorker(workers, &expireCIWorker{q: q})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return ExpireCIArgs{}, nil },
+		gate.pasada(ExpireCIArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

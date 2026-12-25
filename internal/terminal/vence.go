@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	reglas "jighub/internal/nombres"
 	"jighub/internal/terminalid"
 )
 
@@ -24,7 +24,7 @@ const (
 	cabeceraRecados = "Jighub-Errands"
 )
 
-var reNombreDeAgente = regexp.MustCompile(`^[\p{L}0-9][\p{L}0-9._/-]{0,63}$`)
+var reNombreDeAgente = reglas.Nueva(`^[\p{L}0-9][\p{L}0-9._/-]*$`, 64)
 
 // claveVencimiento es dónde lleva el contexto de la orden su vencimientoOido.
 type claveVencimiento struct{}

@@ -223,5 +223,20 @@ func (w *Watcher) confirm(ctx context.Context) {
 	}
 }
 
+// IndexCurrent dice si el índice del tronco de un proyecto tiene ya todo lo que entró: el flujo está abierto y no queda nada por
+// comprobar, por leer ni a medias. Falso es que no se sabe.
+func (w *Watcher) IndexCurrent(project uuid.UUID) bool {
+	if !w.streaming.Load() || w.Lider != nil && !w.Lider() {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	l, st := w.wakes[project], w.state[project]
+	if l == nil || st != nil && !st.lider { // lo leído de suplente no pasa por el índice
+		return false
+	}
+	return l.seen != nil && !l.unsure && !l.doing && l.now.reads|l.later == 0
+}
+
 // TellsUploads dice si jig está avisando de las subidas que empiezan y terminan (OnUpload).
 func (w *Watcher) TellsUploads() bool { return w.marked.Load() && w.streaming.Load() }

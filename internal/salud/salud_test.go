@@ -285,3 +285,16 @@ func TestJigSinFrenoDeDiscoSeEnseñaSinAvisar(t *testing.T) {
 		t.Fatal("sigue a la vista con el freno puesto")
 	}
 }
+
+// Con todo bien y nada abierto, cerrar avisos no escribe: se lee una vez cuáles hay.
+func TestSinAvisosAbiertosNoEscribe(t *testing.T) {
+	v, _, _ := nuevaVigia(t)
+	pool, consultas := dbtest.Contado(t, v.Pool)
+	v.Pool = pool
+	if err := v.Revisar(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if q := consultas.Tomar("UPDATE instance_settings"); len(q) != 0 {
+		t.Fatalf("escribió %d veces: %q", len(q), q)
+	}
+}

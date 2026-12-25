@@ -35,10 +35,10 @@ func (w *publishReleasesWorker) Work(ctx context.Context, _ *river.Job[PublishRe
 	return w.p.RunScheduledReleases(ctx)
 }
 
-func registerScheduledReleases(workers *river.Workers, p ReleasePublisher) *river.PeriodicJob {
+func registerScheduledReleases(workers *river.Workers, gate *compuerta, p ReleasePublisher) *river.PeriodicJob {
 	river.AddWorker(workers, &publishReleasesWorker{p: p})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return PublishReleasesArgs{}, nil },
+		gate.pasada(PublishReleasesArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }
 

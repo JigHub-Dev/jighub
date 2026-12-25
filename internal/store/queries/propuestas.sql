@@ -37,13 +37,23 @@ FROM (
          count(*) OVER ()::bigint AS total_count,
          row_number() OVER (ORDER BY
            CASE WHEN sqlc.arg(sort)::text = 'antiguas' THEN p.created_at END ASC,
-           CASE WHEN sqlc.arg(sort)::text = 'actividad' THEN GREATEST(p.updated_at, COALESCE((SELECT max(c.created_at) FROM conv_comments c WHERE c.project_id = p.project_id
-                AND c.subject_kind = 'proposal' AND c.subject_key = (SELECT p.number::text) AND c.deleted_at IS NULL AND c.pending_by IS NULL), p.updated_at)) END DESC,
-           CASE WHEN sqlc.arg(sort)::text = 'comentadas' THEN (SELECT count(*) FROM conv_comments c WHERE c.project_id = p.project_id AND c.subject_kind = 'proposal'
-                AND c.subject_key = (SELECT p.number::text) AND c.role = 'comment' AND c.deleted_at IS NULL AND c.pending_by IS NULL) END DESC,
-           p.created_at DESC) AS pos
+           CASE WHEN sqlc.arg(sort)::text = 'antiguas' THEN p.number END ASC,
+           o.k DESC, p.created_at DESC, p.number DESC) AS pos
   FROM proposals p
+  -- `k` es lo que ordena cuando el orden no es el de creación; el cursor la lleva tal como estaba al entregar la fila.
+  CROSS JOIN LATERAL (SELECT (CASE sqlc.arg(sort)::text
+      WHEN 'actividad' THEN (extract(epoch FROM GREATEST(p.updated_at, COALESCE((SELECT max(c.created_at) FROM conv_comments c WHERE c.project_id = p.project_id
+           AND c.subject_kind = 'proposal' AND c.subject_key = (SELECT p.number::text) AND c.deleted_at IS NULL AND c.pending_by IS NULL), p.updated_at))) * 1000000)::bigint
+      WHEN 'comentadas' THEN (SELECT count(*) FROM conv_comments c WHERE c.project_id = p.project_id AND c.subject_kind = 'proposal'
+           AND c.subject_key = (SELECT p.number::text) AND c.role = 'comment' AND c.deleted_at IS NULL AND c.pending_by IS NULL)
+      ELSE 0 END)::bigint AS k) o
   WHERE p.project_id = sqlc.arg(project_id)
+    -- Lo que va después del cursor. La fecha de creación de la propuesta del cursor no cambia: se relee.
+    AND (sqlc.arg(after_number)::int = 0
+         OR (sqlc.arg(sort)::text = 'antiguas' AND (p.created_at, p.number) > ((SELECT a.created_at FROM proposals a
+                WHERE a.project_id = sqlc.arg(project_id) AND a.number = sqlc.arg(after_number)::int), sqlc.arg(after_number)::int))
+         OR (sqlc.arg(sort)::text <> 'antiguas' AND (o.k, p.created_at, p.number) < (sqlc.arg(after_key)::bigint, (SELECT a.created_at FROM proposals a
+                WHERE a.project_id = sqlc.arg(project_id) AND a.number = sqlc.arg(after_number)::int), sqlc.arg(after_number)::int)))
     AND (sqlc.arg(state)::text = '' OR p.state = sqlc.arg(state))
     AND (sqlc.arg(draft)::text = '' OR (sqlc.arg(draft) = 'borrador' AND p.state = 'open' AND p.draft)
          OR (sqlc.arg(draft) = 'lista' AND p.state = 'open' AND NOT p.draft AND p.pending_approval IS NULL))

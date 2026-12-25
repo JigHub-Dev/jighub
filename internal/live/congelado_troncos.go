@@ -6,6 +6,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,8 +89,12 @@ func (w *Watcher) landsAfter(ctx context.Context, project, since string, seen ui
 			}
 		}
 		next := page.NextBefore
-		if !page.More || next == nil || *next <= seen+1 || q.Before > 0 && *next >= q.Before {
+		if !page.More || next == nil || *next <= seen+1 {
 			break
+		}
+		// Dar lo leído por entero perdería lands: con error, lo ya visto no se mueve y se reintenta.
+		if q.Before > 0 && *next >= q.Before {
+			return nil, fmt.Errorf("la historia del tronco quedó incompleta: no avanza de página (@%d)", *next)
 		}
 		q.Before = *next
 		if err := jigd.Turn(ctx); err != nil {

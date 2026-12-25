@@ -82,32 +82,35 @@ type OrgPageWrite struct {
 
 // SetOrgPage guarda todo lo que venga en una sola transacción. El permiso y la validación son de quien llama.
 func (s *Service) SetOrgPage(ctx context.Context, orgID uuid.UUID, w OrgPageWrite) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if w.About != nil {
-			if err := setOrgAbout(ctx, tx, orgID, *w.About); err != nil {
-				return err
-			}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return WriteOrgPage(ctx, tx, orgID, w) })
+}
+
+// WriteOrgPage es SetOrgPage dentro de una transacción de quien llama.
+func WriteOrgPage(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, w OrgPageWrite) error {
+	if w.About != nil {
+		if err := setOrgAbout(ctx, tx, orgID, *w.About); err != nil {
+			return err
 		}
-		if w.Contact != nil {
-			if err := setOrgContact(ctx, tx, orgID, *w.Contact); err != nil {
-				return err
-			}
+	}
+	if w.Contact != nil {
+		if err := setOrgContact(ctx, tx, orgID, *w.Contact); err != nil {
+			return err
 		}
-		if w.MemberReadme != nil {
-			if err := setMemberReadme(ctx, tx, orgID, *w.MemberReadme); err != nil {
-				return err
-			}
+	}
+	if w.MemberReadme != nil {
+		if err := setMemberReadme(ctx, tx, orgID, *w.MemberReadme); err != nil {
+			return err
 		}
-		if w.Readme != nil {
-			if err := store.New(tx).SetOrgProfileReadme(ctx, store.SetOrgProfileReadmeParams{ID: orgID, ProfileReadme: *w.Readme}); err != nil {
-				return err
-			}
+	}
+	if w.Readme != nil {
+		if err := store.New(tx).SetOrgProfileReadme(ctx, store.SetOrgProfileReadmeParams{ID: orgID, ProfileReadme: *w.Readme}); err != nil {
+			return err
 		}
-		if w.Pins != nil {
-			return setPins(ctx, tx, OrgOwner(orgID), *w.Pins)
-		}
-		return nil
-	})
+	}
+	if w.Pins != nil {
+		return setPins(ctx, tx, OrgOwner(orgID), *w.Pins)
+	}
+	return nil
 }
 
 // pageDB es la base o una transacción abierta (donde Begin abre un punto de retorno).

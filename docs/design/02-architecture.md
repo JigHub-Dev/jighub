@@ -120,6 +120,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/rls`: Row level security per organization in cloud mode
 - `internal/candado`: PostgreSQL advisory locks shared by several processes
 - `internal/jobs`: Background jobs on River
+- `internal/timbre`: Wakes whoever waits for a change in the database, so nothing polls every second
 - `internal/backoff`: Exponential backoff with jitter
 - `internal/config`: Configuration from environment variables
 - `internal/obs`: JSON logs and Prometheus metrics
@@ -299,7 +300,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/stl`: STL models to SVG
 - `internal/junit`: JUnit XML
 - `internal/yamlguard`: Checks YAML before decoding it
-- `internal/nombres`: Rules for file names from outside
+- `internal/nombres`: Rules for file names from outside, and for short names in any alphabet
 - `internal/pintor`: Renders untrusted text in a separate process
 - `internal/gitsandbox`: The only place that runs git
 - `internal/imaging`: The only place that decodes uploaded images

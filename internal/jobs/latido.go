@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,7 +14,8 @@ import (
 )
 
 // Todo trabajo que pueda correr mucho rato, pesar en memoria o impedir el siguiente mientras está en curso (periodico.go)
-// deja un latido. River no rescata uno «en curso» hasta pasada una hora: el que deja de latir vuelve a la cola a los pocos
+// deja un latido; el primero, a los latidoCada de empezar: hasta entonces cuenta la hora de arranque, y uno que acaba antes (casi
+// todos) no escribe nada. River no rescata uno «en curso» hasta pasada una hora: el que deja de latir vuelve a la cola a los pocos
 // minutos. Si jighub muere con él varias veces (maxCaidas) se aparta, y durante caidaPausa no se vuelve a intentar.
 var latidoKinds = []string{MigrateArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsArgs{}.Kind(),
 	ExportIssuesArgs{}.Kind(), SweepExportsArgs{}.Kind(), LoadIssuesArgs{}.Kind(), SweepLoadsArgs{}.Kind(),
@@ -23,10 +25,7 @@ var latidoKinds = []string{MigrateArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsA
 	ExpiryNoticesArgs{}.Kind(), RetireAccessArgs{}.Kind(), RetireInactiveArgs{}.Kind(), UpdateCheckArgs{}.Kind(), FreezeSyncArgs{}.Kind(),
 	RestackArgs{}.Kind(), RestackSweepArgs{}.Kind(), ReviewRemindersArgs{}.Kind(), PublishReleasesArgs{}.Kind(),
 	MeterUsageArgs{}.Kind(), DeploymentTickArgs{}.Kind(), BackportArgs{}.Kind(), BackportSweepArgs{}.Kind(),
-	CodeWatchArgs{}.Kind(), DailyReportArgs{}.Kind(), PurgeIdempotencyArgs{}.Kind(), CompleteScimGroupsArgs{}.Kind()}
-
-// latidoNuevos son los que la versión anterior trabaja sin latir: durante una subida, sin latido anotado no se rescatan.
-var latidoNuevos = []string{
+	CodeWatchArgs{}.Kind(), DailyReportArgs{}.Kind(), PurgeIdempotencyArgs{}.Kind(), CompleteScimGroupsArgs{}.Kind(),
 	RefreshTrunkArgs{}.Kind(), RefreshAllArgs{}.Kind(), IndexCodeArgs{}.Kind(), IndexSymbolsArgs{}.Kind(), BlameFileArgs{}.Kind(),
 	FlushMailArgs{}.Kind(), SecurityNoticesArgs{}.Kind(), PurgeWebhooksArgs{}.Kind(), SweepImportsArgs{}.Kind(),
 	SweepMigrationsArgs{}.Kind(), SweepSpaceArgs{}.Kind(), ProjectOrgsArgs{}.Kind(),
@@ -45,6 +44,32 @@ const (
 type latidoMiddleware struct {
 	river.MiddlewareDefaults
 	pool *pgxpool.Pool
+	ap   *apartados
+}
+
+// apartados recuerda un momento que no hay ningún trabajo apartado, que es lo normal, para no preguntarlo en cada uno. Quien
+// aparta uno lo borra, y un proceso nuevo empieza sin recordar nada.
+type apartados struct{ ninguno atomic.Int64 } // cuándo se miró, en nanosegundos; 0: hay que mirar
+
+const apartadosCada = time.Minute
+
+func (a *apartados) olvidar() { a.ninguno.Store(0) }
+
+// hay dice si puede haber alguno.
+func (a *apartados) hay(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
+	if n := a.ninguno.Load(); n != 0 && time.Since(time.Unix(0, n)) < apartadosCada {
+		return false, nil
+	}
+	antes := time.Now().UnixNano()
+	var hay bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM river_job
+WHERE state = 'discarded' AND (metadata->>'caidas')::int >= $1 AND finalized_at > now() - make_interval(secs => $2))`, maxCaidas, caidaPausa.Seconds()).Scan(&hay); err != nil {
+		return true, err
+	}
+	if !hay {
+		a.ninguno.Store(antes)
+	}
+	return hay, nil
 }
 
 func (m *latidoMiddleware) Work(ctx context.Context, job *rivertype.JobRow, doInner func(context.Context) error) error {
@@ -63,7 +88,6 @@ func (m *latidoMiddleware) Work(ctx context.Context, job *rivertype.JobRow, doIn
 			slog.Warn("trabajos: no se pudo anotar el latido", "trabajo", job.ID, "error", err)
 		}
 	}
-	latir()
 	go func() {
 		defer close(done)
 		t := time.NewTicker(latidoCada)
@@ -81,14 +105,15 @@ func (m *latidoMiddleware) Work(ctx context.Context, job *rivertype.JobRow, doIn
 	return doInner(ctx)
 }
 
-func late(kind string) bool {
-	return slices.Contains(latidoKinds, kind) || slices.Contains(latidoNuevos, kind)
-}
+func late(kind string) bool { return slices.Contains(latidoKinds, kind) }
 
 // apartado frena un trabajo igual a uno que ya se apartó por tumbar el proceso: el reloj o una página lo vuelven a pedir y
 // caería otra vez. Los de autoría, índice y símbolos se cancelan (se piden de nuevo cada poco); los demás esperan aplazados,
 // ocupando su sitio para que no entre otro.
 func (m *latidoMiddleware) apartado(ctx context.Context, job *rivertype.JobRow) error {
+	if hay, err := m.ap.hay(ctx, m.pool); err != nil || !hay {
+		return err
+	}
 	var since *time.Time
 	if err := m.pool.QueryRow(ctx, `SELECT max(finalized_at) FROM river_job
 WHERE kind = $1 AND state = 'discarded' AND args = $2::jsonb AND id <> $3 AND (metadata->>'caidas')::int >= $4
@@ -119,10 +144,14 @@ func (RescueSilentArgs) InsertOpts() river.InsertOpts {
 type rescueSilentWorker struct {
 	river.WorkerDefaults[RescueSilentArgs]
 	pool *pgxpool.Pool
+	ap   *apartados
 }
 
 func (w *rescueSilentWorker) Work(ctx context.Context, _ *river.Job[RescueSilentArgs]) error {
-	_, err := rescueSilent(ctx, w.pool, latidoMudo)
+	n, err := rescueSilent(ctx, w.pool, latidoMudo)
+	if n > 0 || err != nil {
+		w.ap.olvidar()
+	}
 	_, terr := traerJuntadas(ctx, w.pool) // después: lo recién rescatado de una cola juntada pasa ya
 	return errors.Join(err, terr)
 }
@@ -132,13 +161,13 @@ func (w *rescueSilentWorker) Work(ctx context.Context, _ *river.Job[RescueSilent
 // latido del intento anterior hasta que anota el suyo.
 func rescueSilent(ctx context.Context, pool *pgxpool.Pool, mudo time.Duration) (int, error) {
 	rows, err := pool.Query(ctx, `UPDATE river_job SET
-  state = (CASE WHEN coalesce((metadata->>'caidas')::int, 0) + 1 >= $4 THEN 'discarded' ELSE 'retryable' END)::river_job_state,
-  finalized_at = CASE WHEN coalesce((metadata->>'caidas')::int, 0) + 1 >= $4 THEN now() END,
+  state = (CASE WHEN coalesce((metadata->>'caidas')::int, 0) + 1 >= $3 THEN 'discarded' ELSE 'retryable' END)::river_job_state,
+  finalized_at = CASE WHEN coalesce((metadata->>'caidas')::int, 0) + 1 >= $3 THEN now() END,
   metadata = jsonb_set(metadata, '{caidas}', to_jsonb(coalesce((metadata->>'caidas')::int, 0) + 1)),
   scheduled_at = now(), max_attempts = greatest(max_attempts, attempt + 1)
-WHERE state = 'running' AND (kind = ANY($1) OR kind = ANY($3) AND metadata ? 'latido')
+WHERE state = 'running' AND kind = ANY($1)
   AND greatest((metadata->>'latido')::float8, extract(epoch FROM attempted_at)::float8) < extract(epoch FROM now())::float8 - $2
-RETURNING kind, coalesce(args->>'mirror_id', ''), state = 'discarded'`, latidoKinds, mudo.Seconds(), latidoNuevos, maxCaidas)
+RETURNING kind, coalesce(args->>'mirror_id', ''), state = 'discarded'`, latidoKinds, mudo.Seconds(), maxCaidas)
 	if err != nil {
 		return 0, err
 	}

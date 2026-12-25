@@ -47,10 +47,10 @@ type Refs struct {
 	Failed    bool // algún archivo no se pudo leer: la lista no está completa
 }
 
-// References busca los usos de name en @tx, primero en `from`. `occurrences` permite a quien llama recordar lo leído de cada
+// References busca los usos de name en @tx, primero en `from`. `keep` permite a quien llama recordar lo hallado en cada
 // versión (es inmutable); con nil se lee siempre.
 func (s *Service) References(ctx context.Context, p store.Project, tx uint64, name, from string, lim RefLimits,
-	occurrences func(RefFile) (Uses, error)) (Refs, error) {
+	keep RefMemo) (Refs, error) {
 	var out Refs
 	files, err := s.RefFiles(ctx, p, tx, name, lim.Files+1)
 	if err != nil {
@@ -63,7 +63,31 @@ func (s *Service) References(ctx context.Context, p store.Project, tx uint64, na
 	if err != nil {
 		return out, err
 	}
-	res := s.refsIn(ctx, p, files, defs, name, from, lim, occurrences)
+	var missing []RefFile
+	for _, f := range files {
+		if keep == nil || !keep.Has(f) {
+			missing = append(missing, f)
+		}
+	}
+	read := map[RefFile]Uses{}
+	s.usosPorTandas(ctx, p, tx, missing, name, keep != nil, func(f RefFile, u Uses) {
+		read[f] = u
+		if keep != nil {
+			_, _ = keep.Keep(f, func(context.Context) (Uses, error) { return u, nil })
+		}
+	})
+	res := s.refsIn(ctx, p, files, defs, name, from, lim, func(f RefFile) (Uses, error) {
+		one := func(rctx context.Context) (Uses, error) {
+			if u, ok := read[f]; ok {
+				return u, nil
+			}
+			return s.Occurrences(rctx, p, f, name)
+		}
+		if keep == nil {
+			return one(ctx)
+		}
+		return keep.Keep(f, one)
+	})
 	res.MoreFiles = res.MoreFiles || out.MoreFiles
 	return res, nil
 }

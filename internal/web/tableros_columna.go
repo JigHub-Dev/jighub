@@ -18,9 +18,9 @@ import (
 
 // Columnas del tablero de tarjetas (docs/TABLEROS.md, «Columnas»): «Añadir aquí» y el límite por columna.
 
-// boardColumns pone en las columnas su límite y, si quien mira puede añadir, el formulario. Lo que se cuenta sale de d.Items,
-// que solo trae lo que puede leer: el aviso no dice nada de proyectos ajenos.
-func boardColumns(data *vtrabajo.BoardData, c *boardCtx, d *boards.Data, f *boards.Field, items []boards.Item, projects []store.Project, back string) {
+// boardColumns pone en las columnas su límite y, si quien mira puede añadir, el formulario. Las cuentas (boards.Cards) son
+// solo de lo que puede leer: el aviso no dice nada de proyectos ajenos.
+func boardColumns(data *vtrabajo.BoardData, c *boardCtx, f *boards.Field, columns map[string]boards.ColumnTally, projects []store.Project, back string) {
 	if f == nil {
 		return
 	}
@@ -31,11 +31,10 @@ func boardColumns(data *vtrabajo.BoardData, c *boardCtx, d *boards.Data, f *boar
 	for _, it := range f.Iterations {
 		limits[it.ID.String()] = it.Limit
 	}
-	all, shown := columnCounts(*f, d.Items), columnCounts(*f, items)
 	for i := range data.Cols {
 		id := data.Cols[i].ID
 		if n := limits[id]; n > 0 {
-			data.Cols[i].Max, data.Cols[i].Out = n, all[id]-shown[id]
+			data.Cols[i].Max, data.Cols[i].Out = n, columns[id].All-columns[id].Matching
 		}
 	}
 	if !c.Edit || c.Board.Closed() {
@@ -47,23 +46,6 @@ func boardColumns(data *vtrabajo.BoardData, c *boardCtx, d *boards.Data, f *boar
 			data.New.Projects = append(data.New.Projects, p.Slug)
 		}
 	}
-}
-
-// columnCounts cuenta los ítems de cada columna del campo; "" es «sin valor».
-func columnCounts(f boards.Field, items []boards.Item) map[string]int {
-	out := map[string]int{}
-	for _, it := range items {
-		col := ""
-		if v, ok := it.Values[f.ID]; ok {
-			if f.Kind == boards.KindSelect {
-				col = v.OptionID.String()
-			} else {
-				col = v.IterationID.String()
-			}
-		}
-		out[col]++
-	}
-	return out
 }
 
 // boardTarget resuelve el proyecto en el que un tablero va a abrir un issue y pide lo mismo que abrirlo a mano: permiso,

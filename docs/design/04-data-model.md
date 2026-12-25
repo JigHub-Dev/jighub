@@ -122,7 +122,7 @@ Do not confuse them with `internal/migrate`: that package imports projects from 
 1. Takes an advisory lock, so only one process migrates.
 2. Reads what is pending (`MigracionesPendientes`), including versions in the database that this binary does not know.
 3. If a pending migration breaks the previous version, or River needs a newer schema than the last reviewed one, and another process is still serving, it returns `ErrRequiereCorte` and changes nothing.
-4. Applies the goose migrations (out-of-order allowed, short `lock_timeout` with retries), then River's.
+4. Applies the goose migrations (out-of-order allowed, short `lock_timeout` with retries), then River's, then the queue triggers (`internal/db/timbre.go`).
 5. Runs the data steps (`Paso`) that need the application, for example its key (`cmd/jighub/pasos.go`).
 
 A serving process holds a shared lock (`db.EnMarcha`) so that a later version does not migrate incompatibly underneath it.

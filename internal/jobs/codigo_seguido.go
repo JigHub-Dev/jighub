@@ -30,8 +30,8 @@ func (w *codeWatchWorker) Work(ctx context.Context, _ *river.Job[CodeWatchArgs])
 	return w.svc.Sweep(ctx)
 }
 
-func registerCodeWatch(workers *river.Workers, q store.Querier, pool *pgxpool.Pool, jd *jigd.Client) *river.PeriodicJob {
+func registerCodeWatch(workers *river.Workers, gate *compuerta, q store.Querier, pool *pgxpool.Pool, jd *jigd.Client) *river.PeriodicJob {
 	river.AddWorker(workers, &codeWatchWorker{svc: pathwatch.NewCode(pool, q, jd)})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return CodeWatchArgs{}, nil }, nil)
+		gate.pasada(CodeWatchArgs{}), nil)
 }

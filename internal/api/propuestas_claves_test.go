@@ -8,7 +8,13 @@ import (
 
 // Lo que se propone lo lee quien ve la propuesta: una clave se detiene al abrirla y al subir otra versión, como al escribir.
 func TestUnaPropuestaConUnaClaveSeDetiene(t *testing.T) {
-	f := conPropuestas(t)
+	// El revisor viene apagado: solo frena lo que el proyecto tiene escrito en jig.toml, y eso lo cuenta jig.
+	f := conPropuestas(t, fakeJigd(t, func(op string, _ map[string]any) (any, string) {
+		if op == "project_info" {
+			return map[string]any{"scan": conReglas}, ""
+		}
+		return nil, "NotFound"
+	}))
 	tok := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectPropose)
 	const base = "/api/v1/projects/acme/abierto/proposals"
 	for name, body := range map[string]string{

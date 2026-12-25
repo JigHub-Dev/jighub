@@ -33,9 +33,9 @@ func (w *deploymentTickWorker) Work(ctx context.Context, _ *river.Job[Deployment
 	return w.t.TickDeployments(ctx)
 }
 
-func registerDeploymentTick(workers *river.Workers, t DeploymentTicker) *river.PeriodicJob {
+func registerDeploymentTick(workers *river.Workers, gate *compuerta, t DeploymentTicker) *river.PeriodicJob {
 	river.AddWorker(workers, &deploymentTickWorker{t: t})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return DeploymentTickArgs{}, nil },
+		gate.pasada(DeploymentTickArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

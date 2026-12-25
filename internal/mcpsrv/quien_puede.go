@@ -44,10 +44,11 @@ func (s *session) accessReport(ctx context.Context, in accessReportInput) (strin
 		}
 		path = base + "/access-report"
 	case in.Org != "":
-		if in.Org == "." || in.Org == ".." || strings.ContainsAny(in.Org, "/?#%") {
-			return "", errors.New("«org» es el nombre corto de la organización")
+		base, err := orgPath(in.Org)
+		if err != nil {
+			return "", err
 		}
-		path = "/api/v1/orgs/" + url.PathEscape(in.Org) + "/access-report"
+		path = base + "/access-report"
 		if in.Account != "" {
 			q.Set("account", in.Account)
 		}
@@ -57,5 +58,5 @@ func (s *session) accessReport(ctx context.Context, in accessReportInput) (strin
 			q.Set("agent", strings.TrimPrefix(in.Agent, "@"))
 		}
 	}
-	return s.cuttableFile(ctx, path+"?"+q.Encode(), accessCSVMax, "el informe", "acótalo con project o account")
+	return s.foreignFile(ctx, path+"?"+q.Encode(), accessCSVMax, "el informe", "acótalo con project o account")
 }

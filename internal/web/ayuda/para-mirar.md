@@ -92,6 +92,13 @@ Cada proyecto se puede **observar** con tres niveles (ver [Descubrir proyectos, 
 | Todo | Lo anterior, los anuncios nuevos de sus discusiones y un resumen por tarea de los cambios |
 | Nada (silencio) | Dejas de recibir los resúmenes y los incidentes que no son de tus agentes. Siguen llegando las menciones y lo que te toca decidir o responder: aprobaciones, propuestas, reversiones, reparos y decisiones sobre tus cambios |
 
+El silencio de un proyecto frena dos cosas:
+
+- **El correo y el teléfono** de su conversación y el correo de las rutas que sigues. Solo salen las menciones y, por correo, las peticiones de eliminar un texto tuyo.
+- **Lo que llega por seguir el proyecto en general**: los anuncios y las discusiones nuevas de una categoría o etiqueta que sigas.
+
+Lo que sigues a mano (una discusión, un issue, una propuesta o una ruta), las respuestas a lo que escribiste y las menciones siguen llegando a tu bandeja.
+
 [Avisos](/avisos) lista los avisos ya entregados. Los ajustes de qué recibes y cómo están en `/ajustes/avisos`. Sin la dirección de correo, también se ven y cambian con `jh avisos ajustes` y `jh avisos ajustar`, las herramientas `notification_settings` y `set_notification_settings` de MCP y `/api/v1/user/notification-settings`; cambiarlos pide el permiso `user.notification_settings` y solo lo hace una persona. En la nube, el correo de los avisos se envía según tus ajustes. En una instalación propia está apagado por defecto; se enciende por configuración del servidor, y mientras tanto los avisos solo viven en la web.
 
 ## Mis suscripciones

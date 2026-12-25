@@ -402,6 +402,9 @@ func TestJigdSinTokenRevokeDejaJhJigApagado(t *testing.T) {
 	if err := viejo.Pasar(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := viejo.Limpiar(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if n := a.cuenta(t, `SELECT count(*) FROM jigd_cortes`); n != 0 {
 		t.Fatalf("quedan %d apuntes vencidos", n)
 	}

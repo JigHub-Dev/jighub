@@ -53,7 +53,7 @@ func (s *Service) Copy(ctx context.Context, src Board, actor conv.Actor, o CopyO
 	var out store.Board
 	copied := 0
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
-		rows, err := q.ListBoardItems(ctx, src.ID)
+		rows, err := q.ListBoardItems(ctx, store.ListBoardItemsParams{BoardID: src.ID})
 		if err != nil {
 			return err
 		}
@@ -100,7 +100,7 @@ func (s *Service) Copy(ctx context.Context, src Board, actor conv.Actor, o CopyO
 		if len(items) == 0 {
 			return nil
 		}
-		vals, err := q.ListBoardValues(ctx, src.ID)
+		vals, err := q.ListBoardValues(ctx, store.ListBoardValuesParams{BoardID: src.ID})
 		if err != nil {
 			return err
 		}

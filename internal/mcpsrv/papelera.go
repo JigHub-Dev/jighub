@@ -54,11 +54,11 @@ type orgTrashInput struct {
 }
 
 func (s *session) orgTrash(ctx context.Context, in orgTrashInput) (string, error) {
-	org, err := boardSeg(in.Org, "org")
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}
-	return s.removed(ctx, "/api/v1/orgs/"+org, "La papelera de la organización está vacía.", in.Action, in.ID)
+	return s.removed(ctx, base, "La papelera de la organización está vacía.", in.Action, in.ID)
 }
 
 // removed lista o restaura la papelera que hay bajo path.

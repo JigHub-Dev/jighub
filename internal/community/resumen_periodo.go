@@ -143,6 +143,9 @@ WHERE NOT l.rv AND l.tx <= verde.tip
 	WHERE p.project_id = $1 AND p.merged_tx = l.tx)
 ORDER BY l.tx DESC LIMIT $4`
 
+// issueOpenedHere es la condición de un issue que cuenta como abierto en un periodo: importar no es actividad del periodo.
+const issueOpenedHere = `i.imported_at IS NULL AND ` + issueNotHidden
+
 const issueNotHidden = `NOT EXISTS (SELECT 1 FROM conv_comments c JOIN conv_moderation h ON h.comment_id = c.id AND h.kind = 'hidden'
 	WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = i.number::text AND c.role = 'description')`
 
@@ -182,7 +185,7 @@ func (s *Service) PeriodSummary(ctx context.Context, actor authz.Actor, p store.
 
 	if !secciones.Off(p, secciones.Issues) {
 		if out.IssuesOpened, err = s.periodList(ctx, `SELECT i.number, i.title, '', count(*) OVER () FROM issues i
-			WHERE i.project_id = $1 AND i.created_at >= $2 AND i.created_at < $3 AND `+issueNotHidden+`
+			WHERE i.project_id = $1 AND i.created_at >= $2 AND i.created_at < $3 AND `+issueOpenedHere+`
 			ORDER BY i.number DESC LIMIT $4`, p.ID, from, to, MaxPeriodItems); err != nil {
 			return out, err
 		}

@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/store"
 )
 
 func TestVentanaDelResumen(t *testing.T) {
@@ -69,5 +70,31 @@ func TestResumenDelPeriodo(t *testing.T) {
 	}
 	if got.IssuesOpened != nil || got.DiscussionsOpened != nil {
 		t.Fatalf("secciones apagadas: %+v", got)
+	}
+}
+
+// Importar no es actividad del periodo: los issues traídos de fuera no cuentan como abiertos en él, ni en el resumen del
+// proyecto, ni en el de la organización, ni en la salud de respuesta.
+func TestImportadosNoCuentanComoAbiertosEnElPeriodo(t *testing.T) {
+	e := newEnv(t)
+	p := e.publico(t, "importados")
+	if _, err := e.pool.Exec(e.ctx, `INSERT INTO issues (project_id, number, title, author_kind, author_id, author_name, imported_at)
+		VALUES ($1, 1, 'de aquí', 'user', $2, 'ana', NULL), ($1, 2, 'de fuera', 'user', $2, 'ana', now())`, p.ID, e.ana.ID); err != nil {
+		t.Fatal(err)
+	}
+	from, to, err := community.PeriodWindow("7", "", "", time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := e.svc.PeriodSummary(e.ctx, authz.Anonymous(), p, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := e.svc.OrgPeriodSummary(e.ctx, "acme", []store.Project{p}, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.IssuesOpened == nil || one.IssuesOpened.Total != 1 || org.Totals.IssuesOpened != 1 || one.Responses.Current.Total.Opened != 1 {
+		t.Fatalf("abiertos: proyecto %+v, organización %d, salud %+v", one.IssuesOpened, org.Totals.IssuesOpened, one.Responses.Current.Total)
 	}
 }

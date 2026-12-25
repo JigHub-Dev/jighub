@@ -64,6 +64,9 @@ func CargarTronco(ctx context.Context, q store.Querier, project uuid.UUID, t Tro
 		if !pg.More || pg.NextBefore == nil || *pg.NextBefore <= t.Origen+1 {
 			break
 		}
+		if antes > 0 && *pg.NextBefore >= antes {
+			return c, fmt.Errorf("estadísticas: tronco %s: la historia quedó incompleta, no avanza de página (@%d)", t.Nombre, *pg.NextBefore)
+		}
 		if len(entradas) >= TopeCambios {
 			c.Recortado = true
 			break

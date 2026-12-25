@@ -1,0 +1,104 @@
+// Package recuerdo envuelve las consultas de sesión y permisos para que cada petición las haga una sola vez (db.Once dice
+// cuándo vale lo recordado).
+package recuerdo
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+	"jighub/internal/db"
+	"jighub/internal/store"
+)
+
+// Queries son las consultas recordando, dentro de cada petición, lo que se pregunta varias veces. Lleva *store.Queries entero:
+// lo que no está aquí sigue igual.
+type Queries struct{ *store.Queries }
+
+func (r Queries) GetSessionUser(ctx context.Context, arg store.GetSessionUserParams) (store.User, error) {
+	return db.Once(ctx, "GetSessionUser", arg, func() (store.User, error) { return r.Queries.GetSessionUser(ctx, arg) })
+}
+
+func (r Queries) GetSessionSSOScope(ctx context.Context, tokenHash []byte) (store.GetSessionSSOScopeRow, error) {
+	return db.Once(ctx, "GetSessionSSOScope", tokenHash, func() (store.GetSessionSSOScopeRow, error) { return r.Queries.GetSessionSSOScope(ctx, tokenHash) })
+}
+
+func (r Queries) StrongAuthBlocked(ctx context.Context, arg store.StrongAuthBlockedParams) (bool, error) {
+	return db.Once(ctx, "StrongAuthBlocked", arg, func() (bool, error) { return r.Queries.StrongAuthBlocked(ctx, arg) })
+}
+
+func (r Queries) SSOBlocked(ctx context.Context, arg store.SSOBlockedParams) (bool, error) {
+	return db.Once(ctx, "SSOBlocked", arg, func() (bool, error) { return r.Queries.SSOBlocked(ctx, arg) })
+}
+
+func (r Queries) SessionTooOld(ctx context.Context, arg store.SessionTooOldParams) (bool, error) {
+	return db.Once(ctx, "SessionTooOld", arg, func() (bool, error) { return r.Queries.SessionTooOld(ctx, arg) })
+}
+
+func (r Queries) HasSSOSession(ctx context.Context, arg store.HasSSOSessionParams) (bool, error) {
+	return db.Once(ctx, "HasSSOSession", arg, func() (bool, error) { return r.Queries.HasSSOSession(ctx, arg) })
+}
+
+func (r Queries) SessionProvedWithin(ctx context.Context, arg store.SessionProvedWithinParams) (bool, error) {
+	return db.Once(ctx, "SessionProvedWithin", arg, func() (bool, error) { return r.Queries.SessionProvedWithin(ctx, arg) })
+}
+
+func (r Queries) SSOTokenShut(ctx context.Context, arg store.SSOTokenShutParams) (bool, error) {
+	return db.Once(ctx, "SSOTokenShut", arg, func() (bool, error) { return r.Queries.SSOTokenShut(ctx, arg) })
+}
+
+func (r Queries) TokenOrgCut(ctx context.Context, arg store.TokenOrgCutParams) (bool, error) {
+	return db.Once(ctx, "TokenOrgCut", arg, func() (bool, error) { return r.Queries.TokenOrgCut(ctx, arg) })
+}
+
+func (r Queries) RolesOfUserOnProject(ctx context.Context, arg store.RolesOfUserOnProjectParams) ([]string, error) {
+	return db.OnceList(ctx, "RolesOfUserOnProject", arg, func() ([]string, error) { return r.Queries.RolesOfUserOnProject(ctx, arg) })
+}
+
+func (r Queries) CustomPermissionsOfUserOnProject(ctx context.Context, arg store.CustomPermissionsOfUserOnProjectParams) ([]string, error) {
+	return db.OnceList(ctx, "CustomPermissionsOfUserOnProject", arg, func() ([]string, error) { return r.Queries.CustomPermissionsOfUserOnProject(ctx, arg) })
+}
+
+func (r Queries) GetOrgMemberRole(ctx context.Context, arg store.GetOrgMemberRoleParams) (string, error) {
+	return db.Once(ctx, "GetOrgMemberRole", arg, func() (string, error) { return r.Queries.GetOrgMemberRole(ctx, arg) })
+}
+
+func (r Queries) GetOrgBlockOf(ctx context.Context, arg store.GetOrgBlockOfParams) (store.GetOrgBlockOfRow, error) {
+	return db.Once(ctx, "GetOrgBlockOf", arg, func() (store.GetOrgBlockOfRow, error) { return r.Queries.GetOrgBlockOf(ctx, arg) })
+}
+
+func (r Queries) GetOrgAgentCeiling(ctx context.Context, orgID uuid.UUID) (string, error) {
+	return db.Once(ctx, "GetOrgAgentCeiling", orgID, func() (string, error) { return r.Queries.GetOrgAgentCeiling(ctx, orgID) })
+}
+
+func (r Queries) ListMemberDuties(ctx context.Context, arg store.ListMemberDutiesParams) ([]string, error) {
+	return db.OnceList(ctx, "ListMemberDuties", arg, func() ([]string, error) { return r.Queries.ListMemberDuties(ctx, arg) })
+}
+
+func (r Queries) GetOrgNetworksFor(ctx context.Context, arg store.GetOrgNetworksForParams) (store.GetOrgNetworksForRow, error) {
+	return db.Once(ctx, "GetOrgNetworksFor", arg, func() (store.GetOrgNetworksForRow, error) { return r.Queries.GetOrgNetworksFor(ctx, arg) })
+}
+
+func (r Queries) GetOrg(ctx context.Context, id uuid.UUID) (store.Organization, error) {
+	return db.Once(ctx, "GetOrg", id, func() (store.Organization, error) { return r.Queries.GetOrg(ctx, id) })
+}
+
+func (r Queries) GetOrgBySlug(ctx context.Context, slug string) (store.Organization, error) {
+	return db.Once(ctx, "GetOrgBySlug", slug, func() (store.Organization, error) { return r.Queries.GetOrgBySlug(ctx, slug) })
+}
+
+func (r Queries) GetProject(ctx context.Context, arg store.GetProjectParams) (store.Project, error) {
+	return db.Once(ctx, "GetProject", arg, func() (store.Project, error) { return r.Queries.GetProject(ctx, arg) })
+}
+
+func (r Queries) GetProjectByID(ctx context.Context, id uuid.UUID) (store.Project, error) {
+	return db.Once(ctx, "GetProjectByID", id, func() (store.Project, error) { return r.Queries.GetProjectByID(ctx, id) })
+}
+
+func (r Queries) GetUser(ctx context.Context, id uuid.UUID) (store.User, error) {
+	return db.Once(ctx, "GetUser", id, func() (store.User, error) { return r.Queries.GetUser(ctx, id) })
+}
+
+func (r Queries) ListProjectsVisibleTo(ctx context.Context, userID uuid.UUID) ([]store.Project, error) {
+	return db.OnceList(ctx, "ListProjectsVisibleTo", userID, func() ([]store.Project, error) { return r.Queries.ListProjectsVisibleTo(ctx, userID) })
+}

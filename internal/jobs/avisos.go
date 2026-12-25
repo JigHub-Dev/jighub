@@ -83,11 +83,11 @@ func (w *securityNoticesWorker) Work(ctx context.Context, _ *river.Job[SecurityN
 // publica h: su trabajo se guarda con el evento.
 func WithSecurityNotices(h *notify.Hub) Option { return func(o *options) { o.hub = h } }
 
-func registerSecurityNotices(workers *river.Workers, h *notify.Hub, pool store.DBTX, q store.Querier, sweep QueueSweeper) *river.PeriodicJob {
+func registerSecurityNotices(workers *river.Workers, gate *compuerta, h *notify.Hub, pool store.DBTX, q store.Querier, sweep QueueSweeper) *river.PeriodicJob {
 	river.AddWorker(workers, &securityNoticesWorker{hub: h, q: q, queue: sweep, pool: pool})
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(30*time.Second),
-		func() (river.JobArgs, *river.InsertOpts) { return SecurityNoticesArgs{}, nil },
+		gate.pasada(SecurityNoticesArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true},
 	)
 }

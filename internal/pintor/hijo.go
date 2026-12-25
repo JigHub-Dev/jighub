@@ -66,11 +66,11 @@ func Serve(r io.Reader, w io.Writer) error {
 		warm()
 	}
 	base := used()
+	debug.FreeOSMemory() // cargar deja más basura que lo que se queda; los topes siguen contando desde lo de antes
 	debug.SetMemoryLimit(int64(base) + memLimit*3/4)
 	limitProcess()
-	var busy atomic.Int64  // procesador gastado al empezar la pintada en curso, más uno; 0 si no hay ninguna
-	var limit atomic.Int64 // y cuánto puede gastar
-	go watch(&busy, &limit, base)
+	g := newGuard(base)
+	go g.watch()
 	in, out := bufio.NewReader(r), bufio.NewWriter(w)
 	for n := 1; ; n++ {
 		var req request
@@ -82,10 +82,9 @@ func Serve(r io.Reader, w io.Writer) error {
 		}
 		painting.Store(int64(req.CPU))
 		mathOff.Store(req.NoMath)
-		limit.Store(int64(cmp.Or(req.Cut, req.CPU, cpuLimit)))
-		busy.Store(int64(cpuTime()) + 1)
+		g.begin(cmp.Or(req.Cut, req.CPU, cpuLimit))
 		res := handle(req)
-		busy.Store(0)
+		g.end()
 		res.Recycle = n >= served || used() > base+memLimit/2 || abandoned.Load()
 		if err := writeFrame(out, res); err != nil {
 			return err
@@ -116,18 +115,63 @@ func handle(req request) (res response) {
 	return out
 }
 
+const (
+	restAfter = 30 * time.Second // sin pintar, para devolver la memoria
+	restOver  = 16 << 20         // y solo si hay de más al menos esto
+)
+
+// guard vigila la pintada en curso. Sin ninguna no despierta, salvo una vez, restAfter después de la última, para devolver al
+// sistema lo que dejó: un pintor quieto no gasta procesador.
+type guard struct {
+	base  uint64
+	busy  atomic.Int64  // procesador gastado al empezar la pintada en curso, más uno; 0 si no hay ninguna
+	limit atomic.Int64  // y cuánto puede gastar
+	wake  chan struct{} // empezó una pintada
+	looks atomic.Int64  // veces que ha mirado
+
+	rested uint64 // lo que ocupaba la última vez que devolvió la memoria
+}
+
+func newGuard(base uint64) *guard {
+	return &guard{base: base, wake: make(chan struct{}, 1), rested: used()}
+}
+
+func (g *guard) begin(limit time.Duration) {
+	g.limit.Store(int64(limit))
+	g.busy.Store(int64(cpuTime()) + 1)
+	select {
+	case g.wake <- struct{}{}:
+	default: // ya tiene un aviso sin recoger: al recogerlo verá esta
+	}
+}
+
+func (g *guard) end() { g.busy.Store(0) }
+
 // watch mata el proceso si la pintada en curso se pasa de memoria o de procesador: el analizador no se puede interrumpir.
-func watch(busy, limit *atomic.Int64, base uint64) {
-	for range time.Tick(5 * time.Millisecond) {
-		start := busy.Load()
-		if start == 0 {
+func (g *guard) watch() {
+	rest := time.NewTimer(restAfter)
+	for {
+		select {
+		case <-g.wake:
+		case <-rest.C:
+			if g.busy.Load() == 0 && used() > g.rested+restOver {
+				debug.FreeOSMemory()
+				g.rested = used()
+			}
 			continue
 		}
-		if used() > base+memLimit {
-			os.Exit(exitMemory)
+		tick := time.NewTicker(5 * time.Millisecond)
+		for start := g.busy.Load(); start != 0; start = g.busy.Load() {
+			<-tick.C
+			g.looks.Add(1)
+			if used() > g.base+memLimit {
+				os.Exit(exitMemory)
+			}
+			if cpuTime()-time.Duration(start-1) > time.Duration(g.limit.Load()) && g.busy.Load() == start {
+				os.Exit(exitCPU)
+			}
 		}
-		if cpuTime()-time.Duration(start-1) > time.Duration(limit.Load()) && busy.Load() == start {
-			os.Exit(exitCPU)
-		}
+		tick.Stop()
+		rest.Reset(restAfter)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"jighub/internal/avisoref"
+	"jighub/internal/db"
 	"jighub/internal/declarado"
 	"jighub/internal/enclaro"
 	"jighub/internal/firmado"
@@ -39,6 +40,9 @@ func addContent[In any](srv *mcp.Server, name, title, desc string, readOnly bool
 		Annotations: &mcp.ToolAnnotations{Title: title, ReadOnlyHint: readOnly, DestructiveHint: &destructive,
 			IdempotentHint: idempotentTools[name], OpenWorldHint: &open}},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+			if readOnly {
+				ctx = db.Remember(ctx) // sesión y permisos, una vez por llamada
+			}
 			out, err := run(ctx, in)
 			if err != nil {
 				return nil, nil, err

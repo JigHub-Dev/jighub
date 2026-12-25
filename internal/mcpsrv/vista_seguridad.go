@@ -55,8 +55,9 @@ func securityOverviewPath(project string) (string, error) {
 		base, err := projectPath(name)
 		return base + "/security-overview", err
 	}
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "?#%") {
+	base, err := orgPath(name)
+	if err != nil {
 		return "", errors.New("«project» es organización/proyecto o el nombre corto de la organización")
 	}
-	return "/api/v1/orgs/" + url.PathEscape(name) + "/security-overview", nil
+	return base + "/security-overview", nil
 }

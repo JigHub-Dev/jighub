@@ -94,7 +94,7 @@ WITH items AS (
 	        coalesce(i.state = 'closed' AND i.close_reason = 'resolved' AND i.closed_at < $5, false) AS solved,
 	        NULL::uuid AS answer, NULL::uuid AS merged_by, NULL::timestamptz AS merged_at
 	   FROM issues i
-	  WHERE i.project_id = ANY($1) AND i.created_at >= $4 AND i.created_at < $5 AND i.imported_at IS NULL AND ` + issueNotHidden + `
+	  WHERE i.project_id = ANY($1) AND i.created_at >= $4 AND i.created_at < $5 AND ` + issueOpenedHere + `
 	    AND NOT EXISTS (SELECT 1 FROM users q WHERE q.id = i.author_id AND q.quarantined_at IS NOT NULL)
 	  ORDER BY i.created_at DESC LIMIT $6)
 	UNION ALL
@@ -160,7 +160,7 @@ WITH tapadas AS (
 	UNION ALL SELECT project_id, 'discussion', number::text FROM discussions WHERE project_id = ANY($3) AND hidden
 ), writes AS (
 	SELECT i.author_id, i.created_at AS at FROM issues i
-	 WHERE i.project_id = ANY($1) AND i.created_at >= $4 AND i.created_at < $5 AND i.imported_at IS NULL AND ` + issueNotHidden + `
+	 WHERE i.project_id = ANY($1) AND i.created_at >= $4 AND i.created_at < $5 AND ` + issueOpenedHere + `
 	UNION ALL SELECT d.author_id, d.created_at FROM discussions d
 	 WHERE d.project_id = ANY($2) AND d.created_at >= $4 AND d.created_at < $5 AND NOT d.hidden
 	UNION ALL SELECT p.author_id, p.created_at FROM proposals p

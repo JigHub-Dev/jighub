@@ -10,7 +10,7 @@ import (
 type HelpPart struct {
 	Id, Title            string `json:"-"`
 	Level                int    `json:"-"` // el del encabezado en el HTML: 2 a 6
-	Plain                []rune `json:"-"`
+	Plain                string `json:"-"`
 	FoldTitle, FoldPlain string `json:"-"`
 }
 
@@ -68,7 +68,7 @@ func (p *HelpPage) Section(anchor string) (title, body string, ok bool) {
 	if md, found := helpMarkdownSection(p.Src, at-1, len(p.Parts)-1); found {
 		return part.Title, md, true
 	}
-	return part.Title, "## " + part.Title + "\n\n" + string(part.Plain) + "\n", true
+	return part.Title, "## " + part.Title + "\n\n" + part.Plain + "\n", true
 }
 
 // helpMarkdownSection saca del markdown el apartado del encabezado número nth (desde 0). Solo vale si el archivo tiene los
@@ -108,10 +108,11 @@ func helpMarkdownSection(src string, nth, total int) (string, bool) {
 }
 
 // helpLead es el principio de un texto, para el fragmento de un apartado donde lo buscado está solo en el encabezado.
-func helpLead(text []rune) string {
+func helpLead(part string) string {
 	const n = 150
+	text := []rune(part)
 	if len(text) <= n {
-		return string(text)
+		return part
 	}
 	return strings.TrimSpace(string(text[:n])) + "…"
 }

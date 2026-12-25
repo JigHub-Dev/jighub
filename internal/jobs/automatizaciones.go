@@ -41,9 +41,9 @@ func (w *runAutomationsWorker) Work(ctx context.Context, _ *river.Job[RunAutomat
 // WithAutomations registra la pasada de las automatizaciones.
 func WithAutomations(s *automations.Service) Option { return func(o *options) { o.automations = s } }
 
-func registerAutomations(workers *river.Workers, svc *automations.Service) *river.PeriodicJob {
+func registerAutomations(workers *river.Workers, gate *compuerta, svc *automations.Service) *river.PeriodicJob {
 	river.AddWorker(workers, &runAutomationsWorker{svc: svc})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return RunAutomationsArgs{}, nil },
+		gate.pasada(RunAutomationsArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

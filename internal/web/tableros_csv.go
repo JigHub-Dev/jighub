@@ -122,14 +122,15 @@ func (s *Server) boardCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Re
 			return
 		}
 		sel := boardSelect(s.boards.svc, r, c, d, today(s))
+		items := sel.items(d)
 		cols := boardCSVColumns(d, sel.View, sel.Cfg)
 		header := make([]string, 0, len(cols)+1)
 		for _, cd := range cols {
 			header = append(header, csvText(cd.Label))
 		}
 		header = append(header, "Dirección")
-		out := startCSV(w, "tablero-"+c.Org.Slug+"-"+strconv.Itoa(c.Board.Number), header, len(sel.Items))
-		for _, it := range sel.Items {
+		out := startCSV(w, "tablero-"+c.Org.Slug+"-"+strconv.Itoa(c.Board.Number), header, len(items))
+		for _, it := range items {
 			row := make([]string, 0, len(header))
 			for _, cd := range cols {
 				row = append(row, boardCSVCell(it, cd))

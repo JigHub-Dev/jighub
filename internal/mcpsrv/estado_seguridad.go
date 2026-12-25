@@ -4,9 +4,6 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
-	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -20,10 +17,11 @@ func registerSecuritySummary(srv *mcp.Server, s *session) {
 }
 
 func (s *session) securitySummary(ctx context.Context, in securitySummaryInput) (string, error) {
-	if in.Org == "" || in.Org == "." || in.Org == ".." || strings.ContainsAny(in.Org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(in.Org)
+	if err != nil {
+		return "", err
 	}
-	data, _, size, err := s.download(ctx, "/api/v1/orgs/"+url.PathEscape(in.Org)+"/security-summary", accessCSVMax)
+	data, _, size, err := s.download(ctx, base+"/security-summary", accessCSVMax)
 	if err != nil {
 		return "", err
 	}

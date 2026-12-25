@@ -82,22 +82,22 @@ func (s *Service) SetOrgLimit(ctx context.Context, orgID uuid.UUID, by store.Use
 	if err != nil {
 		return Limit{}, err
 	}
-	s.tellOrgLimit(ctx, orgID, kind, out.ExpiresAt.Time)
+	_ = s.tellOrgLimit(ctx, orgID, kind, out.ExpiresAt.Time) // ya anotado: el límite está puesto
 	return orgLimitOf(out), nil
 }
 
 // tellOrgLimit cuenta el límite de la organización (who vacío: se quitó) en cada proyecto al que alcanza: los que se pueden
 // escribir sin tener un rol en ellos. Los privados, archivados o cerrados no, que allí no cambia nada. El límite ya está puesto o
-// quitado: si no se pueden leer los proyectos se anota y no se falla.
-func (s *Service) tellOrgLimit(ctx context.Context, orgID uuid.UUID, who string, until time.Time) {
+// quitado: si no se pueden leer los proyectos se anota y se devuelve el error, que solo mira quien puede reintentar.
+func (s *Service) tellOrgLimit(ctx context.Context, orgID uuid.UUID, who string, until time.Time) error {
 	if s.OnOrgLimit == nil {
-		return
+		return nil
 	}
 	ctx = rls.WithOrg(context.WithoutCancel(ctx), orgID)
 	projects, err := s.q.ListProjects(ctx, orgID)
 	if err != nil {
 		slog.WarnContext(ctx, "límite de organización: no se pudo avisar en sus proyectos", "organización", orgID, "error", err)
-		return
+		return err
 	}
 	for _, p := range projects {
 		if p.Visibility == authz.VisPrivate || p.ArchivedAt.Valid || p.QuarantinedAt.Valid || p.RestoreClosedAt.Valid {
@@ -105,6 +105,7 @@ func (s *Service) tellOrgLimit(ctx context.Context, orgID uuid.UUID, who string,
 		}
 		s.OnOrgLimit(ctx, p, who, until)
 	}
+	return nil
 }
 
 // LiftOrgLimit quita el límite vigente de la organización antes de que venza. Dice si había alguno.
@@ -114,7 +115,7 @@ func (s *Service) LiftOrgLimit(ctx context.Context, orgID uuid.UUID, by store.Us
 	}
 	n, err := s.q.LiftOrgInteractionLimits(ctx, store.LiftOrgInteractionLimitsParams{OrgID: orgID, LiftedBy: &by.ID})
 	if err == nil && n > 0 {
-		s.tellOrgLimit(ctx, orgID, "", time.Time{})
+		_ = s.tellOrgLimit(ctx, orgID, "", time.Time{}) // ya anotado: el límite está quitado
 	}
 	return n > 0, err
 }

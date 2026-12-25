@@ -12,10 +12,10 @@ publish = false
 [workspace.dependencies]
 # La biblioteca de jig: la etiqueta de una versión publicada, la misma en todas las líneas; Cargo.lock la fija y el
 # `jigd` al que se vuelve sale de ella. `person` no se activa nunca (comprobar.sh).
-jig-server = { git = "https://github.com/jighub-dev/jig", tag = "312", default-features = false }
-jig-net = { git = "https://github.com/jighub-dev/jig", tag = "312" }
-jig-types = { git = "https://github.com/jighub-dev/jig", tag = "312" }
-jig-fs = { git = "https://github.com/jighub-dev/jig", tag = "312" }
+jig-server = { git = "https://github.com/jighub-dev/jig", tag = "313", default-features = false }
+jig-net = { git = "https://github.com/jighub-dev/jig", tag = "313" }
+jig-types = { git = "https://github.com/jighub-dev/jig", tag = "313" }
+jig-fs = { git = "https://github.com/jighub-dev/jig", tag = "313" }
 # Las mismas versiones exactas que fija jig: una sola copia de cada una en el binario.
 bytes = "=1.12.1"
 http-body-util = { version = "=0.1.3", default-features = false }

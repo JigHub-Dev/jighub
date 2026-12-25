@@ -77,10 +77,10 @@ func autolinkPath(project, org, id string) (string, error) {
 	case (org == "") == (strings.TrimSpace(project) == ""):
 		return "", errors.New("da «project» o «org», uno de los dos")
 	case org != "":
-		if org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-			return "", errors.New("«org» es el nombre de la organización")
+		var err error
+		if path, err = orgPath(org); err != nil {
+			return "", err
 		}
-		path = "/api/v1/orgs/" + url.PathEscape(org)
 	default:
 		var err error
 		if path, err = projectPath(project); err != nil {

@@ -188,7 +188,9 @@ The queue is River, in the same PostgreSQL database.
 - **Scope.** Middleware gives each job the organization it may see (`internal/jobs/alcance.go`). An unclassified kind sees nothing.
 - **Failing.** River retries. Exhausted jobs are kept as discarded: `jighub admin colas` lists them and `jighub admin colas reintentar` retries (`internal/jobs/colas.go`).
 - **Periodic jobs** have bounded attempts and do not pile up (`internal/jobs/periodico.go`). Orphans are swept (`internal/jobs/huerfanos.go`).
+- **Idle.** Nothing asks the database every second. Triggers send a NOTIFY when there is work, and `internal/timbre` listens on the connection that already holds the fixed advisory locks. It wakes the queue when a job falls due, and the senders of revocations and pending closes. While it is not listening, everyone goes back to asking. Every minute or ten there is a full pass as a safety net.
+- **Skipping empty passes.** When frequent periodic jobs fall due, one query for all of them tells which would find something (`internal/jobs/compuerta.go`). The others are not queued that time.
 
 Upgrade rule: during an upgrade the old version shares the queues. A new job kind goes into a queue the old version does not serve, or ships in two steps.
 
-To add a job: argument type and worker in `internal/jobs`, registration in `New`, an entry in `jobScopes`.
+To add a job: argument type and worker in `internal/jobs`, registration in `New`, an entry in `jobScopes`. If it runs every minute or more often, add its condition in `compuerta.go`: it may say yes too often, never no by mistake.

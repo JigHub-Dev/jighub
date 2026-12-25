@@ -13,6 +13,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/politica"
+	"jighub/internal/timbre"
 )
 
 // jigdVisibility refleja en jig (`project_access`, P11) la visibilidad de un proyecto: público en jighub es público en jig;
@@ -79,8 +80,12 @@ func (v jigdVisibility) Forget() {
 	}
 }
 
-// closeRetry es cada cuánto se reintentan los cierres que jig no confirmó.
-const closeRetry = 3 * time.Second
+// closeRetry es cada cuánto se reintentan los cierres que jig no confirmó, y se mira si hay alguno mientras no haya timbre que avise;
+// con él y sin nada pendiente, solo queda la red de cada closeReview.
+const (
+	closeRetry  = 3 * time.Second
+	closeReview = time.Minute
+)
 
 // compareEvery es cada cuánto se compara lo que jig tiene con lo registrado.
 const compareEvery = time.Minute
@@ -139,20 +144,36 @@ func (s *Server) jigProjects(context.Context) ([]string, error) {
 
 // retryCloses reintenta en segundos los cierres pendientes hasta que ctx termina.
 func (s *Server) retryCloses(ctx context.Context) {
-	failing := false
+	failing, pending := false, 0
 	round := func() {
 		defer obs.Rescue("web.cierres")
 		s.accounts.RefreshHeld(ctx) // también quien no hace el mantenimiento: lo pudo decidir otro proceso
 		if s.leader != nil && !s.leader() {
+			pending = 0
 			return
 		}
 		left, err := s.accounts.RetryPendingCloses(authz.AsSystem(ctx))
+		pending = left
 		if err != nil && !failing && ctx.Err() == nil {
 			slog.Warn("visibilidad: quedan cierres pendientes en jig; se siguen reintentando", "pendientes", left, "error", err)
 		}
 		failing = err != nil
 	}
-	for backoff.Sleep(ctx, closeRetry) {
+	heard := s.timbre.Oir(timbre.Cierres, timbre.Dudas)
+	for {
+		wait, ring := closeReview, heard
+		if failing || pending > 0 || !s.timbre.Vivo() { // a su ritmo, avisen o no
+			wait, ring = closeRetry, nil
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-ring:
+			t.Stop()
+		case <-t.C:
+		}
 		round()
 	}
 }

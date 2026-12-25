@@ -217,3 +217,31 @@ func TestNotifyFollowersExcluye(t *testing.T) {
 	e.wantKinds(t, e.bea, conv.NoticeFollowApproved) // sin leer no se apila
 	e.wantKinds(t, e.ana, conv.NoticeFollowApproved) // excluida la primera vez, no la segunda
 }
+
+// Con el proyecto en silencio, lo que se sigue a mano llega a la bandeja pero no sale por correo.
+func TestNotifyFollowersProyectoEnSilencio(t *testing.T) {
+	e := newAvisosEnv(t)
+	pr := e.proposeFile(t, e.ana, "nota.md")
+	e.comment(t, pr, e.bea, "Me interesa")
+	for _, q := range []string{
+		`UPDATE users SET email = 'bea@example.com' WHERE id = $1`,
+		`INSERT INTO project_subscriptions (user_id, project_id, level) SELECT $1, id, 'silencio' FROM projects`,
+	} {
+		if _, err := e.pool.Exec(e.ctx, q, e.bea.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.svc.NotifyFollowers(e.ctx, e.p, pr.Number, conv.User(e.owner.ID, e.owner.Handle), proposals.FollowApproved); err != nil {
+		t.Fatal(err)
+	}
+	e.wantKinds(t, e.bea, conv.NoticeFollowApproved)
+	rows, err := e.q.ListPendingNoticeMail(e.ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.UserID == e.bea.ID {
+			t.Fatalf("salió por correo: %s", r.Kind)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/backoff"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
@@ -151,6 +152,7 @@ type wake struct {
 
 	seen   jigd.DiaryMarks // hasta dónde se conoce el diario de cada tronco (marcas.go); nil: no se sabe
 	unsure bool            // falta comparar seen con lo que dice jig
+	doing  bool            // lo último pedido se está leyendo, o no se pudo
 }
 
 func (l *wake) ring() {
@@ -250,10 +252,20 @@ func (w *Watcher) take(id uuid.UUID, turn bool) wanted {
 		got.reads |= l.later
 		l.later = 0
 	}
+	l.doing = l.doing || got.reads != 0
 	if l.later == 0 && !l.unsure {
 		got.seen = maps.Clone(l.seen)
 	}
 	return got
+}
+
+// settled anota que un paso terminó sin dejar nada a deber.
+func (w *Watcher) settled(id uuid.UUID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if l := w.wakes[id]; l != nil {
+		l.doing = false
+	}
 }
 
 // glance refresca un proyecto que alguien acaba de abrir en una pantalla.
@@ -279,18 +291,14 @@ func (w *Watcher) look(id uuid.UUID) {
 
 // giveTurns deja pasar un proyecto cada turnEvery hasta que termine el contexto.
 func (w *Watcher) giveTurns(ctx context.Context) {
-	t := time.NewTicker(turnEvery)
-	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case w.turns <- struct{}{}: // sin nadie que pida turno, aquí se queda sin despertar
 		}
-		select {
-		case <-ctx.Done():
+		if !backoff.Sleep(ctx, turnEvery) {
 			return
-		case w.turns <- struct{}{}:
 		}
 	}
 }

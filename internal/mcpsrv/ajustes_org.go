@@ -45,6 +45,12 @@ func orgPath(org string) (string, error) {
 	return "/api/v1/orgs/" + url.PathEscape(org), nil
 }
 
+// isOrgName dice si name vale como nombre corto de organización, con la misma regla que orgPath.
+func isOrgName(name string) bool {
+	_, err := orgPath(name)
+	return err == nil
+}
+
 func (s *session) orgPut(ctx context.Context, path string, body any) (string, error) {
 	var out json.RawMessage
 	if err := s.call(ctx, http.MethodPut, path, body, &out); err != nil {

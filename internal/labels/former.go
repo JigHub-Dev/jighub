@@ -46,6 +46,11 @@ AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.project_id = m.project_id AND low
 	return out, rows.Err()
 }
 
+// FormerByLabel son los nombres viejos de cada una de esas etiquetas en el proyecto (lo que va en Label.Formerly).
+func (s *Service) FormerByLabel(ctx context.Context, project uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]string, error) {
+	return s.former(ctx, project, ids)
+}
+
 // FormerNames son los nombres viejos de esas etiquetas en el proyecto.
 func (s *Service) FormerNames(ctx context.Context, project uuid.UUID, ids []uuid.UUID) ([]string, error) {
 	m, err := s.former(ctx, project, ids)

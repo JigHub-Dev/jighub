@@ -53,11 +53,11 @@ func registerTeams(srv *mcp.Server, s *session) {
 }
 
 func teamsPath(org string) (string, error) {
-	org = strings.TrimSpace(org)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	return "/api/v1/orgs/" + url.PathEscape(org) + "/teams", nil
+	return base + "/teams", nil
 }
 
 func (s *session) listTeams(ctx context.Context, in teamsInput) (string, error) {

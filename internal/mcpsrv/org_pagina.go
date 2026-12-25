@@ -5,7 +5,6 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -30,8 +29,9 @@ func registerOrgPage(srv *mcp.Server, s *session) {
 
 func (s *session) orgPage(ctx context.Context, in orgPageInput) (string, error) {
 	org := strings.TrimSpace(in.Org)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
 	var page struct {
 		Name          string   `json:"name"`
@@ -66,7 +66,6 @@ func (s *session) orgPage(ctx context.Context, in orgPageInput) (string, error) 
 			Role   string `json:"role"`
 		} `json:"people"`
 	}
-	base := "/api/v1/orgs/" + url.PathEscape(org)
 	if in.Cursor != "" { // solo lo que sigue de la lista de proyectos
 		projects, err := s.orgProjectList(ctx, base, in)
 		if err != nil {
@@ -154,10 +153,11 @@ type orgListingInput struct {
 
 func (s *session) setOrgListing(ctx context.Context, in orgListingInput) (string, error) {
 	org := strings.TrimSpace(in.Org)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	if err := s.call(ctx, http.MethodPut, "/api/v1/orgs/"+url.PathEscape(org)+"/membership", map[string]any{"listed": in.Listed}, nil); err != nil {
+	if err := s.call(ctx, http.MethodPut, base+"/membership", map[string]any{"listed": in.Listed}, nil); err != nil {
 		return "", err
 	}
 	if in.Listed {

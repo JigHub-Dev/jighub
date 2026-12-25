@@ -34,9 +34,9 @@ func (w *freezeSyncWorker) Work(ctx context.Context, _ *river.Job[FreezeSyncArgs
 	return w.s.SyncAll(ctx)
 }
 
-func registerFreezeSync(workers *river.Workers, s FreezeSyncer) *river.PeriodicJob {
+func registerFreezeSync(workers *river.Workers, gate *compuerta, s FreezeSyncer) *river.PeriodicJob {
 	river.AddWorker(workers, &freezeSyncWorker{s: s})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return FreezeSyncArgs{}, nil },
+		gate.pasada(FreezeSyncArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

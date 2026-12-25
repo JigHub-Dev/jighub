@@ -40,6 +40,20 @@ func (t *text) foreign(write func()) {
 	t.close()
 }
 
+// foreignFile es cuttableFile para un archivo que lleva texto escrito por personas o agentes: sale entre las marcas.
+func (s *session) foreignFile(ctx context.Context, path string, max int, what, hint string) (string, error) {
+	file, notice, err := s.cutFile(ctx, path, max, what, hint)
+	if err != nil {
+		return "", err
+	}
+	t := newText(ctx, textInput{})
+	t.foreign(func() { t.code(file, len(file)) })
+	if notice != "" {
+		t.line("%s", notice)
+	}
+	return t.finish(), nil
+}
+
 // inline es un título u otro texto de una línea.
 func (t *text) inline(s string, limit int) string {
 	if !t.raw {

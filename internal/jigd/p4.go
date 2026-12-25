@@ -200,8 +200,11 @@ func (c *Client) readInline(ctx context.Context, project string, tx uint64, path
 		if int64(buf.Len()) > max {
 			return nil, info, &ContentTooLarge{Path: path, Max: max, Size: info.Size}
 		}
-		if ch.EOF || len(b) == 0 {
+		if ch.EOF {
 			return buf.Bytes(), info, nil
+		}
+		if len(b) == 0 {
+			return nil, info, fmt.Errorf("%s: jigd no entregó más bytes antes del final", path)
 		}
 		offset += int64(len(b))
 	}

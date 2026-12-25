@@ -29,8 +29,8 @@ func (w *pathWatchWorker) Work(ctx context.Context, _ *river.Job[PathWatchArgs])
 	return w.svc.Sweep(ctx)
 }
 
-func registerPathWatch(workers *river.Workers, q store.Querier, pool *pgxpool.Pool) *river.PeriodicJob {
+func registerPathWatch(workers *river.Workers, gate *compuerta, q store.Querier, pool *pgxpool.Pool) *river.PeriodicJob {
 	river.AddWorker(workers, &pathWatchWorker{svc: pathwatch.New(pool, q)})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return PathWatchArgs{}, nil }, nil)
+		gate.pasada(PathWatchArgs{}), nil)
 }

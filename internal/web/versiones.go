@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
@@ -113,10 +115,14 @@ func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		rels, vm.Next = rels[:relPerPage], relPageHref(vm.Base, vm.Order, page+1)
 	}
 	latest, _ := s.rels.Latest(ctx, ref.Project.ID)
+	ids := make([]uuid.UUID, len(rels))
+	for i, rel := range rels {
+		ids[i] = rel.ID
+	}
+	assets, attached := s.rels.FilesOf(ctx, ids)
 	for _, rel := range rels {
 		row := vcodigo.RelRow{R: rel.Release, Changes: rel.Changes, Tasks: rel.Tasks, Href: vm.Base + "/" + rel.Tag, Latest: latest != nil && latest.ID == rel.ID}
-		row.Assets, _ = s.rels.Assets(ctx, rel.ID)
-		row.Attachments, _ = s.rels.Attachments(ctx, rel.ID)
+		row.Assets, row.Attachments = assets[rel.ID], attached[rel.ID]
 		vm.Items = append(vm.Items, row)
 	}
 	if kind, text := s.takeFlash(w, r); text != "" {

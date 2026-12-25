@@ -31,18 +31,24 @@ type traceKey struct{}
 type queryTracer struct{}
 
 func (queryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	return context.WithValue(ctx, traceKey{}, traceStart{at: time.Now(), kind: sqlKind(data.SQL)})
+	return context.WithValue(ctx, traceKey{}, traceStart{at: time.Now(), kind: sqlKind(data.SQL), writes: memoria(ctx) != nil && cambia(data.SQL)})
 }
 
 type traceStart struct {
-	at   time.Time
-	kind string
+	at     time.Time
+	kind   string
+	writes bool
 }
 
 func (queryTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	st, ok := ctx.Value(traceKey{}).(traceStart)
 	if !ok {
 		return
+	}
+	// Un INSERT, UPDATE o DELETE que no tocó ninguna fila no cambió nada.
+	tag := data.CommandTag
+	if st.writes && !(data.Err == nil && (tag.Insert() || tag.Update() || tag.Delete()) && tag.RowsAffected() == 0) {
+		memoria(ctx).olvidar()
 	}
 	d := time.Since(st.at)
 	queryDuration.Observe("", d)
@@ -88,4 +94,23 @@ func lower(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// Lo que va en lote o por COPY también olvida lo que la petición recordaba.
+func (queryTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+func (queryTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (queryTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchEndData) {
+	if m := memoria(ctx); m != nil {
+		m.olvidar()
+	}
+}
+func (queryTracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceCopyFromStartData) context.Context {
+	return ctx
+}
+func (queryTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceCopyFromEndData) {
+	if m := memoria(ctx); m != nil {
+		m.olvidar()
+	}
 }

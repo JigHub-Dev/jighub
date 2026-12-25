@@ -30,7 +30,7 @@ func (s *Server) changeReviewSummaryJSON(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer release()
-	out, err := cargar.Change(ctx, s.jd, ref.Project.JigdProject, tx, jigd.TrunkOf(ctx) == "")
+	out, err := cargar.Change(ctx, s.fijas(ref.Project), ref.Project.JigdProject, tx, jigd.TrunkOf(ctx) == "")
 	switch {
 	case jigd.IsNotFound(err):
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese cambio no está en el proyecto."})
@@ -62,7 +62,7 @@ func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer release()
-	out, err := cargar.Range(ctx, s.jd, ref.Project.JigdProject, a, b, jigd.TrunkOf(ctx) == "")
+	out, err := cargar.Range(ctx, s.fijas(ref.Project), ref.Project.JigdProject, a, b, jigd.TrunkOf(ctx) == "")
 	switch {
 	case jigd.IsNotFound(err):
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese rango no está en el proyecto."})
@@ -89,7 +89,7 @@ func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer release()
-	out, err := cargar.Cross(ctx, s.jd, ref.Project.JigdProject, cargar.Point(a), cargar.Point(b))
+	out, err := cargar.Cross(ctx, s.fijas(ref.Project), ref.Project.JigdProject, cargar.Point(a), cargar.Point(b))
 	switch {
 	case jigd.IsNotFound(err):
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese rango no está en el proyecto."})
@@ -150,7 +150,7 @@ func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	defer release()
-	out, err := cargar.Proposal(ctx, s.jd, s.props, ref.Project, pr)
+	out, err := cargar.Proposal(ctx, s.fijas(ref.Project), s.props, ref.Project, pr)
 	if err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos resumir la propuesta.", err)})
 		return
@@ -171,7 +171,7 @@ func (s *Server) propReviewSummarySinceJSON(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer release()
-	out, why, err := cargar.Since(ctx, s.jd, s.props, ref.Project, pr, from)
+	out, why, err := cargar.Since(ctx, s.fijas(ref.Project), s.props, ref.Project, pr, from)
 	switch {
 	case proposals.IsUserError(err):
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})

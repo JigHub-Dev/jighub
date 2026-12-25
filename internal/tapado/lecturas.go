@@ -9,14 +9,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/recuerdo"
 	"jighub/internal/store"
 )
 
 // Lleva *store.Queries entero: lo que no está en store.Querier sigue a mano.
-type lecturas struct{ *store.Queries }
+type lecturas struct{ recuerdo.Queries }
 
 // Lecturas es q tapando a quien no es miembro el motivo y la tarea de lo que lee, y a todos la bandeja de avisos.
-func Lecturas(q *store.Queries) store.Querier { return lecturas{q} }
+func Lecturas(q *store.Queries) store.Querier { return lecturas{recuerdo.Queries{Queries: q}} }
 
 func (l lecturas) DirHistory(ctx context.Context, arg store.DirHistoryParams) ([]store.DirHistoryRow, error) {
 	v, err := l.Queries.DirHistory(ctx, arg)

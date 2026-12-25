@@ -6,7 +6,6 @@ package mcpsrv
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,8 +27,9 @@ type copySettingsIn struct {
 
 func (s *session) copySettings(ctx context.Context, in copySettingsIn) (string, error) {
 	org := strings.TrimSpace(in.Org)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
 	body := map[string]any{"source": in.Source, "projects": in.Projects, "settings": in.Settings, "dry_run": !in.Confirm}
 	if len(in.SectionsToTurnOn) > 0 {
@@ -54,7 +54,7 @@ func (s *session) copySettings(ctx context.Context, in copySettingsIn) (string, 
 			} `json:"parts"`
 		} `json:"results"`
 	}
-	if err := s.post(ctx, "/api/v1/orgs/"+url.PathEscape(org)+"/settings-copy", body, &out); err != nil {
+	if err := s.post(ctx, base+"/settings-copy", body, &out); err != nil {
 		return "", err
 	}
 	t := newText(ctx, textInput{})

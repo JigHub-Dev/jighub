@@ -61,7 +61,7 @@ type instanceQuotaOut struct {
 }
 
 func instanceOrgPath(org string) (string, error) {
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
+	if !isOrgName(org) || org != strings.TrimSpace(org) {
 		return "", errors.New("«org» es el nombre corto de la organización")
 	}
 	return "/api/v1/instance/organizations/" + url.PathEscape(org), nil

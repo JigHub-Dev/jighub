@@ -66,7 +66,7 @@ func (a *API) changeReviewSummary(w http.ResponseWriter, r *http.Request, c call
 	if r, good = a.heavy(w, r, diffMemory); !good {
 		return
 	}
-	out, err := cargar.Change(r.Context(), a.t.JD, p.JigdProject, tx, readsPrincipal(r))
+	out, err := cargar.Change(r.Context(), a.reads(p), p.JigdProject, tx, readsPrincipal(r))
 	if err != nil {
 		a.failJD(w, err)
 		return
@@ -108,9 +108,9 @@ func (a *API) compareReviewSummary(w http.ResponseWriter, r *http.Request, c cal
 	var out resumenrev.ReviewDigest
 	var err error
 	if cross {
-		out, err = cargar.Cross(r.Context(), a.t.JD, p.JigdProject, cargar.Point{Trunk: fromTrunk, Tx: from}, cargar.Point{Trunk: toTrunk, Tx: to})
+		out, err = cargar.Cross(r.Context(), a.reads(p), p.JigdProject, cargar.Point{Trunk: fromTrunk, Tx: from}, cargar.Point{Trunk: toTrunk, Tx: to})
 	} else {
-		out, err = cargar.Range(jigd.WithTrunk(r.Context(), fromTrunk), a.t.JD, p.JigdProject, from, to, fromTrunk == trunks.Principal)
+		out, err = cargar.Range(jigd.WithTrunk(r.Context(), fromTrunk), a.reads(p), p.JigdProject, from, to, fromTrunk == trunks.Principal)
 	}
 	if err != nil {
 		a.failJD(w, err)
@@ -185,7 +185,7 @@ func (a *API) propReviewSummary(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	r = hold(w, r, ctx, 0, release)
-	out, err := cargar.Proposal(r.Context(), a.t.JD, a.prop.Props, p, pr)
+	out, err := cargar.Proposal(r.Context(), a.reads(p), a.prop.Props, p, pr)
 	if err != nil {
 		a.failProp(w, err)
 		return
@@ -206,7 +206,7 @@ func (a *API) propReviewSummarySince(w http.ResponseWriter, r *http.Request, c c
 		return
 	}
 	r = hold(w, r, ctx, 0, release)
-	out, why, err := cargar.Since(r.Context(), a.t.JD, a.prop.Props, p, pr, from)
+	out, why, err := cargar.Since(r.Context(), a.reads(p), a.prop.Props, p, pr, from)
 	switch {
 	case err != nil:
 		a.failProp(w, err)
@@ -215,4 +215,15 @@ func (a *API) propReviewSummarySince(w http.ResponseWriter, r *http.Request, c c
 	default:
 		okDiff(w, out)
 	}
+}
+
+// SetFixedReads pone las lecturas de jig que recuerdan lo de un @N. Sin ellas se pide siempre.
+func (a *API) SetFixedReads(f func(store.Project) cargar.CrossJD) { a.fixed = f }
+
+// reads es por donde se lee lo de p para un resumen.
+func (a *API) reads(p store.Project) cargar.CrossJD {
+	if a.fixed != nil {
+		return a.fixed(p)
+	}
+	return a.t.JD
 }

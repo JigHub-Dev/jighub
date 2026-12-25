@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -241,5 +242,60 @@ func TestCuentaFirmasPartidasEntreLecturas(t *testing.T) {
 	}
 	if n, err := countEntries(bytes.NewReader(data), int64(len(data)), 100); err != nil || n != 4 {
 		t.Fatalf("%d, %v", n, err)
+	}
+}
+
+// Una descarga igual a la anterior no escribe filas; con cambios, solo las que cambian.
+func TestSoloEscribeLoQueCambia(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.Pool(t)
+	igual, cambia, sale := record("GHSA-a", "uno", "1.2.0"), record("GHSA-b", "dos", "2.0.0"), record("GHSA-c", "tres", "1.1.0")
+	fake := newFakeOSV(t, zipOf(t, map[string]string{"a.json": igual, "b.json": cambia, "c.json": sale, "repetido.json": igual}))
+	s := NewSyncer(pool, Config{URL: fake.URL, Dir: t.TempDir()})
+	// una fila escrita (o bloqueada) cambia de xmin o xmax
+	rows := func() map[string]string {
+		t.Helper()
+		r, err := pool.Query(ctx, `SELECT name, xmin::text || ' ' || xmax::text FROM osv_affected WHERE ecosystem = 'npm'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		out := map[string]string{}
+		for r.Next() {
+			var name, v string
+			if err := r.Scan(&name, &v); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = v
+		}
+		return out
+	}
+	if err := s.Sync(ctx, NPM); err != nil {
+		t.Fatal(err)
+	}
+	first := rows()
+	if len(first) != 3 {
+		t.Fatalf("filas = %v", first)
+	}
+	if err := s.Sync(ctx, NPM); err != nil {
+		t.Fatal(err)
+	}
+	if again := rows(); !maps.Equal(first, again) {
+		t.Errorf("la misma descarga escribió filas: antes %v, ahora %v", first, again)
+	}
+	fake.set(zipOf(t, map[string]string{"a.json": igual, "b.json": record("GHSA-b", "dos", "3.0.0"), "d.json": record("GHSA-d", "cuatro", "1.0.0")}))
+	if err := s.Sync(ctx, NPM); err != nil {
+		t.Fatal(err)
+	}
+	last := rows()
+	if len(last) != 3 || last["uno"] != first["uno"] || last["dos"] == first["dos"] || last["cuatro"] == "" || last["tres"] != "" {
+		t.Errorf("antes %v, después %v", first, last)
+	}
+	got, err := New(store.New(pool)).Match(ctx, NPM, []Ref{{"dos", "2.5.0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got[Ref{"dos", "2.5.0"}]; len(v) != 1 || v[0].FixedIn != "3.0.0" {
+		t.Errorf("la fila cambiada no quedó al día: %v", v)
 	}
 }

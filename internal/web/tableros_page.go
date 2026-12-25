@@ -65,15 +65,22 @@ func effectiveConfig(v boards.View, r *http.Request) (boards.ViewConfig, bool) {
 	return cfg, !same
 }
 
-// boardSelection es lo que la pantalla de un tablero tiene puesto: la vista, lo cambiado en la barra y los ítems que pasan, ya
-// ordenados. La comparten la página y su descarga en CSV.
+// boardSelection es lo que la pantalla de un tablero tiene puesto: la vista, lo cambiado en la barra, el filtro ya resuelto y
+// el orden. La comparten la página y su descarga en CSV.
 type boardSelection struct {
 	View  boards.View
 	Cfg   boards.ViewConfig
 	Dirty bool
 	Q, Me string
 	Mine  bool
-	Items []boards.Item
+	Query boards.ViewQuery
+}
+
+// items son los de d que pasan el filtro, ya ordenados: para quien lee el tablero entero.
+func (sel boardSelection) items(d *boards.Data) []boards.Item {
+	out := d.Apply(sel.Query.Filter, sel.Query.Today)
+	d.Sort(out, sel.Query.Sort, sel.Query.Desc)
+	return out
 }
 
 // boardSelect pide que d tenga al menos una vista.
@@ -98,12 +105,10 @@ func boardSelect(svc *boards.Service, r *http.Request, c *boardCtx, d *boards.Da
 	if sel.Mine {
 		filter = filter.Mine(sel.Me)
 	}
-	sel.Items = d.Apply(filter, now)
-	sortKey, desc := sel.Cfg.Sort, sel.Cfg.Desc
-	if sel.View.Layout != boards.LayoutTable {
-		sortKey, desc = "", false // el tablero de tarjetas y el cronograma siguen el orden manual
+	sel.Query = boards.ViewQuery{Filter: filter, Today: now}
+	if sel.View.Layout == boards.LayoutTable { // el tablero de tarjetas y el cronograma siguen el orden manual
+		sel.Query.Sort, sel.Query.Desc = sel.Cfg.Sort, sel.Cfg.Desc
 	}
-	d.Sort(sel.Items, sortKey, desc)
 	return sel
 }
 
@@ -131,7 +136,7 @@ func tableCols(d *boards.Data, cfg boards.ViewConfig) []vtrabajo.ColDef {
 
 func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	ctx := r.Context()
-	d, err := s.boards.svc.Load(ctx, c.Board, s.boardAccess().Readable(ctx, c.Actor))
+	d, err := s.boards.svc.Head(ctx, c.Board, s.boardAccess().Readable(ctx, c.Actor))
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", err.Error())
 		return
@@ -149,8 +154,7 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 	sel := boardSelect(s.boards.svc, r, c, d, now)
 	view, cfg := sel.View, sel.Cfg
 	vm := vtrabajo.BoardVM{Org: c.Org, Base: c.base(), Data: d, View: view, Cfg: cfg, Dirty: sel.Dirty, Edit: c.Edit, AllCols: allCols(d), Now: now,
-		Q: sel.Q, Me: sel.Me, Mine: sel.Mine, Items: sel.Items, CanKeep: keep}
-	vm.Total, vm.Closed = boards.Totals(vm.Items)
+		Q: sel.Q, Me: sel.Me, Mine: sel.Mine, CanKeep: keep}
 	if list, err := s.boards.svc.StatusUpdates(ctx, c.Board, 1); err == nil && len(list) > 0 {
 		vm.LastStatus = &list[0]
 	}
@@ -174,23 +178,48 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 			}
 		}
 	}
+	// present son los proyectos de los issues de los que se pueden sacar sugerencias para cambiar en bloque.
+	var present []uuid.UUID
 	switch view.Layout {
 	case boards.LayoutTable:
 		vm.Cols = tableCols(d, cfg)
 		limit := pageLimit(r, tableCap)
-		vm.Groups = d.GroupPage(vm.Items, cfg.Group, limit)
-		if rest := len(vm.Items) - limit; rest > 0 {
-			vm.Items, vm.Rest, vm.More = vm.Items[:limit], rest, moreHref(r, limit)
+		t, err := s.boards.svc.Table(ctx, d, sel.Query, cfg.Group, limit)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", err.Error())
+			return
+		}
+		vm.Items, vm.Total, vm.Closed, vm.Groups = t.Items, t.Total, t.Closed, t.Groups
+		present = projectsOf(t.Items)
+		if rest := t.Total - limit; rest > 0 {
+			vm.Rest, vm.More = rest, moreHref(r, limit)
 		}
 		// Agrupado por asignado un ítem sale en varios grupos: ahí no se mueve.
 		vm.Reorder = c.Edit && !c.Board.Closed() && cfg.Sort == "" && !cfg.Desc && cfg.Group != boards.ColAssignees
 	case boards.LayoutBoard:
 		vm.ColField = pickField(vm.Fields, cfg.Field, "")
+		limit := columnLimit(r)
+		t, err := s.boards.svc.Cards(ctx, d, sel.Query, vm.ColField, limit)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", err.Error())
+			return
+		}
+		vm.Items, vm.Total, vm.Closed, present = t.Items, t.Total, t.Closed, t.Projects
 		vm.Island = s.boardIsland(c, d, vm.ColField, vm.Items)
-		capColumns(&vm.Island, columnLimit(r), moreHref(r, columnLimit(r)))
-		boardColumns(&vm.Island, c, d, vm.ColField, vm.Items, vm.Commentable, r.URL.RequestURI())
+		if vm.ColField != nil {
+			vm.Island.Unit = t.Unit
+		}
+		restColumns(&vm.Island, t.Columns, limit, moreHref(r, limit))
+		boardColumns(&vm.Island, c, vm.ColField, t.Columns, vm.Commentable, r.URL.RequestURI())
 		vm.Island.Select = c.Edit && !c.Board.Closed()
 	case boards.LayoutRoadmap:
+		// El cronograma sí lee el tablero entero: la línea de tiempo y las dependencias cruzan todos los ítems.
+		if err := s.boards.svc.Fill(ctx, d); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", err.Error())
+			return
+		}
+		vm.Items = sel.items(d)
+		vm.Total, vm.Closed = boards.Totals(vm.Items)
 		vm.ColField = pickField(vm.Fields, cfg.Field, boards.KindIteration)
 		for _, f := range d.Fields {
 			if f.Kind == boards.KindDate {
@@ -230,7 +259,7 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		vm.Miles = sch.Milestones[:min(len(sch.Milestones), boards.MaxMilestones)]
 		vm.TL = boards.BuildTimeline(timelineInput(vm.Road, vm.Miles, vm.Slots, vm.Scale, now))
 	}
-	vm.Bulk = s.boardBulk(ctx, c, view.Layout, vm.Items, r.URL.RequestURI())
+	vm.Bulk = s.boardBulk(ctx, c, view.Layout, present, vm.Total, r.URL.RequestURI())
 	pg := s.liteUser(w, r, c.User, "tableros", c.Board.Title, vbase.Crumb{Label: c.Org.Name, Href: "/" + c.Org.Slug}, vbase.Crumb{Label: "Tableros", Href: "/" + c.Org.Slug + "/tableros"}, vbase.Crumb{Label: c.Board.Title})
 	vm.Page = pg
 	s.render(w, r, http.StatusOK, vtrabajo.BoardView(vm))
@@ -335,6 +364,26 @@ func (s *Server) boardIsland(c *boardCtx, d *boards.Data, f *boards.Field, items
 		data.Cards = append(data.Cards, k)
 	}
 	return data
+}
+
+// projectsOf son los proyectos de los issues de esos ítems.
+func projectsOf(items []boards.Item) []uuid.UUID {
+	var out []uuid.UUID
+	for _, it := range items {
+		if !it.Draft && !slices.Contains(out, it.ProjectID) {
+			out = append(out, it.ProjectID)
+		}
+	}
+	return out
+}
+
+// restColumns anota en cada columna de la tanda cuántas tarjetas faltan y cuánto suman.
+func restColumns(data *vtrabajo.BoardData, columns map[string]boards.ColumnTally, limit int, more string) {
+	for i := range data.Cols {
+		if t := columns[data.Cols[i].ID]; t.Matching > limit {
+			data.Cols[i].Rest, data.Cols[i].More, data.Cols[i].RestPoints = t.Matching-limit, more, t.RestPoints
+		}
+	}
 }
 
 // capColumns deja en cada columna las primeras limit tarjetas (en el orden de la vista) y anota en la columna cuántas faltan.

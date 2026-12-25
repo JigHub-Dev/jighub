@@ -132,3 +132,102 @@ func TestAvisosDeVersionTope(t *testing.T) {
 		t.Errorf("pasarse del tope: %v", err)
 	}
 }
+
+// Un aviso de versión que no se pudo escribir lo repite la pasada siguiente, una sola vez.
+func TestAvisosDeVersionSeReintentan(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	owner := e.cookie
+	ctx := context.Background()
+	e.sql(t, `UPDATE projects SET visibility = 'public' WHERE slug = 'jig'`)
+	luis, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "luis", DisplayName: "Luis"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.q.GetProjectByID(ctx, proyectoJig(t, e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := relwatch.New(e.pool(t), e.q, marcadoresFijos{})
+	if err := svc.Set(ctx, p.ID, luis.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.sql(t, `CREATE FUNCTION sin_avisos() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'sin avisos'; END $$`)
+	e.sql(t, `CREATE TRIGGER sin_avisos BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION sin_avisos()`)
+
+	e.cookie = owner
+	if w := e.post(t, "/equipo/jig/versiones", url.Values{"etiqueta": {"v1"}, "cambio": {"3"}, "accion": {"publicar"}}, nil); w.Code >= 400 {
+		t.Fatalf("publicar: %d %s", w.Code, body(w))
+	}
+	e.sql(t, `DROP TRIGGER sin_avisos ON notifications`)
+
+	pasada := func() {
+		t.Helper()
+		e.sql(t, `UPDATE release_notices_pending SET tried_at = now() - interval '1 hour'`)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const avisos = `SELECT coalesce(sum(count), 0) FROM notifications WHERE kind = 'version-nueva' AND user_id = (SELECT id FROM users WHERE handle = 'luis')`
+	pasada()
+	pasada()
+	if n := e.cuenta(t, avisos); n != 1 {
+		t.Errorf("tras las pasadas, avisos a luis: %d, quería uno", n)
+	}
+}
+
+// Si no se puede leer a quién contar que su arreglo salió, o no se puede escribir el aviso, lo repite la pasada: una sola vez.
+func TestAvisoDeArregloSeReintenta(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	owner := e.cookie
+	ctx := context.Background()
+	e.sql(t, `UPDATE projects SET visibility = 'public' WHERE slug = 'jig'`)
+	luis, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "luis", DisplayName: "Luis"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicar := func(etiqueta, cambio string) {
+		t.Helper()
+		e.cookie = owner
+		if w := e.post(t, "/equipo/jig/versiones", url.Values{"etiqueta": {etiqueta}, "cambio": {cambio}, "accion": {"publicar"}}, nil); w.Code != http.StatusSeeOther {
+			t.Fatalf("publicar %s: %d %s", etiqueta, w.Code, body(w))
+		}
+	}
+	if w := e.cpost(t, "/equipo/jig/issues", url.Values{"titulo": {"Falla"}, "body": {"texto"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("issue: %d", w.Code)
+	}
+	e.sql(t, `UPDATE issues SET author_id = (SELECT id FROM users WHERE handle = 'luis'), state = 'closed', close_reason = 'resolved' WHERE number = 1`)
+	publicar("v1", "1")
+	e.sql(t, `INSERT INTO issue_land_links (project_id, issue_project_id, issue_number, tx, rel, state)
+		SELECT id, id, 1, 2, 'fixes', 'closed' FROM projects WHERE slug = 'jig'`)
+	// La lectura de las reversiones falla en cuanto v2 está publicada, que es cuando se mira a quién avisar.
+	e.sql(t, `ALTER TABLE proposal_undos RENAME TO proposal_undos_fuera`)
+	e.sql(t, `CREATE FUNCTION sin_lectura() RETURNS SETOF proposal_undos_fuera LANGUAGE plpgsql AS $$ BEGIN
+		IF EXISTS (SELECT 1 FROM releases WHERE tag = 'v2') THEN RAISE EXCEPTION 'sin lectura'; END IF; END $$`)
+	e.sql(t, `CREATE VIEW proposal_undos AS SELECT * FROM proposal_undos_fuera UNION ALL SELECT * FROM sin_lectura()`)
+	publicar("v2", "2") // @3 revierte @2: la versión va antes
+	e.sql(t, `DROP VIEW proposal_undos`)
+	e.sql(t, `DROP FUNCTION sin_lectura()`)
+	e.sql(t, `ALTER TABLE proposal_undos_fuera RENAME TO proposal_undos`)
+
+	svc := relwatch.New(e.pool(t), e.q, marcadoresFijos{})
+	pasada := func() {
+		t.Helper()
+		e.sql(t, `UPDATE release_fixes_pending SET tried_at = now() - interval '1 hour'`)
+		e.sql(t, `UPDATE release_notices_pending SET tried_at = now() - interval '1 hour'`)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const avisos = `SELECT coalesce(sum(count), 0) FROM notifications WHERE subject = 'version v2 issue 1' AND user_id = (SELECT id FROM users WHERE handle = 'luis')`
+	e.sql(t, `CREATE FUNCTION sin_avisos() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'sin avisos'; END $$`)
+	e.sql(t, `CREATE TRIGGER sin_avisos BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION sin_avisos()`)
+	pasada()
+	e.sql(t, `DROP TRIGGER sin_avisos ON notifications`)
+	pasada()
+	pasada()
+	if n := e.cuenta(t, avisos); n != 1 {
+		t.Errorf("avisos del arreglo a %s: %d, quería uno", luis.Handle, n)
+	}
+}

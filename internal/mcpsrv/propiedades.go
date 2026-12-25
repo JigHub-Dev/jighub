@@ -44,19 +44,11 @@ type orgPropertyDef struct {
 	Default  string   `json:"default,omitempty"`
 }
 
-func orgAPIPath(org string) (string, error) {
-	org = strings.Trim(strings.TrimSpace(org), "/")
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización, por ejemplo acme")
-	}
-	return "/api/v1/orgs/" + url.PathEscape(org), nil
-}
-
 func (s *session) listProperties(ctx context.Context, in propertiesListInput) (string, error) {
 	if in.Project != "" {
 		return s.projectPropertyValues(ctx, in)
 	}
-	base, err := orgAPIPath(in.Org)
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}
@@ -163,7 +155,7 @@ func (s *session) projectPropertyValues(ctx context.Context, in propertiesListIn
 }
 
 func (s *session) manageProperty(ctx context.Context, in propertyInput) (string, error) {
-	base, err := orgAPIPath(in.Org)
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}
@@ -222,7 +214,7 @@ func (s *session) manageProperty(ctx context.Context, in propertyInput) (string,
 }
 
 func (s *session) setProjectProperties(ctx context.Context, in projectPropertiesInput) (string, error) {
-	base, err := orgAPIPath(in.Org)
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}

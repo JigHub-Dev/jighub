@@ -93,10 +93,10 @@ func (w *auditSendWorker) Work(ctx context.Context, job *river.Job[AuditSendArgs
 // WithAuditStreams activa el envío continuo de la auditoría.
 func WithAuditStreams(s *auditstream.Service) Option { return func(o *options) { o.audit = s } }
 
-func registerAudit(workers *river.Workers, s *auditstream.Service) *river.PeriodicJob {
+func registerAudit(workers *river.Workers, gate *compuerta, s *auditstream.Service) *river.PeriodicJob {
 	river.AddWorker(workers, &auditTickWorker{s: s})
 	river.AddWorker(workers, &auditSendWorker{s: s})
 	return river.NewPeriodicJob(river.PeriodicInterval(auditEvery),
-		func() (river.JobArgs, *river.InsertOpts) { return AuditTickArgs{}, nil },
+		gate.pasada(AuditTickArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

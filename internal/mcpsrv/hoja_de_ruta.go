@@ -5,7 +5,6 @@ package mcpsrv
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -81,10 +80,11 @@ func (s *session) getRoadmap(ctx context.Context, in roadmapInput) (string, erro
 		}
 		path = base + "/roadmap"
 	} else {
-		if org == "." || org == ".." || strings.Contains(org, "/") {
-			return "", errors.New("«org» es el nombre de la organización")
+		base, err := orgPath(org)
+		if err != nil {
+			return "", err
 		}
-		path = "/api/v1/orgs/" + url.PathEscape(org) + "/roadmap"
+		path = base + "/roadmap"
 	}
 	var v roadmapSheet
 	if err := s.get(ctx, path, &v); err != nil {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -159,5 +160,15 @@ func TestOldJigdSaysItsVersion(t *testing.T) {
 	var je *Error
 	if !errors.As(err, &je) || je.Code != CodeOutdated || je.Op != "trunks" || err.Error() != "jigd es demasiado viejo para esta versión de jighub: no conoce la operación «trunks». Actualiza jigd a una versión de jig que entre y una cambios sin carpeta de trabajo." {
 		t.Fatalf("jigd viejo: %v", err)
+	}
+}
+
+// Un `cat` que deja de dar bytes antes del final no entrega el archivo a medias como entero.
+func TestReadFileSinAvance(t *testing.T) {
+	c := fakeJigd(t, func(op string, _ map[string]any) (any, *Error) {
+		return map[string]any{"tx": 1, "path": "a", "kind": "file", "size": 10, "content": "", "encoding": "utf8", "eof": false}, nil
+	})
+	if b, _, err := c.ReadFile(context.Background(), "p", 1, "a", 0); err == nil || !strings.Contains(err.Error(), "antes del final") {
+		t.Errorf("%q %v", b, err)
 	}
 }

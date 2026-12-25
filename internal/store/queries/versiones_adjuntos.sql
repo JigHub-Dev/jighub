@@ -5,6 +5,13 @@ LEFT JOIN release_downloads d ON d.release_id = a.release_id AND d.name = a.name
 WHERE a.release_id = $1
 ORDER BY lower(a.name);
 
+-- name: ListAttachmentsOfReleases :many
+SELECT a.*, COALESCE(d.count, 0)::bigint AS downloads
+FROM release_attachments a
+LEFT JOIN release_downloads d ON d.release_id = a.release_id AND d.name = a.name
+WHERE a.release_id = ANY(sqlc.arg(releases)::uuid[])
+ORDER BY a.release_id, lower(a.name);
+
 -- name: GetReleaseAttachmentByName :one
 SELECT a.*, COALESCE(d.count, 0)::bigint AS downloads
 FROM release_attachments a
@@ -46,6 +53,9 @@ ON CONFLICT (release_id, name) DO UPDATE SET count = release_downloads.count + 1
 
 -- name: ReleaseDownloadCounts :many
 SELECT name, count FROM release_downloads WHERE release_id = $1;
+
+-- name: DownloadCountsOfReleases :many
+SELECT release_id, name, count FROM release_downloads WHERE release_id = ANY(sqlc.arg(releases)::uuid[]);
 
 -- name: DeleteReleaseDownload :exec
 DELETE FROM release_downloads WHERE release_id = $1 AND name = $2;

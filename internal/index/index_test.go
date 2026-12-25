@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,5 +172,25 @@ func TestRefreshReplacesFirstAfterPush(t *testing.T) {
 	row, err := q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: 1})
 	if err != nil || row.Motive != "m" {
 		t.Fatalf("@1 = %q, %v", row.Motive, err)
+	}
+}
+
+// Un `log` que repite lo más nuevo en vez de seguir hacia atrás se corta y se dice.
+func TestRefreshSinAvance(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	q := store.New(pool)
+	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "acme", Name: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "jig", Name: "jig", JigdProject: "jig", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jd := fakeLogWith(t, 3, 0, func(_ int, rec map[string]any) { rec["tx"] = 3 })
+	if _, _, err := index.Refresh(ctx, q, jd, p); err == nil || !strings.Contains(err.Error(), "no avanza") {
+		t.Errorf("%v", err)
 	}
 }

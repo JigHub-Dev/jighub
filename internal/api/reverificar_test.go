@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
@@ -69,14 +70,18 @@ func (f *fixture) enviaTarde(path, token, body string, antes func()) *httptest.R
 	return w
 }
 
-func conPropuestas(t *testing.T) *fixture {
+func conPropuestas(t *testing.T, jd ...*jigd.Client) *fixture {
 	t.Helper()
 	f := setup(t)
 	cs := conv.New(f.pool, f.q)
 	svc := proposals.New(f.pool, f.q, &apiJig{}, cs, nil)
 	cs.Register(svc.Kind())
 	svc.SetAccess(authz.New(f.q))
-	f.a.SetTools(api.Tools{Conv: cs})
+	tools := api.Tools{Conv: cs}
+	if len(jd) > 0 {
+		tools.JD = jd[0]
+	}
+	f.a.SetTools(tools)
 	f.a.SetProposals(api.ProposalTools{Props: svc})
 	return f
 }

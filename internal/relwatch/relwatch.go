@@ -29,6 +29,7 @@ const (
 	MaxMarkers = 20  // en un proyecto
 	MaxTotal   = 200 // en la instalación (o la organización, con RLS)
 	perSweep   = 100 // proyectos por pasada
+	perRetry   = 200 // avisos pendientes por pasada
 	maxChanges = 10  // cambios que se nombran en un aviso
 )
 
@@ -218,17 +219,28 @@ func (s *Service) users(ctx context.Context, sql string, args ...any) ([]uuid.UU
 
 // ReleasePublished avisa de una versión a quien la esperaba, menos a except (el nombre de quien la creó).
 func (s *Service) ReleasePublished(ctx context.Context, p store.Project, tag, except string) error {
-	users, err := s.users(ctx, `SELECT w.user_id FROM release_watches w JOIN users u ON u.id = w.user_id
-		WHERE w.project_id = $1 AND w.marker = '' AND u.handle <> $2`, p.ID, except)
-	if err != nil || len(users) == 0 {
+	n := releaseNotice{project: p.ID, subject: "version " + tag, what: "Versión " + tag + " publicada en ", page: "/versiones/" + tag}
+	users, err := s.users(ctx, `INSERT INTO release_notices_pending (project_id, user_id, subject, what, page)
+		SELECT w.project_id, w.user_id, $3, $4, $5 FROM release_watches w JOIN users u ON u.id = w.user_id
+		WHERE w.project_id = $1 AND w.marker = '' AND u.handle <> $2
+		ON CONFLICT (user_id, project_id, subject) DO UPDATE SET tried_at = now()
+		RETURNING user_id`, p.ID, except, n.subject, n.what, n.page)
+	if err != nil {
 		return err
 	}
-	_, err = s.notify(ctx, p, users, notify.KindRelease, "version "+tag, "Versión "+tag+" publicada en ", "", "", "/versiones/"+tag)
-	return err
+	var failed []error
+	for _, user := range users {
+		n.user = user
+		failed = append(failed, s.deliver(ctx, p, n))
+	}
+	return errors.Join(failed...)
 }
 
-// Sweep mira los marcadores vigilados y avisa de lo que cambió. ctx tiene que ver todas las organizaciones.
+// Sweep repite los avisos pendientes, mira los marcadores vigilados y avisa de lo que cambió. ctx tiene que ver todas las organizaciones.
 func (s *Service) Sweep(ctx context.Context) error {
+	if err := errors.Join(s.retryFixes(ctx), s.retry(ctx)); err != nil {
+		slog.Warn("avisos de versión: quedan avisos pendientes", "error", err)
+	}
 	projects, err := s.users(ctx, `SELECT project_id FROM release_watches WHERE marker <> ''
 		GROUP BY project_id ORDER BY min(checked_at) LIMIT $1`, perSweep)
 	if err != nil {

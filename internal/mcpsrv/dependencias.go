@@ -471,7 +471,7 @@ func (s *session) orgDependencies(ctx context.Context, org string, in depsInput)
 }
 
 func (s *session) dependencies(ctx context.Context, in depsInput) (string, error) {
-	if org := strings.TrimSpace(in.Project); org != "" && !strings.Contains(org, "/") && !strings.ContainsAny(org, "?#%.") {
+	if org := strings.TrimSpace(in.Project); isOrgName(org) && !strings.Contains(org, ".") {
 		if in.Map || len(in.From) > 0 {
 			return s.orgDependencyMap(ctx, org, in)
 		}

@@ -3,12 +3,14 @@ package web_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
@@ -114,9 +116,11 @@ func TestAgentLimitsAreReadOnlyForTheAgent(t *testing.T) {
 type trunkLog struct {
 	records []jigd.Record
 	down    bool
+	reads   int
 }
 
 func (l *trunkLog) Log(_ context.Context, _ string, from, to uint64, limit int) (jigd.LogResult, error) {
+	l.reads++
 	if l.down {
 		return jigd.LogResult{}, errors.New("jig no contesta")
 	}
@@ -211,5 +215,64 @@ func TestAgentLimitsCountWhatTheIndexLacks(t *testing.T) {
 	}
 	if why := veto(robot); !strings.Contains(why, "tope de 2 cambios") {
 		t.Fatal("dos apartados tienen que parar: " + why)
+	}
+}
+
+// Con el índice al día no se pregunta a jig por cada proyecto en el que el agente puede entrar; al apartar sitio (Hold), sí.
+func TestAgentLimitsDoNotAskJigWhatTheIndexKnows(t *testing.T) {
+	const projects = 50
+	e := newEnv(t)
+	e.login(t)
+	ctx := context.Background()
+	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	expect(t, e.cpost(t, "/ajustes/agentes", url.Values{"handle": {"robot"}, "nombre": {"Robot"}}), http.StatusSeeOther)
+	robot, err := e.q.GetUserByHandle(ctx, "robot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.cpost(t, "/ajustes/agentes/robot/topes", url.Values{"por_hora": {"2"}}), http.StatusSeeOther)
+	var last store.Project
+	var scopes []string
+	for i := range projects {
+		name := fmt.Sprintf("muchos-%d", i)
+		if last, err = e.q.CreateProject(ctx, store.CreateProjectParams{OrgID: org.ID, Slug: name, Name: name, JigdProject: name, Visibility: authz.VisPrivate}); err != nil {
+			t.Fatal(err)
+		}
+		scopes = append(scopes, scope.Project(name, scope.Land))
+	}
+	now := time.Now()
+	log := &trunkLog{}
+	behind := map[uuid.UUID]bool{} // los proyectos cuyo índice no está al día
+	svc := &topesagente.Service{Q: e.q, Jig: log, IndexCurrent: func(p uuid.UUID) bool { return !behind[p] }}
+	if err := svc.Signed(ctx, tokens.Claims{Kind: "agent", Sub: "robot", UID: robot.ID.String(), Scope: strings.Join(scopes, " ")}); err != nil {
+		t.Fatal(err)
+	}
+	state := func() topesagente.State {
+		t.Helper()
+		svc.Forget(robot.ID)
+		log.reads = 0
+		st, err := svc.State(ctx, robot.ID, "robot", now.Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if state(); log.reads != 0 {
+		t.Fatalf("con el índice al día, %d lecturas a jig", log.reads)
+	}
+	// En el que va atrasado se sigue contando lo que solo sabe jig.
+	log.records = []jigd.Record{{Tx: 1, Agent: "robot", Kind: jigd.Kind{Type: "land"}, Files: 1, TimeUnixMs: now.UnixMilli()}}
+	behind[last.ID] = true
+	if st := state(); st.LastHour != 1 || log.reads != 2 { // su punta y lo que le falta
+		t.Fatalf("con uno atrasado: %d cambios, %d lecturas", st.LastHour, log.reads)
+	}
+	behind, log.records, log.reads = nil, nil, 0
+	release, why, err := svc.Hold(ctx, robot.ID, "robot", last.JigdProject)
+	if err != nil || why != "" {
+		t.Fatalf("cabe: %q %v", why, err)
+	}
+	release()
+	if log.reads != projects {
+		t.Fatalf("al apartar sitio se miran todos en jig: %d lecturas", log.reads)
 	}
 }

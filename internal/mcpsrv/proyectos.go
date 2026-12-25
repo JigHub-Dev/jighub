@@ -2,8 +2,6 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -59,8 +57,9 @@ func (t *text) nextSetup(can []string) {
 func (s *session) createProject(ctx context.Context, in createProjectInput) (string, error) {
 	org := strings.TrimSpace(in.Org)
 	// Va dentro de la ruta: un solo tramo.
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("org es el nombre de la organización, sin barras")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
 	body := map[string]any{"slug": in.Name, "name": in.Title, "description": in.Description, "visibility": in.Visibility}
 	if in.Language != "" {
@@ -84,7 +83,7 @@ func (s *session) createProject(ctx context.Context, in createProjectInput) (str
 		UploadCommand string `json:"upload_command"`
 		UploadNote    string `json:"upload_note"`
 	}
-	if err := s.post(ctx, "/api/v1/orgs/"+url.PathEscape(org)+"/projects/empty", body, &out); err != nil {
+	if err := s.post(ctx, base+"/projects/empty", body, &out); err != nil {
 		return "", err
 	}
 	t := &text{}

@@ -15,7 +15,7 @@ type orgEnvironmentsInput struct {
 }
 
 func (s *session) listOrgEnvironments(ctx context.Context, in orgEnvironmentsInput) (string, error) {
-	org, err := segment(in.Org, "org")
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}
@@ -31,7 +31,7 @@ func (s *session) listOrgEnvironments(ctx context.Context, in orgEnvironmentsInp
 		Locked           bool      `json:"locked"`
 		LockReason       string    `json:"lock_reason"`
 	}]
-	if err := s.get(ctx, withCursor("/api/v1/orgs/"+org+"/environments", in.Cursor), &pg); err != nil {
+	if err := s.get(ctx, withCursor(base+"/environments", in.Cursor), &pg); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)

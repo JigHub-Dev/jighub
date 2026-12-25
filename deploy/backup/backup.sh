@@ -1,8 +1,8 @@
 #!/bin/bash
 # Respaldos de jighub: PostgreSQL (pg_dump), almacén de jigd (`jig backup`, consistente sin parar jigd), datos de jighub
 # (secret.key y claves) y archivos S3 (RustFS local). Cada respaldo es una carpeta autónoma con MANIFEST.sha256.
-# Lo que no cambió desde el respaldo anterior (blobs de jigd, versiones publicadas, paquetes, S3) se guarda una sola vez: es un
-# enlace duro al mismo archivo. Cada carpeta sigue entera y se restaura, se copia o se borra sola. Un enlace duro no protege de un
+# Lo que no cambió desde el respaldo anterior (tablas de la base, blobs de jigd, versiones publicadas, paquetes, archivos de
+# ejecuciones, S3) se guarda una sola vez: es un enlace duro al mismo archivo. Cada carpeta sigue entera y se restaura, se copia o se borra sola. Un enlace duro no protege de un
 # archivo dañado en el disco: lo comparten las copias que lo tienen (la de otra máquina, no). Nada escribe
 # encima de un archivo de un respaldo.
 #   backup.sh loop       espera a BACKUP_HORA (UTC, por omisión 03:17) y respalda cada día; el comando por omisión del contenedor
@@ -34,7 +34,8 @@
 #   expone los dos primeros como jighub_backup_last_*_timestamp_seconds; además last_success se copia a BACKUP_DIR).
 # Para rehacer la instalación en otra máquina (opcionales; los pone deploy/linux/jighub-servidor.sh):
 #   BACKUP_INFO (líneas que se añaden a INFO.txt: las versiones de jighub y jig), BACKUP_AJUSTES (contenido de ajustes.env: los
-#   ajustes SIN secretos) y JIGHUB_DESCARGAS (carpeta del instalador de jig publicado, que va como descargas.tar).
+#   ajustes SIN secretos) y JIGHUB_DESCARGAS (carpeta del instalador de jig publicado, que va archivo a archivo en
+#   descargas/: cada versión publicada se guarda una sola vez).
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
@@ -124,6 +125,38 @@ compartir() {
   done <"$lista"
   rm -f "$lista"
 }
+# compartir_por_contenido <carpeta> <referencia>: cada archivo de «carpeta» igual a alguno de «referencia», se llame como se
+# llame, pasa a ser un enlace a él. Para el volcado, que numera cada tabla por objeto y la renombra al migrar, y para los paquetes
+# del instalador que además son adjuntos de una versión.
+compartir_por_contenido() {
+  [ -d "$1" ] && [ -d "$2" ] || return 0
+  python3 -I - "$1" "$2" <<'PY'
+import filecmp, os, sys
+
+carpeta, referencia = sys.argv[1:]
+
+
+def archivos(d):
+    for raiz, _, nombres in os.walk(d):
+        for n in nombres:
+            p = os.path.join(raiz, n)
+            if not os.path.islink(p):
+                yield p, os.path.getsize(p)
+
+
+por_tam = {}
+for p, tam in archivos(referencia):
+    por_tam.setdefault(tam, []).append(p)
+for p, tam in archivos(carpeta):
+    for otro in por_tam.get(tam, []):
+        if os.path.samefile(otro, p):
+            break
+        if filecmp.cmp(otro, p, shallow=False):
+            os.link(otro, p + ".enlace")
+            os.replace(p + ".enlace", p)
+            break
+PY
+}
 # copiar_compartiendo <origen> <destino> <anterior>: como «cp -Rp», pero lo que no cambió ni se escribe: es un enlace al de la copia
 # anterior. Sin «packages/tmp», que son subidas a medias.
 copiar_compartiendo() {
@@ -133,7 +166,7 @@ copiar_compartiendo() {
   (cd "$origen" && find . -path ./tmp -prune -o -type f -print0) >"$lista" || { rm -f "$lista"; return 1; }
   while IFS= read -r -d '' f; do
     f=${f#./}
-    mkdir -p "$destino/$(dirname "$f")" || { rm -f "$lista"; return 1; }
+    [[ $f != */* ]] || [ -d "$destino/${f%/*}" ] || mkdir -p "$destino/${f%/*}" || { rm -f "$lista"; return 1; }
     if [ -f "$anterior/$f" ] && cmp -s "$anterior/$f" "$origen/$f"; then
       ln "$anterior/$f" "$destino/$f" || { rm -f "$lista"; return 1; }
     else # lo que se borró mientras tanto no se copia
@@ -234,7 +267,7 @@ estimar_kb() {
   ultima=$(buenas | tail -n 1)
   [ -n "$ultima" ] || { echo "$origen"; return 0; }
   total=$(kb_de "$ultima")
-  for d in "$ultima/jigd" "$ultima/jighub-archivos"; do [ ! -d "$d" ] || comparte=$((comparte + $(kb_de "$d"))); done
+  for d in "$ultima/jigd" "$ultima/jighub-archivos" "$ultima/descargas"; do [ ! -d "$d" ] || comparte=$((comparte + $(kb_de "$d"))); done
   nuevo=$((origen - total))
   [ "$nuevo" -gt 0 ] || nuevo=0
   echo $((nuevo + (total - comparte) * 11 / 10 + $(mayor_proyecto_kb)))
@@ -346,7 +379,8 @@ copiar() {
   fi
 
   log "PostgreSQL → jighub.pgdump"
-  pg_dump --format=custom --compress=6 --no-owner --file="$dir.partial/jighub.pgdump" || { log "FALLÓ pg_dump"; return 1; }
+  # Un archivo por tabla, para que las que no cambiaron se compartan; zstd gasta mucha menos CPU que gzip.
+  pg_dump --format=directory --compress=zstd:3 --no-owner --file="$dir.partial/jighub.pgdump" || { log "FALLÓ pg_dump"; return 1; }
   pg_restore --list "$dir.partial/jighub.pgdump" >/dev/null || { log "FALLÓ: el volcado no se puede leer"; return 1; }   # que el archivo se pueda leer
 
   # `jig backup` exige un hogar con projects/ (un jigd recién instalado, sin proyectos, aún no lo tiene).
@@ -359,17 +393,17 @@ copiar() {
 
   if [ -d "$JIGHUB_DATA" ]; then
     log "datos de jighub → jighub-data.tar.gz (sin la caché de árboles, que se reconstruye, ni las exportaciones e importaciones de issues, que caducan)"
-    tar -C "$JIGHUB_DATA" --exclude='./pedir-respaldo*' --exclude=./trees --exclude=./recepcion --exclude=./exportaciones --exclude=./importaciones-issues --exclude=./releases --exclude=./packages -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
+    tar -C "$JIGHUB_DATA" --exclude='./pedir-respaldo*' --exclude=./trees --exclude=./recepcion --exclude=./exportaciones --exclude=./importaciones-issues --exclude=./releases --exclude=./packages --exclude=./runs --exclude=./subidas -czf "$dir.partial/jighub-data.tar.gz" . || { log "FALLÓ tar de los datos de jighub"; return 1; }
     # Lo grande que no cambia una vez escrito va archivo a archivo, fuera del tar, para compartirse entre respaldos.
-    for sub in releases packages; do
+    for sub in releases packages runs; do
       [ ! -d "$JIGHUB_DATA/$sub" ] || copiar_compartiendo "$JIGHUB_DATA/$sub" "$dir.partial/jighub-archivos/$sub" "$anterior/jighub-archivos/$sub" ||
         { log "FALLÓ copiar $sub"; return 1; }
     done
   fi
 
   if [ -f "${JIGHUB_DESCARGAS:-}/install.sh" ]; then
-    log "instalador de jig publicado → descargas.tar"
-    tar -C "$JIGHUB_DESCARGAS" -cf "$dir.partial/descargas.tar" . || { log "FALLÓ tar del instalador publicado"; return 1; }
+    log "instalador de jig publicado → descargas/"
+    copiar_compartiendo "$JIGHUB_DESCARGAS" "$dir.partial/descargas" "$anterior/descargas" || { log "FALLÓ copiar el instalador publicado"; return 1; }
   fi
   if [ -n "${BACKUP_AJUSTES:-}" ]; then
     printf '%s\n' "$BACKUP_AJUSTES" >"$dir.partial/ajustes.env" || { log "FALLÓ ajustes.env"; return 1; }
@@ -381,7 +415,8 @@ copiar() {
     rclone sync --quiet "s3:${S3_BUCKET:-jighub}" "$dir.partial/s3" >&2 || { log "FALLÓ rclone sync de S3"; return 1; }
   fi
 
-  compartir "$dir.partial" "$anterior" || { log "FALLÓ compartir con el respaldo anterior"; return 1; }
+  compartir "$dir.partial" "$anterior" && compartir_por_contenido "$dir.partial/jighub.pgdump" "$anterior/jighub.pgdump" &&
+    compartir_por_contenido "$dir.partial/descargas" "$dir.partial/jighub-archivos/releases" || { log "FALLÓ compartir con el respaldo anterior"; return 1; }
 
   {
     echo "jighub-backup 1"

@@ -139,7 +139,7 @@ type completedProject struct {
 
 // orgProjectsNamed pide los proyectos de una organización cuyo nombre lleva value; sin organización que valga, ninguno.
 func (s *session) orgProjectsNamed(ctx context.Context, org, value string) (d page[completedProject], err error) {
-	if _, bad := projectPath(org + "/x"); bad != nil || strings.Contains(org, "/") {
+	if !isOrgName(org) {
 		return d, nil
 	}
 	q := url.Values{"limit": {strconv.Itoa(completionMax)}}

@@ -120,7 +120,7 @@ func (s *Server) depsVM(ctx context.Context, ref vbase.ProjectRef, u *store.User
 	// Dónde se declara cada uno: los manifiestos se leen ahora. Si jig no contesta, la página sale sin ese dato.
 	var declared []deps.Declared
 	if s.jd != nil {
-		if declared, vm.Partial, err = s.deps.Manifests(rls.WithOrg(ctx, ref.Project.OrgID), s.jd, ref.Project); err != nil {
+		if declared, vm.Partial, err = s.deps.Manifests(rls.WithOrg(ctx, ref.Project.OrgID), s.fijas(ref.Project), ref.Project); err != nil {
 			slog.WarnContext(ctx, "dependencias: no se pudieron leer los manifiestos", "proyecto", ref.Project.Slug, "error", err)
 			declared, vm.Partial = nil, true
 		}

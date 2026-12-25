@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -716,8 +717,9 @@ func TestDescargaHeadNoRecorreElArbol(t *testing.T) {
 		}
 		g := e.get(t, u)
 		for _, name := range []string{"Content-Type", "Content-Disposition", "Content-Security-Policy", "X-Content-Type-Options", "Cache-Control", "ETag"} {
-			if h.Header().Get(name) != g.Header().Get(name) {
-				t.Errorf("%s: %s es %q en HEAD y %q en GET", u, name, h.Header().Get(name), g.Header().Get(name))
+			// la suma sale con la política de las páginas, cuyo nonce es de cada petición
+			if hv, gv := sinNonce(h.Header().Get(name)), sinNonce(g.Header().Get(name)); hv != gv {
+				t.Errorf("%s: %s es %q en HEAD y %q en GET", u, name, hv, gv)
 			}
 		}
 		if strings.HasSuffix(u, ".sha256") && h.Header().Get("Content-Length") != strconv.Itoa(g.Body.Len()) {
@@ -732,6 +734,10 @@ func TestDescargaHeadNoRecorreElArbol(t *testing.T) {
 		}
 	}
 }
+
+var nonceDeCSP = regexp.MustCompile(`'nonce-[^']*'`)
+
+func sinNonce(v string) string { return nonceDeCSP.ReplaceAllString(v, "'nonce'") }
 
 // pideArboles baja url y dice cuántas carpetas listó jig para servirla.
 func pideArboles(t *testing.T, e *env, d *dlJigd, url string) (*httptest.ResponseRecorder, int64) {

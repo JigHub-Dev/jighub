@@ -23,12 +23,11 @@ func (NotesArgs) InsertOpts() river.InsertOpts { return periodicOpts(QueueCode) 
 
 type notesWorker struct {
 	periodicDefaults[NotesArgs]
-	pool *pgxpool.Pool
-	jd   *jigd.Client
+	notes *index.Notes
 }
 
 func (w *notesWorker) Work(ctx context.Context, _ *river.Job[NotesArgs]) error {
-	n, err := index.RefreshNotes(ctx, w.pool, w.jd)
+	n, err := w.notes.Refresh(ctx)
 	if n > 0 {
 		slog.Info("notas de los cambios guardadas", "cambios", n)
 	}
@@ -36,7 +35,7 @@ func (w *notesWorker) Work(ctx context.Context, _ *river.Job[NotesArgs]) error {
 }
 
 func registerNotes(workers *river.Workers, pool *pgxpool.Pool, jd *jigd.Client) *river.PeriodicJob {
-	river.AddWorker(workers, &notesWorker{pool: pool, jd: jd})
+	river.AddWorker(workers, &notesWorker{notes: &index.Notes{Pool: pool, JD: jd}})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
 		func() (river.JobArgs, *river.InsertOpts) { return NotesArgs{}, nil }, nil)
 }

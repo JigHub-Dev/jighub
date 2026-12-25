@@ -57,9 +57,9 @@ func (w *retireAccessWorker) Work(ctx context.Context, _ *river.Job[RetireAccess
 // WithAccessExpiry activa la retirada de los accesos vencidos.
 func WithAccessExpiry(a AccessExpirer) Option { return func(o *options) { o.access = a } }
 
-func registerAccessExpiry(workers *river.Workers, a AccessExpirer, l LimitAnnouncer) *river.PeriodicJob {
+func registerAccessExpiry(workers *river.Workers, gate *compuerta, a AccessExpirer, l LimitAnnouncer) *river.PeriodicJob {
 	river.AddWorker(workers, &retireAccessWorker{accounts: a, limits: l})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return RetireAccessArgs{}, nil },
+		gate.pasada(RetireAccessArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

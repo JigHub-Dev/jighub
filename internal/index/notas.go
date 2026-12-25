@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -35,35 +36,106 @@ type pendingNotes struct {
 	Tx      int64
 }
 
-// RefreshNotes guarda las notas de los cambios que las tienen y aún no están. La pasada se reparte entre los proyectos, de cada
-// uno los más nuevos primero: lo que a uno le falte no deja sin sitio a los demás. Dice cuántos miró.
-func RefreshNotes(ctx context.Context, pool *pgxpool.Pool, jd Shower) (int, error) {
+// notesReview es cada cuánto se vuelven a mirar todos los cambios, también los de antes de donde quedó cada proyecto.
+const notesReview = 6 * time.Hour
+
+// Notes guarda las notas de los cambios. Recuerda hasta dónde está completo cada proyecto, para no cruzar toda la historia en
+// cada pasada: solo se miran los que avanzaron desde entonces.
+type Notes struct {
+	Pool *pgxpool.Pool
+	JD   Shower
+
+	done map[uuid.UUID]int64 // hasta qué cambio indexado no falta ninguna
+	full time.Time           // cuándo se empezó a recordar
+}
+
+// Refresh es una pasada: RefreshNotes de los proyectos con algo nuevo. No se llama dos veces a la vez.
+func (n *Notes) Refresh(ctx context.Context) (int, error) {
+	if time.Since(n.full) >= notesReview {
+		n.done, n.full = map[uuid.UUID]int64{}, time.Now()
+	}
+	rows, err := n.Pool.Query(ctx, `SELECT s.project_id, s.indexed_tip FROM trunk_index_state s JOIN projects p ON p.id = s.project_id
+		WHERE p.jigd_doubt_ms IS NULL AND p.jigd_unlinked_name IS NULL`)
+	if err != nil {
+		return 0, err
+	}
+	type tip struct {
+		Project uuid.UUID
+		Tx      int64
+	}
+	tips, err := pgx.CollectRows(rows, pgx.RowToStructByPos[tip])
+	if err != nil {
+		return 0, err
+	}
+	var ids []uuid.UUID
+	var since []int64
+	kept := map[uuid.UUID]int64{} // lo de un proyecto que ya no está, o en duda, se olvida
+	for _, t := range tips {
+		done, ok := n.done[t.Project]
+		if ok {
+			kept[t.Project] = done
+		}
+		if ok && done == t.Tx {
+			continue
+		}
+		if done > t.Tx { // el índice se rehízo
+			done = 0
+		}
+		ids, since = append(ids, t.Project), append(since, done)
+	}
+	n.done = kept
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	left, saved, err := refreshNotes(ctx, n.Pool, n.JD, ids, since)
+	if err != nil || len(left) >= notesBatch { // puede faltar algo de cualquiera: la próxima vuelve a mirar desde donde estaba
+		return saved, err
+	}
+	for _, t := range tips {
+		if !left[t.Project] {
+			n.done[t.Project] = t.Tx
+		}
+	}
+	return saved, nil
+}
+
+// refreshNotes guarda las notas que faltan de esos proyectos, en los cambios posteriores a since. La pasada se reparte entre los
+// proyectos, de cada uno los más nuevos primero: lo que a uno le falte no deja sin sitio a los demás. left son aquellos
+// a los que puede quedarles alguna; done, cuántas guardó.
+func refreshNotes(ctx context.Context, pool *pgxpool.Pool, jd Shower, ids []uuid.UUID, since []int64) (left map[uuid.UUID]bool, done int, err error) {
 	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	// Un proyecto en duda o desenlazado no se mira: su nombre de jig puede ser hoy otro.
 	rows, err := pool.Query(ctx, `SELECT project_id, jigd_project, tx FROM (
 		SELECT i.project_id, p.jigd_project, i.tx, row_number() OVER (PARTITION BY i.project_id ORDER BY i.tx DESC) AS turno
-		FROM trunk_index i JOIN projects p ON p.id = i.project_id
+		FROM unnest($2::uuid[], $3::bigint[]) AS d(id, desde) JOIN projects p ON p.id = d.id JOIN trunk_index i ON i.project_id = p.id AND i.tx > d.desde
 		WHERE i.has_notes AND p.jigd_doubt_ms IS NULL AND p.jigd_unlinked_name IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM trunk_notes n WHERE n.project_id = i.project_id AND n.tx = i.tx)
-		) pendientes ORDER BY turno, tx DESC LIMIT $1`, notesBatch)
+		) pendientes ORDER BY turno, tx DESC LIMIT $1`, notesBatch, ids, since)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	pending, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pendingNotes])
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	done, fails := 0, map[uuid.UUID]int{}
+	left = map[uuid.UUID]bool{}
+	if len(pending) == notesBatch { // con la tanda llena, a cualquiera de los que salen
+		for _, p := range pending {
+			left[p.Project] = true
+		}
+	}
+	fails := map[uuid.UUID]int{}
 	for _, p := range pending {
 		if err := ctx.Err(); err != nil {
-			return done, err
+			return left, done, err
 		}
-		if fails[p.Project] >= notesFails {
+		if fails[p.Project] >= notesFails { // ya está en left
 			continue
 		}
 		show, err := jd.Show(ctx, p.Jig, uint64(p.Tx))
 		if err != nil && !jigd.IsNotFound(err) {
 			fails[p.Project]++
+			left[p.Project] = true
 			slog.Warn("notas de los cambios: no se pudo leer", "proyecto", p.Project, "cambio", p.Tx, "error", err)
 			continue
 		}
@@ -73,11 +145,11 @@ func RefreshNotes(ctx context.Context, pool *pgxpool.Pool, jd Shower) (int, erro
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO trunk_notes (project_id, tx, notes) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
 			p.Project, p.Tx, text); err != nil {
-			return done, err
+			return left, done, err
 		}
 		done++
 	}
-	return done, nil
+	return left, done, nil
 }
 
 // SearchableNotes es lo que se guarda de unas notas: con las claves reconocidas tapadas (así buscar una no la encuentra), sin lo

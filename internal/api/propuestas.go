@@ -443,26 +443,18 @@ func (a *API) propList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	// Se lee tanda a tanda y solo hasta tener la página: desde la del cursor, que paginate busca, y una de más.
-	filter := proposals.ListFilter{State: state, Author: r.URL.Query().Get("author"), Q: r.URL.Query().Get("q"), Me: c.actor.Handle, Limit: 100}
-	var items []proposals.Proposal
-	found := cursor == ""
-	for filter.Page = 1; len(items) <= limit+1; filter.Page++ {
-		batch, err := a.prop.Props.ListBatch(r.Context(), p, filter)
-		if err != nil {
-			a.failProp(w, err)
-			return
-		}
-		for _, it := range batch {
-			if found = found || strconv.Itoa(it.Number) == cursor; found {
-				items = append(items, it)
-			}
-		}
-		if len(batch) < filter.Limit {
-			break
-		}
+	// Una de más dice si queda otra página.
+	filter := proposals.ListFilter{State: state, Author: r.URL.Query().Get("author"), Q: r.URL.Query().Get("q"), Me: c.actor.Handle}
+	items, err := a.prop.Props.ListAfter(r.Context(), p, filter, cursor, limit+1)
+	if errors.Is(err, proposals.ErrCursor) {
+		fail(w, http.StatusBadRequest, "invalid_cursor", "El cursor no es válido: pide la lista desde el principio.")
+		return
+	} else if err != nil {
+		a.failProp(w, err)
+		return
 	}
-	items = items[:min(len(items), limit+2)]
+	more := len(items) > limit
+	items = items[:min(len(items), limit)]
 	out := make([]propJSON, 0, len(items))
 	member := a.member(r.Context(), c, p)
 	waiting, err := a.prop.Props.AutoMergesOf(r.Context(), p, items)
@@ -476,19 +468,18 @@ func (a *API) propList(w http.ResponseWriter, r *http.Request, c caller) {
 		j.AutoMergePending = waiting[it.ID]
 		out = append(out, j)
 	}
-	if pg, good := paginate(w, r, out, func(p propJSON) string { return strconv.Itoa(p.Number) }, seqKey); good {
-		byNumber := make(map[int]proposals.Proposal, len(items))
-		for _, it := range items {
-			byNumber[it.Number] = it
-		}
-		page, views := make([]proposals.Proposal, 0, len(pg.Data)), map[uuid.UUID]*propJSON{}
-		for i := range pg.Data {
-			it := byNumber[pg.Data[i].Number]
-			page, views[it.ID] = append(page, it), &pg.Data[i]
-		}
-		a.propMarks(r.Context(), p, page, views) // solo las de la página
-		ok(w, pg)
+	pg := Page[propJSON]{Data: out}
+	if more {
+		next := encodeCursor(proposals.CursorOf(filter, items[len(items)-1]))
+		pg.NextCursor = &next
+		setNextLink(w, r, next)
 	}
+	views := make(map[uuid.UUID]*propJSON, len(items))
+	for i := range pg.Data {
+		views[items[i].ID] = &pg.Data[i]
+	}
+	a.propMarks(r.Context(), p, items, views)
+	ok(w, pg)
 }
 
 func (a *API) propFor(w http.ResponseWriter, r *http.Request, c caller) (propJSON, proposals.Proposal, bool) {

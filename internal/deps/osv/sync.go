@@ -37,8 +37,8 @@ const (
 	// se ve, y llenarlo tumba PostgreSQL entero.
 	defaultDBMaxBytes = 2 << 30
 	// syncMemory es lo que se aparta en tope.Heavy mientras se ingiere: el directorio del zip de npm (cientos de miles de
-	// entradas), una entrada grande y una tanda de filas.
-	syncMemory      = 128 << 20
+	// entradas), una entrada grande, una tanda de filas y las claves (nombre e id) de todo lo que trae.
+	syncMemory      = 160 << 20
 	downloadTimeout = 15 * time.Minute
 	// minFree es lo que tiene que quedar libre, además de la descarga, para escribirla: la ingesta hace crecer la base y su
 	// registro de escritura (medido: hasta 1,3 GB con la base completa) y, sin sitio para él, PostgreSQL se cae entero.
@@ -120,7 +120,8 @@ func (s *Syncer) SyncStale(ctx context.Context, maxAge time.Duration) error {
 	return errors.Join(errs...)
 }
 
-// Sync descarga un ecosistema y sustituye lo que había en una sola transacción: o entra entero o no cambia nada.
+// Sync descarga un ecosistema y deja lo guardado igual que la descarga, en una sola transacción: o entra entero o no cambia
+// nada. Solo se escriben las filas que cambiaron.
 func (s *Syncer) Sync(ctx context.Context, ecosystem string) error {
 	budget, err := s.budget(ctx, ecosystem)
 	if err != nil {
@@ -336,15 +337,14 @@ func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, 
 	if err := q.LockOSVEcosystem(ctx, ecosystem); err != nil {
 		return 0, err
 	}
-	if err := q.DeleteOSVAffected(ctx, ecosystem); err != nil {
-		return 0, err
-	}
 	var (
 		batch                        []row
 		pending, stored, unzipped    int64
 		entries, records, unreadable int
 		buf                          bytes.Buffer
+		names, ids                   []string // todo lo que trae la descarga: lo demás se quita
 	)
+	seen := map[[2]string]bool{}
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -358,7 +358,7 @@ func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, 
 		}
 		entries += len(batch)
 		batch, pending = batch[:0], 0
-		return q.InsertOSVAffected(ctx, store.InsertOSVAffectedParams{Ecosystem: ecosystem, Entries: data})
+		return q.UpsertOSVAffected(ctx, store.UpsertOSVAffectedParams{Ecosystem: ecosystem, Entries: data})
 	}
 	for _, f := range zr.File {
 		if !strings.HasSuffix(f.Name, ".json") {
@@ -384,6 +384,12 @@ func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, 
 			continue
 		}
 		for _, r := range rowsOf(ecosystem, &rec) {
+			key := [2]string{r.Name, r.ID}
+			if seen[key] { // repetido en la descarga: vale el primero
+				continue
+			}
+			seen[key] = true
+			names, ids = append(names, r.Name), append(ids, r.ID)
 			batch = append(batch, r)
 			pending += r.size()
 			stored += r.size()
@@ -403,6 +409,9 @@ func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, 
 	// Vacío o mayormente ilegible es una descarga mala o un formato nuevo: se queda lo anterior.
 	if entries == 0 || unreadable > max(20, records/20) {
 		return 0, fmt.Errorf("descarga sin usar: %d filas y %d registros ilegibles de %d", entries, unreadable, records)
+	}
+	if err := q.DeleteOSVStale(ctx, store.DeleteOSVStaleParams{Ecosystem: ecosystem, Names: names, Ids: ids}); err != nil {
+		return 0, err
 	}
 	if err := q.SetOSVSync(ctx, store.SetOSVSyncParams{Ecosystem: ecosystem, Entries: int32(entries), Bytes: stored}); err != nil {
 		return 0, err

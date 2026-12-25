@@ -269,23 +269,37 @@ func (s *Supervisor) stopClientWithin(soft time.Duration) (ok bool) {
 // Una cola ByAttempts aplaza trabajos a propósito y espera con puestos libres: está atascada solo si además no se intentó
 // ninguno de los suyos desde hace `after`. Reiniciar River cancela lo que corre en todas las colas.
 func StallProbe(pool *pgxpool.Pool, limits []QueueLimit, after time.Duration) func(ctx context.Context) (bool, error) {
-	const q = `SELECT
-  (SELECT count(*) FROM river_job WHERE queue = $1 AND state = 'available' AND scheduled_at < now() - make_interval(secs => $2::float8)),
-  (SELECT count(*) FROM river_job WHERE queue = $1 AND state = 'running' AND attempted_at > now() - make_interval(secs => $3::float8)),
-  EXISTS (SELECT 1 FROM river_queue WHERE name = $1 AND paused_at IS NOT NULL),
-  $4::boolean AND EXISTS (SELECT 1 FROM river_job WHERE queue = $1 AND attempted_at > now() - make_interval(secs => $2::float8))`
+	// Una consulta para todas las colas, y solo las que tienen algo esperando: con la cola sana no sale ninguna.
+	const q = `SELECT l.cola, e.n,
+  (SELECT count(*) FROM river_job WHERE queue = l.cola AND state = 'running' AND attempted_at > now() - make_interval(secs => l.ventana)),
+  EXISTS (SELECT 1 FROM river_queue WHERE name = l.cola AND paused_at IS NOT NULL),
+  l.intentos AND EXISTS (SELECT 1 FROM river_job WHERE queue = l.cola AND attempted_at > now() - make_interval(secs => $1::float8))
+FROM unnest($2::text[], $3::float8[], $4::boolean[]) AS l(cola, ventana, intentos)
+CROSS JOIN LATERAL (SELECT count(*) AS n FROM river_job WHERE queue = l.cola AND state = 'available' AND scheduled_at < now() - make_interval(secs => $1::float8)) e
+WHERE e.n > 0`
+	names, windows, attempts, workers := []string{}, []float64{}, []bool{}, map[string]int{}
+	for _, l := range limits {
+		names, windows, attempts = append(names, l.Name), append(windows, l.RunningWindow.Seconds()), append(attempts, l.ByAttempts)
+		workers[l.Name] = l.MaxWorkers
+	}
 	return func(ctx context.Context) (bool, error) {
-		for _, l := range limits {
+		rows, err := pool.Query(ctx, q, after.Seconds(), names, windows, attempts)
+		if err != nil {
+			return false, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
 			var waiting, running int64
 			var paused, advancing bool
-			if err := pool.QueryRow(ctx, q, l.Name, after.Seconds(), l.RunningWindow.Seconds(), l.ByAttempts).Scan(&waiting, &running, &paused, &advancing); err != nil {
+			if err := rows.Scan(&name, &waiting, &running, &paused, &advancing); err != nil {
 				return false, err
 			}
-			if !advancing && stalledQueue(waiting, running, l.MaxWorkers, paused) {
+			if !advancing && stalledQueue(waiting, running, workers[name], paused) {
 				return true, nil
 			}
 		}
-		return false, nil
+		return false, rows.Err()
 	}
 }
 

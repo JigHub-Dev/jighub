@@ -294,7 +294,11 @@ func (s *session) wikiRead(ctx context.Context, in wikiReadInput) (string, error
 	}
 	t.close()
 	if to < len(body) {
-		t.line("Faltan %d caracteres: sigue con offset=%d.", len(body)-to, to)
+		if name := strings.TrimSpace(in.Section); name != "" {
+			t.line("Faltan %d caracteres del apartado: sigue con section=%q y offset=%d (offset cuenta dentro del apartado).", len(body)-to, t.inline(name, 120), to)
+		} else {
+			t.line("Faltan %d caracteres: sigue con offset=%d.", len(body)-to, to)
+		}
 	}
 	return t.finish(), nil
 }

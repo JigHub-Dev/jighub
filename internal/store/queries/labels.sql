@@ -26,7 +26,7 @@ DELETE FROM label_applications WHERE label_id = $1 AND project_id = $2 AND subje
 SELECT a.subject_key, l.id, l.org_id, l.project_id, l.name, l.color, l.description, l.created_at
 FROM label_applications a JOIN labels l ON l.id = a.label_id
 WHERE a.project_id = $1 AND a.subject_kind = $2 AND a.subject_key = ANY($3::text[])
-ORDER BY lower(l.name);
+ORDER BY lower(l.name), l.id;
 
 -- name: SubjectKeysWithLabels :many
 SELECT subject_key FROM label_applications

@@ -85,3 +85,27 @@ func TestAPICambiarPaginaDeOrganizacion(t *testing.T) {
 		t.Errorf("con el responsable sin ser dueño: %d", code)
 	}
 }
+
+// Si falla la escritura del resto de la página, el nombre tampoco cambia.
+func TestAPIPaginaDeOrganizacionEntraEntera(t *testing.T) {
+	f := setup(t)
+	f.a = api.New(api.Deps{Q: f.q, Authz: authz.New(f.q), Tokens: f.tok, Accounts: f.acc, BaseURL: "https://hub.example.com"})
+	f.h = f.a
+	f.withCommunity()
+	ctx := context.Background()
+	if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.ana.ID, Role: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `CREATE FUNCTION falla_prueba() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''falla''; END';
+		CREATE TRIGGER falla_prueba BEFORE INSERT ON org_links FOR EACH ROW EXECUTE FUNCTION falla_prueba()`); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := f.send("PATCH", "/api/v1/orgs/acme/profile", f.token(t, f.ana, f.ana, authz.OrgProfile),
+		`{"name":"Acme Norte","links":[{"label":"Guía","url":"https://example.org/g"}]}`)
+	if code != 500 {
+		t.Fatalf("la escritura que falla: %d", code)
+	}
+	if got, err := f.q.GetOrg(ctx, f.org.ID); err != nil || got.Name != "Acme" {
+		t.Errorf("el nombre cambió a medias: %q %v", got.Name, err)
+	}
+}

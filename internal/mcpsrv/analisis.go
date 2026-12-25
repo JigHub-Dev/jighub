@@ -67,7 +67,7 @@ type analysisFile struct {
 }
 
 func (s *session) analysisResults(ctx context.Context, in analysisInput) (string, error) {
-	if org := strings.TrimSpace(in.Project); org != "" && !strings.Contains(org, "/") && !strings.ContainsAny(org, "?#%.") {
+	if org := strings.TrimSpace(in.Project); isOrgName(org) && !strings.Contains(org, ".") {
 		return s.orgFindings(ctx, org, in)
 	}
 	base, err := projectPath(in.Project)

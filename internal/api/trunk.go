@@ -978,7 +978,11 @@ func (a *API) changeDiff(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !stat && a.t.JD != nil {
-		text := a.symbolService().HunkContext(r.Context(), p, tx)
+		svc := a.symbolService()
+		if a.fixed != nil {
+			svc.Contents = a.fixed(p)
+		}
+		text := svc.HunkContext(r.Context(), p, tx)
 		for i := range d.Files {
 			d.Files[i].Diff = text(d.Files[i])
 		}

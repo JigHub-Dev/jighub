@@ -46,10 +46,11 @@ func registerIssueTypes(srv *mcp.Server, s *session) {
 
 // issueTypesBase es la ruta de los tipos de una organización y, con kind, la de uno.
 func issueTypesBase(org, kind string) (string, error) {
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	path := "/api/v1/orgs/" + url.PathEscape(org) + "/issue-types"
+	path := base + "/issue-types"
 	if kind == "" {
 		return path, nil
 	}

@@ -36,5 +36,5 @@ func (s *session) orgContributions(ctx context.Context, in orgContributionsInput
 			q.Set(name, v)
 		}
 	}
-	return s.cuttableFile(ctx, base+"/contributions?"+q.Encode(), accessCSVMax, "el informe", "pide menos días o un proyecto")
+	return s.foreignFile(ctx, base+"/contributions?"+q.Encode(), accessCSVMax, "el informe", "pide menos días o un proyecto")
 }

@@ -14,6 +14,7 @@ const (
 	masked       = "***"
 	minMaskLine  = 6  // una línea de un secreto de varias más corta que esto («{», «  },») taparía medio registro
 	base64Column = 76 // donde parte sus líneas la orden `base64`
+	minCutPiece  = 3  // lo más corto de un valor partido entre dos trozos que se tapa
 )
 
 // Masker tapa los valores de unos secretos. El nulo y el vacío no tapan nada.
@@ -82,6 +83,46 @@ func (m *Masker) Mask(data []byte) []byte {
 	if m == nil {
 		return data
 	}
+	return cover(data, m.found(data))
+}
+
+// MaskChunk es Mask sobre un trozo de un registro que llega por partes y puede venir cortado a mitad de línea: además de las
+// apariciones enteras tapa el principio de un valor con el que acaba el trozo y, si sigue una línea empezada (midLine), el
+// final con el que empieza. No retiene nada: cada trozo se enseña en cuanto llega.
+func (m *Masker) MaskChunk(data []byte, midLine bool) []byte {
+	if m == nil || len(data) == 0 {
+		return data
+	}
+	spans := m.found(data)
+	cutEnd := data[len(data)-1] != '\n'
+	line := bytes.TrimRight(data, "\r\n")
+	for _, p := range m.patterns {
+		if cutEnd { // el valor sigue en el trozo siguiente
+			for i := max(0, len(data)-len(p)+1); i <= len(data)-minCutPiece; i++ {
+				if bytes.HasPrefix(p, data[i:]) {
+					spans = append(spans, [2]int{i, len(data)})
+					break
+				}
+			}
+		}
+		if !midLine {
+			continue
+		}
+		for i := max(1, len(p)-len(data)); i <= len(p)-minCutPiece; i++ { // el valor viene del trozo anterior
+			if bytes.HasPrefix(data, p[i:]) {
+				spans = append(spans, [2]int{0, len(p) - i})
+				break
+			}
+		}
+		if len(line) >= minCutPiece && bytes.Contains(p, line) { // el trozo entero es el medio de un valor
+			spans = append(spans, [2]int{0, len(line)})
+		}
+	}
+	return cover(data, spans)
+}
+
+// found son los tramos de data que son una aparición entera de un valor.
+func (m *Masker) found(data []byte) [][2]int {
 	var spans [][2]int
 	for _, p := range m.patterns {
 		for off := 0; off < len(data); {
@@ -93,6 +134,11 @@ func (m *Masker) Mask(data []byte) []byte {
 			off += i + 1
 		}
 	}
+	return spans
+}
+
+// cover cambia por *** los tramos, juntando los que se solapan.
+func cover(data []byte, spans [][2]int) []byte {
 	if len(spans) == 0 {
 		return data
 	}

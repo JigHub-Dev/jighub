@@ -40,7 +40,8 @@ func nuevoDisco(t *testing.T, d disco) *disco {
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "falso $FALSO_TOTAL 0 $((FALSO_TOTAL - FALSO_OTROS - usado)) 0% /"`,
 		"psql": `case "$*" in *pg_database_size*) echo "$FALSO_BASE" ;; *) echo 1 ;; esac`,
-		"pg_dump": `for a in "$@"; do case "$a" in --file=*) f=${a#--file=} ;; esac; done
+		"pg_dump": `for a in "$@"; do case "$a" in --file=*) f=${a#--file=} ;; --format=directory) carpeta=1 ;; esac; done
+[ -z "$carpeta" ] || { mkdir "$f"; f="$f/3000.dat.zst"; }
 dd if=/dev/zero of="$f" bs=1024 count="$FALSO_COPIA" 2>/dev/null`,
 		"pg_restore": `exit 0`,
 	}
@@ -246,8 +247,9 @@ func TestLoQueNoCambiaSeGuardaUnaVez(t *testing.T) {
 	d := nuevoDisco(t, disco{total: 100 * mb, base: mb, copia: mb})
 	datos, hogar := filepath.Join(d.raiz, "datos"), filepath.Join(d.raiz, "hogar")
 	for ruta, texto := range map[string]string{
-		"datos/releases/p/r/adjunto": "igual", "datos/packages/p/paquete.tgz": "igual", "datos/packages/tmp/a-medias": "x",
+		"datos/releases/p/r/adjunto": "paquete", "datos/packages/p/paquete.tgz": "igual", "datos/packages/tmp/a-medias": "x",
 		"hogar/projects/uno/project.json": "{}", "hogar/projects/dos/project.json": "{}",
+		"datos/runs/p/r/registro": "igual", "instalador/install.sh": "x", "instalador/descargas/jig/1/jig.tar.gz": "paquete", "datos/subidas/s/a-medias": "x", "datos/secret.key": "x",
 	} {
 		ruta = filepath.Join(d.raiz, ruta)
 		if err := os.MkdirAll(filepath.Dir(ruta), 0o755); err != nil {
@@ -267,6 +269,16 @@ printf '{"format":1,"projects":[{"name":"%s","tip":1}],"home_dirs":[]}' "$4" >"$
 	if err := os.WriteFile(filepath.Join(d.raiz, "bin", "jig"), []byte(jig), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// pg_dump de mentira: en formato carpeta numera cada tabla por objeto, y el número cambia cuando el esquema gana otro antes.
+	pgDump := `#!/bin/sh
+for a in "$@"; do case "$a" in --file=*) f=${a#--file=} ;; --format=directory) carpeta=1 ;; --compress=zstd*) z=.zst ;; esac; done
+[ -n "$carpeta" ] || { echo "todo-$$" >"$f"; exit 0; }
+mkdir "$f"; n=$(date +%s)
+echo quieta >"$f/$n.dat$z"; echo "cambia-$n" >"$f/$((n + 1)).dat$z"; echo "indice-$n" >"$f/toc.dat"
+`
+	if err := os.WriteFile(filepath.Join(d.raiz, "bin", "pg_dump"), []byte(pgDump), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for i := range 2 {
 		if i > 0 {
 			time.Sleep(1100 * time.Millisecond) // el nombre del respaldo lleva el segundo
@@ -274,7 +286,7 @@ printf '{"format":1,"projects":[{"name":"%s","tip":1}],"home_dirs":[]}' "$4" >"$
 		cmd := exec.Command("bash", "backup.sh", "once")
 		cmd.Env = []string{"PATH=" + filepath.Join(d.raiz, "bin") + ":" + os.Getenv("PATH"),
 			"BACKUP_DIR=" + filepath.Join(d.raiz, "copias"), "BACKUP_STATUS_DIR=" + filepath.Join(d.raiz, "estado"),
-			"JIG_HOME=" + hogar, "JIGHUB_DATA=" + datos,
+			"JIG_HOME=" + hogar, "JIGHUB_DATA=" + datos, "JIGHUB_DESCARGAS=" + filepath.Join(d.raiz, "instalador"),
 			fmt.Sprintf("FALSO_TOTAL=%d", d.total), "FALSO_OTROS=0",
 			fmt.Sprintf("FALSO_BASE=%d", d.base), fmt.Sprintf("FALSO_COPIA=%d", d.copia)}
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -301,6 +313,49 @@ printf '{"format":1,"projects":[{"name":"%s","tip":1}],"home_dirs":[]}' "$4" >"$
 		if !os.SameFile(infos[0], infos[1]) {
 			t.Errorf("%s está dos veces en disco", patron)
 		}
+	}
+	// La tabla que no cambió está una vez aunque pg_dump le haya puesto otro número.
+	quietas := map[string]os.FileInfo{}
+	for _, copia := range c {
+		rutas, _ := filepath.Glob(filepath.Join(d.raiz, "copias", copia, "jighub.pgdump", "*.dat.zst"))
+		for _, ruta := range rutas {
+			if b, err := os.ReadFile(ruta); err == nil && string(b) == "quieta\n" {
+				info, err := os.Stat(ruta)
+				if err != nil {
+					t.Fatal(err)
+				}
+				quietas[copia] = info
+			}
+		}
+	}
+	if len(quietas) != 2 || !os.SameFile(quietas[c[0]], quietas[c[1]]) {
+		t.Errorf("la tabla que no cambió no está una sola vez: %d copias", len(quietas))
+	}
+	mismo("jighub-archivos/runs/p/r/registro")
+	mismo("descargas/descargas/jig/1/jig.tar.gz")
+	// El paquete del instalador que además es un adjunto de una versión está una sola vez.
+	a, errA := os.Stat(filepath.Join(d.raiz, "copias", c[1], "descargas/descargas/jig/1/jig.tar.gz"))
+	b2, errB := os.Stat(filepath.Join(d.raiz, "copias", c[1], "jighub-archivos/releases/p/r/adjunto"))
+	if errA != nil || errB != nil || !os.SameFile(a, b2) {
+		t.Errorf("el paquete del instalador y el adjunto igual están dos veces: %v %v", errA, errB)
+	}
+	// En una máquina sin instalador se repone, legible para quien lo sirve.
+	repuesto := filepath.Join(d.raiz, "repuesto")
+	cmd := exec.Command("bash", "restore.sh", "--confirmado", filepath.Join(d.raiz, "copias", c[1]), "--solo", "descargas")
+	cmd.Env = []string{"PATH=" + filepath.Join(d.raiz, "bin") + ":" + os.Getenv("PATH"), "BACKUP_DIR=" + filepath.Join(d.raiz, "copias"),
+		"JIGHUB_DATA=" + datos, "JIG_HOME=" + hogar, "JIGHUB_DESCARGAS=" + repuesto}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for ruta, modo := range map[string]os.FileMode{"descargas/jig/1": 0o055, "descargas/jig/1/jig.tar.gz": 0o044} {
+		info, err := os.Stat(filepath.Join(repuesto, ruta))
+		if err != nil || info.Mode().Perm()&modo != modo {
+			t.Errorf("instalador repuesto, %s: %v %v", ruta, info, err)
+		}
+	}
+	lista, err := exec.Command("tar", "-tzf", filepath.Join(d.raiz, "copias", c[1], "jighub-data.tar.gz")).Output()
+	if err != nil || !strings.Contains(string(lista), "./secret.key") || strings.Contains(string(lista), "./runs") || strings.Contains(string(lista), "./subidas") {
+		t.Errorf("el tar de los datos: %v\n%s", err, lista)
 	}
 	mismo("jighub-archivos/releases/p/r/adjunto")
 	mismo("jighub-archivos/packages/p/paquete.tgz")

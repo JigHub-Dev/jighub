@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -23,12 +22,11 @@ func registerOrgConfigCompare(srv *mcp.Server, s *session) {
 }
 
 func (s *session) compareOrgSettings(ctx context.Context, in orgConfigCompareInput) (string, error) {
-	for _, x := range []string{in.Org, in.From} {
-		if x == "" || x == "." || x == ".." || strings.ContainsAny(x, "/?#%") {
-			return "", errors.New("«org» y «from» son nombres cortos de organización")
-		}
+	base, errOrg := orgPath(in.Org)
+	if _, errFrom := orgPath(in.From); errOrg != nil || errFrom != nil {
+		return "", errors.New("«org» y «from» son nombres cortos de organización")
 	}
-	data, _, size, err := s.download(ctx, "/api/v1/orgs/"+url.PathEscape(in.Org)+"/config-compare?from="+url.QueryEscape(in.From), accessCSVMax)
+	data, _, size, err := s.download(ctx, base+"/config-compare?from="+url.QueryEscape(in.From), accessCSVMax)
 	if err != nil {
 		return "", err
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -32,7 +33,8 @@ const (
 	maxFailures = 10
 	maxWait     = time.Hour
 	perPass     = 200 // dispositivos por pasada
-	perDevice   = 100 // avisos de jighub, y otros tantos de la conversación, que se miran de una vez: solo de las clases que quiere
+	perDevice   = 100 // avisos de jighub, y otros tantos de la conversación, que se juntan de una vez: solo de las clases que quiere
+	maxRounds   = 10  // tandas de perDevice que se leen para juntarlos, si algunos no son para esa persona
 	inbox       = "/avisos"
 )
 
@@ -264,11 +266,16 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 		return nil, false, err
 	}
 	actor, reader := authz.ActorOf(u), notify.NewReader(s.q)
+	hidden := []uuid.UUID{} // los que no lee: la tanda siguiente ya no los trae
 	reads := func(project, org uuid.UUID) (bool, error) {
 		if onlyOrg != uuid.Nil && org != onlyOrg {
 			return false, nil
 		}
-		return reader.Reads(as, actor, project)
+		ok, err := reader.Reads(as, actor, project)
+		if err == nil && !ok && !slices.Contains(hidden, project) {
+			hidden = append(hidden, project)
+		}
+		return ok, err
 	}
 	seen := map[string]bool{} // una mención puede estar como aviso y en la conversación
 	add := func(it item) {
@@ -283,81 +290,111 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 	if onlyOrg != uuid.Nil {
 		org = &onlyOrg
 	}
-	notices, err := s.q.ListPushNotices(ctx, store.ListPushNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff,
-		Kinds: wanted(d, noticeClass), OnlyOrg: org, MaxRows: perDevice})
-	if err != nil {
-		return nil, false, err
-	}
-	for _, n := range notices {
-		class, ok := noticeClass[n.Kind]
-		if !ok || !wants(d, class) {
-			continue
+	for round, kept, upto, before := 1, 0, cutoff, int64(math.MaxInt64); ; round++ {
+		notices, err := s.q.ListPushNotices(ctx, store.ListPushNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: upto, BeforeID: before,
+			Hidden: hidden, Kinds: wanted(d, noticeClass), OnlyOrg: org, MaxRows: perDevice})
+		if err != nil {
+			return nil, false, err
 		}
-		title, body := n.Title, n.Body
-		switch n.Kind {
-		case "pregunta": // su título y su cuerpo llevan lo que escribió el agente: no salen
-			title, body = n.ByAgent+" pregunta", questionBody(d.Tz, n.HasFallback, n.ExpiresAt.Time)
-			if n.Blocked {
-				title += " (está parado)"
+		for _, n := range notices {
+			if kept == perDevice {
+				break
 			}
-		case "tope-agente", "parado": // el cuerpo puede llevar el motivo que escribió quien lo paró, o la tarea que escribió el agente
-			body = ""
-		}
-		if n.ProjectID == uuid.Nil { // un tope o un presupuesto sin proyecto: es de la cuenta; recortada a una organización, no
-			if onlyOrg != uuid.Nil {
+			class, ok := noticeClass[n.Kind]
+			if !ok || !wants(d, class) {
 				continue
 			}
-		} else {
+			title, body := n.Title, n.Body
+			switch n.Kind {
+			case "pregunta": // su título y su cuerpo llevan lo que escribió el agente: no salen
+				title, body = n.ByAgent+" pregunta", questionBody(d.Tz, n.HasFallback, n.ExpiresAt.Time)
+				if n.Blocked {
+					title += " (está parado)"
+				}
+			case "tope-agente", "parado": // el cuerpo puede llevar el motivo que escribió quien lo paró, o la tarea que escribió el agente
+				body = ""
+			}
+			if n.ProjectID == uuid.Nil { // un tope o un presupuesto sin proyecto: es de la cuenta; recortada a una organización, no
+				if onlyOrg != uuid.Nil {
+					continue
+				}
+			} else {
+				if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
+					return nil, false, err
+				} else if !ok {
+					continue
+				}
+				// Algunos avisos piden más que leer el proyecto (el de análisis, poder entrar cambios).
+				if ok, err := reader.Sees(as, actor, n.Kind, n.ProjectID); err != nil {
+					return nil, false, err
+				} else if !ok {
+					continue
+				}
+				title = notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, title)
+			}
+			kept++
+			add(item{class: class, title: title, body: body, path: safePath(n.Href), tag: fmt.Sprintf("n%d", n.ID)})
+		}
+		if len(notices) < perDevice && kept < perDevice {
+			break
+		}
+		if kept == perDevice || round == maxRounds {
+			full = true
+			break
+		}
+		last := notices[len(notices)-1]
+		upto, before = last.UpdatedAt, last.ID
+	}
+	for round, kept, upto, beforeConv := 1, 0, cutoff, uuid.Max; ; round++ {
+		conv, err := s.q.ListPushConvNotices(ctx, store.ListPushConvNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: upto, BeforeID: beforeConv,
+			Hidden: hidden, Kinds: wanted(d, convClass), OnlyOrg: org, MaxRows: perDevice})
+		if err != nil {
+			return nil, false, err
+		}
+		for _, n := range conv {
+			if kept == perDevice {
+				break
+			}
+			class, ok := convClass[n.Kind]
+			if !ok || !wants(d, class) {
+				continue
+			}
 			if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
 				return nil, false, err
 			} else if !ok {
 				continue
 			}
-			// Algunos avisos piden más que leer el proyecto (el de análisis, poder entrar cambios).
-			if ok, err := reader.Sees(as, actor, n.Kind, n.ProjectID); err != nil {
-				return nil, false, err
-			} else if !ok {
-				continue
-			}
-			title = notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, title)
-		}
-		add(item{class: class, title: title, body: body, path: safePath(n.Href), tag: fmt.Sprintf("n%d", n.ID)})
-	}
-	conv, err := s.q.ListPushConvNotices(ctx, store.ListPushConvNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff,
-		Kinds: wanted(d, convClass), OnlyOrg: org, MaxRows: perDevice})
-	if err != nil {
-		return nil, false, err
-	}
-	for _, n := range conv {
-		class, ok := convClass[n.Kind]
-		if !ok || !wants(d, class) {
-			continue
-		}
-		if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
-			return nil, false, err
-		} else if !ok {
-			continue
-		}
-		ref, path := n.SubjectKind+" "+n.SubjectKey, inbox
-		if s.Subject != nil {
-			if r, p := s.Subject(n.SubjectKind, n.SubjectKey); r != "" {
-				ref, path = r, "/"+url.PathEscape(n.OrgSlug)+"/"+url.PathEscape(n.ProjectSlug)+p
-				if n.CommentID != nil {
-					path += "#c-" + n.CommentID.String()
+			ref, path := n.SubjectKind+" "+n.SubjectKey, inbox
+			if s.Subject != nil {
+				if r, p := s.Subject(n.SubjectKind, n.SubjectKey); r != "" {
+					ref, path = r, "/"+url.PathEscape(n.OrgSlug)+"/"+url.PathEscape(n.ProjectSlug)+p
+					if n.CommentID != nil {
+						path += "#c-" + n.CommentID.String()
+					}
 				}
 			}
+			verb := "te pidió revisar"
+			if n.Kind == "mention" {
+				verb = "te mencionó en"
+			}
+			if v, ok := notify.FollowVerb(n.Kind); ok {
+				verb = v
+			}
+			title := notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.FromName+" "+verb+" "+ref)
+			kept++
+			add(item{class: class, title: title, body: n.Excerpt, path: safePath(path), tag: "c" + n.ID.String()})
 		}
-		verb := "te pidió revisar"
-		if n.Kind == "mention" {
-			verb = "te mencionó en"
+		if len(conv) < perDevice && kept < perDevice {
+			break
 		}
-		if v, ok := notify.FollowVerb(n.Kind); ok {
-			verb = v
+		if kept == perDevice || round == maxRounds {
+			full = true
+			break
 		}
-		title := notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.FromName+" "+verb+" "+ref)
-		add(item{class: class, title: title, body: n.Excerpt, path: safePath(path), tag: "c" + n.ID.String()})
+		last := conv[len(conv)-1]
+		upto, beforeConv = last.CreatedAt, last.ID
 	}
-	return items, len(notices) == perDevice || len(conv) == perDevice, nil
+	return items, full, nil
 }
 
 // questionBody es lo que se dice de una pregunta: si tiene respuesta por defecto y cuándo vence, en la zona del dispositivo.

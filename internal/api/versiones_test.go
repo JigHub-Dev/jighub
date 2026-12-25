@@ -28,7 +28,7 @@ func (relJig) Tree(_ context.Context, _ string, tx uint64, path string) (jigd.Tr
 	t := jigd.Tree{Tx: tx, Path: path}
 	file := func(name, path string) jigd.TreeEntry {
 		hash := "h:" + path
-		return jigd.TreeEntry{Name: name, Path: path, Kind: "file", Size: int64(len(relTree[path])), Hash: &hash}
+		return jigd.TreeEntry{Name: name, Path: path, Kind: "file", Size: int64(len(relTree[path])), Mode: "0644", Hash: &hash}
 	}
 	if path == "" {
 		t.Entries = []jigd.TreeEntry{file("README.md", "README.md"), {Name: "src", Path: "src", Kind: "dir"}}

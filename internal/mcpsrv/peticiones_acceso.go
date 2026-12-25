@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -29,10 +27,10 @@ func (s *session) accessRequest(ctx context.Context, in accessRequestInput) (str
 	var base string
 	body := map[string]any{"note": in.Note}
 	if in.Org != "" {
-		if in.Project != "" || strings.ContainsAny(in.Org, "/?#%") || in.Org == "." || in.Org == ".." {
+		var err error
+		if base, err = orgPath(in.Org); err != nil || in.Project != "" {
 			return "", errors.New("pon «project» (org/proyecto) o «org» (su nombre corto), no los dos")
 		}
-		base = "/api/v1/orgs/" + url.PathEscape(in.Org)
 	} else {
 		var err error
 		if base, err = projectPath(in.Project); err != nil {

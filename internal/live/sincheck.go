@@ -98,6 +98,9 @@ func (w *Watcher) uncheckedEvents(ctx context.Context, p store.Project, st *proj
 				return err // el cursor no avanza: se reintenta
 			}
 		}
+		if res.More && res.Cursor <= *st.diary {
+			return fmt.Errorf("el diario quedó incompleto: no avanza de página (%d)", res.Cursor)
+		}
 		if err := w.saveDiaryCursor(ctx, p, st, res.Cursor); err != nil {
 			return err
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -36,10 +35,10 @@ func (s *session) inviteLinks(ctx context.Context, in inviteLinkInput) (string, 
 		if path, err = projectPath(in.Target); err != nil {
 			return "", err
 		}
-	} else if in.Target == "" || strings.ContainsAny(in.Target, "?#%.") {
+	} else if !isOrgName(in.Target) || strings.Contains(in.Target, ".") {
 		return "", errors.New("«target» es una organización u organización/proyecto")
 	} else {
-		path = "/api/v1/orgs/" + url.PathEscape(in.Target)
+		path, _ = orgPath(in.Target)
 	}
 	t := &text{}
 	switch in.Action {

@@ -57,6 +57,11 @@ func (s *Server) symGate(next http.Handler) http.HandlerFunc {
 
 func (s *Server) symService() *symbols.Service { return &symbols.Service{Q: s.q, JD: s.jd} }
 
+// symDiff es symService para poner las funciones en un diff: lo que lee de un @N se recuerda.
+func (s *Server) symDiff(p store.Project) *symbols.Service {
+	return &symbols.Service{Q: s.q, JD: s.jd, Contents: s.fijas(p)}
+}
+
 const (
 	symMaxDefs      = 60
 	symMaxRefFiles  = 60
@@ -277,14 +282,7 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 	dctx, cancel := symDeadline(ctx)
 	defer cancel()
 	refs, err := svc.References(dctx, p, e.tx, name, near, symbols.RefLimits{Files: symMaxRefFiles, PerFile: symMaxPerFile, Total: symMaxRefTotal},
-		func(f symbols.RefFile) (symbols.Uses, error) {
-			return memo(s.cache, fmt.Sprintf("symocc:%s:%d:%s:%s", s.llave(ctx, p), f.Tx, f.Path, name), forever, func() (symbols.Uses, error) {
-				// la carga la esperan todos los que preguntan lo mismo: no lleva el plazo corto de quien llegó primero
-				lctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
-				defer stop()
-				return svc.Occurrences(lctx, p, f, name)
-			})
-		})
+		usosGuardados{s: s, ctx: ctx, key: "symocc:" + s.llave(ctx, p), name: name})
 	if err != nil {
 		vm.Err = "No pudimos leer el índice de referencias."
 		return vm
@@ -317,6 +315,31 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
 	}
 	return vm
+}
+
+// usosGuardados es symbols.RefMemo sobre la memoria de la web.
+type usosGuardados struct {
+	s         *Server
+	ctx       context.Context
+	key, name string
+}
+
+func (m usosGuardados) clave(f symbols.RefFile) string {
+	return fmt.Sprintf("%s:%d:%s:%s", m.key, f.Tx, f.Path, m.name)
+}
+
+func (m usosGuardados) Has(f symbols.RefFile) bool {
+	_, ok := peek[symbols.Uses](m.s.cache, m.clave(f))
+	return ok
+}
+
+func (m usosGuardados) Keep(f symbols.RefFile, read func(context.Context) (symbols.Uses, error)) (symbols.Uses, error) {
+	return memo(m.s.cache, m.clave(f), forever, func() (symbols.Uses, error) {
+		// la carga la esperan todos los que preguntan lo mismo: no lleva el plazo corto de quien llegó primero
+		lctx, stop := context.WithTimeout(context.WithoutCancel(m.ctx), 8*time.Second)
+		defer stop()
+		return read(lctx)
+	})
 }
 
 // finishWhys deja los «por qué» como se enseñan, en principal y en un tronco: el motivo con su título y la firma.

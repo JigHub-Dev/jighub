@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
@@ -50,16 +51,30 @@ func (s *Service) CleanOrgName(ctx context.Context, c Caller, org store.Organiza
 
 // SetOrgName cambia el nombre visible. Lo hace un dueño con su sesión, o un token con org.profile.
 func (s *Service) SetOrgName(ctx context.Context, c Caller, org store.Organization, raw string) error {
+	return s.SetOrgNameWith(ctx, c, org, raw, nil)
+}
+
+// SetOrgNameWith es SetOrgName que, en la misma transacción, guarda con rest lo demás: entra todo o nada. Con el nombre de
+// siempre, solo corre rest.
+func (s *Service) SetOrgNameWith(ctx context.Context, c Caller, org store.Organization, raw string, rest func(context.Context, pgx.Tx) error) error {
 	res := authz.OrgRes(org.ID)
 	if err := s.must(ctx, c, authz.OrgProfile, res, &org.ID, "org", org.Slug); err != nil {
 		return err
 	}
 	name, err := s.CleanOrgName(ctx, c, org, raw)
-	if err != nil || name == org.Name {
+	if err != nil || (name == org.Name && rest == nil) {
 		return err
 	}
 	can := s.allowed(c, authz.OrgProfile, res, org.ID, "org", org.Slug)
-	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
+	return s.lockedTx(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, tx pgx.Tx, q *store.Queries) error {
+		if rest != nil {
+			if err := rest(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if name == org.Name {
+			return nil
+		}
 		if err := q.SetOrgDisplayName(ctx, store.SetOrgDisplayNameParams{ID: org.ID, Name: name}); err != nil {
 			return err
 		}

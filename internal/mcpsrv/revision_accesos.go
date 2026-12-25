@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -38,10 +36,11 @@ func registerAccessReview(srv *mcp.Server, s *session) {
 }
 
 func accessReviewPath(org string) (string, error) {
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	return "/api/v1/orgs/" + url.PathEscape(org) + "/access-review", nil
+	return base + "/access-review", nil
 }
 
 func (s *session) accessReview(ctx context.Context, in accessReviewInput) (string, error) {

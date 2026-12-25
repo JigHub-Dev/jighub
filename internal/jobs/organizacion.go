@@ -83,9 +83,9 @@ func (w *projectOrgsWorker) Work(ctx context.Context, _ *river.Job[ProjectOrgsAr
 	return nil
 }
 
-func registerProjectOrgs(workers *river.Workers, q store.Querier, jd *jigd.Client, issuer string) *river.PeriodicJob {
+func registerProjectOrgs(workers *river.Workers, gate *compuerta, q store.Querier, jd *jigd.Client, issuer string) *river.PeriodicJob {
 	river.AddWorker(workers, &projectOrgsWorker{q: q, jd: jd, issuer: issuer})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return ProjectOrgsArgs{}, nil },
+		gate.pasada(ProjectOrgsArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true})
 }

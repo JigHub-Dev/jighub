@@ -24,18 +24,13 @@ import (
 // bulkOptionProjects son los proyectos de los que se leen sugerencias para los valores; con más, se escribe a mano.
 const bulkOptionProjects = 20
 
-// boardBulk arma la barra, o nil si no se puede marcar: sin permiso, tablero cerrado, sin ítems o en el cronograma.
-func (s *Server) boardBulk(ctx context.Context, c *boardCtx, layout string, items []boards.Item, back string) *vtrabajo.TbBulkVM {
-	if !c.Edit || c.Board.Closed() || len(items) == 0 || layout == boards.LayoutRoadmap {
+// boardBulk arma la barra, o nil si no se puede marcar: sin permiso, tablero cerrado, sin ítems o en el cronograma. present
+// son los proyectos de los issues que la pantalla deja marcar.
+func (s *Server) boardBulk(ctx context.Context, c *boardCtx, layout string, present []uuid.UUID, total int, back string) *vtrabajo.TbBulkVM {
+	if !c.Edit || c.Board.Closed() || total == 0 || layout == boards.LayoutRoadmap {
 		return nil
 	}
 	vm := &vtrabajo.TbBulkVM{Back: back}
-	present := map[uuid.UUID]bool{}
-	for _, it := range items {
-		if !it.Draft {
-			present[it.ProjectID] = true
-		}
-	}
 	labels, miles, people := map[string]string{}, map[string]string{}, map[string]string{}
 	add := func(m map[string]string, v string) { m[strings.ToLower(v)] = v }
 	read := 0
@@ -44,7 +39,7 @@ func (s *Server) boardBulk(ctx context.Context, c *boardCtx, layout string, item
 		slog.ErrorContext(ctx, "tableros: proyectos para editar en bloque", "error", err)
 	}
 	for _, p := range projects {
-		if !present[p.ID] || p.ArchivedAt.Valid || !s.authz.Can(ctx, c.Actor, authz.ProjectLand, authz.ProjectRes(p)) {
+		if !slices.Contains(present, p.ID) || p.ArchivedAt.Valid || !s.authz.Can(ctx, c.Actor, authz.ProjectLand, authz.ProjectRes(p)) {
 			continue
 		}
 		vm.Issues = true

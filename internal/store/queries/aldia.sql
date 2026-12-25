@@ -16,14 +16,17 @@ ORDER BY from_tx;
 
 -- name: ListJoinedFromSource :many
 -- Lo que de source_id (por su tronco source_trunk) ya entró en project_id hasta su @upto, ruta por ruta y en orden de entrada.
--- Lo deshecho después no cuenta.
-SELECT c.path, c.old_path, p.source_from_tx::bigint AS from_tx, p.source_to_tx::bigint AS to_tx, p.merged_tx::bigint AS merged_tx
+-- undone: consta que se deshizo (con «Deshacer #N» o con una reversión de jig). Si sigue puesto lo dice el contenido
+-- (unido.go); esto solo decide cuando las líneas no bastan.
+SELECT c.path, c.old_path, p.source_from_tx::bigint AS from_tx, p.source_to_tx::bigint AS to_tx, p.merged_tx::bigint AS merged_tx,
+  (EXISTS (SELECT 1 FROM proposal_undos u WHERE u.project_id = p.project_id AND u.of_tx = p.merged_tx)
+    OR EXISTS (SELECT 1 FROM trunk_index t WHERE t.project_id = p.project_id AND t.of_tx = p.merged_tx AND t.kind = 'revert')
+    OR EXISTS (SELECT 1 FROM trunk_index d WHERE d.project_id = p.project_id AND d.of_tx = p.merged_tx AND d.kind = 'import'))::boolean AS undone
 FROM proposals p
 JOIN proposal_revisions r ON r.proposal_id = p.id AND r.rev = p.rev
 JOIN proposal_changes c ON c.revision_id = r.id
 WHERE p.project_id = sqlc.arg(project_id) AND p.source_project_id = sqlc.arg(source_id)::uuid AND p.source_trunk = sqlc.arg(source_trunk)
   AND p.state = 'merged' AND p.merged_tx <= sqlc.arg(upto)::bigint AND p.source_from_tx IS NOT NULL AND p.source_to_tx IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM proposal_undos u WHERE u.project_id = p.project_id AND u.of_tx = p.merged_tx)
 ORDER BY p.merged_tx, p.number, c.position;
 
 -- name: ListHeldUpstreamPulls :many

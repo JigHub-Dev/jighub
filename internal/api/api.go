@@ -44,6 +44,7 @@ import (
 	"jighub/internal/presupuesto"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
+	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/ritmo"
 	"jighub/internal/runners"
 	"jighub/internal/secciones"
@@ -125,6 +126,9 @@ type API struct {
 	accountList func(context.Context, cuentas.Filtro) ([]cuentas.Cuenta, error) // accesos.go
 	// registration cuenta quién puede crear una cuenta (altas.go).
 	registration func(context.Context) (RegistrationStatus, error)
+
+	// fixed lee de jig recordando lo que cuelga de un @N (resumen_revision.go).
+	fixed func(store.Project) cargar.CrossJD
 
 	projectImage ProjectImageTools // proyectos_imagen.go
 	design       DesignTools       // diseno.go

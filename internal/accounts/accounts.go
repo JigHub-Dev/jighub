@@ -282,6 +282,11 @@ func (s *Service) tx(ctx context.Context, org *uuid.UUID, fn func(q *store.Queri
 // txIn es tx para cuando fn llama a quien consulta la base por su cuenta (permisos, frenos de altas): eso
 // tiene que ir con el contexto que recibe fn, que lleva la transacción, y no pedir otra conexión (db.WithTx).
 func (s *Service) txIn(ctx context.Context, org *uuid.UUID, fn func(ctx context.Context, q *store.Queries) error) error {
+	return s.txRaw(ctx, org, func(in context.Context, tx pgx.Tx) error { return fn(in, store.New(tx)) })
+}
+
+// txRaw es txIn para quien además tiene que pasar la transacción a otro servicio.
+func (s *Service) txRaw(ctx context.Context, org *uuid.UUID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -294,7 +299,7 @@ func (s *Service) txIn(ctx context.Context, org *uuid.UUID, fn func(ctx context.
 	}
 	in, end := db.WithTx(ctx, tx)
 	defer end()
-	if err := fn(in, store.New(tx)); err != nil {
+	if err := fn(in, tx); err != nil {
 		return asMemberDomain(asVetoed(err)) // la base no da acceso a quien la organización vetó, sea cual sea el camino
 	}
 	return asMemberDomain(tx.Commit(ctx)) // la regla de dominios se comprueba al confirmar

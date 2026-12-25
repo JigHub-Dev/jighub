@@ -148,6 +148,9 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 			}
 			n++
 		}
+		if lowest > to { // jig repite lo más nuevo en vez de seguir hacia atrás
+			return n, fmt.Errorf("índice de %s: la historia no avanza de página (@%d)", project.Slug, lowest)
+		}
 		if lowest <= from {
 			return n, nil
 		}

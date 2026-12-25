@@ -89,6 +89,15 @@ UPDATE board_items SET project_id = $3, issue_number = $4, title = '', body = ''
        seen_state = (SELECT state FROM issues WHERE project_id = $3 AND number = $4)
 WHERE board_items.board_id = $1 AND board_items.id = $2 AND board_items.project_id IS NULL RETURNING *;
 
+-- Cuántos ítems sin archivar de issues hay por proyecto, sin los proyectos que tienen los issues apagados: con eso se sabe
+-- qué proyectos hay que mirar si se leen y cuántos ítems quedan ocultos.
+-- name: CountBoardItemsByProject :many
+SELECT x.project_id, x.n FROM (
+  SELECT bi.project_id, count(*)::bigint AS n FROM board_items bi
+  WHERE bi.board_id = $1 AND bi.archived_at IS NULL AND bi.project_id IS NOT NULL GROUP BY bi.project_id) x
+WHERE jighub_asunto_abierto(x.project_id, 'issue');
+
+-- solo: nada más que esos ítems (la tanda que se va a enseñar); sin él, todos.
 -- name: ListBoardItems :many
 SELECT bi.id, bi.board_id, bi.project_id, bi.issue_number, bi.title AS draft_title, bi.body AS draft_body, bi.position, bi.added_by, bi.added_at, bi.seen_state,
        i.title AS issue_title, i.kind AS issue_kind, i.state AS issue_state, i.close_reason, i.status AS issue_status,
@@ -103,16 +112,18 @@ LEFT JOIN milestones m ON m.id = i.milestone_id AND m.project_id = i.project_id
 LEFT JOIN projects p ON p.id = bi.project_id
 LEFT JOIN issue_types ty ON ty.id = i.type_id AND ty.org_id = p.org_id
 LEFT JOIN project_estimates pe ON pe.project_id = bi.project_id
-WHERE bi.board_id = $1 AND bi.archived_at IS NULL
+WHERE bi.board_id = sqlc.arg(board_id) AND bi.archived_at IS NULL
+  AND (sqlc.narg(solo)::uuid[] IS NULL OR bi.id = ANY(sqlc.narg(solo)::uuid[]))
   AND (bi.issue_number IS NULL OR jighub_asunto_abierto(bi.project_id, 'issue')) -- issues apagados: la tarjeta vuelve al encenderlos
-ORDER BY bi.position, bi.added_at;
+ORDER BY bi.position, bi.added_at, bi.id;
 
 -- name: ListBoardItemAssignees :many
 SELECT bi.id AS item_id, a.name, a.kind
 FROM board_items bi
 JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
 JOIN issue_assignees a ON a.issue_id = i.id
-WHERE bi.board_id = $1 ORDER BY a.assigned_at;
+WHERE bi.board_id = sqlc.arg(board_id) AND (sqlc.narg(solo)::uuid[] IS NULL OR bi.id = ANY(sqlc.narg(solo)::uuid[]))
+ORDER BY a.assigned_at, a.name;
 
 -- Los issues abiertos que bloquean a cada ítem. Solo los de su mismo proyecto: quien ve el ítem puede ver lo que lo bloquea.
 -- name: ListBoardItemBlockers :many
@@ -121,7 +132,8 @@ FROM board_items bi
 JOIN issues i ON i.project_id = bi.project_id AND i.number = bi.issue_number
 JOIN issue_blocks x ON x.blocked_id = i.id
 JOIN issues b ON b.id = x.blocker_id AND b.project_id = i.project_id AND b.state = 'open'
-WHERE bi.board_id = $1 AND bi.archived_at IS NULL
+WHERE bi.board_id = sqlc.arg(board_id) AND bi.archived_at IS NULL
+  AND (sqlc.narg(solo)::uuid[] IS NULL OR bi.id = ANY(sqlc.narg(solo)::uuid[]))
 ORDER BY b.number;
 
 -- name: ItemsOfIssue :many
@@ -211,7 +223,8 @@ DELETE FROM board_iterations WHERE id = $1;
 -- ---- valores ----
 
 -- name: ListBoardValues :many
-SELECT v.* FROM board_values v JOIN board_items bi ON bi.id = v.item_id WHERE bi.board_id = $1;
+SELECT v.* FROM board_values v JOIN board_items bi ON bi.id = v.item_id
+WHERE bi.board_id = sqlc.arg(board_id) AND (sqlc.narg(solo)::uuid[] IS NULL OR bi.id = ANY(sqlc.narg(solo)::uuid[]));
 
 -- name: UpsertBoardValue :exec
 INSERT INTO board_values (item_id, field_id, text_value, number_value, date_value, option_id, iteration_id, updated_by)

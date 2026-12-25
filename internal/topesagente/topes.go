@@ -88,6 +88,9 @@ type Service struct {
 	Q store.Querier
 	// Jig lee lo que el índice aún no tiene; sin él solo se cuenta lo indexado.
 	Jig Jig
+	// IndexCurrent dice si el índice del tronco de un proyecto tiene ya todo lo que entró (live.Watcher). Con nil no se sabe, y la
+	// punta se pide a jig.
+	IndexCurrent func(project uuid.UUID) bool
 	// Hub avisa a quien responde por el agente; sin él se para igual, sin avisar.
 	Hub Publisher
 	Now func() time.Time

@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tope"
@@ -130,7 +131,7 @@ func (s *Server) liveView(r *http.Request, p store.Project) *liveView {
 func (v *liveView) read(token string) (liveAccess, error) {
 	none := liveAccess{At: time.Now()}
 	// La respuesta se comparte entre flujos: que uno se cierre no debe fallarles la consulta a los demás.
-	ctx := rls.WithOrg(context.WithoutCancel(v.r.Context()), v.ProjectV.OrgID)
+	ctx := rls.WithOrg(db.Forgetful(context.WithoutCancel(v.r.Context())), v.ProjectV.OrgID)
 	var up *store.User
 	if token != "" {
 		u, err := v.s.auth.UserFor(ctx, token)

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -111,11 +112,6 @@ func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(co
 		}
 	}
 	return func(ctx context.Context) error {
-		if name != org.Name {
-			if err := s.accounts.SetOrgName(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}, org, name); err != nil {
-				return err
-			}
-		}
 		had, err := s.com.OrgLinks(ctx, org.ID)
 		if err != nil {
 			return err
@@ -134,21 +130,26 @@ func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(co
 		if !sendContact {
 			contact = hadContact
 		}
-		if about.Description == org.Description && about.Website == org.Website && slices.Equal(had, about.Links) && before == members && hadContact == contact {
-			return nil
+		var page community.OrgPageWrite
+		if !(about.Description == org.Description && about.Website == org.Website && slices.Equal(had, about.Links) && before == members && hadContact == contact) {
+			page.About = &about
+			if hadContact != contact {
+				page.Contact = &contact
+			}
+			if before != members {
+				page.MemberReadme = &members
+			}
 		}
-		if err := s.com.SetOrgAbout(ctx, org.ID, about); err != nil {
+		// El nombre y lo demás entran juntos o no entra nada.
+		if name != org.Name {
+			err = s.accounts.SetOrgNameWith(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}, org, name, func(ctx context.Context, tx pgx.Tx) error {
+				return community.WriteOrgPage(ctx, tx, org.ID, page)
+			})
+		} else if page.About != nil {
+			err = s.com.SetOrgPage(ctx, org.ID, page)
+		}
+		if err != nil || page.About == nil {
 			return err
-		}
-		if hadContact != contact {
-			if err := s.com.SetOrgContact(ctx, org.ID, contact); err != nil {
-				return err
-			}
-		}
-		if before != members {
-			if err := s.com.SetMemberReadme(ctx, org.ID, members); err != nil {
-				return err
-			}
 		}
 		if logged {
 			s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &org.ID, Action: audit.OrgPageUpdated, ResourceKind: "org", ResourceID: org.Slug,

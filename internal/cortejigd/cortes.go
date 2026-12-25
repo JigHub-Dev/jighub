@@ -21,6 +21,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/scope"
+	"jighub/internal/timbre"
 )
 
 // Jigd es lo que se le pide a jigd (lo cumple *jigd.Client).
@@ -29,7 +30,12 @@ type Jigd interface {
 }
 
 const (
-	cadencia = time.Second
+	// cadencia es lo que se tarda en volver a mirar con algo sin cortar, o sin timbre que avise. Con él y sin nada pendiente solo
+	// queda la red de cada pasoLento.
+	cadencia  = time.Second
+	pasoLento = time.Minute
+	// limpieza es cada cuánto se borra lo vencido, que nadie lee.
+	limpieza = 5 * time.Minute
 	// caducidad: pasado esto, lo firmado ya venció solo (vale 5 minutos) y el apunte se tira.
 	caducidad = 10 * time.Minute
 	// Cuánto se recuerda si jigd corta: el sí más que el no, para notar pronto una actualización.
@@ -49,6 +55,8 @@ const (
 type Cortes struct {
 	DB   *pgxpool.Pool
 	JigD Jigd
+	// Timbre avisa de lo que se apunta; sin él se pregunta cada segundo.
+	Timbre *timbre.Timbre
 
 	mu      sync.Mutex
 	visto   time.Time
@@ -157,17 +165,33 @@ func Encolar(ctx context.Context, q interface {
 
 // Run manda lo pendiente hasta que se apague. Con varios procesos cada uno lo intenta: cortar dos veces no cambia nada.
 func (c *Cortes) Run(ctx context.Context) {
-	t := time.NewTicker(cadencia)
-	defer t.Stop()
+	oye := c.Timbre.Oir(timbre.Cortes)
+	var limpio time.Time
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+		var err error
+		if time.Since(limpio) >= limpieza {
+			if err = c.Limpiar(ctx); err == nil {
+				limpio = time.Now()
+			}
 		}
-		if err := c.Pasar(ctx); err != nil && ctx.Err() == nil && time.Since(c.avisado) > time.Minute {
+		quedan, perr := c.pasar(ctx)
+		err = errors.Join(err, perr)
+		if err != nil && ctx.Err() == nil && time.Since(c.avisado) > time.Minute {
 			c.avisado = time.Now()
 			slog.Warn("no se pudieron cortar en jigd los tokens ya firmados: se reintenta; caducan solos en 5 minutos", "error", err)
+		}
+		espera, avisan := pasoLento, oye
+		if err != nil || quedan || !c.Timbre.Vivo() { // a su ritmo, avisen o no
+			espera, avisan = cadencia, nil
+		}
+		t := time.NewTimer(espera)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-avisan:
+			t.Stop()
+		case <-t.C:
 		}
 	}
 }
@@ -285,36 +309,52 @@ UNION SELECT sub FROM jigd_emitidos WHERE vence > now() - interval '1 minute' AN
 UNION SELECT sub FROM jigd_emitidos WHERE vence > now() - interval '1 minute' AND todos
 	AND EXISTS (SELECT 1 FROM lote WHERE todos)`
 
-// Pasar manda una tanda. Lo que no llegue se queda apuntado para la siguiente.
-func (c *Cortes) Pasar(ctx context.Context) error {
+// Limpiar borra lo vencido, que ya nadie lee.
+func (c *Cortes) Limpiar(ctx context.Context) error {
 	if c.DB == nil {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "cortes de jigd: a quién alcanza un cambio de acceso")
+	ctx = rls.Maintenance(ctx, "cortes de jigd: borrar lo vencido")
 	if _, err := c.DB.Exec(ctx, `DELETE FROM jigd_cortes WHERE creado < now() - make_interval(secs => $1)`, caducidad.Seconds()); err != nil {
 		return fmt.Errorf("tirar los cortes vencidos: %w", err)
 	}
 	if _, err := c.DB.Exec(ctx, `DELETE FROM jigd_emitidos WHERE vence < now() - interval '1 minute'`); err != nil {
 		return fmt.Errorf("tirar lo firmado ya vencido: %w", err)
 	}
-	rows, err := c.DB.Query(ctx, `SELECT id FROM jigd_cortes WHERE hecho IS NULL ORDER BY id LIMIT $1`, porPasada)
+	return nil
+}
+
+// Pasar manda una tanda. Lo que no llegue se queda apuntado para la siguiente.
+func (c *Cortes) Pasar(ctx context.Context) error {
+	_, err := c.pasar(ctx)
+	return err
+}
+
+// pasar es Pasar; quedan dice que la tanda salió llena y puede haber más.
+func (c *Cortes) pasar(ctx context.Context) (quedan bool, err error) {
+	if c.DB == nil {
+		return false, nil
+	}
+	ctx = rls.Maintenance(ctx, "cortes de jigd: a quién alcanza un cambio de acceso")
+	rows, err := c.DB.Query(ctx, `SELECT id FROM jigd_cortes WHERE hecho IS NULL AND creado >= now() - make_interval(secs => $2) ORDER BY id LIMIT $1`, porPasada, caducidad.Seconds())
 	if err != nil {
-		return fmt.Errorf("leer los cortes: %w", err)
+		return false, fmt.Errorf("leer los cortes: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil || len(ids) == 0 {
-		return err
+		return false, err
 	}
+	quedan = len(ids) == porPasada
 	if !c.Puede(ctx) {
-		return c.porQueNo()
+		return quedan, c.porQueNo()
 	}
 	rows, err = c.DB.Query(ctx, alcanzados, ids)
 	if err != nil {
-		return fmt.Errorf("sacar a quién cortar: %w", err)
+		return quedan, fmt.Errorf("sacar a quién cortar: %w", err)
 	}
 	subs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return err
+		return quedan, err
 	}
 	// Barajados: uno que falle siempre no deja sin turno a los mismos.
 	rand.Shuffle(len(subs), func(i, j int) { subs[i], subs[j] = subs[j], subs[i] })
@@ -345,15 +385,15 @@ func (c *Cortes) Pasar(ctx context.Context) error {
 		c.puede, c.visto = false, time.Time{}
 		c.mu.Unlock()
 		if len(pendientes) == len(subs) {
-			return fallo
+			return quedan, fallo
 		}
 		// Los que entraron no se repiten (cortarían lo emitido después): quedan apuntados por nombre solo los que faltan.
 		_, err = c.DB.Exec(ctx, `WITH hechos AS (UPDATE jigd_cortes SET hecho = now() WHERE id = ANY($1) RETURNING creado)
 			INSERT INTO jigd_cortes (sub, creado) SELECT s, (SELECT min(creado) FROM hechos) FROM unnest($2::text[]) AS s`, ids, pendientes)
-		return errors.Join(fallo, err)
+		return quedan, errors.Join(fallo, err)
 	}
 	// Por id y no «hasta el último»: un apunte con id menor puede confirmarse después de leer. La fila se queda: quien firma
 	// mira en ella si algo se cerró mientras calculaba.
 	_, err = c.DB.Exec(ctx, `UPDATE jigd_cortes SET hecho = now() WHERE id = ANY($1)`, ids)
-	return err
+	return quedan, err
 }

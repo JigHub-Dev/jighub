@@ -68,7 +68,7 @@ nombre=$(basename "$src")
 log "verificando $nombre"
 
 (cd "$src" && sha256sum --quiet -c MANIFEST.sha256) >&2 || mal "$nombre: las sumas de MANIFEST.sha256 no coinciden"
-[ -f "$src/jighub.pgdump" ] || mal "$nombre: no trae jighub.pgdump"
+[ -e "$src/jighub.pgdump" ] || mal "$nombre: no trae jighub.pgdump"
 
 [[ "$prueba" =~ ^jighub_verif_[0-9]+_[0-9]+$ && "$prueba" != "${PGDATABASE:-jighub}" ]] ||
   sin_verificar "el nombre de la base temporal no es seguro"

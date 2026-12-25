@@ -152,6 +152,7 @@ type Vigia struct {
 	since     map[string]time.Time   // desde cuándo está mal lo que todavía no avisa
 	admins    []string               // última lista conocida
 	prefs     map[string]Preferencia // últimas preferencias leídas, para cuando la base no responde
+	open      map[string]bool        // los avisos abiertos al empezar esta vuelta; nil: no se sabe
 	baseTo    []string               // los elegidos para el aviso de la base, resueltos mientras respondía
 	dbAlerted time.Time              // la base caída no se puede anotar en la base
 }
@@ -548,11 +549,15 @@ func (v *Vigia) Revisar(ctx context.Context) error {
 	if v.since == nil {
 		v.since = map[string]time.Time{}
 	}
+	v.open = nil
 	if len(found) > 1 { // con la base en pie
 		if prefs, err := LeerPreferencias(ctx, v.Pool); err != nil {
 			failed = append(failed, fmt.Errorf("leer los avisos elegidos: %w", err))
 		} else {
 			v.prefs = prefs
+		}
+		if v.open, err = v.openAlerts(ctx); err != nil {
+			failed = append(failed, fmt.Errorf("leer los avisos abiertos: %w", err))
 		}
 	}
 	for _, h := range found {
@@ -683,10 +688,30 @@ func (v *Vigia) send(ctx context.Context, h hallazgo, admins []string, subject, 
 	return sent, failed
 }
 
+// openAlerts son las claves con un aviso sin cerrar. Sin poder leerlas, nil: se intenta cerrar cada una.
+func (v *Vigia) openAlerts(ctx context.Context) (map[string]bool, error) {
+	rows, err := v.Pool.Query(ctx, `SELECT key FROM instance_settings WHERE starts_with(key, 'alerta:') AND value <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	open := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		open[k] = true
+	}
+	return open, nil
+}
+
 // tell envía el aviso de un problema abierto si toca, o lo cierra y dice que ya está.
 func (v *Vigia) tell(ctx context.Context, now time.Time, h hallazgo, open bool) error {
 	key := "alerta:" + h.Clave
 	if !open {
+		if v.open != nil && !v.open[key] {
+			return nil
+		}
 		// updated_at no se toca: si vuelve antes de un día desde el último aviso, espera.
 		tag, err := v.Pool.Exec(ctx, `UPDATE instance_settings SET value = '' WHERE key = $1 AND value <> ''`, key)
 		// El contador del correo vuelve a cero al reiniciar y lo descartado caduca solo: que dejen de salir no dice que se

@@ -177,7 +177,7 @@ En la API, `POST …/changes/N/analysis/junit` o `…/proposals/12/analysis/juni
 
 En la web salen en la página del cambio (**Pruebas**) y en la de la propuesta, las que fallan primero, con su mensaje, su salida y un enlace al archivo y la línea cuando el informe lo dice. En «Por revisar», la fila dice cuántas fallan.
 
-Para verlos fuera de la web: `{{terminal}} analisis pruebas ORG/PROYECTO @N` (o `propuesta:12`), `GET …/changes/N/tests` o `…/proposals/12/tests`, y `test_results` en MCP. Lo que falla sale primero; con `--todas` (`all`), también lo que pasó.
+Para verlos fuera de la web: `{{terminal}} analisis pruebas ORG/PROYECTO @N` (o `propuesta:12`), `GET …/changes/N/tests` o `…/proposals/12/tests`, y `test_results` en MCP. Lo que falla sale primero; con `--todas` (`all`), también lo que pasó. En la terminal, cada fallo lleva su salida recortada a 40 líneas; con `--json` está entera.
 
 **Inestables** son las que pasaron y fallaron sobre el mismo `@N` o la misma versión (`{{terminal}} analisis inestables`, `GET …/tests/flaky`, `test_results` con `view` `flaky`). Las **más lentas** son las del último `@N` con resultados (`{{terminal}} analisis lentas`, `GET …/tests/slow`, `view` `slow`). En la web, las dos listas están al final de **Análisis**, con 20 cada una.
 

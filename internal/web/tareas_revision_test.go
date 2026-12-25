@@ -516,6 +516,53 @@ func TestTareasSecretoCambiadoSeSigueTapando(t *testing.T) {
 	unseen(t, string(box.Run.Delivered), old)
 }
 
+// El registro llega en trozos y se tapa también cuando el corte cae a mitad de un valor.
+func TestTareasRegistroTapadoEntreTrozos(t *testing.T) {
+	r := newRevision(t, map[string]any{"run": "true", "secrets": []any{"TOKEN"}})
+	const valor = "partido-entre-dos-trozos-de-prueba"
+	expect(t, r.postForm(t, "/equipo/jig/tareas/secretos", url.Values{"nombre": {"TOKEN"}, "secreto": {valor}}), 303)
+	r.aceptar()
+	// En cada caso, los trozos en que se parte el valor y lo que de él no puede quedar en ninguno.
+	for _, cortes := range [][]int{{3}, {19}, {len(valor) - 3}, {10, 25}} {
+		run, err := r.ejecutar(r.ana, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		box := tasks.Box{Project: r.proj, Run: r.run(run.ID)}
+		var piezas []string
+		desde := 0
+		for _, c := range append(cortes, len(valor)) {
+			piezas = append(piezas, valor[desde:c])
+			desde = c
+		}
+		var offset int64
+		for i, p := range piezas {
+			if i == 0 {
+				p = "antes " + p
+			}
+			if i == len(piezas)-1 {
+				p += " después\n"
+			}
+			if _, err := r.srv.TaskRuns().AppendLog(r.ctx, box, offset, []byte(p)); err != nil {
+				t.Fatal(err)
+			}
+			offset += int64(len(p))
+		}
+		log, _, err := r.srv.TaskRuns().LogTail(r.ctx, r.run(run.ID), 1<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range piezas {
+			if len(p) >= 3 && strings.Contains(log, p) {
+				t.Fatalf("cortes %v: queda %q en %q", cortes, p, log)
+			}
+		}
+		if !strings.HasPrefix(log, "antes ***") || !strings.HasSuffix(log, "*** después\n") {
+			t.Fatalf("cortes %v: se tapó de más o de menos: %q", cortes, log)
+		}
+	}
+}
+
 // (8) y (9) El nombre se va con la cuenta, y quien administra borra una ejecución con lo que dejó.
 func TestTareasBorrarYBaja(t *testing.T) {
 	r := newRevision(t, map[string]any{"run": "true"})

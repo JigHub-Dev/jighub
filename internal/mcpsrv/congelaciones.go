@@ -99,7 +99,7 @@ func (s *session) listFreezes(ctx context.Context, in listFreezesInput) (string,
 // freezeBase es la ruta de quien se congela: el proyecto, o la organización si viene.
 func freezeBase(project, org string) (string, error) {
 	if org != "" {
-		return "/api/v1/orgs/" + url.PathEscape(org), nil
+		return orgPath(org)
 	}
 	return projectPath(project)
 }

@@ -4,10 +4,7 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -24,10 +21,11 @@ func registerDesign(srv *mcp.Server, s *session) {
 func (s *session) manageDesign(ctx context.Context, in designInput) (string, error) {
 	path := "/api/v1/user/design"
 	if in.Org != "" {
-		if in.Org == "." || in.Org == ".." || strings.ContainsAny(in.Org, "/?#%") {
-			return "", errors.New("«org» es el nombre corto de la organización")
+		base, err := orgPath(in.Org)
+		if err != nil {
+			return "", err
 		}
-		path = "/api/v1/orgs/" + url.PathEscape(in.Org) + "/design"
+		path = base + "/design"
 	}
 	var v struct {
 		Draft     bool     `json:"draft"`

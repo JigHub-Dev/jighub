@@ -5,7 +5,6 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strings"
 
@@ -34,17 +33,8 @@ func registerProjectFromTemplate(srv *mcp.Server, s *session) {
 	addCreate(srv, "create_project_from_template", "Crear un proyecto desde una plantilla", "Crea un proyecto copiando los archivos, las etiquetas y los ajustes de una plantilla, sin su historia, issues ni miembros. Pide project.create. Úsala solo si te lo pidieron.", s.createProjectFromTemplate)
 }
 
-// orgBase es la ruta de la API de una organización: su nombre va dentro, así que es un solo tramo.
-func orgBase(raw string) (string, error) {
-	org := strings.TrimSpace(raw)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("org es el nombre de la organización, sin barras")
-	}
-	return "/api/v1/orgs/" + url.PathEscape(org), nil
-}
-
 func (s *session) listProjectTemplates(ctx context.Context, in projectTemplatesInput) (string, error) {
-	base, err := orgBase(in.Org)
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}
@@ -82,7 +72,7 @@ func (s *session) listProjectTemplates(ctx context.Context, in projectTemplatesI
 }
 
 func (s *session) createProjectFromTemplate(ctx context.Context, in fromTemplateInput) (string, error) {
-	base, err := orgBase(in.Org)
+	base, err := orgPath(in.Org)
 	if err != nil {
 		return "", err
 	}

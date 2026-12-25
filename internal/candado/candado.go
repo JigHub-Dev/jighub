@@ -34,6 +34,7 @@ type Cerrojo struct {
 	hueco  func() // devuelve el sitio bajo el tope, una sola vez
 	fijos  *fijos // los fijos: la conexión compartida y el nombre con que se tomó
 	nombre string
+	muerta <-chan struct{} // los fijos: se cierra si se pierde la conexión
 }
 
 // ErrLleno dice que el proceso ya tiene todos los cerrojos de esa clase que puede tener a la vez.

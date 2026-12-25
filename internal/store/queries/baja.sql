@@ -184,6 +184,7 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      hof AS (DELETE FROM help_offers WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) OR root_id = ANY(sqlc.arg(ids)::uuid[])),
      hcr AS (DELETE FROM help_credits WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      rw AS (DELETE FROM release_watches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     rnp AS (DELETE FROM release_notices_pending WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      af AS (DELETE FROM analysis_follow WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      df AS (DELETE FROM discussion_follows WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      sl AS (DELETE FROM saved_later WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),

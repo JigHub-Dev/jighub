@@ -16,7 +16,7 @@ import (
 // GET /api/v1/projects/{org}/{project}/archive/{archive}: los bytes del botón Descargar, con token. Quien no ve el proyecto
 // recibe lo mismo que ante uno que no existe, y los puestos de descarga son los de la web.
 func TestArchivoDelCodigoPorLaAPI(t *testing.T) {
-	e, _ := newDlEnv(t)
+	e, d := newDlEnv(t)
 	ctx := context.Background()
 	ana := mustUser(t, e, "ana")
 	eva, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "eva", DisplayName: "Eva"})
@@ -52,6 +52,15 @@ func TestArchivoDelCodigoPorLaAPI(t *testing.T) {
 	}
 	lee := token(ana, authz.ProjectRead)
 
+	// HEAD, antes de que nada haya listado el árbol, contesta con la raíz.
+	arboles, tandas, cats := d.arboles.Load(), d.tandas.Load(), d.cats.Load()
+	if w := pide(http.MethodHead, "equipo/jig/archive/@2.zip", lee); w.Code != http.StatusOK || w.Body.Len() != 0 {
+		t.Errorf("HEAD: %d con %d bytes", w.Code, w.Body.Len())
+	}
+	if arboles, tandas, cats = d.arboles.Load()-arboles, d.tandas.Load()-tandas, d.cats.Load()-cats; arboles != 1 || tandas != 0 || cats != 0 {
+		t.Errorf("HEAD: %d tree, %d trunk_blobs y %d cat; quería solo el tree de la raíz", arboles, tandas, cats)
+	}
+
 	for _, name := range []string{"@2.tar.gz", "punta.zip"} {
 		web := e.get(t, "/equipo/jig/descargar/"+name)
 		api := pide(http.MethodGet, "equipo/jig/archive/"+name, lee)
@@ -66,9 +75,6 @@ func TestArchivoDelCodigoPorLaAPI(t *testing.T) {
 				t.Errorf("%s: %s %q, en la web %q", name, h, api.Header().Get(h), web.Header().Get(h))
 			}
 		}
-	}
-	if w := pide(http.MethodHead, "equipo/jig/archive/@2.zip", lee); w.Code != http.StatusOK || w.Body.Len() != 0 {
-		t.Errorf("HEAD: %d con %d bytes", w.Code, w.Body.Len())
 	}
 
 	// Sin token, con un token que no lee proyectos y con el de una cuenta ajena: como un proyecto que no existe.

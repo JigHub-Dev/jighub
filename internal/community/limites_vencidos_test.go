@@ -123,3 +123,30 @@ func TestLimiteDeOrganizacionSeAvisaEnSusProyectos(t *testing.T) {
 		t.Fatalf("avisos: %q, quiero %q", avisos, want)
 	}
 }
+
+// Si no se pueden leer los proyectos, el vencimiento de un límite de organización queda por avisar en la siguiente pasada.
+func TestLimiteDeOrganizacionVencidoSeReintenta(t *testing.T) {
+	e := newEnv(t)
+	avisos := 0
+	e.svc.OnOrgLimit = func(_ context.Context, _ store.Project, _ string, _ time.Time) { avisos++ }
+	sql := func(q string) {
+		t.Helper()
+		if _, err := e.pool.Exec(e.ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.svc.SetOrgLimit(e.ctx, e.org.ID, e.ana, community.LimitMembersOnly, "24h", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	avisos = 0
+	sql(`UPDATE org_interaction_limits SET created_at = now() - interval '30 days', expires_at = now() - interval '1 minute'`)
+	sql(`ALTER TABLE projects RENAME TO projects_fuera`)
+	n, err := e.svc.AnnounceExpiredOrgLimits(e.ctx, 100)
+	if err == nil || n != 0 {
+		t.Fatalf("con el fallo: avisados %d (%v)", n, err)
+	}
+	sql(`ALTER TABLE projects_fuera RENAME TO projects`)
+	if n, err = e.svc.AnnounceExpiredOrgLimits(e.ctx, 100); err != nil || n != 1 || avisos != 1 {
+		t.Fatalf("reintento: %d límites, %d proyectos (%v)", n, avisos, err)
+	}
+}

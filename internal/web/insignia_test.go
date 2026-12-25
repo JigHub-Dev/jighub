@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -424,5 +425,40 @@ func TestBadgeAgentsOption(t *testing.T) {
 	// Sin agentes con cambios recientes no se añade nada, aunque se pida.
 	if b := body(e.get(t, "/equipo/pp/insignia/verde.svg?agentes=1")); strings.Contains(b, "trabajando") {
 		t.Errorf("con 0 agentes no se escribe «0 agentes»: %s", b)
+	}
+}
+
+// Con clave o publicada en un proyecto que no es público, la insignia dice el estado y nada más.
+func TestInsigniaPublicadaSinRecuentoDeAgentes(t *testing.T) {
+	e := newTrunksEnv(t)
+	ctx := context.Background()
+	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "pv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pl.Exec(ctx, `INSERT INTO trunk_index (project_id, tx, parent, kind, agent, motive, task, folder, files, has_notes, landed_at)
+		VALUES ($1, 9001, 9000, 'land', 'robot', 'm', 't', 'f', 1, false, now())`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.q.SetProjectVisibility(ctx, store.SetProjectVisibilityParams{ID: p.ID, Visibility: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	e.login(t)
+	const settings = "/equipo/pv/ajustes/insignias"
+	if w := e.cpost(t, settings, url.Values{"insignia": {"verde"}, "publicar": {"1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("publicar: %d\n%s", w.Code, body(w))
+	}
+	key := regexp.MustCompile(`jhi_[A-Za-z0-9_-]{43}`).FindString(body(e.cpost(t, settings+"/clave", url.Values{})))
+	if key == "" {
+		t.Fatal("no enseña la clave")
+	}
+	e.srv.ClearCacheForTest()
+	const badge = "/equipo/pv/insignia/verde.svg?agentes=1"
+	anon := &env{h: e.h}
+	for who, w := range map[string]*httptest.ResponseRecorder{"con clave": anon.get(t, badge+"&clave="+key), "con permiso": e.get(t, badge)} {
+		if b := body(w); w.Code != http.StatusOK || !strings.Contains(b, "verde @5") || strings.Contains(b, "trabajando") {
+			t.Errorf("%s: %d %s", who, w.Code, b)
+		}
 	}
 }

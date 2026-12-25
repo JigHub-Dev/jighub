@@ -225,39 +225,6 @@ func TestGroupByAssigneeLoad(t *testing.T) {
 	}
 }
 
-// Por tandas, los grupos cuentan lo de todos sus ítems y las filas crecen sin perder ni repetir ninguno.
-func TestGroupPageByAssignee(t *testing.T) {
-	d := &boards.Data{}
-	items := make([]boards.Item, 7)
-	for i := range items {
-		who := "ana"
-		if i >= 4 {
-			who = "beto"
-		}
-		items[i] = boards.Item{ID: uuid.New(), State: "open", Assignees: []issues.Assignee{{Name: who}}}
-	}
-	for limit := 1; limit <= len(items); limit++ {
-		gs := d.GroupPage(items, boards.ColAssignees, limit)
-		if len(gs) != 2 || gs[0].Load.Open != 4 || gs[1].Load.Open != 3 || len(gs[0].All) != 4 || len(gs[1].All) != 3 {
-			t.Fatalf("con %d filas la carga es la de todos: %+v", limit, gs)
-		}
-		var got []uuid.UUID
-		for _, g := range gs {
-			for _, it := range g.Items {
-				got = append(got, it.ID)
-			}
-		}
-		if len(got) != limit {
-			t.Fatalf("con tope %d salen %d filas", limit, len(got))
-		}
-		for i, id := range got {
-			if id != items[i].ID {
-				t.Fatalf("con tope %d, la fila %d no es la que toca", limit, i)
-			}
-		}
-	}
-}
-
 // linkAt es lo que de las flechas hay en la columna col de una fila: solo lo dice la celda que empieza ahí o la que la abarca.
 func linkAt(r boards.TLRow, col int) boards.LinkMask {
 	at := 0

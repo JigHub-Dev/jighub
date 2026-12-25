@@ -130,3 +130,43 @@ func TestWalkStopsAndSaysWhatItDidNotRead(t *testing.T) {
 		}
 	}
 }
+
+// paginas es el fake con las páginas de historia escritas: las de cursores van vacías y anuncian más; después, el historial.
+type paginas struct {
+	fake
+	cursores []uint64
+	calls    *int
+}
+
+func (p paginas) LogQuery(ctx context.Context, project string, q jigd.LogQuery) (jigd.LogPage, error) {
+	if *p.calls++; *p.calls <= len(p.cursores) {
+		next := p.cursores[*p.calls-1]
+		return jigd.LogPage{More: true, NextBefore: &next}, nil
+	}
+	return p.fake.LogQuery(ctx, project, q)
+}
+
+// Una página vacía que anuncia más no es el final: se sigue por su cursor, con tope, y si no avanza se dice.
+func TestWalkPaginaVacia(t *testing.T) {
+	base := fake{txs: []uint64{4}, diffs: map[uint64][]jigd.FileDiff{4: {diff("a.go", "modify", "@@ -1 +1 @@\n-x := 1\n+x := comprobar(u)\n")}}}
+	walk := func(cursores ...uint64) (Result, int, error) {
+		calls := 0
+		res, err := Walk(context.Background(), paginas{base, cursores, &calls}, "p", Query{Text: "comprobar", Tx: 100})
+		return res, calls, err
+	}
+	res, _, err := walk(50)
+	if err != nil || len(res.Hits) != 1 || res.Stop != StopStart {
+		t.Errorf("tras la vacía: %d aciertos, %q, %v", len(res.Hits), res.Stop, err)
+	}
+	var muchas []uint64
+	for tx := uint64(99); tx > 50; tx-- {
+		muchas = append(muchas, tx)
+	}
+	res, calls, err := walk(muchas...)
+	if err != nil || res.Stop != StopMore || calls != 10 || res.NextTx != 89 {
+		t.Errorf("tope: %q desde @%d, %d llamadas, %v", res.Stop, res.NextTx, calls, err)
+	}
+	if _, calls, err := walk(50, 50, 50); err == nil || !strings.Contains(err.Error(), "no avanza") || calls != 2 {
+		t.Errorf("atascado: %d llamadas, %v", calls, err)
+	}
+}

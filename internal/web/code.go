@@ -188,6 +188,11 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	from, to, pag := folderBounds(head.Total, r.URL.Query().Get("pagina"), folder)
 	shown, err := s.folderSlice(ctx, p, rf.Tx, rel, head, from, to)
+	if errors.Is(err, errCarpetaIncompleta) {
+		slog.WarnContext(ctx, "carpeta incompleta", "proyecto", p.Slug, "error", err)
+		s.fail(w, r, http.StatusServiceUnavailable, "La lectura de la carpeta quedó incompleta", "jig no siguió dando la lista. Vuelve a intentarlo en unos minutos.")
+		return
+	}
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

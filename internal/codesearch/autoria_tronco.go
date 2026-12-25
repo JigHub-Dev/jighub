@@ -49,7 +49,8 @@ func ByAuthorInTrunk(ctx context.Context, jd TreeReader, project string, to uint
 				delete(wanted, r.Tx)
 			}
 		}
-		if !res.More || res.NextBefore == nil {
+		// Sin avance, lo que falta queda en unknown.
+		if !res.More || res.NextBefore == nil || before > 0 && *res.NextBefore >= before {
 			break
 		}
 		before = *res.NextBefore

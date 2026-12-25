@@ -4,6 +4,7 @@ package tasks
 // (web) comprueba antes el token del trabajo (CheckToken) y la prueba DPoP, y le pasa la huella de la clave demostrada.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -224,7 +225,13 @@ func (s *Runs) AppendLog(ctx context.Context, box Box, offset int64, data []byte
 		if err != nil || n == 0 {
 			return err
 		}
-		if _, err := q.AddTaskLogChunk(ctx, store.AddTaskLogChunkParams{RunID: run.ID, Pos: offset, Data: masker.Mask(data)}); err != nil {
+		// La máquina envía líneas enteras salvo las muy largas: si lo último guardado no acaba en salto, este trozo sigue esa línea.
+		last, err := q.ListTaskLogTail(ctx, store.ListTaskLogTailParams{RunID: run.ID, MaxRows: 1})
+		if err != nil {
+			return err
+		}
+		midLine := len(last) == 1 && !bytes.HasSuffix(last[0].Data, []byte("\n"))
+		if _, err := q.AddTaskLogChunk(ctx, store.AddTaskLogChunkParams{RunID: run.ID, Pos: offset, Data: masker.MaskChunk(data, midLine)}); err != nil {
 			return err
 		}
 		if end <= logHead+logTail {

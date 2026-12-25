@@ -25,7 +25,7 @@ type HelpPage struct {
 	Readme                      []byte     `json:"-"` // fuente de las de «motor: readme»: su HTML escrito a mano lo pinta el pintor al servirla
 	Parts                       []HelpPart `json:"-"` // los apartados, para la búsqueda (ayuda_apartados.go)
 	Src                         string     `json:"-"` // el markdown ya relleno, para quien la lee por la API
-	Plain                       []rune     `json:"-"` // texto sin marcas, para los resultados de la búsqueda
+	Plain                       string     `json:"-"` // texto sin marcas, para los resultados de la búsqueda
 	FoldTitle, FoldSummary      string     `json:"-"`
 	FoldPlain                   string     `json:"-"`
 }
@@ -178,7 +178,7 @@ func (h *Help) Search(q string) []HelpHit {
 
 // snippetOf toma unas 150 letras de un texto (plain, y folded sin tildes) alrededor de la primera palabra encontrada; sin
 // coincidencia en él, fallback.
-func snippetOf(plain []rune, folded, fallback string, words []string) HelpSnippet {
+func snippetOf(text, folded, fallback string, words []string) HelpSnippet {
 	best := -1
 	for _, w := range words {
 		if i := strings.Index(folded, w); i >= 0 {
@@ -190,6 +190,7 @@ func snippetOf(plain []rune, folded, fallback string, words []string) HelpSnippe
 	if best < 0 {
 		return HelpSnippet{Before: fallback}
 	}
+	plain := []rune(text)
 	w := []rune(words[0])
 	for _, cand := range words {
 		if i := strings.Index(folded, cand); i >= 0 && utf8.RuneCountInString(folded[:i]) == best {

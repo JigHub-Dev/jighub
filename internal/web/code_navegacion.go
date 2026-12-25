@@ -179,6 +179,9 @@ func (s *Server) folderHead(ctx context.Context, p store.Project, tx uint64, rel
 	})
 }
 
+// errCarpetaIncompleta es una carpeta por tramos cuya lista jig dejó a medias.
+var errCarpetaIncompleta = errors.New("la lectura de la carpeta quedó incompleta")
+
 // folderSlice da las entradas [from, to) de la carpeta que empieza en head (folderBounds: from es múltiplo de folderPageSize).
 // En una carpeta por tramos, jig solo sabe seguir desde un nombre: lo que queda antes de from se salta de maxTreeLimit en
 // maxTreeLimit.
@@ -196,8 +199,9 @@ func (s *Server) folderSlice(ctx context.Context, p store.Project, tx uint64, re
 			if err != nil {
 				return Listing{}, err
 			}
-			if l.Next == "" {
-				return Listing{}, fmt.Errorf("jig dio menos entradas de %s en @%d de las que dijo que hay", rel, tx)
+			// Sin entradas o con el mismo cursor no se avanza: seguir pidiendo sería repetir hasta el plazo.
+			if l.Next == "" || len(l.Entries) == 0 || l.Next == after {
+				return Listing{}, fmt.Errorf("%w: %s en @%d", errCarpetaIncompleta, rel, tx)
 			}
 			skip -= len(l.Entries)
 			after = l.Next

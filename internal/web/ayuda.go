@@ -150,7 +150,7 @@ func parseHelp(slug, raw string) (*vcomunidad.HelpPage, error) {
 		if !ok {
 			return nil, fmt.Errorf("línea de cabecera sin «:»: %q", line)
 		}
-		v = strings.TrimSpace(v)
+		v = strings.Clone(strings.TrimSpace(v)) // una copia: un trozo retendría el archivo entero
 		switch strings.TrimSpace(k) {
 		case "titulo":
 			p.Title = v
@@ -202,8 +202,8 @@ func parseHelp(slug, raw string) (*vcomunidad.HelpPage, error) {
 	text = strings.NewReplacer("`", "", "*", "", "|", " ", ">", " ").Replace(text)
 	text = reRule.ReplaceAllString(text, " ")
 	text = reWS.ReplaceAllString(text, " ")
-	p.Plain = []rune(strings.TrimSpace(text))
-	p.FoldTitle, p.FoldSummary, p.FoldPlain = vcomunidad.Fold(p.Title), vcomunidad.Fold(p.Summary), vcomunidad.Fold(string(p.Plain))
+	p.Plain = strings.TrimSpace(text)
+	p.FoldTitle, p.FoldSummary, p.FoldPlain = vcomunidad.Fold(p.Title), vcomunidad.Fold(p.Summary), vcomunidad.Fold(p.Plain)
 	return p, nil
 }
 

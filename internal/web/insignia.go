@@ -239,7 +239,9 @@ func (s *Server) statusBadge(w http.ResponseWriter, r *http.Request) {
 	var estilo string
 	var ok bool
 	cache := badgeCachePublic
+	published := false // publicada en un proyecto que no es público: dice el estado y nada más
 	if found, exists := s.badgeProject(r); exists && !s.canView(r.Context(), found, nil) {
+		published = true
 		p, estilo, cache, ok = s.publishedBadge(w, r, analysis.BadgeGreen, authz.ProjectRead)
 	} else {
 		p, estilo, ok = s.badgeAccess(w, r)
@@ -260,7 +262,7 @@ func (s *Server) statusBadge(w http.ResponseWriter, r *http.Request) {
 	} else {
 		b = BadgeFor(st)
 		// ?agentes=1 suma cuántos agentes trabajan, en el valor y, como sale del mismo texto, también en el título accesible.
-		if r.URL.Query().Get("agentes") == "1" {
+		if !published && r.URL.Query().Get("agentes") == "1" {
 			if n, err := s.com.ActiveAgents(ctx, []uuid.UUID{p.ID}); err == nil && n > 0 { // solo la cuenta: la tarjeta entera cuesta diez veces más
 				b.Value += " · " + vbase.NumPlural(n, "agente trabajando", "agentes trabajando")
 			}

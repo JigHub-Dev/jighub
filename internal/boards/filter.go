@@ -409,54 +409,70 @@ func matchValue(fl Field, v Value, want string, today time.Time) bool {
 	case KindText:
 		return strings.Contains(strings.ToLower(v.Text), strings.ToLower(want))
 	case KindNumber:
-		return matchRange(v.Number, want, func(s string) (float64, bool) {
-			n, err := ParseNumber(s)
-			return n, err == nil
-		})
+		return matchRange(v.Number, want, parseNumberBound)
 	case KindDate:
-		return matchRange(float64(v.Date.Unix()), want, func(s string) (float64, bool) {
-			t, err := ParseDate(s)
-			return float64(t.Unix()), err == nil
-		})
+		return matchRange(float64(v.Date.Unix()), want, parseDateBound)
 	}
 	return false
 }
 
-// matchRange entiende `5`, `>5`, `>=5`, `<5`, `<=5` y `3..8` (con extremos abiertos: `3..`, `..8`).
-func matchRange(v float64, want string, parse func(string) (float64, bool)) bool {
+// bound es una comparación del valor con un número: op es `=`, `>=`, `<=`, `>` o `<`.
+type bound struct {
+	op string
+	v  float64
+}
+
+// parseRange entiende `5`, `>5`, `>=5`, `<5`, `<=5` y `3..8` (con extremos abiertos: `3..`, `..8`). ok es false si no se
+// entiende, y entonces no coincide nada.
+func parseRange(want string, parse func(string) (float64, bool)) (out []bound, ok bool) {
+	add := func(op, s string) bool {
+		n, ok := parse(s)
+		out = append(out, bound{op, n})
+		return ok
+	}
 	want = strings.TrimSpace(want)
-	if lo, hi, ok := strings.Cut(want, ".."); ok {
-		if lo != "" {
-			if n, ok := parse(lo); !ok || v < n {
-				return false
-			}
-		}
-		if hi != "" {
-			if n, ok := parse(hi); !ok || v > n {
-				return false
-			}
-		}
-		return true
+	if lo, hi, found := strings.Cut(want, ".."); found {
+		ok = (lo == "" || add(">=", lo)) && (hi == "" || add("<=", hi))
+		return out, ok
 	}
 	for _, op := range []string{">=", "<=", ">", "<"} {
-		if strings.HasPrefix(want, op) {
-			n, ok := parse(strings.TrimPrefix(want, op))
-			if !ok {
-				return false
-			}
-			switch op {
-			case ">=":
-				return v >= n
-			case "<=":
-				return v <= n
-			case ">":
-				return v > n
-			}
-			return v < n
+		if rest, found := strings.CutPrefix(want, op); found {
+			ok = add(op, rest)
+			return out, ok
 		}
 	}
-	n, ok := parse(want)
-	return ok && v == n
+	ok = add("=", want)
+	return out, ok
+}
+
+// matchRange dice si v cumple lo que pide want.
+func matchRange(v float64, want string, parse func(string) (float64, bool)) bool {
+	bounds, ok := parseRange(want, parse)
+	for _, b := range bounds {
+		switch b.op {
+		case ">=":
+			ok = ok && v >= b.v
+		case "<=":
+			ok = ok && v <= b.v
+		case ">":
+			ok = ok && v > b.v
+		case "<":
+			ok = ok && v < b.v
+		default:
+			ok = ok && v == b.v
+		}
+	}
+	return ok
+}
+
+func parseNumberBound(s string) (float64, bool) {
+	n, err := ParseNumber(s)
+	return n, err == nil
+}
+
+func parseDateBound(s string) (float64, bool) {
+	t, err := ParseDate(s)
+	return float64(t.Unix()), err == nil
 }
 
 // currentIteration es la iteración de hoy; si hoy cae entre dos, la siguiente que empieza; si ya pasaron todas, la última.
@@ -622,8 +638,8 @@ type Group struct {
 	Title string
 	Color string
 	Items []Item
-	// All son todos los ítems del grupo cuando Items es solo una tanda (GroupPage).
-	All []Item
+	// Total y Closed cuentan todos los ítems del grupo cuando Items es solo una tanda (Service.Table).
+	Total, Closed int
 	// Load es la carga de la persona del grupo; solo se calcula al agrupar por asignado.
 	Load *Load
 }
@@ -871,26 +887,6 @@ func (d *Data) GroupBy(items []Item, key string) []Group {
 		}
 	}
 	return out
-}
-
-// GroupPage agrupa todos los ítems y deja como filas (Items) solo las de los limit primeros. All y Load de cada grupo son de
-// todos sus ítems, se pinten o no: por eso un grupo puede salir todavía sin filas.
-func (d *Data) GroupPage(items []Item, key string, limit int) []Group {
-	groups := d.GroupBy(items, key)
-	shown := map[uuid.UUID]bool{}
-	for _, it := range items[:min(len(items), limit)] {
-		shown[it.ID] = true
-	}
-	for i := range groups {
-		all := groups[i].Items
-		groups[i].All, groups[i].Items = all, nil
-		for _, it := range all {
-			if shown[it.ID] {
-				groups[i].Items = append(groups[i].Items, it)
-			}
-		}
-	}
-	return groups
 }
 
 // numberRank ordena los grupos de un campo numérico por su valor y no por su texto; «Sin valor» va al final.

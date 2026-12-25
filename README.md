@@ -50,7 +50,7 @@ jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se pub
 
 En Linux, `jigd` y `jig` piden Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior). No hay `jig` para Mac con Intel.
 
-En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 312 de jig: [motor/README.md](motor/README.md).
+En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 313 de jig: [motor/README.md](motor/README.md).
 
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 

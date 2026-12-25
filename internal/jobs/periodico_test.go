@@ -84,7 +84,7 @@ func TestCadaPeriodicoLateOTieneMotivo(t *testing.T) {
 	for _, m := range regexp.MustCompile(`func \((\w+)\) Kind\(\) string \{ return "([a-z_]+)" \}`).FindAllStringSubmatch(src.String(), -1) {
 		kinds[m[1]] = m[2]
 	}
-	found := regexp.MustCompile(`func\(\) \(river\.JobArgs, \*river\.InsertOpts\) \{ return (\w+)\{\},`).FindAllStringSubmatch(src.String(), -1)
+	found := regexp.MustCompile(`(?:func\(\) \(river\.JobArgs, \*river\.InsertOpts\) \{ return |gate\.pasada\()(\w+)\{\}[,)]`).FindAllStringSubmatch(src.String(), -1)
 	if n := strings.Count(src.String(), "river.NewPeriodicJob("); n == 0 || n != len(found) {
 		t.Fatalf("hay %d periódicos registrados y esta prueba reconoce %d: escribe el registro como los demás", n, len(found))
 	}
@@ -93,7 +93,7 @@ func TestCadaPeriodicoLateOTieneMotivo(t *testing.T) {
 		k := kinds[m[1]]
 		periodic[k] = true
 		if k == "" || late(k) == (sinLatido[k] != "") {
-			t.Errorf("%s (%q): va en latidoKinds o latidoNuevos, o en sinLatido con su porqué, y no en los dos", m[1], k)
+			t.Errorf("%s (%q): va en latidoKinds o en sinLatido con su porqué, y no en los dos", m[1], k)
 		}
 	}
 	for k := range sinLatido {

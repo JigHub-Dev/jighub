@@ -359,7 +359,7 @@ func (s Search) defines(ctx context.Context, t codesearch.Target, q defLookup, r
 func (s Search) named(ctx context.Context, p store.Project, family string, names []string) ([]symbols.Def, error) {
 	rows, err := s.DB.Query(ctx, `SELECT d.name, d.kind, d.lang, d.path, d.tx, d.line, d.col, d.scope, d.sig FROM symbol_def d
 		JOIN path_current c ON c.project_id = d.project_id AND c.path = d.path AND c.tx = d.tx AND c.live
-		WHERE d.project_id = $1 AND d.name = ANY($2::text[]) AND d.lang = ANY($3::text[])
+		WHERE d.project_id = $1 AND d.name_lower = ANY(ARRAY(SELECT lower(n) FROM unnest($2::text[]) n)) AND d.name = ANY($2::text[]) AND d.lang = ANY($3::text[])
 		ORDER BY (d.scope <> ''), length(d.path), d.path, d.line LIMIT $4`,
 		p.ID, names, familyLangs(family), maxDefsPerProject+1)
 	if err != nil {

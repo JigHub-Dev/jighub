@@ -1747,14 +1747,48 @@ func (s *Service) List(ctx context.Context, p store.Project, f ListFilter) ([]Pr
 	return res.Items, err
 }
 
-// ListBatch es List sin las cifras de cada estado: una sola consulta, para recorrer la lista tanda a tanda.
-func (s *Service) ListBatch(ctx context.Context, p store.Project, f ListFilter) ([]Proposal, error) {
+// ErrCursor es un cursor de ListAfter que no apunta a nada de este proyecto.
+var ErrCursor = errors.New("el cursor de la lista no vale")
+
+// CursorOf apunta a pr dentro de la lista de f: su número y, si el orden no es el de creación, el valor que la ordenaba.
+func CursorOf(f ListFilter, pr Proposal) string {
+	n := strconv.Itoa(pr.Number)
+	switch f.query().Sort {
+	case "actividad":
+		return n + "@" + strconv.FormatInt(pr.ActivityAt.UnixMicro(), 10)
+	case "comentadas":
+		return n + "@" + strconv.Itoa(pr.Comments)
+	}
+	return n
+}
+
+// ListAfter son hasta n propuestas de las que van después de cursor (vacío: desde el principio), sin las cifras de cada
+// estado. Lo que entre o deje de cumplir el filtro entre dos llamadas no mueve el resto.
+func (s *Service) ListAfter(ctx context.Context, p store.Project, f ListFilter, cursor string, n int) ([]Proposal, error) {
 	q := f.query()
 	params, empty, err := s.params(ctx, p, q)
 	if err != nil || empty {
 		return nil, err
 	}
-	params.SkipRows = int32((max(q.Page, 1) - 1) * int(params.MaxRows))
+	params.MaxRows = int32(n)
+	if cursor != "" {
+		num, key, keyed := strings.Cut(cursor, "@")
+		after, err := strconv.ParseInt(num, 10, 32)
+		if err != nil || after < 1 || keyed != (q.Sort == "actividad" || q.Sort == "comentadas") {
+			return nil, ErrCursor
+		}
+		if keyed {
+			if params.AfterKey, err = strconv.ParseInt(key, 10, 64); err != nil {
+				return nil, ErrCursor
+			}
+		}
+		params.AfterNumber = int32(after)
+		if _, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: p.ID, Number: params.AfterNumber}); errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrCursor
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	return s.rows(ctx, params)
 }
 

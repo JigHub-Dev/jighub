@@ -81,7 +81,9 @@ import (
 	"jighub/internal/purgados"
 	"jighub/internal/push"
 	"jighub/internal/quota"
+	"jighub/internal/recuerdo"
 	"jighub/internal/releases"
+	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/review"
 	"jighub/internal/ritmo"
 	"jighub/internal/rls"
@@ -96,6 +98,7 @@ import (
 	"jighub/internal/tapado"
 	"jighub/internal/tapado/desdefuera"
 	"jighub/internal/tasks"
+	"jighub/internal/timbre"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 	"jighub/internal/topesagente"
@@ -153,6 +156,7 @@ type Server struct {
 	boards      boardsState // Tableros de planificación (tableros.go)
 	jd          *jigd.Client
 	cortes      *cortejigd.Cortes // cortes.go
+	timbre      *timbre.Timbre    // nil: sin avisos de la base, se pregunta (SetTimbre)
 	cache       *cache
 	catching    catchUps               // puestas al día del índice que las páginas esperan (indice_espera.go)
 	cifras      estadisticas.Guardadas // estadísticas calculadas, un minuto (estadisticas.go)
@@ -246,7 +250,8 @@ func (s *Server) Conversation() *conv.Service { return s.conv }
 
 // New arma el servidor y registra la organización de esta instalación.
 func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Client) (*Server, error) {
-	q := store.New(db.Joined{Pool: pool})
+	base := store.New(db.Joined{Pool: pool})
+	q := recuerdo.Queries{Queries: base} // la sesión y los permisos, una vez por petición
 	a, err := auth.New(pool, q, cfg.BaseURL, cfg.Secure())
 	if err != nil {
 		return nil, err
@@ -270,7 +275,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		authz.RestrictCode(nil)
 	}
 	az := authz.New(q)
-	jd.SetTapado(desdefuera.DeJig(az, q))
+	jd.SetTapado(desdefuera.DeJig(az, base))
 	acc := accounts.New(pool, az)
 	acc.OpenOrgCreation = cfg.OpenOrgs
 	acc.InstallOrg = cfg.OrgSlug
@@ -357,7 +362,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	u, _ := url.Parse(cfg.BaseURL)
 	s := &Server{
 		gate: mantenimiento.NewGate(pool), announcements: aviso.NewBoard(pool, cfg.Mode == config.ModeCloud),
-		cfg: cfg, pool: pool, q: tapado.Lecturas(q), fuera: desdefuera.De(az, q), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(q), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), Runners: rn, DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
+		cfg: cfg, pool: pool, q: tapado.Lecturas(base), fuera: desdefuera.De(az, base), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(base), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), Runners: rn, DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
 		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
 		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
 		img: img, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
@@ -497,6 +502,9 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	if jd != nil { // un *jigd.Client nil dentro de la interfaz no es nil
 		s.cortes.JigD = jd
 	}
+	if jd != nil {
+		s.api.SetFixedReads(func(p store.Project) cargar.CrossJD { return s.fijas(p) })
+	}
 	s.api.SetTools(api.Tools{JigAgent: s.cortes.Puede, JD: jd, UploadMaxMB: cfg.LandMaxMB, UploadMaxFiles: cfg.MaxFiles, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, OnIncidentClaim: s.incidentClaimed, OnVerifyCancel: s.forgetVerify, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, IndexTextAt: s.enqueueTextAt, SearchDB: pool, TaskRuns: s.TaskRuns(), Sizes: s.space})
 	s.api.SetFragments(s.frags(), s.fragmentCommented)
 	s.api.SetPackages(s.apiPaquetes())
@@ -526,7 +534,18 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(recordar(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch))))))))))))))))))))))))))))
+}
+
+// recordar hace que cada lectura pregunte una sola vez por su sesión y sus permisos (db.Once). Lo que escribe no recuerda:
+// vuelve a mirarlos después de recibir lo que manda quien pide (una subida tarda, y entre tanto se le puede quitar el acceso).
+func recordar(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			r = r.WithContext(db.Remember(r.Context()))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // reserved son los primeros segmentos de ruta que no son una organización.

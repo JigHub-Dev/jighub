@@ -143,21 +143,29 @@ func (s *session) download(ctx context.Context, path string, max int) (data []by
 // cuttableFile es download para un CSV que la API puede mandar cortado: cuando la respuesta lo avisa (X-Truncated o
 // X-Jighub-Truncado), la última línea dice que hay más. what nombra el archivo y hint es cómo pedir menos cada vez.
 func (s *session) cuttableFile(ctx context.Context, path string, max int, what, hint string) (string, error) {
-	rec, err := s.send(ctx, http.MethodGet, path, nil, max)
-	if err != nil {
-		return "", err
-	}
-	if rec.size > max {
-		return "", errTooLong(what, max, hint)
-	}
-	out := rec.body.String()
-	if rec.h.Get("X-Truncated") != "true" && rec.h.Get("X-Jighub-Truncado") != "true" {
-		return out, nil
+	out, notice, err := s.cutFile(ctx, path, max, what, hint)
+	if err != nil || notice == "" {
+		return out, err
 	}
 	if !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
-	return out + "Hay más: el archivo está cortado; " + hint + ".", nil
+	return out + notice, nil
+}
+
+// cutFile es cuttableFile con el aviso de que viene cortado aparte del archivo; vacío si viene entero.
+func (s *session) cutFile(ctx context.Context, path string, max int, what, hint string) (file, notice string, err error) {
+	rec, err := s.send(ctx, http.MethodGet, path, nil, max)
+	if err != nil {
+		return "", "", err
+	}
+	if rec.size > max {
+		return "", "", errTooLong(what, max, hint)
+	}
+	if rec.h.Get("X-Truncated") == "true" || rec.h.Get("X-Jighub-Truncado") == "true" {
+		notice = "Hay más: el archivo está cortado; " + hint + "."
+	}
+	return rec.body.String(), notice, nil
 }
 
 // rawBody es un cuerpo que va tal cual, sin pasar a JSON.

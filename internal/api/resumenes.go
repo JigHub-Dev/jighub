@@ -8,9 +8,11 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
@@ -333,32 +335,76 @@ type summaryRequestJSON struct {
 	RequestedAt time.Time `json:"requested_at"`
 }
 
+// summaryCursor apunta a una petición: su orden es el de la consulta.
+func summaryCursor(q store.ListSummaryRequestsRow) string {
+	return strings.Join([]string{q.CreatedAt.Time.UTC().Format(time.RFC3339Nano), q.ProjectID.String(), q.SubjectKind, q.SubjectKey}, "|")
+}
+
+// summaryAfter pone en p desde dónde seguir; sin cursor, desde el principio.
+func summaryAfter(cursor string, p *store.ListSummaryRequestsParams) bool {
+	if cursor == "" {
+		p.AfterAt = pgtype.Timestamptz{InfinityModifier: pgtype.NegativeInfinity, Valid: true}
+		return true
+	}
+	part := strings.SplitN(cursor, "|", 4)
+	if len(part) != 4 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, part[0])
+	if err != nil {
+		return false
+	}
+	p.AfterAt = pgtype.Timestamptz{Time: at, Valid: true}
+	p.AfterProject, err = uuid.Parse(part[1])
+	p.AfterKind, p.AfterKey = part[2], part[3]
+	return err == nil
+}
+
 // summaryRequests son los resúmenes que espera quien llama o, si es un agente, la persona que responde por él.
 func (a *API) summaryRequests(w http.ResponseWriter, r *http.Request, c caller) {
-	rows, err := a.d.Q.ListSummaryRequests(r.Context(), a.summaryOwner(r.Context(), c.actor))
-	if err != nil {
-		failSummary(w, err)
+	limit, cursor, good := params(w, r)
+	if !good {
 		return
 	}
-	out := []summaryRequestJSON{}
-	reads := map[uuid.UUID]bool{} // cada proyecto se decide una vez
-	for _, q := range rows {
-		may, known := reads[q.ProjectID]
-		if !known {
-			p, err := a.d.Q.GetProjectByID(r.Context(), q.ProjectID)
-			may = err == nil && a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p))
-			reads[q.ProjectID] = may
-		}
-		if !may {
-			continue
-		}
-		n, err := strconv.Atoi(q.SubjectKey)
-		if err != nil {
-			continue
-		}
-		out = append(out, summaryRequestJSON{Project: q.Org + "/" + q.Project, Kind: q.SubjectKind, Number: n, RequestedAt: q.CreatedAt.Time})
+	query := store.ListSummaryRequestsParams{UserID: a.summaryOwner(r.Context(), c.actor), MaxRows: 200}
+	if !summaryAfter(cursor, &query) {
+		fail(w, http.StatusBadRequest, "invalid_cursor", "El cursor no es válido: pide la lista desde el principio.")
+		return
 	}
-	if pg, good := paginate(w, r, out, func(x summaryRequestJSON) string { return x.Project + " " + x.Kind + " " + strconv.Itoa(x.Number) }, seqKey); good {
-		ok(w, pg)
+	pg := Page[summaryRequestJSON]{Data: []summaryRequestJSON{}}
+	reads := map[uuid.UUID]bool{} // cada proyecto se decide una vez
+	last := ""                    // cursor de la última entregada
+	for {
+		rows, err := a.d.Q.ListSummaryRequests(r.Context(), query)
+		if err != nil {
+			failSummary(w, err)
+			return
+		}
+		for _, q := range rows {
+			query.AfterAt, query.AfterProject, query.AfterKind, query.AfterKey = q.CreatedAt, q.ProjectID, q.SubjectKind, q.SubjectKey
+			may, known := reads[q.ProjectID]
+			if !known {
+				p, err := a.d.Q.GetProjectByID(r.Context(), q.ProjectID)
+				may = err == nil && a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p))
+				reads[q.ProjectID] = may
+			}
+			n, err := strconv.Atoi(q.SubjectKey)
+			if !may || err != nil {
+				continue
+			}
+			if len(pg.Data) == limit { // hay al menos una más
+				next := encodeCursor(last)
+				pg.NextCursor = &next
+				setNextLink(w, r, next)
+				ok(w, pg)
+				return
+			}
+			pg.Data = append(pg.Data, summaryRequestJSON{Project: q.Org + "/" + q.Project, Kind: q.SubjectKind, Number: n, RequestedAt: q.CreatedAt.Time})
+			last = summaryCursor(q)
+		}
+		if len(rows) < int(query.MaxRows) {
+			ok(w, pg)
+			return
+		}
 	}
 }

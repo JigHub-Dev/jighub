@@ -237,11 +237,11 @@ func boardSeg(s, que string) (string, error) {
 }
 
 func boardsPath(org string) (string, error) {
-	o, err := boardSeg(org, "org")
-	if err != nil || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	return "/api/v1/orgs/" + o + "/boards", nil
+	return base + "/boards", nil
 }
 
 func (r boardRef) path() (string, error) {

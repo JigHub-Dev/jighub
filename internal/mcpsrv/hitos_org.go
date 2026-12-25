@@ -53,11 +53,11 @@ func registerOrgMilestones(srv *mcp.Server, s *session) {
 }
 
 func orgMilestonesPath(org string) (string, error) {
-	org = strings.TrimSpace(org)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	return "/api/v1/orgs/" + url.PathEscape(org) + "/milestones", nil
+	return base + "/milestones", nil
 }
 
 func (s *session) listOrgMilestones(ctx context.Context, in orgMilestonesInput) (string, error) {

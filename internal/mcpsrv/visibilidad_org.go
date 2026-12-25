@@ -4,10 +4,7 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,14 +19,15 @@ func registerOrgVisibility(srv *mcp.Server, s *session) {
 }
 
 func (s *session) setOrgVisibility(ctx context.Context, in orgVisibilityInput) (string, error) {
-	if in.Org == "" || in.Org == "." || in.Org == ".." || strings.ContainsAny(in.Org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(in.Org)
+	if err != nil {
+		return "", err
 	}
 	var v struct {
 		Private  bool     `json:"private"`
 		Blockers []string `json:"blockers"`
 	}
-	if err := s.call(ctx, http.MethodPut, "/api/v1/orgs/"+url.PathEscape(in.Org)+"/visibility", map[string]any{"private": in.Private}, &v); err != nil {
+	if err := s.call(ctx, http.MethodPut, base+"/visibility", map[string]any{"private": in.Private}, &v); err != nil {
 		return "", err
 	}
 	t := newText(ctx, textInput{})

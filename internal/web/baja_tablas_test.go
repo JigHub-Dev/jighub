@@ -34,7 +34,7 @@ notice_sends.recipient org_access_requests.user_id notification_prefs.user_id no
 oauth_grants.user_id oauth_org_requests.user_id org_former_members.user_id org_members.user_id path_intents.user_id path_watches.user_id profile_design_images.user_id
 profile_designs.user_id profile_links.user_id profile_pins.owner_user_id profile_status.user_id project_lists.user_id
 project_access_requests.user_id project_roles.user_id project_subscriptions.user_id proposal_assignees.user_id proposal_auto_merges.requested_by proposal_backports.requested_by
-proposal_file_views.user_id proposal_review_requests.user_id push_devices.user_id recovery_codes.user_id release_watches.user_id
+proposal_file_views.user_id proposal_review_requests.user_id push_devices.user_id recovery_codes.user_id release_notices_pending.user_id release_watches.user_id
 reputation.user_id reputation_marks.user_id saved_later.user_id saved_replies.user_id scim_resources.user_id scim_team_pending.user_id
 second_factor_challenges.user_id sessions.user_id snippets.owner_id sponsor_profiles.user_id sponsorships.sponsor_id
 stars.user_id storage_grants.user_id takedowns.author_id takedowns.user_id team_members.user_id team_mention_sends.account token_budgets.account_id topic_follows.user_id
@@ -212,6 +212,7 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 	e.sql(t, `INSERT INTO notice_sends (account, recipient, stranger, mailed, created_at) VALUES ($1, $2, false, false, now())`, pia.ID, mara.ID)
 	e.sql(t, `INSERT INTO agent_limits (agent_id, per_hour) VALUES ($1, 5)`, bot)
 	e.sql(t, `INSERT INTO topic_follows (user_id, topic) VALUES ($1, 'compiladores')`, pia.ID)
+	e.sql(t, `INSERT INTO release_notices_pending (project_id, user_id, subject, what, page) VALUES ($1, $2, 'v-baja', 'v', '/versiones/v-baja')`, jig, pia.ID)
 
 	// Archivos que pidió preparar o subió.
 	e.sql(t, `INSERT INTO project_exports (project_id, requested_by, state, expires_at) VALUES ($1, $2, 'ready', now() + interval '1 day')`, jig, pia.ID)

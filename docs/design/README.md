@@ -1,7 +1,7 @@
 # jighub design documents
 
 How jighub is built today, for people and agents who want to change it. Written against **`@5231`** of jighub (engine
-chapter: jig `312`). The code is the truth: where a chapter and the code disagree, fix the chapter.
+chapter: jig `313`). The code is the truth: where a chapter and the code disagree, fix the chapter.
 
 Start at [AGENTS.md](../../AGENTS.md). Then read 01 to 03 in order, and after that only the chapter your task needs.
 

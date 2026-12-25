@@ -309,6 +309,8 @@ func TestTextoAjenoMarcadoEnCadaHerramienta(t *testing.T) {
 			`{"data":[{"handle":"ana","kind":"person","role":"owner","display_name":"zznombre~+x"}]}`, "zznombre"},
 		{"list_members", map[string]any{"org": "a", "csv": true}, "/api/v1/orgs/a/members-export", "ana,zznombre~", "zznombre"},
 		{"list_assignees", proyecto, "/api/v1/projects/a/b/assignees", `{"data":[{"handle":"ana","kind":"person","display_name":"zznombre~+x"}]}`, "zznombre"},
+		{"access_report", proyecto, "/api/v1/projects/a/b/access-report", "cuenta,zznombre~", "zznombre"},
+		{"org_contributions", map[string]any{"org": "a"}, "/api/v1/orgs/a/contributions", "quien,zzagente~", "zzagente"},
 	} {
 		ruta, respuesta = c.ruta, hostil.Replace(c.body)
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: c.tool, Arguments: c.args})

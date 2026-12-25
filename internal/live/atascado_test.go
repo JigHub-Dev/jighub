@@ -285,7 +285,9 @@ func TestStuckNoticeIsRetriedAfterAFailure(t *testing.T) {
 	e.hub = notify.New(&sinEvento{Querier: e.q, fallos: 1}, nil, nil)
 	w := e.watcher()
 	e.c.set(lote(7, notify.StuckAfter+time.Minute, "ana"))
-	e.step(t, w)
+	if err := w.Step(e.ctx, e.p); err == nil {
+		t.Fatal("la lectura no dijo que el aviso no se guardó: no se repetiría")
+	}
 	e.c.set(lote(7, notify.StuckAfter+2*time.Minute, "ana"))
 	e.step(t, w)
 	if rows := e.open(t, e.admin); len(rows) != 1 {

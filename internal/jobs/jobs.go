@@ -199,7 +199,15 @@ type options struct {
 	inactive       InactiveRetirer
 	cuts           CutSender
 	scimGroups     ScimGroupCompleter
+	bell           bool
 }
+
+// bellPoll es cada cuánto pregunta River por cada cola cuando el timbre (internal/timbre) avisa de todo lo que se puede trabajar:
+// solo es la red por si se pierde un aviso. Sin timbre, cada segundo, lo suyo.
+const bellPoll = time.Minute
+
+// WithBell dice que el timbre está en marcha en este proceso.
+func WithBell() Option { return func(o *options) { o.bell = true } }
 
 // WithWebhooks activa la entrega de webhooks y la depuración de su historial.
 func WithWebhooks(s *webhooks.Service) Option { return func(o *options) { o.webhooks = s } }
@@ -227,6 +235,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	workers := river.NewWorkers()
 	periodic := []*river.PeriodicJob{}
 	largo := &turnoLargo{}
+	gate := &compuerta{pool: pool, issuer: o.issuer}
 	if o.mailer != nil && o.mailer.Cfg.Enabled() {
 		river.AddWorker(workers, &flushMailWorker{m: o.mailer, pool: pool})
 		periodic = append(periodic, river.NewPeriodicJob(
@@ -237,7 +246,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	if o.hub != nil {
 		river.AddWorker(workers, &fanoutWorker{hub: o.hub})
-		periodic = append(periodic, registerSecurityNotices(workers, o.hub, pool, q, o.queueSweep))
+		periodic = append(periodic, registerSecurityNotices(workers, gate, o.hub, pool, q, o.queueSweep))
 		periodic = append(periodic, registerExpiryNotices(workers, o.hub, pool))
 		periodic = append(periodic, registerAccessReviewReminders(workers, o.hub, pool))
 		periodic = append(periodic, registerStallAlerts(workers, q, jd, o.hub))
@@ -249,7 +258,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 		periodic = append(periodic, registerPurge(workers, o.purge, q))
 	}
 	if o.automations != nil {
-		periodic = append(periodic, registerAutomations(workers, o.automations))
+		periodic = append(periodic, registerAutomations(workers, gate, o.automations))
 	}
 	indexQ := settled{q}
 	river.AddWorker(workers, &refreshTrunkWorker{q: indexQ, jd: jd, cards: community.New(pool, q), secrets: o.secrets != nil})
@@ -257,15 +266,15 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 		river.AddWorker(workers, &scanSecretsWorker{q: indexQ, svc: o.secrets})
 	}
 	river.AddWorker(workers, &refreshAllWorker{q: q})
-	periodic = append(periodic, registerMarkerWatch(workers, q, pool, jd))
-	periodic = append(periodic, registerPathWatch(workers, q, pool))
-	periodic = append(periodic, registerCodeWatch(workers, q, pool, jd))
-	periodic = append(periodic, registerSearchWatch(workers, q, pool, jd))
+	periodic = append(periodic, registerMarkerWatch(workers, gate, q, pool, jd))
+	periodic = append(periodic, registerPathWatch(workers, gate, q, pool))
+	periodic = append(periodic, registerCodeWatch(workers, gate, q, pool, jd))
+	periodic = append(periodic, registerSearchWatch(workers, gate, q, pool, jd))
 	periodic = append(periodic, registerNotes(workers, pool, jd))
 	registerCodigo(workers, indexQ, jd)
-	periodic = append(periodic, registerCIExpiry(workers, q))
+	periodic = append(periodic, registerCIExpiry(workers, gate, q))
 	if o.access != nil {
-		periodic = append(periodic, registerAccessExpiry(workers, o.access, o.limits))
+		periodic = append(periodic, registerAccessExpiry(workers, gate, o.access, o.limits))
 	}
 	if o.inactive != nil {
 		periodic = append(periodic, registerInactiveAccountsJob(workers, o.inactive))
@@ -277,23 +286,23 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	registerRevocation(workers, pool, jd, o.cuts) // revocar_jigd.go
 	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub))
 	if o.issuer != "" {
-		periodic = append(periodic, registerProjectOrgs(workers, q, jd, o.issuer))
+		periodic = append(periodic, registerProjectOrgs(workers, gate, q, jd, o.issuer))
 	}
 	if o.freezes != nil {
-		periodic = append(periodic, registerFreezeSync(workers, o.freezes))
+		periodic = append(periodic, registerFreezeSync(workers, gate, o.freezes))
 	}
 	if o.deployTick != nil {
-		periodic = append(periodic, registerDeploymentTick(workers, o.deployTick))
+		periodic = append(periodic, registerDeploymentTick(workers, gate, o.deployTick))
 	}
 	if o.webhooks != nil {
 		periodic = append(periodic, registerWebhooks(workers, o.webhooks)...)
 	}
 	if o.audit != nil {
-		periodic = append(periodic, registerAudit(workers, o.audit))
+		periodic = append(periodic, registerAudit(workers, gate, o.audit))
 	}
 	if o.onboarding != nil {
 		periodic = append(periodic, registerSweep(workers, o.onboarding))
-		periodic = append(periodic, registerPushMirrors(workers, o.onboarding)...)
+		periodic = append(periodic, registerPushMirrors(workers, gate, o.onboarding)...)
 	}
 	if o.space != nil && o.space.Enforced() {
 		periodic = append(periodic, registerSpace(workers, o.space, pool)...)
@@ -326,7 +335,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 		queues[QueueAutoMerge] = river.QueueConfig{MaxWorkers: AutoMergeQueueLimit().MaxWorkers}
 	}
 	if o.tasks != nil {
-		periodic = append(periodic, registerTasks(workers, o.tasks)...)
+		periodic = append(periodic, registerTasks(workers, gate, o.tasks)...)
 	}
 	if o.exports != nil {
 		periodic = append(periodic, registerExports(workers, o.exports, largo))
@@ -338,13 +347,13 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 		periodic = append(periodic, registerScheduledDeletions(workers, o.deletions))
 	}
 	if o.publishes != nil {
-		periodic = append(periodic, registerScheduledReleases(workers, o.publishes))
+		periodic = append(periodic, registerScheduledReleases(workers, gate, o.publishes))
 	}
 	if o.loads != nil {
 		periodic = append(periodic, registerLoads(workers, o.loads, largo))
 	}
 	if o.push != nil {
-		periodic = append(periodic, registerPush(workers, o.push, pool))
+		periodic = append(periodic, registerPush(workers, gate, o.push, pool))
 	}
 	if o.osv != nil {
 		periodic = append(periodic, registerOSV(workers, o.osv))
@@ -355,17 +364,25 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	periodic = append(periodic, registerOrphans(workers, pool, o.webhooks != nil, o.migrations != nil))
 	periodic = append(periodic, registerUsageMeter(workers, pool))       // medicion_de_uso.go
 	periodic = append(periodic, registerPurgeIdempotency(workers, pool)) // idempotencia.go
-	river.AddWorker(workers, &rescueSilentWorker{pool: pool})
+	ap := &apartados{}
+	river.AddWorker(workers, &rescueSilentWorker{pool: pool, ap: ap})
 	periodic = append(periodic, river.NewPeriodicJob(river.PeriodicInterval(revisarCada),
 		func() (river.JobArgs, *river.InsertOpts) { return RescueSilentArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true}))
+	poll := river.FetchPollIntervalDefault
+	if o.bell {
+		poll = bellPoll
+	}
 	rc, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		FetchPollInterval: poll,
 		// El registro JSON de jighub (con nivel Info): River cuenta ahí cuándo arranca, se detiene o pierde la base.
-		Logger:  slog.Default().With("componente", "river"),
+		Logger:  slog.New(sinSaltos{slog.Default().With("componente", "river").Handler()}),
 		Queues:  queues,
 		Workers: workers,
+		// Los terminados bien solo los miran quien pidió una copia (su página) y ventanas de minutos; los descartados se guardan 7 días.
+		CompletedJobRetentionPeriod: 2 * time.Hour,
 		// Cada trabajo corre con la organización de su dato (alcance.go); sin esto verían la instalación entera.
-		Middleware: []rivertype.Middleware{&scopeMiddleware{q: q}, &latidoMiddleware{pool: pool}, &cutMiddleware{stopping: o.stopping}},
+		Middleware: []rivertype.Middleware{&scopeMiddleware{q: q}, &latidoMiddleware{pool: pool, ap: ap}, &cutMiddleware{stopping: o.stopping}},
 		PeriodicJobs: append(periodic,
 			river.NewPeriodicJob(
 				river.PeriodicInterval(time.Minute),

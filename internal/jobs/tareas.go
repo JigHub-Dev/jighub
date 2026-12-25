@@ -66,12 +66,12 @@ func (w *cleanTasksWorker) Timeout(*river.Job[CleanTasksArgs]) time.Duration { r
 // WithTasks activa el reloj de las tareas en runners.
 func WithTasks(c TaskClock) Option { return func(o *options) { o.tasks = c } }
 
-func registerTasks(workers *river.Workers, c TaskClock) []*river.PeriodicJob {
+func registerTasks(workers *river.Workers, gate *compuerta, c TaskClock) []*river.PeriodicJob {
 	river.AddWorker(workers, &tickTasksWorker{c: c})
 	river.AddWorker(workers, &cleanTasksWorker{c: c})
 	return []*river.PeriodicJob{
 		river.NewPeriodicJob(river.PeriodicInterval(taskTickEvery),
-			func() (river.JobArgs, *river.InsertOpts) { return TickTasksArgs{}, nil },
+			gate.pasada(TickTasksArgs{}),
 			&river.PeriodicJobOpts{RunOnStart: true}),
 		river.NewPeriodicJob(river.PeriodicInterval(taskCleanEvery),
 			func() (river.JobArgs, *river.InsertOpts) { return CleanTasksArgs{}, nil },

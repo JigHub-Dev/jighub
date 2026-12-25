@@ -609,7 +609,7 @@ func (s *Server) codeCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", cache)
-	_ = diffJSON(w, d, s.symService().HunkContext(ctx, p, b))
+	_ = diffJSON(w, d, s.symDiff(p).HunkContext(ctx, p, b))
 }
 
 // fillGit pone en cada fila la confirmación Git de su @N, si el espejo ya la exportó. Es un dato que cambia (hoy no hay, mañana sí),

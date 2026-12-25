@@ -70,7 +70,10 @@ func (s *Service) unindexed(ctx context.Context, handle string, since, ahora tim
 	}
 	ctx = tapado.ComoSistema(jigd.WithTrunk(ctx, jigd.Principal))
 	for _, p := range projects {
-		tip, err := s.tip(ctx, p.JigdProject, ahora, fresh)
+		tip, err := uint64(p.IndexedTip), error(nil)
+		if fresh || s.IndexCurrent == nil || !s.IndexCurrent(p.ProjectID) {
+			tip, err = s.tip(ctx, p.JigdProject, ahora, fresh)
+		}
 		if jigd.IsNotFound(err) { // el proyecto ya no está en jig: allí no entra nada
 			s.forgetScope(ctx, handle, p)
 			continue

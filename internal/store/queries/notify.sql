@@ -268,6 +268,9 @@ WHERE n.emailed_at IS NULL AND n.state <> 'hecha' AND n.kind <> 'seguridad'
         OR (SELECT count(*) FROM notifications prev WHERE prev.user_id = n.user_id AND prev.kind = 'acceso'
             AND prev.detail->>'correo' = 'invitacion' AND prev.emailed_at > n.created_at - interval '24 hours') >= 10))
   AND jighub_enlace_abierto(n.project_id, n.href)
+  -- Una ruta se sigue a mano: con el proyecto en «silencio» su aviso queda en la bandeja y no sale por correo.
+  AND (n.kind <> 'ruta-cambiada' OR NOT EXISTS (SELECT 1 FROM project_subscriptions s
+       WHERE s.user_id = n.user_id AND s.project_id = n.project_id AND s.level = 'silencio'))
   AND (n.kind = 'digest-seguidos' OR n.urgency <> 'resumen'
        OR n.updated_at <= sqlc.arg(ahora)::timestamptz - (CASE pr.digest WHEN 'hora' THEN interval '1 hour' WHEN 'dia' THEN interval '24 hours' END))
 ORDER BY n.updated_at, n.id

@@ -82,6 +82,12 @@ func (s *Server) Maintain(ctx context.Context) {
 			ok = false
 			fallo("no se pudo dejar el resumen del día", err)
 		}
+		if n, err := s.conv.ResumeFollowNotices(ctx); err != nil {
+			ok = false
+			fallo("no se pudieron terminar los avisos a quienes siguen", err)
+		} else if n > 0 {
+			slog.Info("avisos a quienes siguen terminados", "comentarios", n)
+		}
 		if n, err := s.billing.RenewDue(ctx); err != nil {
 			ok = false
 			fallo("no se pudieron renovar las suscripciones", err)

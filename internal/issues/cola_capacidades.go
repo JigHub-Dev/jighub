@@ -2,9 +2,10 @@ package issues
 
 import (
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
+
+	"jighub/internal/nombres"
 )
 
 // Capacidades de la cola (docs/diseno/COLA-DE-AGENTES.md): la persona que pone un issue puede decir qué pide saber («go», «css»)
@@ -19,7 +20,7 @@ var (
 	ErrQueueSkill = errors.New("una capacidad es una palabra de hasta 30 letras o números (admite + # . _ -): hasta 10 por issue y 30 por agente")
 	ErrQueueMax   = errors.New("el tope que declaras no puede pasar del tope por agente del proyecto")
 
-	skillName = regexp.MustCompile(`^[\p{Ll}\p{Lo}\p{N}][\p{Ll}\p{Lo}\p{N}+#._-]{0,29}$`)
+	skillName = nombres.Nueva(`^[\p{Ll}\p{Lo}\p{N}][\p{Ll}\p{Lo}\p{N}+#._-]*$`, 30)
 )
 
 // ParseSkills deja las capacidades en minúsculas, sin repetir y en orden; vale hasta max. Nunca devuelve nil sin error.

@@ -80,6 +80,9 @@ DELETE FROM releases WHERE id = $1 AND state = 'draft';
 -- name: ListReleaseAssets :many
 SELECT * FROM release_assets WHERE release_id = $1 ORDER BY format;
 
+-- name: ListAssetsOfReleases :many
+SELECT * FROM release_assets WHERE release_id = ANY(sqlc.arg(releases)::uuid[]) ORDER BY release_id, format;
+
 -- name: GetReleaseAsset :one
 SELECT * FROM release_assets WHERE release_id = $1 AND name = $2;
 

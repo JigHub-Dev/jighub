@@ -30,8 +30,8 @@ func (w *markerWatchWorker) Work(ctx context.Context, _ *river.Job[MarkerWatchAr
 	return w.svc.Sweep(ctx)
 }
 
-func registerMarkerWatch(workers *river.Workers, q store.Querier, pool *pgxpool.Pool, jd *jigd.Client) *river.PeriodicJob {
+func registerMarkerWatch(workers *river.Workers, gate *compuerta, q store.Querier, pool *pgxpool.Pool, jd *jigd.Client) *river.PeriodicJob {
 	river.AddWorker(workers, &markerWatchWorker{svc: relwatch.New(pool, q, jd)})
 	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return MarkerWatchArgs{}, nil }, nil)
+		gate.pasada(MarkerWatchArgs{}), nil)
 }

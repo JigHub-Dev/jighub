@@ -69,7 +69,7 @@ if [ "$modo" = probar ]; then
   }
   trap limpiar EXIT
   mal=0
-  if [ -f "$src/jighub.pgdump" ]; then
+  if [ -e "$src/jighub.pgdump" ]; then
     psql -d postgres -v ON_ERROR_STOP=1 -c "create database \"$prueba\"" >/dev/null
     if pg_restore --no-owner --exit-on-error --dbname="$prueba" "$src/jighub.pgdump" &&
       n=$(psql -d "$prueba" -Atc 'select (select count(*) from users) || '"' cuentas, '"' || (select count(*) from projects) || '"' proyectos'"''); then
@@ -124,7 +124,7 @@ nombres_del_respaldo() { # volcado
 avisar_borrados() {
   [ -n "$borrados" ] || return 0
   local volcado="" nombres="" leidos=0 id at salvado nombre dia vuelven="" f
-  for f in "$src/jighub.pgdump" "$src/base.dump"; do [ ! -f "$f" ] || volcado="$f"; done
+  for f in "$src/jighub.pgdump" "$src/base.dump"; do [ ! -e "$f" ] || volcado="$f"; done
   if [ -n "$volcado" ] && nombres=$(nombres_del_respaldo "$volcado") && [ -n "$nombres" ]; then leidos=1; fi
   while read -r id at salvado; do
     nombre="(sin nombre)"
@@ -182,7 +182,7 @@ if [ "$modo" != confirmado ]; then
   [ "$modo" != preguntar ] || exit 0
 fi
 
-if want db && [ -f "$src/jighub.pgdump" ]; then
+if want db && [ -e "$src/jighub.pgdump" ]; then
   db="${PGDATABASE:-jighub}"
   log "PostgreSQL: se recrea la base «${db}» y se restaura (pg_restore --clean no sirve con tablas particionadas)"
   # En modo cloud las tablas son del rol sin privilegios de la aplicación:
@@ -245,9 +245,10 @@ if want s3 && [ -d "$src/s3" ] && [ -n "${RCLONE_CONFIG_S3_TYPE:-}" ]; then
   rclone copy --quiet --contimeout 10s --retries 2 "$src/s3" "s3:${S3_BUCKET:-jighub}" >&2
 fi
 # Solo en una máquina sin instalador publicado: nunca pisa una publicación posterior al respaldo.
-if want descargas && [ -f "$src/descargas.tar" ] && [ -n "${JIGHUB_DESCARGAS:-}" ] && [ ! -e "$JIGHUB_DESCARGAS/install.sh" ]; then
+if want descargas && [ -d "$src/descargas" ] && [ -n "${JIGHUB_DESCARGAS:-}" ] && [ ! -e "$JIGHUB_DESCARGAS/install.sh" ]; then
   log "instalador de jig publicado: se repone"
   mkdir -p "$JIGHUB_DESCARGAS"
-  tar -C "$JIGHUB_DESCARGAS" -xpf "$src/descargas.tar"
+  cp -R "$src/descargas/." "$JIGHUB_DESCARGAS/" # sin -p: el dueño no puede salir de un adjunto igual
+  chmod -R u=rwX,go=rX "$JIGHUB_DESCARGAS" # es público: lo sirve otro usuario
 fi
 log "listo"

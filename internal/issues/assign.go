@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
 
@@ -170,7 +170,7 @@ func (s *Service) Assign(ctx context.Context, p conv.Project, number int, actor 
 	return s.assign(ctx, p, i, actor, a)
 }
 
-var agentName = regexp.MustCompile(`^[\p{L}0-9][\p{L}0-9._/-]{0,63}$`)
+var agentName = nombres.Nueva(`^[\p{L}0-9][\p{L}0-9._/-]*$`, 64)
 
 // AssignAgent asigna el issue a un agente por el nombre que pondrá en JIG_AGENT, aunque todavía no haya entrado nada en el
 // proyecto ni tenga cuenta (jig no registra agentes: el nombre lo elige quien lo arranca). Si el nombre ya es de una cuenta o

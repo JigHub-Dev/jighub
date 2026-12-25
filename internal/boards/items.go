@@ -95,6 +95,8 @@ type Data struct {
 	Items   []Item
 	// Hidden cuenta los ítems de proyectos que quien mira no puede leer: no se muestran ni se cuentan en las cifras.
 	Hidden int
+	// visible son los proyectos del tablero que Head dejó ver (tanda.go).
+	visible []uuid.UUID
 }
 
 // Field busca un campo propio por id.
@@ -140,6 +142,18 @@ func (s *Service) Load(ctx context.Context, b Board, readable func(projectID uui
 
 // loadAsIs es Load sin ponerse antes al día (reglas y archivado pendientes): no escribe nada.
 func (s *Service) loadAsIs(ctx context.Context, b Board, readable func(projectID uuid.UUID) bool) (*Data, error) {
+	d, err := s.loadMeta(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.loadItems(ctx, d, nil, readable); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// loadMeta lee del tablero todo menos los ítems.
+func (s *Service) loadMeta(ctx context.Context, b Board) (*Data, error) {
 	d := &Data{Board: b}
 	var err error
 	if d.Fields, err = s.Fields(ctx, b); err != nil {
@@ -151,29 +165,36 @@ func (s *Service) loadAsIs(ctx context.Context, b Board, readable func(projectID
 	if d.Rules, err = s.Rules(ctx, b); err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListBoardItems(ctx, b.ID)
+	return d, nil
+}
+
+// loadItems añade a d los ítems del tablero (only nil: todos), en el orden manual, y cuenta en Hidden los que readable no
+// deja ver.
+func (s *Service) loadItems(ctx context.Context, d *Data, only []uuid.UUID, readable func(projectID uuid.UUID) bool) error {
+	b := d.Board
+	rows, err := s.q.ListBoardItems(ctx, store.ListBoardItemsParams{BoardID: b.ID, Solo: only})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	as, err := s.q.ListBoardItemAssignees(ctx, b.ID)
+	as, err := s.q.ListBoardItemAssignees(ctx, store.ListBoardItemAssigneesParams{BoardID: b.ID, Solo: only})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	byItem := map[uuid.UUID][]issues.Assignee{}
 	for _, a := range as {
 		byItem[a.ItemID] = append(byItem[a.ItemID], issues.Assignee{Name: a.Name, Kind: a.Kind})
 	}
-	bl, err := s.q.ListBoardItemBlockers(ctx, b.ID)
+	bl, err := s.q.ListBoardItemBlockers(ctx, store.ListBoardItemBlockersParams{BoardID: b.ID, Solo: only})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	blockers := map[uuid.UUID][]int{}
 	for _, x := range bl {
 		blockers[x.ItemID] = append(blockers[x.ItemID], int(x.BlockerNumber))
 	}
-	vals, err := s.q.ListBoardValues(ctx, b.ID)
+	vals, err := s.q.ListBoardValues(ctx, store.ListBoardValuesParams{BoardID: b.ID, Solo: only})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	values := map[uuid.UUID]map[uuid.UUID]Value{}
 	kinds := map[uuid.UUID]string{}
@@ -243,7 +264,7 @@ func (s *Service) loadAsIs(ctx context.Context, b Board, readable func(projectID
 	for pid, ks := range keys {
 		ls, err := s.labels.ForSubjects(ctx, conv.Project{ID: pid, OrgID: b.OrgID}, "issue", ks)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for i := range d.Items {
 			if d.Items[i].ProjectID == pid && !d.Items[i].Draft {
@@ -251,7 +272,7 @@ func (s *Service) loadAsIs(ctx context.Context, b Board, readable func(projectID
 			}
 		}
 	}
-	return d, nil
+	return nil
 }
 
 func deref(s *string) string {

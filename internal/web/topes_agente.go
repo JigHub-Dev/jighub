@@ -67,7 +67,7 @@ func (s *Server) watchAgentLimits(h *notify.Hub, w *live.Watcher) {
 		s.agentLimits.Hub = h
 	}
 	if w != nil {
-		w.OnLand = s.agentLimits.OnLand
+		w.OnLand, s.agentLimits.IndexCurrent = s.agentLimits.OnLand, w.IndexCurrent
 	}
 }
 

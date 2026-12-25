@@ -40,6 +40,7 @@ func connect(ctx context.Context, url string, cloud bool) (*pgxpool.Pool, error)
 	}
 	tunePool(cfg, url, os.Getenv("JIGHUB_DB_MAX_CONNS"))
 	sinJIT(cfg)
+	cfg.ShouldPing = hayQuePreguntar
 	cfg.ConnConfig.Tracer = queryTracer{} // métricas de duración de consultas (trace.go)
 	if cloud {
 		rls.Install(cfg)

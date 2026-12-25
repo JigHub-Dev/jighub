@@ -231,7 +231,7 @@ func dotnetAnalyzer(ctx context.Context, s Search, o *Origin, p store.Project, m
 	}
 	own, err := s.versions(ctx, `SELECT d.path, d.tx FROM symbol_def d
 		JOIN path_current c ON c.project_id = d.project_id AND c.path = d.path AND c.tx = d.tx AND c.live
-		WHERE d.project_id = $1 AND d.name = $2 AND d.lang = $3 AND d.kind = ANY($4::text[]) LIMIT 1`,
+		WHERE d.project_id = $1 AND d.name_lower = lower($2) AND d.name = $2 AND d.lang = $3 AND d.kind = ANY($4::text[]) LIMIT 1`,
 		p.ID, top, symbols.CSharp, []string{symbols.KindClass, symbols.KindInterface, symbols.KindStruct, symbols.KindEnum})
 	if err != nil {
 		return nil, err

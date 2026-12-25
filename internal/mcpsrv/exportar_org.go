@@ -5,7 +5,6 @@ package mcpsrv
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -24,10 +23,11 @@ func registerOrgExport(srv *mcp.Server, s *session) {
 
 func (s *session) exportOrganization(ctx context.Context, in orgExportInput) (string, error) {
 	org := strings.TrimSpace(in.Organization)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«organization» es el nombre corto de la organización, por ejemplo acme")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	path := "/api/v1/orgs/" + url.PathEscape(org) + "/export"
+	path := base + "/export"
 	if in.Sections != "" {
 		path += "?section=" + url.QueryEscape(in.Sections)
 	}

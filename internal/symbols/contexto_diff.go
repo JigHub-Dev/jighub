@@ -61,7 +61,11 @@ func (s *Service) HunkContext(ctx context.Context, p store.Project, tx uint64) f
 			return f.Diff
 		}
 		files++
-		data, info, err := s.JD.ReadFile(ctx, p.JigdProject, tx, f.Path, MaxBytes)
+		read := s.JD.ReadFile
+		if s.Contents != nil {
+			read = s.Contents.ReadFile
+		}
+		data, info, err := read(ctx, p.JigdProject, tx, f.Path, MaxBytes)
 		spent += len(data)
 		if err != nil || info.Target != "" || info.Size > MaxBytes {
 			return f.Diff

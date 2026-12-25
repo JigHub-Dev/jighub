@@ -156,8 +156,8 @@ func (t *text) headers(title string, h map[string]string) {
 }
 
 func webhooksPath(project string) (string, error) {
-	if org := strings.Trim(strings.TrimSpace(project), "/"); org != "" && !strings.ContainsAny(org, "/?#%") && org != "." && org != ".." {
-		return "/api/v1/orgs/" + url.PathEscape(org) + "/webhooks", nil
+	if base, err := orgPath(strings.Trim(strings.TrimSpace(project), "/")); err == nil {
+		return base + "/webhooks", nil
 	}
 	base, err := projectPath(project)
 	if err != nil {

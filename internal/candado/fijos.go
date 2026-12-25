@@ -24,6 +24,10 @@ type fijos struct {
 	mu      sync.Mutex
 	conn    *pgx.Conn
 	tenidos map[string]tenido
+	muerta  chan struct{} // se cierra al perder conn
+
+	escuchan bool // la conexión se queda abierta aunque no sostenga ningún cerrojo
+	oido
 }
 
 type tenido struct {
@@ -40,7 +44,7 @@ func fijosDe(pool *pgxpool.Pool) *fijos {
 
 // cerrarSiSobra cierra la conexión si no sostiene ningún cerrojo. Con f.mu tomado.
 func (f *fijos) cerrarSiSobra(ctx context.Context) {
-	if f.conn != nil && (len(f.tenidos) == 0 || f.conn.IsClosed()) {
+	if f.conn != nil && (len(f.tenidos) == 0 && !f.escuchan || f.conn.IsClosed()) {
 		f.tirar(ctx)
 	}
 }
@@ -49,15 +53,32 @@ func (f *fijos) cerrarSiSobra(ctx context.Context) {
 func (f *fijos) tirar(ctx context.Context) {
 	if f.conn != nil {
 		cerrar(ctx, f.conn)
+		close(f.muerta)
 	}
-	f.conn, f.tenidos = nil, nil
+	f.conn, f.tenidos, f.muerta = nil, nil, nil
+}
+
+// abrir deja una conexión sana. Con f.mu tomado.
+func (f *fijos) abrir(ctx context.Context, pool *pgxpool.Pool) error {
+	if f.conn != nil && f.conn.IsClosed() {
+		f.tirar(ctx)
+	}
+	if f.conn != nil {
+		return nil
+	}
+	conn, err := propia(ctx, pool, marcaFijos)
+	if err != nil {
+		return err
+	}
+	f.conn, f.tenidos, f.muerta = conn, map[string]tenido{}, make(chan struct{})
+	return nil
 }
 
 func (f *fijos) intentar(ctx context.Context, pool *pgxpool.Pool, compartido bool, nombre string) (*Cerrojo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f.mu.Lock()
+	f.entrar()
 	defer f.mu.Unlock()
 	if f.conn != nil && f.conn.IsClosed() {
 		f.tirar(ctx)
@@ -66,12 +87,8 @@ func (f *fijos) intentar(ctx context.Context, pool *pgxpool.Pool, compartido boo
 	if t.n > 0 && !(compartido && t.compartido) {
 		return nil, nil
 	}
-	if f.conn == nil {
-		conn, err := propia(ctx, pool, marcaFijos)
-		if err != nil {
-			return nil, err
-		}
-		f.conn, f.tenidos = conn, map[string]tenido{}
+	if err := f.abrir(ctx, pool); err != nil {
+		return nil, err
 	}
 	funcion := "pg_try_advisory_lock"
 	if compartido {
@@ -87,11 +104,11 @@ func (f *fijos) intentar(ctx context.Context, pool *pgxpool.Pool, compartido boo
 		return nil, err
 	}
 	f.tenidos[nombre] = tenido{n: t.n + 1, compartido: compartido}
-	return &Cerrojo{conn: f.conn, fijos: f, nombre: nombre, hueco: func() {}}, nil
+	return &Cerrojo{conn: f.conn, fijos: f, nombre: nombre, hueco: func() {}, muerta: f.muerta}, nil
 }
 
 func (f *fijos) vivo(ctx context.Context, conn *pgx.Conn) bool {
-	f.mu.Lock()
+	f.entrar()
 	defer f.mu.Unlock()
 	if conn == nil || f.conn != conn || conn.IsClosed() {
 		return false
@@ -106,7 +123,7 @@ func (f *fijos) vivo(ctx context.Context, conn *pgx.Conn) bool {
 }
 
 func (f *fijos) soltar(ctx context.Context, cerrojo *Cerrojo) {
-	f.mu.Lock()
+	f.entrar()
 	defer f.mu.Unlock()
 	conn := cerrojo.conn
 	cerrojo.conn = nil // soltar dos veces no suelta el de otro

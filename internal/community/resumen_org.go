@@ -154,7 +154,7 @@ func (s *Service) OrgPeriodSummary(ctx context.Context, org string, projects []s
 		return out, err
 	}
 	if err := each(issues, `SELECT i.project_id, count(*) FROM issues i
-		WHERE i.project_id = ANY($1) AND i.created_at >= $2 AND i.created_at < $3 AND `+issueNotHidden+`
+		WHERE i.project_id = ANY($1) AND i.created_at >= $2 AND i.created_at < $3 AND `+issueOpenedHere+`
 		GROUP BY i.project_id`, func(c *OrgPeriodCounts, n int) { c.IssuesOpened = n }); err != nil {
 		return out, err
 	}

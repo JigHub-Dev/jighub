@@ -16,7 +16,7 @@ func TestCSVCortadoLoDice(t *testing.T) {
 		_, _ = io.WriteString(w, "a,b\n1,2\n")
 	})
 	got, err := s.projectStatsCSV(ctx, projectStatsInput{Project: "a/b"})
-	if err != nil || !strings.Contains(got, "1,2\n  Hay más: el archivo está cortado; pide menos días.\n") {
+	if err != nil || !strings.Contains(got, "1,2\n") || !strings.Contains(got, "=====\nHay más: el archivo está cortado; pide menos días.") {
 		t.Fatalf("%v %q", err, got)
 	}
 	cut = false

@@ -52,6 +52,7 @@ SELECT q.project_id, q.subject_kind, q.subject_key, q.created_at, p.slug AS proj
 FROM conversation_summary_requests q
 JOIN projects p ON p.id = q.project_id
 JOIN organizations o ON o.id = p.org_id
-WHERE q.user_id = $1
+WHERE q.user_id = sqlc.arg(user_id)
+  AND (q.created_at, q.project_id, q.subject_kind, q.subject_key) > (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_project)::uuid, sqlc.arg(after_kind)::text, sqlc.arg(after_key)::text)
 ORDER BY q.created_at, q.project_id, q.subject_kind, q.subject_key
-LIMIT 5000;
+LIMIT sqlc.arg(max_rows);

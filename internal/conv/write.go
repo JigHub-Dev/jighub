@@ -124,6 +124,12 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 			// Un pendiente no avisa, no deja referencias ni suscribe a nadie: todo eso ocurre al enviar la revisión (lote.go).
 			return nil
 		}
+		// Queda apuntado con el propio comentario: si el reparto no termina, lo retoma ResumeFollowNotices.
+		if s.tellsFollowers(sub) {
+			if err := q.MarkFollowPending(ctx, c.ID); err != nil {
+				return err
+			}
+		}
 		prev := map[string]bool{}
 		if err := s.afterWrite(ctx, q, sub, c, actor, body, prev, refs); err != nil {
 			return err
@@ -170,7 +176,7 @@ func (s *Service) AddComment(ctx context.Context, sub Subject, actor Actor, in C
 	if err == nil && !in.Pending {
 		cid := out.ID
 		s.occurred(ctx, Occurrence{Subject: sub, Actor: actor, Kind: "comment", CommentID: &cid, Body: body})
-		if sub.Kind == "discussion" || s.offersEveryComment(sub) {
+		if s.tellsFollowers(sub) {
 			s.noticeDiscussionFollowers(ctx, sub, actor, out)
 		}
 	}

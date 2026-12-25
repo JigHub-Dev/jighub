@@ -93,7 +93,7 @@ func (a *API) orgPageEdit(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	caller := accounts.Caller{Actor: c.actor, IP: c.ip}
 
-	// Todo se valida antes de escribir nada. El nombre se guarda aparte, con sus propias comprobaciones; lo demás entra junto.
+	// Todo se valida antes de escribir nada. El nombre tiene sus propias comprobaciones; se guarda junto con lo demás.
 	links, err := com.OrgLinks(ctx, org.ID)
 	if err != nil {
 		a.failCommunity(w, err)
@@ -174,12 +174,6 @@ func (a *API) orgPageEdit(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 
-	if name != org.Name {
-		if err := a.d.Accounts.SetOrgName(ctx, caller, org, name); err != nil {
-			a.failAccounts(w, err)
-			return
-		}
-	}
 	var page community.OrgPageWrite
 	if in.Description != nil || in.Website != nil || in.Links != nil {
 		page.About = &about
@@ -196,7 +190,20 @@ func (a *API) orgPageEdit(w http.ResponseWriter, r *http.Request, c caller) {
 	if in.Pins != nil {
 		page.Pins = &pins
 	}
-	if err := com.SetOrgPage(ctx, org.ID, page); err != nil {
+	if name != org.Name {
+		var pageErr error
+		err = a.d.Accounts.SetOrgNameWith(ctx, caller, org, name, func(ctx context.Context, tx pgx.Tx) error {
+			pageErr = community.WriteOrgPage(ctx, tx, org.ID, page)
+			return pageErr
+		})
+		if pageErr != nil {
+			a.failCommunity(w, pageErr)
+			return
+		} else if err != nil {
+			a.failAccounts(w, err)
+			return
+		}
+	} else if err := com.SetOrgPage(ctx, org.ID, page); err != nil {
 		a.failCommunity(w, err)
 		return
 	}

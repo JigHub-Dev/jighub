@@ -258,7 +258,7 @@ func aplicar(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, err := m.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
 		return fmt.Errorf("migraciones de river: %w", err)
 	}
-	return nil
+	return ponerTimbre(ctx, pool)
 }
 
 // revisaOrganizacion dice si la migración es una de las que empezaron a comprobar la organización de una fila (contra su padre,

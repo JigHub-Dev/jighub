@@ -79,12 +79,12 @@ func (w *pushTickWorker) Work(ctx context.Context, _ *river.Job[PushTickArgs]) e
 	return nil
 }
 
-func registerPushMirrors(workers *river.Workers, s *onboarding.Service) []*river.PeriodicJob {
+func registerPushMirrors(workers *river.Workers, gate *compuerta, s *onboarding.Service) []*river.PeriodicJob {
 	river.AddWorker(workers, &pushMirrorWorker{svc: s})
 	river.AddWorker(workers, &pushTickWorker{svc: s})
 	return []*river.PeriodicJob{river.NewPeriodicJob(
 		river.PeriodicInterval(time.Minute),
-		func() (river.JobArgs, *river.InsertOpts) { return PushTickArgs{}, nil },
+		gate.pasada(PushTickArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: false},
 	)}
 }

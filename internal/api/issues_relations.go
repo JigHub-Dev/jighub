@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -163,6 +164,10 @@ func (a *API) checkRelations(w http.ResponseWriter, ctx context.Context, cp conv
 	svc := a.iss.Issues
 	rel, err := svc.Relations(ctx, cp, n)
 	check := func(e error) {
+		// El issue n ya existe: el que no aparece es uno de los que pide, y eso es un dato mal puesto, no una página que falta.
+		if errors.Is(e, issues.ErrNotFound) {
+			e = issues.ErrRelation
+		}
 		if err == nil {
 			err = e
 		}

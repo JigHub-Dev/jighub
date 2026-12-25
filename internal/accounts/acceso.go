@@ -100,7 +100,13 @@ func receivers(u store.User) []uuid.UUID {
 // locked corre fn en una transacción de la organización con su cerrojo de acceso tomado. Ya con él, comprueba p y que ninguna
 // cuenta de `to` que fuera miembro haya dejado de serlo mientras tanto. Todo va por la conexión de la transacción.
 func (s *Service) locked(ctx context.Context, org uuid.UUID, p permit, to []uuid.UUID, fn func(ctx context.Context, q *store.Queries) error) error {
-	err := s.txIn(ctx, &org, func(in context.Context, q *store.Queries) error {
+	return s.lockedTx(ctx, org, p, to, func(in context.Context, _ pgx.Tx, q *store.Queries) error { return fn(in, q) })
+}
+
+// lockedTx es locked para quien además tiene que pasar la transacción a otro servicio.
+func (s *Service) lockedTx(ctx context.Context, org uuid.UUID, p permit, to []uuid.UUID, fn func(ctx context.Context, tx pgx.Tx, q *store.Queries) error) error {
+	err := s.txRaw(ctx, &org, func(in context.Context, tx pgx.Tx) error {
+		q := store.New(tx)
 		was, err := members(in, q, org, to)
 		if err != nil {
 			return err
@@ -119,7 +125,7 @@ func (s *Service) locked(ctx context.Context, org uuid.UUID, p permit, to []uuid
 		if err := stillMembers(in, q, org, was); err != nil {
 			return err
 		}
-		return fn(in, q)
+		return fn(in, tx, q)
 	})
 	if errors.Is(err, errStale) {
 		return p.deny(ctx) // fuera de la transacción: la auditoría pide su propia conexión

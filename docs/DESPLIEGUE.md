@@ -699,10 +699,10 @@ sin redirecciones, en menos de 10 s y con menos de 16 KB:
 
 | Archivo | Contenido | Cómo |
 |---|---|---|
-| `jighub.pgdump` | la base de PostgreSQL (cuentas, passkeys, claves de firma cifradas, índice, conversación…) | `pg_dump --format=custom`, comprobado con `pg_restore --list` |
+| `jighub.pgdump` | la base de PostgreSQL (cuentas, passkeys, claves de firma cifradas, índice, conversación…) | `pg_dump --format=directory --compress=zstd:3`: un archivo por tabla, y el de una tabla que no cambió es un enlace duro; comprobado con `pg_restore --list` |
 | `jigd/jig-backup-…` | el almacén de jigd: todos los proyectos con su historia | `jig backup` (consistente **sin parar jigd**; verifica cada blob por hash BLAKE3) |
 | `jighub-data.tar.gz` | datos de jighub (menos la caché de árboles, que se reconstruye) | `tar` |
-| `jighub-archivos/` | versiones publicadas y paquetes | archivo a archivo; lo que no cambió es un enlace duro |
+| `jighub-archivos/` | versiones publicadas, paquetes y archivos de las ejecuciones | archivo a archivo; lo que no cambió es un enlace duro |
 | `s3/` | los archivos del S3 local | `rclone sync` |
 
 Se conservan `BACKUP_KEEP` (14) en el servidor; las copias externas no se podan, así que las viejas se quitan a mano o con una regla del bucket. Con `OFFSITE_ENDPOINT`/`OFFSITE_BUCKET`/`OFFSITE_ACCESS_KEY`/`OFFSITE_SECRET_KEY` cada respaldo se copia además a un

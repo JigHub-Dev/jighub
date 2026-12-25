@@ -546,9 +546,43 @@ func (s *Service) Assets(ctx context.Context, relID uuid.UUID) ([]Asset, error) 
 	counts := s.DownloadCounts(ctx, relID)
 	out := make([]Asset, 0, len(rows))
 	for _, a := range rows {
-		out = append(out, Asset{ID: a.ID, Format: a.Format, Name: a.Name, State: a.State, Size: a.Size, SHA256: a.Sha256, Error: a.Error, BuiltAt: a.BuiltAt.Time, Downloads: counts[a.Name]})
+		out = append(out, assetFromRow(a, counts[a.Name]))
 	}
 	return out, nil
+}
+
+func assetFromRow(a store.ReleaseAsset, downloads int64) Asset {
+	return Asset{ID: a.ID, Format: a.Format, Name: a.Name, State: a.State, Size: a.Size, SHA256: a.Sha256, Error: a.Error, BuiltAt: a.BuiltAt.Time, Downloads: downloads}
+}
+
+// FilesOf es Assets y Attachments de varias versiones a la vez, para una lista: las mismas consultas sean cuantas sean. Lo que no
+// se puede leer sale vacío.
+func (s *Service) FilesOf(ctx context.Context, relIDs []uuid.UUID) (map[uuid.UUID][]Asset, map[uuid.UUID][]Attachment) {
+	assets, attached := map[uuid.UUID][]Asset{}, map[uuid.UUID][]Attachment{}
+	if len(relIDs) == 0 {
+		return assets, attached
+	}
+	if rows, err := s.q.ListAssetsOfReleases(ctx, relIDs); err == nil {
+		type file struct {
+			rel  uuid.UUID
+			name string
+		}
+		counts := map[file]int64{}
+		if n, err := s.q.DownloadCountsOfReleases(ctx, relIDs); err == nil {
+			for _, r := range n {
+				counts[file{r.ReleaseID, r.Name}] = r.Count
+			}
+		}
+		for _, a := range rows {
+			assets[a.ReleaseID] = append(assets[a.ReleaseID], assetFromRow(a, counts[file{a.ReleaseID, a.Name}]))
+		}
+	}
+	if rows, err := s.q.ListAttachmentsOfReleases(ctx, relIDs); err == nil {
+		for _, r := range rows {
+			attached[r.ReleaseID] = append(attached[r.ReleaseID], s.attachmentFromRow(r.ID, r.Name, r.Mime, r.Size, r.Sha256, r.UploadedBy, r.UploadedAt.Time, r.Downloads))
+		}
+	}
+	return assets, attached
 }
 
 // Input es lo que pide crear una versión.

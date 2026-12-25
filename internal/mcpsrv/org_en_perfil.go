@@ -4,9 +4,7 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,10 +21,11 @@ func registerOrgOnProfile(srv *mcp.Server, s *session) {
 
 func (s *session) setOrgOnProfile(ctx context.Context, in orgOnProfileInput) (string, error) {
 	org := strings.TrimSpace(in.Org)
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	if err := s.call(ctx, http.MethodPut, "/api/v1/orgs/"+url.PathEscape(org)+"/on-profile", map[string]any{"on_profile": in.OnProfile}, nil); err != nil {
+	if err := s.call(ctx, http.MethodPut, base+"/on-profile", map[string]any{"on_profile": in.OnProfile}, nil); err != nil {
 		return "", err
 	}
 	if in.OnProfile {

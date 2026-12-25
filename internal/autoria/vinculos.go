@@ -3,7 +3,6 @@ package autoria
 import (
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
 
@@ -33,7 +33,7 @@ func (e *Error) Error() string { return e.Msg }
 func fail(msg string) error { return &Error{Msg: msg} }
 
 var (
-	nameRE   = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]{0,63}$`)
+	nameRE   = nombres.Nueva(`^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*$`, 64)
 	reserved = []string{"git", "git-push", "jig", "jigd", "jighub", "import", "local", "system"}
 )
 

@@ -16,7 +16,8 @@ func helpPlain(fragment string) string {
 
 func newHelpPart(id, title string, level int, fragment string) vcomunidad.HelpPart {
 	text := helpPlain(fragment)
-	return vcomunidad.HelpPart{Id: id, Title: title, Level: level, Plain: []rune(text), FoldTitle: vcomunidad.Fold(title), FoldPlain: vcomunidad.Fold(text)}
+	// La copia del ancla suelta el HTML del que sale.
+	return vcomunidad.HelpPart{Id: strings.Clone(id), Title: title, Level: level, Plain: text, FoldTitle: vcomunidad.Fold(title), FoldPlain: vcomunidad.Fold(text)}
 }
 
 // splitHelpParts corta el HTML de una página por sus encabezados.

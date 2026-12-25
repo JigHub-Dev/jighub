@@ -1846,7 +1846,7 @@ Claude Code, con `@`; por ejemplo `@jighub:jighub://acme/tienda/issue/3`).
 
 ## Insignia de estado
 
-`GET /{org}/{proyecto}/insignia/verde.svg` (`?agentes=1` suma cuántos agentes trabajan): SVG «tronco | verde @142», «sin probar (N)», «incidente» o «sin verificador».
+`GET /{org}/{proyecto}/insignia/verde.svg` (`?agentes=1` suma cuántos agentes trabajan, solo en proyectos públicos): SVG «tronco | verde @142», «sin probar (N)», «incidente» o «sin verificador».
 Solo de proyectos públicos. Para leer el estado como dato, `GET …/trunk` devuelve `status`: `green`, `red` o `unverified`.
 
 Además de `insignia/verde.svg` hay `insignia/version.svg` (última versión publicada que no es preliminar) e

@@ -80,8 +80,9 @@ LIMIT sqlc.arg(max_rows)::int;
 -- Los avisos de jighub que van al teléfono, de los tipos `kinds` (internal/push) y, con only_org, solo de esa organización. Las propuestas, solo las que esperan a quien las recibe. Los bloqueos, el agente
 -- silenciado y el texto de un comentario retirado, como en el correo (ListPendingEmail). El permiso de lectura lo comprueba
 -- internal/push antes de enviar. Las preguntas, solo mientras esperan respuesta. Los topes y los presupuestos pueden no ser de
--- ningún proyecto: entonces project_id y org_id van a cero.
-SELECT n.id, n.kind, n.title, n.href, COALESCE(p.id, '00000000-0000-0000-0000-000000000000')::uuid AS project_id,
+-- ningún proyecto: entonces project_id y org_id van a cero. Van por tandas, de lo más nuevo a lo más viejo: la siguiente empieza en
+-- el último de esta (upto y before_id) y salta los proyectos de `hidden`, que ya se sabe que no lee.
+SELECT n.id, n.updated_at, n.kind, n.title, n.href, COALESCE(p.id, '00000000-0000-0000-0000-000000000000')::uuid AS project_id,
        COALESCE(p.org_id, '00000000-0000-0000-0000-000000000000')::uuid AS org_id, COALESCE(p.slug, '')::text AS project_slug,
        COALESCE(o.slug, '')::text AS org_slug, COALESCE(n.detail->>'por', '')::text AS by_agent,
        COALESCE(q.blocked, false)::boolean AS blocked, COALESCE(q.fallback <> '', false)::boolean AS has_fallback, q.expires_at,
@@ -94,7 +95,8 @@ LEFT JOIN projects p ON p.id = n.project_id
 LEFT JOIN organizations o ON o.id = p.org_id
 LEFT JOIN agent_questions q ON n.kind = 'pregunta' AND q.project_id = n.project_id AND n.subject = 'pregunta ' || q.id::text
 WHERE n.user_id = sqlc.arg(user_id) AND n.state = 'nueva' AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
-  AND n.updated_at > sqlc.arg(since)::timestamptz AND n.updated_at <= sqlc.arg(upto)::timestamptz
+  AND n.updated_at > sqlc.arg(since)::timestamptz AND (n.updated_at, n.id) < (sqlc.arg(upto)::timestamptz, sqlc.arg(before_id)::bigint)
+  AND (n.project_id IS NULL OR n.project_id <> ALL(sqlc.arg(hidden)::uuid[]))
   AND n.updated_at > now() - interval '3 days'
   AND jighub_enlace_abierto(n.project_id, n.href)
   AND n.kind = ANY(sqlc.arg(kinds)::text[])
@@ -117,8 +119,8 @@ LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListPushConvNotices :many
 -- Menciones, pedidos de revisión y avisos a quien sigue de la conversación, de los tipos `kinds` y, con only_org, solo de esa organización, con los mismos bloqueos, silencio, cupo y extracto retirado que su correo
--- (ListPendingNoticeMail).
-SELECT n.id, n.kind, n.subject_kind, n.subject_key, n.comment_id, n.from_name, p.id AS project_id, p.org_id,
+-- (ListPendingNoticeMail). Por tandas, como ListPushNotices.
+SELECT n.id, n.created_at, n.kind, n.subject_kind, n.subject_key, n.comment_id, n.from_name, p.id AS project_id, p.org_id,
        p.slug AS project_slug, o.slug AS org_slug,
        (CASE WHEN n.stranger OR c.deleted_at IS NOT NULL OR c.edited_at > n.created_at OR h.comment_id IS NOT NULL
              OR EXISTS (SELECT 1 FROM discussions dh WHERE dh.project_id = c.project_id AND c.subject_kind = 'discussion' AND dh.number::text = c.subject_key AND dh.hidden)
@@ -137,7 +139,8 @@ WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid
   AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND NOT n.mail_capped
   AND jighub_asunto_abierto(n.project_id, n.subject_kind)
-  AND n.created_at > sqlc.arg(since)::timestamptz AND n.created_at <= sqlc.arg(upto)::timestamptz
+  AND n.created_at > sqlc.arg(since)::timestamptz AND (n.created_at, n.id) < (sqlc.arg(upto)::timestamptz, sqlc.arg(before_id)::uuid)
+  AND n.project_id <> ALL(sqlc.arg(hidden)::uuid[])
   AND n.created_at > now() - interval '3 days'
   AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND ob.user_id = n.recipient_user_id)
   AND NOT EXISTS (SELECT 1 FROM users a JOIN user_blocks ub
@@ -146,7 +149,7 @@ WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid
       WHERE a.id = c.author_id OR (c.author_id IS NULL AND a.handle = n.from_name))
   AND (n.kind = 'mention' OR NOT EXISTS (SELECT 1 FROM project_subscriptions s
       WHERE s.user_id = n.recipient_user_id AND s.project_id = n.project_id AND s.level = 'silencio'))
-ORDER BY n.created_at DESC, n.id
+ORDER BY n.created_at DESC, n.id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: PushDelivered :exec

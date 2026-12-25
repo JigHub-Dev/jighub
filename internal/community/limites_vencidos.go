@@ -53,12 +53,16 @@ func (s *Service) AnnounceExpiredOrgLimits(ctx context.Context, limit int32) (in
 		return 0, err
 	}
 	n := 0
+	var failed []error
 	for _, r := range rows {
 		if r.Superseded {
 			continue
 		}
-		s.tellOrgLimit(ctx, r.OrgID, "", time.Time{})
+		if err := s.tellOrgLimit(ctx, r.OrgID, "", time.Time{}); err != nil {
+			failed = append(failed, err, s.q.UnclaimExpiredOrgInteractionLimit(context.WithoutCancel(all), r.ID))
+			continue
+		}
 		n++
 	}
-	return n, nil
+	return n, errors.Join(failed...)
 }

@@ -6,6 +6,7 @@ package histtexto
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,6 +38,8 @@ const (
 	maxRunes = 300     // de una línea larga se enseña el trozo de alrededor del texto
 	logPage  = 100
 	maxTime  = 8 * time.Second
+	// maxEmptyPages es cuántas páginas de historia sin ningún registro se siguen por petición.
+	maxEmptyPages = 10
 )
 
 // Gate reparte los recorridos a la vez: cada uno son cientos de peticiones seguidas a jig.
@@ -228,6 +231,7 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 		return res, nil
 	}
 	began := time.Now()
+	empty := 0
 	for {
 		lq := jigd.LogQuery{To: upTo, Limit: logPage}
 		if q.File {
@@ -282,14 +286,29 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 			}
 			continue
 		}
-		if !page.More || len(page.Records) == 0 {
+		if !page.More {
 			return res, nil
 		}
-		last := page.Records[len(page.Records)-1].Tx
-		if last <= 1 || last > upTo {
+		// Se sigue por el cursor de jig: con un filtro que casi nada cumple, una página viene vacía y queda historia.
+		var next uint64
+		if page.NextBefore != nil {
+			next = *page.NextBefore
+		} else if n := len(page.Records); n > 0 {
+			next = page.Records[n-1].Tx
+		}
+		if next == 0 || next > upTo {
+			return res, fmt.Errorf("histtexto: la historia quedó incompleta: jig no avanza de página (@%d)", next)
+		}
+		if next == 1 {
 			return res, nil
 		}
-		upTo = last - 1
+		upTo = next - 1
+		if len(page.Records) == 0 {
+			if empty++; empty >= maxEmptyPages || time.Since(began) > maxTime {
+				res.Stop, res.NextTx, res.NextPath = StopMore, upTo, path
+				return res, nil
+			}
+		}
 	}
 }
 

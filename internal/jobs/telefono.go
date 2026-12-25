@@ -56,11 +56,11 @@ func (w *sendPushWorker) Work(ctx context.Context, _ *river.Job[SendPushArgs]) e
 	})
 }
 
-func registerPush(workers *river.Workers, s *push.Service, pool *pgxpool.Pool) *river.PeriodicJob {
+func registerPush(workers *river.Workers, gate *compuerta, s *push.Service, pool *pgxpool.Pool) *river.PeriodicJob {
 	river.AddWorker(workers, &sendPushWorker{s: s, pool: pool})
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(20*time.Second),
-		func() (river.JobArgs, *river.InsertOpts) { return SendPushArgs{}, nil },
+		gate.pasada(SendPushArgs{}),
 		&river.PeriodicJobOpts{RunOnStart: true},
 	)
 }

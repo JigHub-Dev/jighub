@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"jighub/internal/jigd"
@@ -243,5 +244,40 @@ func TestEnUnCorte(t *testing.T) {
 		if err != nil || got.Has() != c.want {
 			t.Errorf("@%d en %s@%d: %+v %v, quería %v", c.tx, c.trunk, c.cut, got, err, c.want)
 		}
+	}
+}
+
+type logTrabado struct{ calls int }
+
+func (l *logTrabado) LogQuery(context.Context, string, jigd.LogQuery) (jigd.LogPage, error) {
+	l.calls++
+	next := uint64(9)
+	return jigd.LogPage{More: true, NextBefore: &next}, nil
+}
+
+// Un log que no avanza se corta a la segunda llamada como mucho y se dice.
+func TestLogRevertsSinAvance(t *testing.T) {
+	l := &logTrabado{}
+	if _, err := trunks.LogReverts(l, "p")(context.Background(), "v1"); err == nil || !strings.Contains(err.Error(), "no avanza") || l.calls > 2 {
+		t.Errorf("%d llamadas, %v", l.calls, err)
+	}
+}
+
+type logRalo struct{ calls int }
+
+func (l *logRalo) LogQuery(context.Context, string, jigd.LogQuery) (jigd.LogPage, error) {
+	if l.calls++; l.calls == 1 {
+		next := uint64(50_000)
+		return jigd.LogPage{More: true, NextBefore: &next}, nil
+	}
+	of := uint64(7)
+	return jigd.LogPage{LogResult: jigd.LogResult{Records: []jigd.Record{{Tx: 9, Kind: jigd.Kind{Type: "revert", Of: &of}}}}}, nil
+}
+
+// Con pocas reversiones jig devuelve páginas vacías que anuncian más: se sigue mientras el cursor avance.
+func TestLogRevertsPaginaVacia(t *testing.T) {
+	got, err := trunks.LogReverts(&logRalo{}, "p")(context.Background(), "v1")
+	if err != nil || len(got[7]) != 1 {
+		t.Errorf("%v %v", got, err)
 	}
 }

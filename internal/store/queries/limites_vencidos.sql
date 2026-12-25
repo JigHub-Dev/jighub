@@ -26,5 +26,9 @@ WHERE l.id IN (
     ORDER BY x.expires_at LIMIT $1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING l.org_id,
+RETURNING l.id, l.org_id,
     EXISTS (SELECT 1 FROM org_interaction_limits a WHERE a.org_id = l.org_id AND a.lifted_at IS NULL AND a.expires_at > now()) AS superseded;
+
+-- name: UnclaimExpiredOrgInteractionLimit :exec
+-- No se pudo avisar: queda por avisar en la siguiente pasada.
+UPDATE org_interaction_limits SET expiry_notified_at = NULL WHERE id = $1;

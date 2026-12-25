@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"maps"
 	"math"
 	"slices"
 
@@ -111,7 +110,7 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 	// `fork` es el derivado, sea la fuente (se propone de vuelta) o el destino (se trae de su original).
 	back := derivedFrom(src.Project, p)
 	fork, forkCtx := p, ctx
-	var done map[string]joined
+	var done map[string][]joined
 	switch {
 	case back:
 		fork, forkCtx = src.Project, theirCtx
@@ -122,7 +121,9 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		if done, err = s.joinedPaths(ctx, src.Project, p, "", 0, math.MaxInt64, src.To); err != nil {
 			return nil, err
 		}
-		maps.DeleteFunc(done, func(_ string, j joined) bool { return j.merged <= src.From }) // ya está en el punto de partida
+		for path, chain := range done { // lo de hasta @From ya está en el punto de partida
+			done[path] = slices.DeleteFunc(chain, func(j joined) bool { return j.merged <= src.From })
+		}
 	}
 	var paths []string
 	for _, f := range d.Files {
@@ -183,36 +184,38 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		if err != nil {
 			return nil, err
 		}
-		// Lo ya unido de esta ruta es el punto común, salvo que lo traído después ya lo incluya (withBrought, arriba).
-		if j, ok := done[path]; ok && (got < j.merged || slices.Contains(left, path)) {
-			original := mine
-			if !back {
-				original = theirs
-			}
-			if !original.same(was) { // si el original volvió a como estaba, lo unido ya no está en él
-				loaded := read.held + len(was.content) + len(theirs.content) + len(mine.content)
+		// Lo ya unido de esta ruta que cuenta es el punto común (unido.go); lo que lo traído después ya incluye va en `was`
+		// (withBrought, arriba).
+		original := mine
+		if !back {
+			original = theirs
+		}
+		chain := done[path]
+		if !slices.Contains(left, path) {
+			chain = slices.DeleteFunc(slices.Clone(chain), func(j joined) bool { return j.merged <= got })
+		}
+		if len(chain) > 0 && !original.same(was) { // si el original volvió a como estaba, lo unido ya no está en él
+			loaded := read.held + len(was.content) + len(theirs.content) + len(mine.content)
+			point, ok, err := commonPoint(ctx, was, original, chain, !back, func(j joined) (file, bool, error) {
 				point, err := s.fileAt(forkCtx, loaded, fork.JigdProject, j.tx, path)
-				if err != nil {
-					return nil, err
+				if err != nil || got == 0 || slices.Contains(left, path) {
+					return point, true, err
 				}
-				if got > 0 && !slices.Contains(left, path) {
-					at, err := s.syncedAt(rls.WithOrg(ctx, fork.OrgID), fork, p, j.tx)
-					if err != nil {
-						return nil, err
-					}
-					if got > at {
-						if point, ok, err = s.withBrought(ctx, loaded+len(point.content), p, at, got, path, point); err != nil {
-							return nil, err
-						}
-					}
+				at, err := s.syncedAt(rls.WithOrg(ctx, fork.OrgID), fork, p, j.tx)
+				if err != nil || got <= at {
+					return point, true, err
 				}
-				if !ok {
-					count++
-					clashes = append(clashes, path)
-					continue
-				}
-				was = point
+				return s.withBrought(ctx, loaded+len(point.content), p, at, got, path, point)
+			})
+			if err != nil {
+				return nil, err
 			}
+			if !ok {
+				count++
+				clashes = append(clashes, path)
+				continue
+			}
+			was = point
 		}
 		if theirs.same(mine) || theirs.same(was) {
 			continue

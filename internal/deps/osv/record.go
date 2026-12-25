@@ -53,7 +53,7 @@ type rawAffected struct {
 	Versions []string `json:"versions"`
 }
 
-// row es una fila de osv_affected, con los nombres que lee InsertOSVAffected.
+// row es una fila de osv_affected, con los nombres que lee UpsertOSVAffected.
 type row struct {
 	Name     string     `json:"name"`
 	ID       string     `json:"id"`

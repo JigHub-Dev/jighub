@@ -307,13 +307,7 @@ func (s *CodeService) follow(ctx context.Context, readers *notify.Reader, p stor
 	if ok, err = s.mayCode(ctx, w.User); err != nil || !ok {
 		return false, err
 	}
-	level, err := s.q.GetSubscriptionLevel(ctx, store.GetSubscriptionLevelParams{UserID: w.User, ProjectID: p.ID})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, err
-	}
-	if level == string(notify.LevelSilent) {
-		return false, nil
-	}
+	// El silencio del proyecto no quita el aviso de la bandeja (una ruta se sigue a mano); solo lo aparta del correo.
 	org, err := s.q.GetOrg(ctx, p.OrgID)
 	if err != nil {
 		return false, err

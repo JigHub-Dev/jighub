@@ -100,11 +100,5 @@ func (s *session) projectStatsCSV(ctx context.Context, in projectStatsInput) (st
 	if in.Trunk != "" {
 		path += "&trunk=" + url.QueryEscape(in.Trunk)
 	}
-	csv, err := s.cuttableFile(ctx, path, statsCSVMax, "el archivo", "pide menos días")
-	if err != nil {
-		return "", err
-	}
-	t := newText(ctx, textInput{})
-	t.foreign(func() { t.code(csv, len(csv)) })
-	return t.finish(), nil
+	return s.foreignFile(ctx, path, statsCSVMax, "el archivo", "pide menos días")
 }

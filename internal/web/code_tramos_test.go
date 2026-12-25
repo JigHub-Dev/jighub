@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"jighub/internal/web/vistas/vcodigo"
 	"net"
 	"os"
 	"path/filepath"
@@ -215,5 +216,76 @@ func TestFolderHeadWhole(t *testing.T) {
 	}
 	if es, err := s.treeMemo(ctx, p, 3, ""); err != nil || len(es) != 4 || len(asked()) != 1 {
 		t.Errorf("%d entradas, %d llamadas, %v", len(es), len(asked()), err)
+	}
+}
+
+// jigTrabado contesta a todo `tree` con res. Tras veinte llamadas deja de dar cursor, para que un bucle sin salida acabe.
+func jigTrabado(t *testing.T, res map[string]any) (jd *jigd.Client, calls func() int) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "jt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var mu sync.Mutex
+	n := 0
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				line, err := bufio.NewReader(conn).ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID any
+					Op string
+				}
+				_ = json.Unmarshal(line, &req)
+				out := map[string]any{}
+				if req.Op == "tree" {
+					mu.Lock()
+					n++
+					out = res
+					if n > 20 {
+						out = map[string]any{"entries": []any{}, "next": nil}
+					}
+					mu.Unlock()
+				}
+				_ = json.NewEncoder(conn).Encode(map[string]any{"id": req.ID, "ok": true, "result": out})
+			}()
+		}
+	}()
+	return jigd.New(sock), func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return n
+	}
+}
+
+// Un jig que no avanza (cursor sin entradas o el mismo cursor) corta la lectura a la primera y no se da la carpeta por entera.
+func TestFolderSliceSinAvance(t *testing.T) {
+	entry := map[string]any{"name": "a", "path": "a", "kind": "file"}
+	for name, res := range map[string]map[string]any{
+		"sin entradas": {"entries": []any{}, "next": "n", "total": 3000},
+		"repetido":     {"entries": []any{entry}, "next": "m", "total": 3000},
+	} {
+		jd, calls := jigTrabado(t, res)
+		s := &Server{jd: jd, cache: newCache(100)}
+		head := Listing{Entries: make([]vcodigo.Entry, folderPageSize), Total: 3 * folderPageSize, Next: "m"}
+		shown, err := s.folderSlice(context.Background(), store.Project{JigdProject: "p"}, 3, "", head, 2*folderPageSize, 2*folderPageSize+10)
+		if !errors.Is(err, errCarpetaIncompleta) || len(shown) != 0 || calls() != 1 {
+			t.Errorf("%s: %d entradas, %d llamadas, %v", name, len(shown), calls(), err)
+		}
 	}
 }

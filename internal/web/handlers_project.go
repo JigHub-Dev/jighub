@@ -349,7 +349,7 @@ func (s *Server) changeDiffJSON(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", cache)
-	_ = diffJSON(w, d, s.symService().HunkContext(r.Context(), ref.Project, tx))
+	_ = diffJSON(w, d, s.symDiff(ref.Project).HunkContext(r.Context(), ref.Project, tx))
 }
 
 func (s *Server) statusFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {

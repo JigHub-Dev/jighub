@@ -518,6 +518,15 @@ func (w *Watcher) follow(ctx context.Context, p store.Project, following *atomic
 			}
 			continue
 		}
+		if after >= 0 && res.Cursor == after && (res.More || len(res.Events) > 0) { // lo mismo otra vez: pedirlo ya sería un bucle sin pausa
+			following.Store(false)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(w.streamWait(&fails, nil)):
+			}
+			continue
+		}
 		fails = 0
 		following.Store(true)
 		if after < 0 { // empezar desde ahora: lo anterior no va a llegar
@@ -562,7 +571,12 @@ func (w *Watcher) Step(ctx context.Context, p store.Project) error {
 
 // step hace una pasada sobre un proyecto: lee lo pedido, lo que se debía de antes y lo que venció por reloj, y publica lo nuevo.
 // Devuelve lo que falló, que se sigue debiendo: el bucle lo repite con retroceso.
-func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) error {
+func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err error) {
+	defer func() {
+		if err == nil {
+			w.settled(p.ID)
+		}
+	}()
 	lider := w.Lider == nil || w.Lider()
 	w.mu.Lock()
 	if w.state == nil {

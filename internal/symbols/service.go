@@ -23,6 +23,10 @@ import (
 type Service struct {
 	Q  store.Querier
 	JD *jigd.Client
+	// Contents, si está, es por donde HunkContext lee los archivos en vez de JD: deja recordar los de un @N.
+	Contents interface {
+		ReadFile(ctx context.Context, project string, tx uint64, path string, maxBytes int64) ([]byte, jigd.CatInfo, error)
+	}
 }
 
 const (

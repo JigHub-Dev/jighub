@@ -103,25 +103,26 @@ SELECT name, kind, lang, line, col, scope, sig FROM symbol_def WHERE project_id 
 -- Dónde se define un nombre en @tx (la versión vigente de cada archivo).
 SELECT d.name, d.kind, d.lang, d.path, d.tx, d.line, d.col, d.scope, d.sig
 FROM symbol_def d
-WHERE d.project_id = @project_id AND d.name = @name AND d.tx <= @tx
+WHERE d.project_id = @project_id AND d.name_lower = lower(@name::text) AND d.name = @name::text AND d.tx <= @tx
   AND NOT EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = d.project_id AND t.path = d.path AND t.tx > d.tx AND t.tx <= @tx)
 ORDER BY d.path, d.line
 LIMIT @lim::int;
 
 -- name: SymbolKnownNames :many
 -- De una lista de nombres, los que tienen alguna definición en @tx. Para en la primera de cada nombre: uno común («new», «id»)
--- tiene cientos de miles en un proyecto grande, y la vista de archivo pregunta por todos los suyos.
+-- tiene cientos de miles en un proyecto grande, y la vista de archivo pregunta por todos los suyos. El nombre en minúsculas sale ya
+-- calculado: con `lower()` en la condición, que no es «leakproof», la seguridad por filas no dejaría usar el índice.
 SELECT n.name::text AS name
-FROM (SELECT DISTINCT unnest(@names::text[]) AS name) n
+FROM (SELECT DISTINCT t.u AS name, lower(t.u) AS low FROM unnest(@names::text[]) AS t(u)) n
 WHERE EXISTS (
     SELECT 1 FROM symbol_def d
-    WHERE d.project_id = @project_id AND d.name = n.name AND d.tx <= @tx
+    WHERE d.project_id = @project_id AND d.name_lower = n.low AND d.name = n.name AND d.tx <= @tx
       AND NOT EXISTS (SELECT 1 FROM path_touch t WHERE t.project_id = d.project_id AND t.path = d.path AND t.tx > d.tx AND t.tx <= @tx)
 );
 
 -- name: SymbolSearchPrefix :many
 -- Nombres que empiezan por el texto (low: ya en minúsculas; high: low seguido de U+10FFFF). El rango `~>=~` / `~<~` es lo que deja
--- usar `symbol_def_prefix` con seguridad por filas: `LIKE` no es «leakproof» y recorría todas las definiciones del proyecto. Se miran
+-- usar `symbol_def_by_name` con seguridad por filas: `LIKE` no es «leakproof» y recorría todas las definiciones del proyecto. Se miran
 -- como mucho @candidates en el orden del índice (el exacto va el primero) y se ordenan esos, los nombres más cortos antes.
 SELECT c.name, c.kind, c.lang, c.path, c.tx, c.line, c.col, c.scope, c.sig
 FROM (

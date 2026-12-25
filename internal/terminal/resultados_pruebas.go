@@ -16,7 +16,7 @@ func ordenesResultadosPruebas() []orden {
 		{ruta: "analisis junit", args: "<org/proyecto> <@N|propuesta:N@V> <archivo>", opts: "[--categoria C] [--quitar-prefijo P]", n: 3, valores: []string{"categoria", "quitar-prefijo"}, hacer: (*peticion).pruebasEnviar,
 			ayuda: "Envía los resultados de las pruebas en XML JUnit del cambio @N, o de la versión V de la propuesta N con propuesta:N@V («-» los\nlee de la entrada). Cada envío se conserva: usa --categoria para separar plataformas; las partes de una batería pueden ir sueltas. Pide project.checks.\nEjemplo: jh analisis junit acme/api @120 report.xml --categoria linux"},
 		{ruta: "analisis pruebas", args: "<org/proyecto> <@N|propuesta:N[@V]>", opts: "[--todas] " + optPagina, n: 2, valores: paginadas, marcas: []string{"todas"}, hacer: (*peticion).pruebasVer,
-			ayuda: "Cómo salieron las pruebas de un cambio o de una propuesta: cuántas pasan y las que fallan, primero, con su mensaje y su sitio.\nCon --todas, también las que pasaron y las saltadas. Pide poder entrar cambios.\nEjemplo: jh analisis pruebas acme/api @120"},
+			ayuda: "Cómo salieron las pruebas de un cambio o de una propuesta: cuántas pasan y las que fallan, primero, con su mensaje, su sitio y su salida\n(recortada a 40 líneas; está entera con --json). Con --todas, también las que pasaron y las saltadas. Pide poder entrar cambios.\nEjemplo: jh analisis pruebas acme/api @120"},
 		{ruta: "analisis inestables", args: "<org/proyecto>", n: 1, hacer: (*peticion).pruebasInestables,
 			ayuda: "Las pruebas que pasaron y fallaron sobre el mismo @N o la misma versión, entre los resultados enviados. Pide poder entrar cambios."},
 		{ruta: "analisis lentas", args: "<org/proyecto>", n: 1, hacer: (*peticion).pruebasLentas,
@@ -72,6 +72,22 @@ func (p *peticion) pruebaLinea(x resultadoPrueba) {
 	if x.Message != "" {
 		p.di("  %s", linea(x.Message))
 	}
+	p.salidaPrueba(x.Detail)
+}
+
+// lineasSalida es cuánto se enseña de la salida de una prueba: el principio y el final, donde suele estar el error.
+const lineasSalida = 40
+
+func (p *peticion) salidaPrueba(s string) {
+	l := strings.Split(strings.TrimRight(strings.ReplaceAll(s, "\r\n", "\n"), "\n"), "\n")
+	sobran := len(l) - lineasSalida
+	if sobran <= 0 {
+		p.cuerpo(s)
+		return
+	}
+	p.cuerpo(strings.Join(l[:lineasSalida/2], "\n"))
+	p.di("  … %d líneas sin enseñar; está entera con --json", sobran)
+	p.cuerpo(strings.Join(l[len(l)-lineasSalida/2:], "\n"))
 }
 
 func (p *peticion) pruebasEnviar() error {
