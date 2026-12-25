@@ -164,7 +164,8 @@ mod dossier {
 
         use crate::util::Args;
 
-        /// Las claves que convierten un `log` en una consulta, que cuesta más a quien lee sin token.
+        /// Las claves que convierten un `log` en una consulta, que cuesta más a quien lee con token. Sin token solo cuestan
+        /// más `text` y `task` (`scope::anonymous_cost`).
         const QUERY_KEYS: [&str; 10] = [
             "before",
             "after",

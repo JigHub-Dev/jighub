@@ -36,7 +36,7 @@ LIMIT sqlc.arg(max_rows);
 -- name: PaletteUsers :many
 -- Candidatos: quién de ellos se puede ver lo decide community.CanSeeProfile.
 SELECT * FROM users
-WHERE disabled_at IS NULL
+WHERE disabled_at IS NULL AND quarantined_at IS NULL
   AND (lower(handle) LIKE sqlc.arg(pattern)::text
        OR translate(lower(display_name), 'áàäéèëíìïóòöúùüñ', 'aaaeeeiiiooouuun') LIKE sqlc.arg(pattern)::text)
 ORDER BY (lower(handle) = sqlc.arg(exact)::text) DESC, (lower(handle) LIKE sqlc.arg(prefix)::text) DESC, handle

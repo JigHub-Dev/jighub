@@ -1,6 +1,9 @@
 package jigd
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // Avisos de reparación de P16 (§4.5, R4; diseño en docs/diseno/P16-JIGHUB.md), leídos con la operación `notices` de jig. En un
 // aviso `conflict` jig manda `tx` y `revert_tx` en null (el cambio aprobado no llegó a entrar), así que aquí Tx queda en 0 y
@@ -48,6 +51,9 @@ func (c *Client) RepairNotices(ctx context.Context, project string) (nowMs int64
 		nowMs, out = page.NowMs, append(out, page.Notices...)
 		if page.Next == nil {
 			return nowMs, out, nil
+		}
+		if next := fmt.Sprint(page.Next); next == "" || next == fmt.Sprint(args["after"]) || len(page.Notices) == 0 {
+			return 0, nil, fmt.Errorf("jig: los avisos de reparación de %s no avanzan de página (%s)", project, next)
 		}
 		args["after"] = page.Next
 	}

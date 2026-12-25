@@ -193,30 +193,41 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ctx := r.Context()
-	if n, err := s.q.CountPendingDeviceCodesFromIP(ctx, tope.OriginKey(ip)); err != nil {
-		writeError(w, serverErr())
-		return
-	} else if n >= maxPendingPerIP {
-		// Cuándo vence la más vieja no se consulta: pasada la vigencia de un código ya no queda ninguna de las de ahora.
-		e := oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d peticiones sin aprobar desde esta dirección; aprueba o rechaza alguna, o espera: vencen en %s como mucho", maxPendingPerIP, tope.Wait(DeviceCodeTTL)))
-		e.Retry = DeviceCodeTTL
-		writeError(w, e)
-		return
-	}
 	key, err := marshalJWK(jwk)
 	if err != nil {
 		writeError(w, serverErr())
 		return
 	}
 	device, user := secret.New(PrefixDevice, secretLen), newUserCode()
-	err = s.q.CreateDeviceCode(ctx, store.CreateDeviceCodeParams{
-		DeviceHash: secret.Hash(device), UserHash: secret.Hash(user), AppID: app.ID, Jkt: jkt, PublicJwk: key,
-		Machine: declared(r.PostForm.Get("machine_name"), 64), MachineOs: declared(r.PostForm.Get("machine_os"), 40),
-		AgentHint: agent, Ip: ip, UserAgent: declared(r.UserAgent(), 120), Audience: audience,
-		ExpiresAt: s.ts(DeviceCodeTTL), IntervalS: pollInterval,
+	full := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		origin := tope.OriginKey(ip)
+		if err := q.LockOAuthQuota(ctx, "maquina:"+origin); err != nil {
+			return err
+		}
+		n, err := q.CountPendingDeviceCodesFromIP(ctx, origin)
+		if err != nil {
+			return err
+		}
+		if full = n >= maxPendingPerIP; full {
+			return nil
+		}
+		return q.CreateDeviceCode(ctx, store.CreateDeviceCodeParams{
+			DeviceHash: secret.Hash(device), UserHash: secret.Hash(user), AppID: app.ID, Jkt: jkt, PublicJwk: key,
+			Machine: declared(r.PostForm.Get("machine_name"), 64), MachineOs: declared(r.PostForm.Get("machine_os"), 40),
+			AgentHint: agent, Ip: ip, UserAgent: declared(r.UserAgent(), 120), Audience: audience,
+			ExpiresAt: s.ts(DeviceCodeTTL), IntervalS: pollInterval,
+		})
 	})
 	if err != nil {
 		writeError(w, serverErr())
+		return
+	}
+	if full {
+		// Cuándo vence la más vieja no se consulta: pasada la vigencia de un código ya no queda ninguna de las de ahora.
+		e := oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d peticiones sin aprobar desde esta dirección; aprueba o rechaza alguna, o espera: vencen en %s como mucho", maxPendingPerIP, tope.Wait(DeviceCodeTTL)))
+		e.Retry = DeviceCodeTTL
+		writeError(w, e)
 		return
 	}
 	writeJSON(w, http.StatusOK, DeviceResponse{DeviceCode: device, UserCode: FormatUserCode(user), VerificationURI: s.VerificationURI(),
@@ -233,6 +244,13 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	}
 	if len(raw) > 200 || !strings.HasPrefix(raw, PrefixDevice) {
 		return zero, bad
+	}
+	var asked admission
+	if s.Runners != nil { // a jigd se le pregunta sin filas tomadas
+		found, err := s.q.RunnerOfDeviceCode(ctx, store.RunnerOfDeviceCodeParams{DeviceHash: secret.Hash(raw), Jkt: jkt})
+		if asked, err = s.askAdmission(ctx, found, err); err != nil {
+			return zero, serverErr()
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -283,9 +301,12 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	if grant.RevokedAt.Valid {
 		return zero, oerr(http.StatusBadRequest, "access_denied", "la sesión se revocó antes de recogerla")
 	}
+	if grant.RunnerID != nil && *grant.RunnerID != asked.runner { // se aprobó mientras tanto: se le atiende en el próximo sondeo
+		return zero, oerr(http.StatusBadRequest, "authorization_pending", "todavía no está lista; sigue sondeando")
+	}
 	in, end := db.WithTx(ctx, tx) // permisos y firma consultan por la conexión que ya tiene tomada la fila
 	defer end()
-	resp, e := s.issueMachine(in, q, app, grant, ip, false)
+	resp, e := s.issueMachine(in, q, app, grant, ip, false, asked)
 	if e != nil {
 		if e.commit && tx.Commit(ctx) != nil {
 			return zero, serverErr()
@@ -303,7 +324,7 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 
 // refreshMachine es la parte del refresco propia de una máquina: demostrar la clave y emitir para jigd. La rotación y la detección
 // de reutilización ya las hizo refresh.
-func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.OauthApp, row store.GetOAuthRefreshForUpdateRow, jkt, ip string) (TokenResponse, *Error) {
+func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.OauthApp, row store.GetOAuthRefreshForUpdateRow, jkt, ip string, asked admission) (TokenResponse, *Error) {
 	var zero TokenResponse
 	q := store.New(tx)
 	grant, err := q.GetOAuthGrant(ctx, row.GrantID)
@@ -318,7 +339,7 @@ func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.Oauth
 	}
 	in, end := db.WithTx(ctx, tx)
 	defer end()
-	resp, e := s.issueMachine(in, q, app, grant, ip, true) // antes de consumir: si ya no hay derechos, no se gasta
+	resp, e := s.issueMachine(in, q, app, grant, ip, true, asked) // antes de consumir: si ya no hay derechos, no se gasta
 	if e != nil {
 		if e.commit && tx.Commit(ctx) != nil {
 			return zero, serverErr()
@@ -355,7 +376,7 @@ func (s *Service) issueTerminal(ctx context.Context, q *store.Queries, grant sto
 
 // issueMachine firma el token de acceso para jigd con el alcance de ahora mismo y crea el siguiente refresco. El programa de
 // terminal no usa jigd: recibe los tokens de la API.
-func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.OauthApp, grant store.OauthGrant, ip string, renewing bool) (TokenResponse, *Error) {
+func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.OauthApp, grant store.OauthGrant, ip string, renewing bool, asked admission) (TokenResponse, *Error) {
 	var zero TokenResponse
 	if grant.RunnerID == nil { // con qué versión de jh o de jig entra la cuenta; un runner es una máquina, no cuenta
 		apiusage.IdentifyRenewal(ctx, grant.UserID)
@@ -378,7 +399,7 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 		if err != nil {
 			return zero, invalidGrant(err.Error())
 		}
-		if e := s.stillAdmitted(ctx, q, runner); e != nil {
+		if e := s.stillAdmitted(ctx, q, runner, asked); e != nil {
 			return zero, e
 		}
 		// A un token sin alcance jig le contesta «no tiene el alcance all:run», sin decir por qué y sin fin. Se dice aquí una
@@ -433,18 +454,39 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 // admissionRetry es cuánto se pide esperar a un runner cuando jig no contesta.
 const admissionRetry = 30 * time.Second
 
-// stillAdmitted pregunta a jigd, antes de dar o renovar el token de un runner, que no lo tenga revocado (`jig runner revoke` no
-// pasa por jighub). Si lo tiene, queda revocado también aquí. Si jigd no contesta no se da nada y el refresco no se gasta:
-// no es invalid_grant, así que el runner lo vuelve a intentar.
-func (s *Service) stillAdmitted(ctx context.Context, q *store.Queries, runner store.Runner) *Error {
-	denied, err := s.Runners.Denied(ctx, runner)
-	if err != nil {
-		slog.WarnContext(ctx, "oauth: no se pudo comprobar en jigd si el runner sigue admitido", "runner", runner.ID, "error", err)
+// admission es lo que jigd contestó sobre un runner, preguntado antes de abrir la transacción: con filas tomadas no se llama
+// a la red.
+type admission struct {
+	runner uuid.UUID // uuid.Nil: no se preguntó por ninguno
+	denied bool
+	err    error
+}
+
+// askAdmission pregunta a jigd por el runner que devolvió la consulta (found es su error; sin filas, no hay por quién
+// preguntar).
+func (s *Service) askAdmission(ctx context.Context, runner store.Runner, found error) (admission, error) {
+	if errors.Is(found, pgx.ErrNoRows) {
+		return admission{}, nil
+	}
+	if found != nil {
+		return admission{}, found
+	}
+	a := admission{runner: runner.ID}
+	a.denied, a.err = s.Runners.Denied(ctx, runner)
+	return a, nil
+}
+
+// stillAdmitted decide, con lo que jigd contestó, si se da o renueva el token de un runner: que no lo tenga revocado
+// (`jig runner revoke` no pasa por jighub). Si lo tiene, queda revocado también aquí. Si jigd no contestó no se da nada y el
+// refresco no se gasta: no es invalid_grant, así que el runner lo vuelve a intentar.
+func (s *Service) stillAdmitted(ctx context.Context, q *store.Queries, runner store.Runner, asked admission) *Error {
+	if asked.runner != runner.ID || asked.err != nil {
+		slog.WarnContext(ctx, "oauth: no se pudo comprobar en jigd si el runner sigue admitido", "runner", runner.ID, "error", asked.err)
 		e := oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "no se pudo comprobar con jig que este runner siga admitido; vuelve a intentarlo")
 		e.Retry = admissionRetry
 		return e
 	}
-	if !denied {
+	if !asked.denied {
 		return nil
 	}
 	if err := s.Runners.RecordDenied(ctx, q, runner); err != nil {

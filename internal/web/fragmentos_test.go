@@ -124,8 +124,11 @@ func TestFragmentosReporteSinCuentaSeOculta(t *testing.T) {
 	ctx := context.Background()
 	e.login(t)
 	admin(t, e, "ana")
+	beto, _ := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
+	other := &env{h: e.h, q: e.q, srv: e.srv, service: e.service, pl: e.pl}
+	other.sessionFor(t, beto.ID)
 	anon := &env{h: e.h, q: e.q}
-	w := e.cpost(t, "/fragmentos", url.Values{"nombre": {"a.txt"}, "contenido": {"spam"}})
+	w := other.cpost(t, "/fragmentos", url.Values{"visibilidad": {"publico"}, "nombre": {"a.txt"}, "contenido": {"spam"}})
 	href := w.Header().Get("Location")
 	if w = anon.cpost(t, "/reportar", url.Values{"direccion": {href}, "motivo": {"spam"}}); w.Code >= 400 {
 		t.Fatalf("reportar: %d %.300s", w.Code, body(w))

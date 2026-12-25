@@ -14,7 +14,6 @@ func TestAPIColecciones(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE projects SET listed = true`)
 	exec(`INSERT INTO collections (slug, title) VALUES ('buenas', 'Buenas'), ('ocultas', 'Ocultas')`)
 	exec(`INSERT INTO collection_items (collection_id, project_id, position)
 		SELECT c.id, p.id, row_number() OVER (PARTITION BY c.id ORDER BY p.slug) FROM collections c, projects p

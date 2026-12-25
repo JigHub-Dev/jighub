@@ -14,6 +14,7 @@ type GlobalSearchVM struct {
 	People   []vbase.PersonRef
 	Orgs     []vbase.PersonRef
 	Empty    bool
+	Failed   bool // alguna parte no se pudo buscar
 
 	Discussions []DiscussionHitVM
 	DiscTotal   int

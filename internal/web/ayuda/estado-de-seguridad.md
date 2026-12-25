@@ -11,7 +11,7 @@ El estado de seguridad junta lo que ya enseñan otras páginas. Se llega desde l
 
 - **Avisos de dependencias**: los abiertos, por gravedad. No entran los descartados ni los que ya se arreglaron. Si las dependencias del proyecto aún no se leyeron, lo dice en lugar de cero.
 - **Hallazgos de seguridad**: los resultados marcados como de seguridad en el último [análisis](/ayuda/analisis) de cada herramienta y categoría, sin descartar. Si nadie envió ningún análisis lo dice: cero no querría decir nada.
-- **Claves filtradas**: las [claves](/ayuda/claves-filtradas) sin marcar, y aparte las de cambios que el proyecto retuvo. Si la búsqueda está apagada en el proyecto, lo dice.
+- **Claves filtradas**: las [claves](/ayuda/claves-filtradas) sin marcar, y aparte las de cambios que el proyecto retuvo. La [revisión de claves](/ayuda/claves-filtradas) viene apagada: si lo está, lo dice.
 - **Política de seguridad**: si hay `SECURITY.md`, propio o heredado del proyecto `perfil`.
 
 ## Quién ve qué

@@ -29,8 +29,10 @@ func (s *Service) Pin(ctx context.Context, p conv.Project, number int, actor con
 			return err
 		}
 		i, err := q.GetIssue(ctx, store.GetIssueParams{ProjectID: p.ID, Number: int32(number)})
-		if err != nil {
+		if isNoRows(err) {
 			return ErrNotFound
+		} else if err != nil {
+			return err
 		}
 		if i.State != "open" {
 			return ErrState

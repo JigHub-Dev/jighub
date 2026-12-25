@@ -512,9 +512,9 @@ templ DiscussionView_(vm vbase.DiscussionVM) {
 										<input type="hidden" name="accion" value="cerrar"/>
 										<select class="entrada iss-motivo" name="motivo" aria-label="Motivo del cierre">
 											<option value="">Sin motivo</option>
-											<option value="resuelta">Resuelta</option>
-											<option value="desactualizada">Desactualizada</option>
-											<option value="duplicada">Duplicada de…</option>
+											for _, m := range CloseReasons {
+												<option value={ m.Slug }>{ closeOption(m.Code) }</option>
+											}
 										</select>
 										<input class="entrada iss-dup" name="duplicada_de" type="text" placeholder="#7" aria-label="Número de la discusión original (si es duplicada)" size="5"/>
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar", Icon: "check", Small: true, Type: "submit"})

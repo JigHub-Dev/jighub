@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
@@ -105,10 +104,7 @@ func (in MilestoneInput) Validate() error {
 	return err
 }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
+func isUnique(err error) bool { return store.IsUnique(err) }
 
 func milestoneOf(m store.Milestone, open, closed int64) Milestone {
 	out := Milestone{ID: m.ID, Title: m.Title, Description: m.Description, State: m.State, Open: int(open), Closed: int(closed)}

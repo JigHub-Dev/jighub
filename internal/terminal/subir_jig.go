@@ -133,8 +133,7 @@ func clavesEnLaCarpeta(raiz string) rutasVistas {
 			return nil
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", ".jig", "node_modules", "target", ".venv":
+			if carpetaQueSeSalta(d.Name()) {
 				return filepath.SkipDir
 			}
 		} else if nombreBloqueado(filepath.ToSlash(rel)) {
@@ -158,8 +157,7 @@ func loQueJigNoLleva(raiz string, tope int64) (grandes, enlaces rutasVistas) {
 		}
 		switch {
 		case d.IsDir():
-			switch d.Name() {
-			case ".git", ".jig", "node_modules", "target", ".venv":
+			if carpetaQueSeSalta(d.Name()) {
 				return filepath.SkipDir
 			}
 		case d.Type()&fs.ModeSymlink != 0:

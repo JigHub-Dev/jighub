@@ -66,65 +66,66 @@ func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref v
 
 // Los avisos tras un formulario viajan en una cookie de 30 s con un código (nunca texto libre), y se muestran una vez.
 var flashTexts = map[string][2]string{
-	"vacio":            {"aviso", "Escribe algo antes de enviar."},
-	"largo":            {"aviso", "El texto es demasiado largo."},
-	"imagenes-muchas":  {"aviso", "El texto lleva demasiadas imágenes: como mucho 10. Quita alguna y vuelve a enviarlo."},
-	"etiqueta":         {"aviso", "No se pudo cambiar la etiqueta."},
-	"sin-reparo":       {"aviso", "Ese reparo ya está resuelto o ya no existe."},
-	"sin-hilo":         {"aviso", "Ese hilo ya no existe. Envía tu respuesta como un comentario nuevo."},
-	"no-guardado":      {"peligro", "No pudimos confirmar que se guardara. Es un fallo nuestro: comprueba si aparece antes de enviarlo otra vez."},
-	"enlace":           {"aviso", "No encontré ese destino: escribe @12, #7 o proyecto@3."},
-	"enlazado":         {"ok", "Enlace guardado."},
-	"sinlinea":         {"aviso", "Esa línea ya no está en el diff."},
-	"guardado":         {"ok", "Guardado."},
-	"descrito":         {"ok", "Descripción guardada."},
-	"revisado":         {"ok", "Marcado como revisado. El tronco sigue igual: la revisión nunca lo bloquea."},
-	"reparo":           {"ok", "Reparo anotado. El agente que entró el cambio recibe un aviso."},
-	"resuelto":         {"ok", "Reparo resuelto."},
-	"nopuedes":         {"peligro", "No tienes permiso para hacer eso."},
-	"etiq-ok":          {"ok", "Etiqueta guardada."},
-	"deps-descarte":    {"ok", "Aviso descartado. Queda con su motivo en la lista de descartados."},
-	"deps-reabierto":   {"ok", "Aviso reabierto."},
-	"deps-motivo":      {"aviso", "Escribe el motivo, de hasta 500 caracteres."},
-	"deps-estado":      {"aviso", "Ese aviso ya estaba así o ya no existe."},
-	"etiq-borra":       {"ok", "Etiqueta borrada."},
-	"reparo-sin":       {"aviso", "Explica el reparo: qué ves y qué esperabas."},
-	"parte":            {"aviso", "Esa persona o agente tiene parte en este cambio y no puede darle el visto bueno. Pídesela a otra."},
-	"propio":           {"aviso", "Este cambio es en parte tuyo: el visto bueno lo da otra persona. Sí puedes dejar un reparo."},
-	"nombre":           {"aviso", "El nombre debe tener entre 1 y 50 caracteres y no puede llevar comillas ni comas."},
-	"color":            {"aviso", "El color debe tener seis cifras hexadecimales, por ejemplo 2563eb."},
-	"repetida":         {"aviso", "Ya hay una etiqueta con ese nombre."},
-	"descripcion":      {"aviso", "La descripción admite hasta 200 caracteres."},
-	"pedida":           {"ok", "Revisión pedida. Lo verá en «Para mirar»; se marca hecha cuando deje su revisión."},
-	"ya-pedida":        {"aviso", "Esa revisión ya estaba pedida."},
-	"retirada":         {"ok", "Solicitud de revisión retirada."},
-	"rev-pedida":       {"ok", "Revisión pedida. Lo verá en «Para mirar» y en sus propuestas por revisar."},
-	"rev-no":           {"aviso", "Solo se le puede pedir a quien puede unir en este proyecto."},
-	"rev-equipo":       {"ok", "Revisión pedida al equipo: a quienes pueden unir aquí o, si reparte sus revisiones, a las que le tocan."},
-	"rev-equipo-uno":   {"ok", "Revisión pedida a una persona del equipo."},
-	"rev-equipo-nadie": {"aviso", "No se pidió a nadie más: en ese equipo no hay quien pueda revisarlo, o ya lo tiene pedido."},
-	"rev-sin-equipo":   {"aviso", "No hay ningún equipo con ese nombre al que puedas pedírselo."},
-	"rev-regla":        {"aviso", "No se pudo pedir: la propuesta ya no está abierta, es de esa persona o ya llegó al máximo de peticiones."},
-	"sin-revisor":      {"aviso", "Esa persona o agente no está en el proyecto."},
-	"a-ti":             {"aviso", "No puedes pedirte la revisión a ti mismo."},
-	"nota-larga":       {"aviso", "La nota de la solicitud admite hasta 500 caracteres."},
-	"sin-solicitud":    {"aviso", "Esa solicitud ya no está pendiente."},
-	"vista-ok":         {"ok", "Búsqueda guardada."},
-	"vista-borrada":    {"ok", "Búsqueda borrada."},
-	"vista-repetida":   {"aviso", "Ya tienes una búsqueda guardada con ese nombre."},
-	"vista-limite":     {"aviso", "Llegaste a las 20 búsquedas guardadas: borra alguna."},
-	"vista-nombre":     {"aviso", "El nombre debe tener entre 1 y 60 caracteres."},
-	"vista-busqueda":   {"aviso", "La búsqueda está vacía, es demasiado larga o tiene demasiados valores."},
-	"tarea-vieja":      {"aviso", "El texto cambió mientras lo mirabas. Revisa la lista y vuelve a marcar."},
-	"bloqueada":        {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
-	"moderada":         {"aviso", "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."},
-	"pendiente-fija":   {"aviso", "La propuesta espera la aprobación de una zona protegida: hasta que jig la decida, solo quien puede unir en este proyecto cambia su título o descripción."},
-	"unida-fija":       {"aviso", "La propuesta ya está unida: su título y su descripción son el registro de lo que entró, y solo quien puede unir en este proyecto los cambia."},
-	"lote-enviado":     {"ok", "Revisión enviada. Tus comentarios pendientes ya están publicados."},
-	"lote-descarte":    {"ok", "Revisión descartada. Los comentarios pendientes se borraron."},
-	"lote-vacio":       {"aviso", "No tienes comentarios pendientes que enviar en este cambio."},
-	"lote-estado":      {"aviso", "Elige cómo enviar la revisión: comentar, revisado o con reparos."},
-	"lote-invalido":    {"aviso", "Un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff."},
+	"vacio":             {"aviso", "Escribe algo antes de enviar."},
+	"largo":             {"aviso", "El texto es demasiado largo."},
+	"imagenes-muchas":   {"aviso", "El texto lleva demasiadas imágenes: como mucho 10. Quita alguna y vuelve a enviarlo."},
+	"etiqueta":          {"aviso", "No se pudo cambiar la etiqueta."},
+	"sin-reparo":        {"aviso", "Ese reparo ya está resuelto o ya no existe."},
+	"sin-hilo":          {"aviso", "Ese hilo ya no existe. Envía tu respuesta como un comentario nuevo."},
+	"no-guardado":       {"peligro", "No pudimos confirmar que se guardara. Es un fallo nuestro: comprueba si aparece antes de enviarlo otra vez."},
+	"avisos-sin-cambio": {"peligro", "No pudimos aplicar el cambio a tus avisos. Es un fallo nuestro: revisa la lista y prueba otra vez."},
+	"enlace":            {"aviso", "No encontré ese destino: escribe @12, #7 o proyecto@3."},
+	"enlazado":          {"ok", "Enlace guardado."},
+	"sinlinea":          {"aviso", "Esa línea ya no está en el diff."},
+	"guardado":          {"ok", "Guardado."},
+	"descrito":          {"ok", "Descripción guardada."},
+	"revisado":          {"ok", "Marcado como revisado. El tronco sigue igual: la revisión nunca lo bloquea."},
+	"reparo":            {"ok", "Reparo anotado. El agente que entró el cambio recibe un aviso."},
+	"resuelto":          {"ok", "Reparo resuelto."},
+	"nopuedes":          {"peligro", "No tienes permiso para hacer eso."},
+	"etiq-ok":           {"ok", "Etiqueta guardada."},
+	"deps-descarte":     {"ok", "Aviso descartado. Queda con su motivo en la lista de descartados."},
+	"deps-reabierto":    {"ok", "Aviso reabierto."},
+	"deps-motivo":       {"aviso", "Escribe el motivo, de hasta 500 caracteres."},
+	"deps-estado":       {"aviso", "Ese aviso ya estaba así o ya no existe."},
+	"etiq-borra":        {"ok", "Etiqueta borrada."},
+	"reparo-sin":        {"aviso", "Explica el reparo: qué ves y qué esperabas."},
+	"parte":             {"aviso", "Esa persona o agente tiene parte en este cambio y no puede darle el visto bueno. Pídesela a otra."},
+	"propio":            {"aviso", "Este cambio es en parte tuyo: el visto bueno lo da otra persona. Sí puedes dejar un reparo."},
+	"nombre":            {"aviso", "El nombre debe tener entre 1 y 50 caracteres y no puede llevar comillas ni comas."},
+	"color":             {"aviso", "El color debe tener seis cifras hexadecimales, por ejemplo 2563eb."},
+	"repetida":          {"aviso", "Ya hay una etiqueta con ese nombre."},
+	"descripcion":       {"aviso", "La descripción admite hasta 200 caracteres."},
+	"pedida":            {"ok", "Revisión pedida. Lo verá en «Para mirar»; se marca hecha cuando deje su revisión."},
+	"ya-pedida":         {"aviso", "Esa revisión ya estaba pedida."},
+	"retirada":          {"ok", "Solicitud de revisión retirada."},
+	"rev-pedida":        {"ok", "Revisión pedida. Lo verá en «Para mirar» y en sus propuestas por revisar."},
+	"rev-no":            {"aviso", "Solo se le puede pedir a quien puede unir en este proyecto."},
+	"rev-equipo":        {"ok", "Revisión pedida al equipo: a quienes pueden unir aquí o, si reparte sus revisiones, a las que le tocan."},
+	"rev-equipo-uno":    {"ok", "Revisión pedida a una persona del equipo."},
+	"rev-equipo-nadie":  {"aviso", "No se pidió a nadie más: en ese equipo no hay quien pueda revisarlo, o ya lo tiene pedido."},
+	"rev-sin-equipo":    {"aviso", "No hay ningún equipo con ese nombre al que puedas pedírselo."},
+	"rev-regla":         {"aviso", "No se pudo pedir: la propuesta ya no está abierta, es de esa persona o ya llegó al máximo de peticiones."},
+	"sin-revisor":       {"aviso", "Esa persona o agente no está en el proyecto."},
+	"a-ti":              {"aviso", "No puedes pedirte la revisión a ti mismo."},
+	"nota-larga":        {"aviso", "La nota de la solicitud admite hasta 500 caracteres."},
+	"sin-solicitud":     {"aviso", "Esa solicitud ya no está pendiente."},
+	"vista-ok":          {"ok", "Búsqueda guardada."},
+	"vista-borrada":     {"ok", "Búsqueda borrada."},
+	"vista-repetida":    {"aviso", "Ya tienes una búsqueda guardada con ese nombre."},
+	"vista-limite":      {"aviso", "Llegaste a las 20 búsquedas guardadas: borra alguna."},
+	"vista-nombre":      {"aviso", "El nombre debe tener entre 1 y 60 caracteres."},
+	"vista-busqueda":    {"aviso", "La búsqueda está vacía, es demasiado larga o tiene demasiados valores."},
+	"tarea-vieja":       {"aviso", "El texto cambió mientras lo mirabas. Revisa la lista y vuelve a marcar."},
+	"bloqueada":         {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
+	"moderada":          {"aviso", "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."},
+	"pendiente-fija":    {"aviso", "La propuesta espera la aprobación de una zona protegida: hasta que jig la decida, solo quien puede unir en este proyecto cambia su título o descripción."},
+	"unida-fija":        {"aviso", "La propuesta ya está unida: su título y su descripción son el registro de lo que entró, y solo quien puede unir en este proyecto los cambia."},
+	"lote-enviado":      {"ok", "Revisión enviada. Tus comentarios pendientes ya están publicados."},
+	"lote-descarte":     {"ok", "Revisión descartada. Los comentarios pendientes se borraron."},
+	"lote-vacio":        {"aviso", "No tienes comentarios pendientes que enviar en este cambio."},
+	"lote-estado":       {"aviso", "Elige cómo enviar la revisión: comentar, revisado o con reparos."},
+	"lote-invalido":     {"aviso", "Un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff."},
 }
 
 func (s *Server) setFlash(w http.ResponseWriter, code string) {
@@ -222,37 +223,69 @@ func (s *Server) writer(act authz.Action, h writeFn) func(http.ResponseWriter, *
 	}
 }
 
-// mayWrite dice si esta persona puede escribir en el proyecto: sesión, permiso, bloqueos y límites de interacción. Si no, ya
-// respondió. No lee el cuerpo de la petición salvo, al rechazar, el «volver» del formulario.
-func (s *Server) mayWrite(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User, act authz.Action) (*http.Request, bool) {
+// previewer es writer para lo que solo pinta un texto y no publica nada (las vistas previas): sesión, permiso y bloqueo del
+// proyecto. Los límites de interacción no la frenan; se aplican al enviar.
+func (s *Server) previewer(h writeFn) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
+		if !s.mayAsk(w, r, ref, up, authz.ProjectComment) {
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+		h(w, r, ref, *up)
+	}
+}
+
+// mayAsk es la parte de mayWrite que también vale para lo que no publica: sesión, permiso y bloqueo del proyecto. Si no, ya
+// respondió.
+func (s *Server) mayAsk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User, act authz.Action) bool {
 	if up == nil {
 		if wantsJSON(r) {
 			s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para participar."})
-			return r, false
+			return false
 		}
 		s.toLogin(w, r)
-		return r, false
+		return false
 	}
 	if !s.can(r.Context(), up, act, ref) {
 		if wantsJSON(r) {
 			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "No tienes permiso para hacer eso."})
-			return r, false
+			return false
 		}
 		s.setFlash(w, "nopuedes")
 		http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
-		return r, false
+		return false
 	}
 	// Quien mantiene el proyecto bloqueó a esta cuenta (o a su responsable): puede leer, no participar (capa de comunidad).
 	if act == authz.ProjectComment || act == authz.ProjectPropose {
-		if blocked, _ := s.com.BlockedInProject(r.Context(), ref.Project.ID, *up); blocked {
+		blocked, err := s.com.BlockedInProject(r.Context(), ref.Project.ID, *up)
+		if err != nil {
+			s.logErr(r, err)
+			const msg = "No se pudo comprobar si puedes participar. Vuelve a intentarlo en unos segundos."
+			if wantsJSON(r) {
+				s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": msg})
+				return false
+			}
+			s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", msg)
+			return false
+		}
+		if blocked {
 			if wantsJSON(r) {
 				s.writeJSON(w, http.StatusForbidden, map[string]string{"error": vbase.BlockedMessage})
-				return r, false
+				return false
 			}
 			s.avisoSet(w, "peligro", vbase.BlockedMessage)
 			http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
-			return r, false
+			return false
 		}
+	}
+	return true
+}
+
+// mayWrite dice si esta persona puede escribir en el proyecto: sesión, permiso, bloqueos y límites de interacción. Si no, ya
+// respondió. No lee el cuerpo de la petición salvo, al rechazar, el «volver» del formulario.
+func (s *Server) mayWrite(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User, act authz.Action) (*http.Request, bool) {
+	if !s.mayAsk(w, r, ref, up, act) {
+		return r, false
 	}
 	// El bloqueo de la organización también frena lo que se hace sobre una propuesta propia (moderacion_avanzada.go).
 	if act == authz.ProjectPropose {
@@ -1402,8 +1435,7 @@ func (s *Server) noticesPage(w http.ResponseWriter, r *http.Request, u store.Use
 }
 
 func (s *Server) noticesRead(w http.ResponseWriter, r *http.Request, u store.User) {
-	_ = s.q.MarkNoticesRead(r.Context(), &u.ID)
-	http.Redirect(w, r, "/avisos", http.StatusSeeOther)
+	s.finish(w, r, "/avisos", s.q.MarkNoticesRead(r.Context(), &u.ID), "")
 }
 
 // ---------- la conversación de un cambio, para la página ----------

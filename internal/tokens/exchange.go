@@ -115,6 +115,8 @@ type Exchanger struct {
 	JigTrunks func(ctx context.Context, jigdProject string) ([]string, error)
 	// Emitidos apunta qué alcanza cada token hacia jigd antes de entregarlo (registro.go). nil: no se apunta.
 	Emitidos Registro
+	// Caps son los topes del agente que van en su token (0: sin tope); un error retiene el token. nil: ninguno.
+	Caps func(ctx context.Context, agent uuid.UUID) (perHour, maxFiles int, err error)
 	// OnMint ve lo ya firmado antes de entregarlo; un error lo retiene. nil: nadie.
 	OnMint func(ctx context.Context, c Claims) error
 	// Outside dice si un agente está fuera de donde puede actuar (el de una organización privada, en otra): allí solo recibe
@@ -286,6 +288,7 @@ func (e *Exchanger) allowedScopes(ctx context.Context, actor authz.Actor, reques
 // Lo público se lee sin alcance: de un proyecto público solo lleva alcance quien tiene un rol en él, lo nombre o no, o quien
 // administra la instalación. tope=true es la excepción: lo que no se emite, solo se cruza con lo de un agente.
 func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll, tope bool, foreign func(jigdName string) bool, notes *[]Frenado) ([]string, error) {
+	ctx = porPeticion(ctx)
 	projects, err := e.az.ReadableProjects(ctx, actor)
 	if err != nil {
 		return nil, err
@@ -391,7 +394,7 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll, t
 
 // bounded dice si el token está limitado a unos proyectos u organizaciones, o no vale en alguna.
 func bounded(t *authz.TokenScope) bool {
-	return t != nil && (len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil || len(t.Ceilings) > 0 || len(t.DenyOrgs) > 0)
+	return t != nil && (t.ListsProjects() || len(t.Ceilings) > 0 || len(t.DenyOrgs) > 0)
 }
 
 // asAllowed reescribe lo pedido con cada nombre de proyecto como está en allowed, cuando solo cambia en mayúsculas («JigHub» por
@@ -608,6 +611,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	case e.RequireDPoP:
 		return reject(oerr(400, "invalid_dpop_proof", "este servidor exige DPoP: envía la cabecera DPoP"), "dpop requerido")
 	}
+	ctx = porPeticion(ctx)
 	var limited []Frenado // entra, pero no en cualquier tronco
 	allowed, err := e.allowedScopes(ctx, pr.Actor, r.Scope, &limited)
 	if err != nil {

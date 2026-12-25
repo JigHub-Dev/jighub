@@ -612,6 +612,7 @@ export interface AgentWork {
 export interface AllDone {
   done: number;
   dry_run?: boolean;
+  truncated?: boolean;
 }
 
 /** Esquema `AllDoneInput` de la API. */
@@ -2982,6 +2983,7 @@ export interface Deployment {
   finished_at?: string;
   url: string;
   events?: DeploymentEvent[];
+  incomplete?: string[];
   automatic?: boolean;
   no_approver?: string;
   retires?: Retires | null;
@@ -3244,6 +3246,8 @@ export interface DiscussionImport {
   hidden: number;
   skipped: DiscussionImportSkipped[];
   more?: number;
+  cut?: DiscussionImportSkipped[];
+  more_cut?: number;
 }
 
 /** Esquema `DiscussionImportSkipped` de la API. */
@@ -3567,6 +3571,7 @@ export interface Exposed {
 /** Esquema `ExposedList` de la API. */
 export interface ExposedList {
   exposed: Exposed[];
+  truncated: boolean;
 }
 
 /** Esquema `ExternalDefinition` de la API. */
@@ -7969,7 +7974,6 @@ export interface Presentation {
   description: string;
   topics: string[];
   homepage: string;
-  listed: boolean;
 }
 
 /** Esquema `PresentationInput` de la API. */
@@ -7977,7 +7981,6 @@ export interface PresentationInput {
   description?: string | null;
   topics?: string[] | null;
   homepage?: string | null;
-  listed?: boolean | null;
 }
 
 /** Esquema `PreviousBlocker` de la API. */

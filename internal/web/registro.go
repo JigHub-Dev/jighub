@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/hojacsv"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -205,8 +206,8 @@ func (s *Server) securityLogCSV(w http.ResponseWriter, r *http.Request, u store.
 	_ = cw.Write([]string{"fecha_utc", "accion", "descripcion", "quien", "organizacion", "recurso", "resultado", "ip", "detalle"})
 	err = x.Each(r.Context(), func(a store.ListAccountLogRow) error {
 		row, detail := securityLogRow(u, a)
-		return cw.Write([]string{row.At.UTC().Format(time.RFC3339), a.Action, csvCell(row.Action), csvCell(row.Actor), csvCell(row.OrgSlug),
-			csvCell(strings.TrimSpace(a.ResourceKind + " " + a.ResourceID)), a.Result, csvCell(row.IP), csvCell(string(detail))})
+		return cw.Write([]string{row.At.UTC().Format(time.RFC3339), a.Action, hojacsv.Celda(row.Action), hojacsv.Celda(row.Actor), hojacsv.Celda(row.OrgSlug),
+			hojacsv.Celda(strings.TrimSpace(a.ResourceKind + " " + a.ResourceID)), a.Result, hojacsv.Celda(row.IP), hojacsv.Celda(string(detail))})
 	})
 	cw.Flush()
 	if err == nil {

@@ -200,31 +200,8 @@ func (s *Service) SetParent(ctx context.Context, p conv.Project, number int, act
 		} else if !isNoRows(err) {
 			return err
 		}
-		chain, err := q.IssueAncestors(ctx, par.ID) // el padre y sus ancestros
-		if err != nil {
+		if err := checkParent(ctx, q, p.ID, child.ID, par.ID); err != nil {
 			return err
-		}
-		for _, a := range chain {
-			if a.ID == child.ID {
-				return ErrParentCycle
-			}
-		}
-		h, err := q.IssueSubtreeHeight(ctx, child.ID)
-		if err != nil {
-			return err
-		}
-		if len(chain)+int(h) > MaxDepth {
-			return ErrDepth
-		}
-		// El árbol puede seguir en otro proyecto (cross_tree.go).
-		out, err := q.HasCrossTreeIn(ctx, p.ID)
-		if err != nil {
-			return err
-		}
-		if out {
-			if err := fitsUnder(ctx, q, p.ID, child.ID, par.ID); err != nil {
-				return err
-			}
 		}
 		if replaced, err = dropCrossParent(ctx, q, child.ID, par.ID, actor); err != nil { // un solo padre
 			return err
@@ -246,25 +223,107 @@ func (s *Service) SetParent(ctx context.Context, p conv.Project, number int, act
 	return s.relEvent(ctx, p, parent, actor, "sub_added", "child", number)
 }
 
+// checkParent dice si child puede colgar de parent: sin ciclos y sin pasar de MaxDepth.
+func checkParent(ctx context.Context, q *store.Queries, project, child, parent uuid.UUID) error {
+	chain, err := q.IssueAncestors(ctx, parent) // el padre y sus ancestros
+	if err != nil {
+		return err
+	}
+	for _, a := range chain {
+		if a.ID == child {
+			return ErrParentCycle
+		}
+	}
+	h, err := q.IssueSubtreeHeight(ctx, child)
+	if err != nil {
+		return err
+	}
+	if len(chain)+int(h) > MaxDepth {
+		return ErrDepth
+	}
+	// El árbol puede seguir en otro proyecto (cross_tree.go).
+	out, err := q.HasCrossTreeIn(ctx, project)
+	if err != nil || !out {
+		return err
+	}
+	return fitsUnder(ctx, q, project, child, parent)
+}
+
+// CheckParent dice, sin escribir, si SetParent entraría.
+func (s *Service) CheckParent(ctx context.Context, p conv.Project, number, parent int) error {
+	child, par, err := s.pair(ctx, p, number, parent)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		return checkParent(ctx, q, p.ID, child.ID, par.ID)
+	})
+}
+
+// checkBlock dice si «blocker bloquea a blocked» se puede anotar sin ciclo.
+func checkBlock(ctx context.Context, q *store.Queries, project, blocker, blocked uuid.UUID) error {
+	// Con A→B ya anotado, B→A cerraría el ciclo: se mira si «blocked» ya llega a «blocker».
+	cyc, err := q.IssueBlockReaches(ctx, store.IssueBlockReachesParams{Column1: blocked, Column2: blocker})
+	if err != nil {
+		return err
+	}
+	if cyc {
+		return ErrBlockCycle
+	}
+	// El ciclo puede cerrarse pasando por otro proyecto (cross.go).
+	out, err := q.HasCrossBlocksFrom(ctx, project)
+	if err != nil || !out {
+		return err
+	}
+	if cyc, err = blockReaches(ctx, q, project, blocked, blocker); err == nil && cyc {
+		return ErrBlockCycle
+	}
+	return err
+}
+
+// CheckBlock dice, sin escribir, si se puede anotar que `blocker` bloquea a `number`.
+func (s *Service) CheckBlock(ctx context.Context, p conv.Project, number, blocker int) error {
+	blocked, by, err := s.pair(ctx, p, number, blocker)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		return checkBlock(ctx, q, p.ID, by.ID, blocked.ID)
+	})
+}
+
 // ClearParent saca el issue de su padre (sin padre no hace nada).
 func (s *Service) ClearParent(ctx context.Context, p conv.Project, number int, actor conv.Actor) error {
 	child, err := s.Get(ctx, p, number)
 	if err != nil {
 		return err
 	}
-	pr, err := s.q.IssueParentRef(ctx, child.ID)
-	if isNoRows(err) {
+	parent := 0
+	// Bajo el mismo cierre que SetParent: el padre que se anota es el que se quita.
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.LockIssueRelations(ctx, p.ID.String()); err != nil {
+			return err
+		}
+		pr, err := q.IssueParentRef(ctx, child.ID)
+		if isNoRows(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		n, err := q.ClearIssueParent(ctx, child.ID)
+		if err != nil || n == 0 {
+			return err
+		}
+		parent = int(pr.Number)
 		return nil
-	} else if err != nil {
+	})
+	if err != nil || parent == 0 {
 		return err
 	}
-	if n, err := s.q.ClearIssueParent(ctx, child.ID); err != nil || n == 0 {
+	if err := s.relEvent(ctx, p, number, actor, "sub_removed", "parent", parent); err != nil {
 		return err
 	}
-	if err := s.relEvent(ctx, p, number, actor, "sub_removed", "parent", int(pr.Number)); err != nil {
-		return err
-	}
-	return s.relEvent(ctx, p, int(pr.Number), actor, "sub_removed", "child", number)
+	return s.relEvent(ctx, p, parent, actor, "sub_removed", "child", number)
 }
 
 // ClearParentOf saca a `child` de su padre `number`; si no cuelga de él no hace nada.
@@ -342,26 +401,8 @@ func (s *Service) addBlock(ctx context.Context, p conv.Project, blocker, blocked
 		if err := q.LockIssueRelations(ctx, p.ID.String()); err != nil {
 			return err
 		}
-		// Con A→B ya anotado, B→A cerraría el ciclo: se mira si «blocked» ya llega a «blocker».
-		cyc, err := q.IssueBlockReaches(ctx, store.IssueBlockReachesParams{Column1: blocked.ID, Column2: blocker.ID})
-		if err != nil {
+		if err := checkBlock(ctx, q, p.ID, blocker.ID, blocked.ID); err != nil {
 			return err
-		}
-		if cyc {
-			return ErrBlockCycle
-		}
-		// El ciclo puede cerrarse pasando por otro proyecto (cross.go).
-		out, err := q.HasCrossBlocksFrom(ctx, p.ID)
-		if err != nil {
-			return err
-		}
-		if out {
-			if cyc, err = blockReaches(ctx, q, p.ID, blocked.ID, blocker.ID); err != nil {
-				return err
-			}
-			if cyc {
-				return ErrBlockCycle
-			}
 		}
 		n, err := q.AddIssueBlock(ctx, store.AddIssueBlockParams{BlockerID: blocker.ID, BlockedID: blocked.ID, CreatedBy: actor.Name})
 		added = n > 0

@@ -5,12 +5,64 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/congelacion"
 	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
+
+// Las peticiones de ventanas que ya acabaron no gastan el tope: nadie las ve ni las puede decidir.
+func TestLasPeticionesDeVentanasAcabadasNoGastanElTope(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "escarcha", Name: "Escarcha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := q.CreateUser(ctx, store.CreateUserParams{Handle: "pide-escarcha", DisplayName: "pide-escarcha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: u.ID, Role: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "app", Name: "app", JigdProject: "app-escarcha", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	window := func(ends time.Time) (id uuid.UUID) {
+		if err := pool.QueryRow(ctx, `INSERT INTO freeze_windows (project_id, starts_at, ends_at, reason) VALUES ($1, $2, $3, 'cierre') RETURNING id`,
+			p.ID, now.Add(-48*time.Hour), ends).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	pending := func(window uuid.UUID) {
+		if _, err := pool.Exec(ctx, `INSERT INTO freeze_passes (project_id, window_id, user_id, reason, created_at, expires_at, pending)
+VALUES ($1, $2, $3, 'urgente', $4, $4, true)`, p.ID, window, u.ID, now.Add(-47*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range congelacion.MaxPending {
+		pending(window(now.Add(-time.Hour)))
+	}
+	s := congelacion.New(pool, authz.New(q))
+	who := accounts.Caller{Actor: authz.ActorOf(u)}
+	if _, err := s.RequestPass(ctx, who, p, window(now.Add(time.Hour)), "arreglo"); err != nil {
+		t.Fatalf("con %d peticiones de ventanas acabadas: %v", congelacion.MaxPending, err)
+	}
+	for range congelacion.MaxPending - 1 {
+		pending(window(now.Add(time.Hour)))
+	}
+	if _, err := s.RequestPass(ctx, who, p, window(now.Add(time.Hour)), "arreglo"); accounts.KindOf(err) != accounts.KindConflict {
+		t.Fatalf("con el tope lleno de ventanas vivas: %v", err)
+	}
+}
 
 // La de toda la organización se pone en cada proyecto, llega al que nace después, no se quita desde un proyecto y la quita
 // entera un dueño.

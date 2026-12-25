@@ -80,6 +80,24 @@ func keptText(why string) string {
 	return why + " No se guardó; tus cambios siguen en el formulario."
 }
 
+// partSaved es un fallo después de que una parte del formulario ya quedara guardada.
+type partSaved struct{ error }
+
+func (p partSaved) Unwrap() error { return p.error }
+
+// notSaved es el aviso de un formulario que no se guardó, entero o en parte, y que se vuelve a pintar con lo escrito.
+func notSaved(ctx context.Context, err error) string {
+	why := messageFor(ctx, err, formNotSaved)
+	var p partSaved
+	if !errors.As(err, &p) {
+		return keptText(why)
+	}
+	if !strings.HasSuffix(why, ".") {
+		why += "."
+	}
+	return why + " Una parte ya quedó guardada; tus cambios siguen en el formulario."
+}
+
 const formNotSaved = "No pudimos guardar. Es un fallo nuestro; inténtalo de nuevo."
 
 // ceremonyFail contesta en JSON a una ceremonia de passkey que no pasó. status es el de un motivo que la persona puede leer.

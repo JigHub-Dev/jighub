@@ -109,7 +109,7 @@ type ExploreQuery struct {
 // de dos horas); si no, k es nulo y se calcula aquí. Lo barato (estrellas, seguidores, derivados, agentes de hoy, última
 // corrida) se lee siempre.
 const cardSelect = `
-SELECT p.id, p.org_id, p.slug, p.name, p.description, p.jigd_project, p.visibility, p.created_at, p.topics, p.listed, p.homepage,
+SELECT p.id, p.org_id, p.slug, p.name, p.description, p.jigd_project, p.visibility, p.created_at, p.topics, p.homepage,
        p.origin_project_id, p.origin_tx, p.fork_state, p.fork_via, p.discussions_on, o.slug, o.name,
        (SELECT count(*) FROM stars s WHERE s.project_id = p.id),
        (SELECT count(*) FROM project_subscriptions w WHERE w.project_id = p.id AND w.explicit AND w.level <> 'silencio'),
@@ -145,7 +145,7 @@ func scanCards(rows pgx.Rows) ([]Card, error) {
 		var c Card
 		var okMs *int64
 		p := &c.Project
-		if err := rows.Scan(&p.ID, &p.OrgID, &p.Slug, &p.Name, &p.Description, &p.JigdProject, &p.Visibility, &p.CreatedAt, &p.Topics, &p.Listed, &p.Homepage,
+		if err := rows.Scan(&p.ID, &p.OrgID, &p.Slug, &p.Name, &p.Description, &p.JigdProject, &p.Visibility, &p.CreatedAt, &p.Topics, &p.Homepage,
 			&p.OriginProjectID, &p.OriginTx, &p.ForkState, &p.ForkVia, &p.DiscussionsOn, &c.OrgSlug, &c.OrgName,
 			&c.Stars, &c.Watchers, &c.Forks, &c.Lands, &c.Reverts, &c.Reviewed, &c.Runs, &c.RunsOK, &c.Agents24h, &c.LastRunOK, &okMs, &c.SinCubrir); err != nil {
 			return nil, err
@@ -173,7 +173,7 @@ var exploreExact = 200
 const exploreFrom = `
 FROM projects p JOIN organizations o ON o.id = p.org_id
 LEFT JOIN project_gallery g ON g.project_id = p.id
-WHERE p.visibility = 'public' AND p.listed AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL
+WHERE ` + publicProject + `
   AND ($1 = '' OR $1 = ANY(p.topics))
   AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.description ILIKE '%' || $2 || '%' OR $2 = ANY(p.topics) OR o.slug ILIKE '%' || $2 || '%')` + exploreFacets
 
@@ -246,8 +246,8 @@ func exploreOrder(by string) string {
 	return `coalesce(g.score, 0) DESC, ` + tie
 }
 
-// ExploreRefs son todos los proyectos públicos que pidieron aparecer y pasan los filtros, en orden (sin Limit ni Offset). Las
-// cifras de los que se vayan a enseñar se piden con ListedCards.
+// ExploreRefs son todos los proyectos públicos que pasan los filtros, en orden (sin Limit ni Offset). Las cifras de los que se
+// vayan a enseñar se piden con PublicCards.
 func (s *Service) ExploreRefs(ctx context.Context, q ExploreQuery) ([]ExploreRef, error) {
 	text := strings.TrimSpace(strings.ToLower(q.Text))
 	rows, err := s.pool.Query(ctx, `SELECT p.id, o.slug, p.slug`+exploreFrom+` ORDER BY `+exploreOrder(q.Sort),
@@ -282,7 +282,7 @@ func (s *Service) ExploreRefs(ctx context.Context, q ExploreQuery) ([]ExploreRef
 	if q.Sort == SortNew || q.Sort == SortStars || len(refs) > exploreExact {
 		return refs, nil
 	}
-	cards, err := s.ListedCards(ctx, refs)
+	cards, err := s.PublicCards(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -294,9 +294,9 @@ func (s *Service) ExploreRefs(ctx context.Context, q ExploreQuery) ([]ExploreRef
 	return out, nil
 }
 
-// ListedCards arma las tarjetas de esos proyectos en el mismo orden. Se vuelve a mirar que sigan siendo públicos y listados:
-// uno que dejó de serlo entre las dos consultas no sale.
-func (s *Service) ListedCards(ctx context.Context, refs []ExploreRef) ([]Card, error) {
+// PublicCards arma las tarjetas de esos proyectos en el mismo orden. Se vuelve a mirar que sigan siendo públicos: uno que
+// dejó de serlo entre las dos consultas no sale.
+func (s *Service) PublicCards(ctx context.Context, refs []ExploreRef) ([]Card, error) {
 	ids := make([]uuid.UUID, len(refs))
 	for i, r := range refs {
 		ids[i] = r.ID
@@ -307,7 +307,7 @@ func (s *Service) ListedCards(ctx context.Context, refs []ExploreRef) ([]Card, e
 	}
 	byID := make(map[uuid.UUID]Card, len(cards))
 	for _, c := range cards {
-		if c.Project.Visibility == "public" && c.Project.Listed {
+		if c.Project.Visibility == "public" {
 			byID[c.Project.ID] = c
 		}
 	}
@@ -320,7 +320,7 @@ func (s *Service) ListedCards(ctx context.Context, refs []ExploreRef) ([]Card, e
 	return out, nil
 }
 
-// Explore lista los proyectos públicos que pidieron aparecer, ordenados. Devuelve la página y cuántos hay en total.
+// Explore lista los proyectos públicos, ordenados. Devuelve la página y cuántos hay en total.
 func (s *Service) Explore(ctx context.Context, q ExploreQuery) ([]Card, int, error) {
 	refs, err := s.ExploreRefs(ctx, q)
 	if err != nil {
@@ -334,18 +334,18 @@ func (s *Service) Explore(ctx context.Context, q ExploreQuery) ([]Card, int, err
 	if q.Limit > 0 && q.Offset+q.Limit < end {
 		end = q.Offset + q.Limit
 	}
-	cards, err := s.ListedCards(ctx, refs[max(q.Offset, 0):end])
+	cards, err := s.PublicCards(ctx, refs[max(q.Offset, 0):end])
 	return cards, total, err
 }
 
-// FacetOption es un valor de filtro con cuántos proyectos listados lo cumplen.
+// FacetOption es un valor de filtro con cuántos proyectos públicos lo cumplen.
 type FacetOption struct {
 	Value string // para la URL: el lenguaje, el SPDX, LicenseOther o LicenseNone
 	N     int
 }
 
 // FacetOptions son los valores que ofrecen los filtros de lenguaje y de licencia, con su recuento entre los proyectos públicos
-// y listados (de un tema, si se da). Cuentan el catálogo, no lo que dejan pasar los otros filtros activos, y solo los
+// (de un tema, si se da). Cuentan el catálogo, no lo que dejan pasar los otros filtros activos, y solo los
 // proyectos con facetas calculadas.
 type FacetOptions struct {
 	Languages []FacetOption
@@ -378,13 +378,13 @@ func (s *Service) FacetOptions(ctx context.Context, topic string) (FacetOptions,
 	var err error
 	if out.Languages, err = read(`
 		SELECT l, count(*)::int FROM project_facets f JOIN projects p ON p.id = f.project_id, unnest(f.languages) AS l
-		WHERE `+listedProject+` AND ($1::text = '' OR $1::text = ANY(p.topics))
+		WHERE `+publicProject+` AND ($1::text = '' OR $1::text = ANY(p.topics))
 		GROUP BY l ORDER BY count(*) DESC, l LIMIT $2`, 12, ""); err != nil {
 		return out, err
 	}
 	out.Licenses, err = read(`
 		SELECT f.license, count(*)::int FROM project_facets f JOIN projects p ON p.id = f.project_id
-		WHERE `+listedProject+` AND ($1::text = '' OR $1::text = ANY(p.topics))
+		WHERE `+publicProject+` AND ($1::text = '' OR $1::text = ANY(p.topics))
 		GROUP BY f.license ORDER BY count(*) DESC, f.license LIMIT $2`, 8, LicenseNone)
 	return out, err
 }
@@ -455,17 +455,17 @@ func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-// TopicCount es un tema con cuántos proyectos listados lo usan.
+// TopicCount es un tema con cuántos proyectos públicos lo usan.
 type TopicCount struct {
 	Topic string
 	N     int
 }
 
-// Topics lista los temas de los proyectos públicos listados, primero los de más organizaciones distintas.
+// Topics lista los temas de los proyectos públicos, primero los de más organizaciones distintas.
 func (s *Service) Topics(ctx context.Context, limit int) ([]TopicCount, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT t, count(*) FROM projects p, unnest(p.topics) AS t
-		WHERE `+listedProject+`
+		WHERE `+publicProject+`
 		GROUP BY t ORDER BY count(DISTINCT p.org_id) DESC, count(*) DESC, t LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -521,7 +521,6 @@ type Person struct {
 	DisplayName string
 	Kind        string
 	Bio         string
-	Responsible string // handle del responsable (agentes de una persona) o slug de la organización
 }
 
 // SearchPeople busca personas con perfil visible y agentes con perfil público. Con hideAgents solo devuelve personas (`?agentes=ocultar`).
@@ -531,7 +530,7 @@ func (s *Service) SearchPeople(ctx context.Context, text string, limit int, hide
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, u.handle, u.display_name, u.kind, u.bio, coalesce(r.handle, o.slug, '')
+		SELECT u.id, u.handle, u.display_name, u.kind, u.bio
 		FROM users u LEFT JOIN users r ON r.id = u.responsible_user_id LEFT JOIN organizations o ON o.id = u.responsible_org_id
 		WHERE u.disabled_at IS NULL AND u.quarantined_at IS NULL AND r.quarantined_at IS NULL
 		  AND ((u.kind = 'person' AND NOT u.profile_hidden) OR (u.kind = 'agent' AND u.agent_public
@@ -546,7 +545,7 @@ func (s *Service) SearchPeople(ctx context.Context, text string, limit int, hide
 	var out []Person
 	for rows.Next() {
 		var p Person
-		if err := rows.Scan(&p.ID, &p.Handle, &p.DisplayName, &p.Kind, &p.Bio, &p.Responsible); err != nil {
+		if err := rows.Scan(&p.ID, &p.Handle, &p.DisplayName, &p.Kind, &p.Bio); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

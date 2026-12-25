@@ -8,7 +8,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -602,18 +601,28 @@ func (s *session) watchPaths(ctx context.Context, in pathWatchInput) (string, er
 	var d struct {
 		Paths []string `json:"paths"`
 	}
-	if err := s.get(ctx, base, &d); err != nil {
-		return "", err
-	}
-	if len(in.Add)+len(in.Remove) > 0 {
-		// El PUT sustituye la lista entera: se parte de la que hay.
+	// El PUT sustituye la lista entera: se parte de la que hay y va con If-Match; si cambió entretanto, se vuelve a partir de la
+	// nueva, que añadir y quitar se pueden repetir.
+	for try := 1; ; try++ {
+		etag, err := s.getTagged(ctx, base, &d)
+		if err != nil {
+			return "", err
+		}
+		if len(in.Add)+len(in.Remove) == 0 {
+			break
+		}
 		kept := []string{}
 		for _, x := range append(d.Paths, in.Add...) {
 			if !slices.Contains(in.Remove, x) && !slices.Contains(kept, x) {
 				kept = append(kept, x)
 			}
 		}
-		if err := s.call(ctx, http.MethodPut, base, map[string]any{"paths": kept}, &d); err != nil {
+		err = s.call(ifMatch(ctx, etag), http.MethodPut, base, map[string]any{"paths": kept}, &d)
+		if err == nil {
+			break
+		}
+		var ae *apiError
+		if try == 3 || !errors.As(err, &ae) || ae.Status != http.StatusPreconditionFailed {
 			return "", err
 		}
 	}
@@ -639,29 +648,9 @@ func (s *session) labelDiscussion(ctx context.Context, in discussionLabelInput) 
 		return "", errors.New("di qué etiquetas van en «add» o en «remove»")
 	}
 	path := base + "/discussions/" + strconv.Itoa(in.Number)
-	if err := listEntries("", in.Remove, in.Add); err != nil {
+	done, err := s.applyLabels(ctx, path+"/labels/", in.Add, in.Remove)
+	if err != nil {
 		return "", err
-	}
-	// La API las pone de una en una: si una falla, se dice cuál y qué quedó hecho.
-	var done []string
-	for _, step := range []struct {
-		method string
-		names  []string
-	}{{http.MethodDelete, in.Remove}, {http.MethodPut, in.Add}} {
-		for _, label := range step.names {
-			label, err := listEntry(label)
-			if err != nil {
-				return "", err
-			}
-			if err := s.call(ctx, step.method, path+"/labels/"+url.PathEscape(label), nil, nil); err != nil {
-				return "", aMedias(fmt.Errorf("con la etiqueta «%s»: %w", oneLine(label, 80), err), done)
-			}
-			verb := "puesta"
-			if step.method == http.MethodDelete {
-				verb = "quitada"
-			}
-			done = append(done, verb+" «"+oneLine(label, 80)+"»")
-		}
 	}
 	var out struct {
 		Labels []struct {

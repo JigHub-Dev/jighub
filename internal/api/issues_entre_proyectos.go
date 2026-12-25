@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -121,15 +122,19 @@ func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
 		ResourceID: org.Slug + "/" + p.Slug + "#" + strconv.Itoa(n),
 		Detail:     map[string]any{"destino": org.Slug + "/" + dest.Slug + "#" + strconv.Itoa(res.Issue.Number), "origen": "api"},
 	}.By(c.actor))
-	full, err := a.iss.Issues.Load(ctx, dcp, res.Issue.Number)
-	if err != nil {
-		a.failIssue(w, err)
-		return
+	// El traslado ya está hecho: si el nuevo no se puede leer entero, se responde con lo que devolvió el traslado.
+	full, loadErr := a.iss.Issues.Load(ctx, dcp, res.Issue.Number)
+	if loadErr != nil {
+		slog.ErrorContext(ctx, "api: issue transferido sin poder leerlo", "proyecto", dest.ID, "número", res.Issue.Number, "error", loadErr)
+		full = res.Issue
 	}
 	out := transferOut{
 		issueJSON: issueView(a.base(org, dest), full), Org: org.Slug, Project: dest.Slug,
 		LostLabels: res.LostLabels, LostMilestone: res.LostMilestone, CarriedComments: res.Comments,
 		TransferredFrom: p.Slug + "#" + strconv.Itoa(n),
+	}
+	if loadErr != nil {
+		out.Warnings = append(out.Warnings, "El traslado se hizo, pero el issue nuevo no se pudo leer entero: pídelo por su número.")
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(out)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/deps/lockfile"
 	"jighub/internal/symbols"
 )
 
@@ -204,9 +205,9 @@ func (s *Service) importsIn(ctx context.Context, read Reader, m MapMember, exts,
 	rows, err := s.Pool.Query(ctx, `SELECT c.path, c.tx, c.size FROM path_current c
 		LEFT JOIN symbol_file f ON f.project_id = c.project_id AND f.path = c.path AND f.tx = c.tx
 		WHERE c.project_id = $1 AND c.live AND lower(substring(c.path from '\.[^./]+$')) = ANY($2::text[])
-			AND c.path !~ '(^|/)(node_modules|vendor|bower_components|testdata|\.venv|venv|site-packages)/'
+			AND c.path !~ $5
 		ORDER BY coalesce(f.words && $3::text[], false) DESC, length(c.path), c.path LIMIT $4`,
-		m.Project.ID, exts, words, maxProjectSources+1)
+		m.Project.ID, exts, words, maxProjectSources+1, lockfile.IgnoredPattern)
 	if err != nil {
 		return false, err
 	}

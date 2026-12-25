@@ -43,37 +43,37 @@ func (s *Server) replacePage(ctx context.Context, ref vbase.ProjectRef, u *store
 	return vcodigo.ReplaceVM{Page: pg, Action: ref.Base() + "/reemplazar", Form: f, Direct: s.canDirect(ctx, u, ref)}, nil
 }
 
-// replaceFill calcula la vista previa sobre @tx (0: la punta) y la deja en vm. Con falso ya respondió; un rechazo de lo pedido
-// queda en vm.Alert con su estado.
-func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, vm *vcodigo.ReplaceVM, tx uint64) (status int, ok bool) {
+// replaceFill calcula la vista previa sobre @tx (0: la punta), la deja en vm y devuelve el plan y los topes con que salió. Con
+// ok falso ya respondió; un rechazo de lo pedido queda en vm.Alert con su estado.
+func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, vm *vcodigo.ReplaceVM, tx uint64) (plan reemplazo.Plan, lim escritura.Limits, status int, ok bool) {
 	ctx := r.Context()
 	lim, err := s.restoreLimits(ctx, vm.Direct)
 	if err != nil {
 		s.jigdFail(w, r, err)
-		return 0, false
+		return plan, lim, 0, false
 	}
 	o := vm.Form.Options()
-	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, tx, o, lim)
+	plan, err = reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, tx, o, lim)
 	var bad *reemplazo.Invalid
 	var mem *tope.MemoryError
 	switch {
 	case errors.As(err, &bad):
 		vm.Alert = bad.Msg
-		return http.StatusUnprocessableEntity, true
+		return plan, lim, http.StatusUnprocessableEntity, true
 	case errors.As(err, &mem):
 		mem.SetHeader(w.Header())
 		vm.Alert = mem.UserMessage()
-		return mem.Status(), true
+		return plan, lim, mem.Status(), true
 	case errors.Is(err, codesearch.ErrQuota):
 		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
 		vm.Alert = codesearch.QuotaHint(err)
-		return http.StatusTooManyRequests, true
+		return plan, lim, http.StatusTooManyRequests, true
 	case errors.Is(err, codesearch.ErrBusy), errors.Is(err, codesearch.ErrListBusy), errors.Is(err, codesearch.ErrListTooBig):
 		vm.Alert = "No se pudo mirar ahora: " + err.Error() + "."
-		return http.StatusServiceUnavailable, true
+		return plan, lim, http.StatusServiceUnavailable, true
 	case err != nil:
 		s.jigdFail(w, r, err)
-		return 0, false
+		return plan, lim, 0, false
 	}
 	vm.Previewed, vm.Tx, vm.Matches, vm.Binary, vm.Skipped, vm.More, vm.Incomplete = true, plan.Tx, plan.Matches, plan.Binary, plan.Skipped, plan.MoreSkipped, plan.Incomplete
 	if vm.Motive == "" {
@@ -93,7 +93,7 @@ func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.P
 		zones := s.askZones(ctx, ref.Project, paths, zoneAskTime)
 		vm.Zone, vm.ZoneUnsure = zones.Union(), zones.Unsure("este cambio")
 	}
-	return http.StatusOK, true
+	return plan, lim, http.StatusOK, true
 }
 
 func (s *Server) replaceOpen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
@@ -112,7 +112,7 @@ func (s *Server) replaceOpen(w http.ResponseWriter, r *http.Request, ref vbase.P
 		if err != nil {
 			tx = 0
 		}
-		if status, ok = s.replaceFill(w, r, ref, &vm, tx); !ok {
+		if _, _, status, ok = s.replaceFill(w, r, ref, &vm, tx); !ok {
 			return
 		}
 	}
@@ -136,11 +136,12 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.fail(w, r, http.StatusBadRequest, "Vuelve a mirar los cambios", "Falta la vista previa que se confirma. No se escribió nada.")
 		return
 	}
-	status, ok := s.replaceFill(w, r, ref, &vm, seen) // lo que se confirma se calcula sobre lo que se vio
+	plan, lim, status, ok := s.replaceFill(w, r, ref, &vm, seen) // lo que se confirma se calcula sobre lo que se vio
 	if !ok {
 		return
 	}
-	vm.Allowed = r.PostForm["secreto"]
+	vm.Allowed, vm.Replace = r.PostForm["secreto"], r.PostForm["reemplazar"]
+	vm.Clobber = vm.Replace
 	chosen := r.PostForm["archivo"]
 	for i := range vm.Files {
 		vm.Files[i].Chosen = slices.Contains(chosen, vm.Files[i].Path)
@@ -164,19 +165,13 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		again(http.StatusUnprocessableEntity, msg)
 		return
 	}
-	lim, err := s.restoreLimits(ctx, vm.Direct)
-	if err != nil {
-		s.jigdFail(w, r, err)
-		return
+	// La lista de arriba está completa: lo marcado sale de ella, sin buscar otra vez.
+	plan.Files = slices.DeleteFunc(plan.Files, func(f reemplazo.File) bool { return !slices.Contains(chosen, f.Path) })
+	plan.Matches = 0
+	for _, f := range plan.Files {
+		plan.Matches += f.Matches
 	}
-	o := vm.Form.Options()
-	o.Files = chosen
-	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, seen, o, lim)
-	if err != nil {
-		s.jigdFail(w, r, err)
-		return
-	}
-	if plan.Incomplete != "" || len(plan.Files) != len(chosen) {
+	if len(plan.Files) != len(chosen) {
 		again(http.StatusConflict, "Vuelve a mirar los cambios y confirma otra vez. No se escribió nada.")
 		return
 	}
@@ -186,7 +181,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	req := escritura.Request{Base: plan.Tx, Motive: motive, Notes: vm.Notes, Changes: plan.Changes(),
 		Task: "Buscar y reemplazar desde la web", Origin: fmt.Sprintf("Buscar y reemplazar desde la web de jighub: %s, calculado sobre @%d.", vbase.Plural(plan.Matches, "coincidencia", "coincidencias"), plan.Tx)}
-	req.AllowSecrets = vm.Allowed // una a una: una ruta que no se confirmó no entra
+	req.AllowSecrets, req.Replace = vm.Allowed, vm.Replace // una a una: una ruta que no se confirmó no entra
 	res, err := s.saveRequest(ctx, ref, u, req, lim, vm.Direct)
 	if err != nil {
 		var no *escritura.Refusal
@@ -194,7 +189,12 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		switch {
 		case errors.As(err, &no):
 			vm.Problems = no.Problems
-			again(no.Status, no.Msg)
+			msg := no.Msg
+			if no.Code == "likely_clobber" {
+				vm.Clobber = no.Paths
+				msg = "No se escribió nada: en algunos archivos se quita casi todo lo que había. Márcalos abajo si quieres reemplazarlos."
+			}
+			again(no.Status, msg)
 		case errors.As(err, &full):
 			again(http.StatusRequestEntityTooLarge, "No se escribió nada: "+full.Error()+".")
 		default:

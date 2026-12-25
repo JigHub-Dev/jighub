@@ -3,10 +3,13 @@ package terminal
 // ---- perfil propio y sus listas ----
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type perfilPropio struct {
@@ -81,6 +84,34 @@ func (p *peticion) perfilVer() error {
 	return hecho(p, http.MethodGet, "/api/v1/user/profile", nil, nil, p.pintaPerfil)
 }
 
+// estadoDePerfil es el estado entero que se manda: el servidor lo reemplaza de una vez, así que lo que no se da se lee
+// del perfil. «hasta-<segundos Unix>» conserva el vencimiento que ya tenía.
+func (p *peticion) estadoDePerfil() (map[string]string, error) {
+	mensaje, hayMensaje := p.valores["estado"]
+	disp, hayDisp := p.valores["disponibilidad"]
+	vence, hayVence := p.valores["vence"]
+	if !hayMensaje || !hayDisp || !hayVence {
+		datos, err := p.api(http.MethodGet, "/api/v1/user/profile", nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		var hoy perfilPropio
+		if json.Unmarshal(datos, &hoy) != nil {
+			return nil, fallo(salidaServidor, ilegibleRespuesta)
+		}
+		if !hayMensaje {
+			mensaje = hoy.Status.Message
+		}
+		if !hayDisp {
+			disp = hoy.Status.Availability
+		}
+		if t, err := time.Parse(time.RFC3339, hoy.Status.ExpiresAt); err == nil && !hayVence {
+			vence = "hasta-" + strconv.FormatInt(t.Unix(), 10)
+		}
+	}
+	return map[string]string{"message": mensaje, "availability": disp, "expires": vence}, nil
+}
+
 func (p *peticion) perfilEditar() error {
 	in := map[string]any{}
 	for opcion, campo := range camposPerfil {
@@ -115,7 +146,11 @@ func (p *peticion) perfilEditar() error {
 	_, hayDisp := p.valores["disponibilidad"]
 	switch {
 	case hayEstado || hayDisp:
-		in["status"] = map[string]string{"message": p.valores["estado"], "availability": p.valores["disponibilidad"], "expires": p.valores["vence"]}
+		status, err := p.estadoDePerfil()
+		if err != nil {
+			return err
+		}
+		in["status"] = status
 	case p.valores["vence"] != "":
 		return uso("--vence va con --estado o --disponibilidad.")
 	}

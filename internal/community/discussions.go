@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,9 +25,9 @@ type spentQuota struct{ e *accounts.Error }
 func (q spentQuota) Error() string   { return q.e.Msg }
 func (q spentQuota) Unwrap() []error { return []error{ErrQuota, q.e} }
 
-// discussionsSpent es el aviso del cupo diario de discusiones: opened son las de las últimas 24 horas, al menos most.
+// discussionsSpent es el aviso del cupo diario de discusiones: opened son las de las últimas 24 horas, de la más vieja a la
+// más nueva y al menos most.
 func discussionsSpent(opened []time.Time, most int, now time.Time) error {
-	slices.SortFunc(opened, time.Time.Compare) // vienen ordenadas por cuenta, no entre la persona y sus agentes
 	retry := 24 * time.Hour
 	if most > 0 {
 		retry = max(opened[len(opened)-most].Add(retry).Sub(now), time.Second)
@@ -37,35 +36,75 @@ func discussionsSpent(opened []time.Time, most int, now time.Time) error {
 		"Llegaste al máximo de %d discusiones nuevas en 24 horas (también cuentan las de los demás agentes del mismo responsable). Puedes volver a intentarlo dentro de %s.", most, tope.Wait(retry))}}
 }
 
-// discussionTimes es cuándo abrió discusiones en las últimas 24 horas quien responde por u, contando a sus agentes. Los
-// agentes de una organización comparten el cupo en los proyectos de fuera de ella: crear más agentes no da más
-// (COMUNIDAD §1). host es la organización del proyecto donde se abre; uuid.Nil es «en uno de fuera».
-func (s *Service) discussionTimes(ctx context.Context, u store.User, host uuid.UUID) ([]time.Time, error) {
-	ids, err := s.FamilyIDs(ctx, Root(u))
+// discussionBudget es de dónde sale la cuenta del cupo diario de discusiones de una cuenta.
+type discussionBudget struct {
+	owner   uuid.UUID          // quién responde: la raíz, o la organización de un agente que abre fuera de ella
+	authors []uuid.UUID        // las cuentas que lo comparten
+	person  uuid.UUID          // la raíz: lo que ella abre en free no lo gasta
+	free    map[uuid.UUID]bool // proyectos que mantiene
+}
+
+// opened son las fechas de las discusiones de las últimas 24 horas que gastan cupo, la más vieja primero, leídas con q.
+func (b discussionBudget) opened(ctx context.Context, q store.Querier) ([]time.Time, error) {
+	rows, err := q.ListDiscussionTimesBy(ctx, store.ListDiscussionTimesByParams{Authors: b.authors, Since: ts(since24h())})
 	if err != nil {
 		return nil, err
 	}
+	var out []time.Time
+	for _, r := range rows {
+		if r.AuthorID != nil && *r.AuthorID == b.person && b.free[r.ProjectID] {
+			continue
+		}
+		out = append(out, r.CreatedAt.Time)
+	}
+	return out, nil
+}
+
+// discussionBudget es el cupo que comparte quien responde por u, contando a sus agentes. Los agentes de una organización lo
+// comparten en los proyectos de fuera de ella: crear más agentes no da más (COMUNIDAD §1). host es la organización del
+// proyecto donde se abre; uuid.Nil es «en uno de fuera». Lo que la persona abrió en un proyecto que mantiene no lo gasta.
+func (s *Service) discussionBudget(ctx context.Context, u store.User, host uuid.UUID) (discussionBudget, error) {
+	root := Root(u)
+	b := discussionBudget{owner: root, person: root, free: map[uuid.UUID]bool{}}
 	if orgAgent(u) && *u.ResponsibleOrgID != host {
 		agents, err := s.q.ListAgentsOfOrg(ctx, u.ResponsibleOrgID)
 		if err != nil {
-			return nil, err
+			return b, err
 		}
-		ids = make([]uuid.UUID, len(agents))
-		for i, a := range agents {
-			ids[i] = a.ID
+		b.owner = *u.ResponsibleOrgID
+		for _, a := range agents {
+			b.authors = append(b.authors, a.ID)
+		}
+		return b, nil
+	}
+	var err error
+	if b.authors, err = s.FamilyIDs(ctx, root); err != nil {
+		return b, err
+	}
+	rows, err := s.q.ListDiscussionTimesBy(ctx, store.ListDiscussionTimesByParams{Authors: []uuid.UUID{root}, Since: ts(since24h())})
+	if err != nil || len(rows) == 0 {
+		return b, err
+	}
+	person := u
+	if u.ID != root {
+		if person, err = s.q.GetUser(ctx, root); err != nil {
+			return b, err
 		}
 	}
-	var opened []time.Time
-	for _, id := range ids {
-		c, err := s.q.ListDiscussionTimesBy(ctx, store.ListDiscussionTimesByParams{AuthorID: &id, CreatedAt: ts(since24h())})
+	for _, r := range rows {
+		if _, seen := b.free[r.ProjectID]; seen {
+			continue
+		}
+		p, err := s.q.GetProjectByID(ctx, r.ProjectID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
 		if err != nil {
-			return nil, err
+			return b, err
 		}
-		for _, at := range c {
-			opened = append(opened, at.Time)
-		}
+		_, b.free[r.ProjectID] = s.accessOf(ctx, person, p)
 	}
-	return opened, nil
+	return b, nil
 }
 
 // Tipos de categoría de discusión.
@@ -204,17 +243,26 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 	if in.Release != uuid.Nil && cat.Kind != CatAnnouncement {
 		return store.Discussion{}, userError("la discusión de una versión va en los anuncios")
 	}
+	// room dice si cabe otra en el cupo del día; nil: no se le aplica.
+	var room func(ctx context.Context, q store.Querier) error
+	var budget discussionBudget
 	if !in.IsMaintainer && !releasing {
 		quotas, _, err := s.QuotasOf(ctx, in.Author)
 		if err != nil {
 			return store.Discussion{}, err
 		}
-		opened, err := s.discussionTimes(ctx, in.Author, in.Project.OrgID)
-		if err != nil {
+		if budget, err = s.discussionBudget(ctx, in.Author, in.Project.OrgID); err != nil {
 			return store.Discussion{}, err
 		}
-		if len(opened) >= quotas.DiscussionsPerDay {
-			return store.Discussion{}, discussionsSpent(opened, quotas.DiscussionsPerDay, time.Now())
+		room = func(ctx context.Context, q store.Querier) error {
+			opened, err := budget.opened(ctx, q)
+			if err == nil && len(opened) >= quotas.DiscussionsPerDay {
+				err = discussionsSpent(opened, quotas.DiscussionsPerDay, time.Now())
+			}
+			return err
+		}
+		if err := room(ctx, s.q); err != nil {
+			return store.Discussion{}, err
 		}
 	}
 	// Primera contribución: lo que se podría abrir espera en la cola y aquí no se crea nada.
@@ -223,6 +271,14 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 	}
 	var out store.Discussion
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if room != nil { // otra vez con el candado: dos altas a la vez no se saltan el cupo
+			if err := q.LockDiscussionQuota(ctx, budget.owner); err != nil {
+				return err
+			}
+			if err := room(ctx, q); err != nil {
+				return err
+			}
+		}
 		if s.Meter != nil {
 			if err := s.Meter.Charge(ctx, q, in.Project.ID, in.Author.ID, conv.WriteDiscussion, len(title)+in.BodyBytes); err != nil {
 				return err

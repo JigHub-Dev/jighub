@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -704,5 +705,41 @@ func TestForeignTitleNeedsASecondPerson(t *testing.T) {
 	}
 	if got, err := e.svc.PurgeTitle(ctx, e.cp, i.Number, last, "from", leo); err != nil || got.AskedBy != "eva" {
 		t.Fatalf("confirmar: %v %+v", err, got)
+	}
+}
+
+// El título se va de las entregas del proyecto, también de las de un webhook de organización.
+func TestPurgeTitleInOrgDeliveries(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	row := func(sql string, args ...any) (out string) {
+		t.Helper()
+		if err := e.pool.QueryRow(ctx, sql, args...).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// La entrega es de este proyecto por su project_id, lleve el nombre que lleve la carga.
+	row(`INSERT INTO projects (org_id, slug, name, jigd_project) SELECT org_id, 'nombre-viejo', 'Otro', 'otro-nombre-viejo'
+		FROM projects WHERE id = $1 RETURNING id::text`, e.cp.ID)
+	hook := row(`INSERT INTO webhooks (org_id, name, url, format, events, secret_sealed, secret_hint)
+		SELECT org_id, 'h', 'https://example.test/h', 'json', ARRAY['issue.opened'], '\x00', 'abcd' FROM projects WHERE id = $1 RETURNING id::text`, e.cp.ID)
+	delivery := func(event, data string) string {
+		return row(`INSERT INTO webhook_deliveries (webhook_id, event_id, event_type, payload, project_id)
+			VALUES ($1::uuid, gen_random_uuid(), $2, jsonb_build_object('project', jsonb_build_object('slug', 'nombre-viejo'), 'data', $3::text::jsonb), $4)
+			RETURNING id::text`, hook, event, data, e.cp.ID)
+	}
+	opened := delivery("issue.opened", `{"number":1,"title":"zzclave"}`)
+	commented := delivery("comment.created", `{"subject":{"kind":"issue","key":"1","title":"zzclave"}}`)
+	if err := e.q.ScrubIssueTitleDeliveries(ctx, store.ScrubIssueTitleDeliveriesParams{ProjectID: e.cp.ID, Number: "1", Title: "zzclave"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.ScrubSubjectTitleDeliveries(ctx, store.ScrubSubjectTitleDeliveriesParams{ProjectID: e.cp.ID, Number: "1", Title: "zzclave"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{opened, commented} {
+		if got := row(`SELECT payload::text FROM webhook_deliveries WHERE id = $1::uuid`, id); strings.Contains(got, "zzclave") {
+			t.Errorf("queda el título: %s", got)
+		}
 	}
 }

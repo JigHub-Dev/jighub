@@ -16,7 +16,7 @@ func (e *env) publico(t *testing.T, slug string) store.Project {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{"semana"}, Listed: true, DiscussionsOn: true}); err != nil {
+	if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{"semana"}, DiscussionsOn: true}); err != nil {
 		t.Fatal(err)
 	}
 	return p

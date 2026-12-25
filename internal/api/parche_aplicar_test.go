@@ -19,6 +19,8 @@ func parcheJig(t *testing.T, sent *[]map[string]any) *jigd.Client {
 	return fakeJigd(t, func(op string, args map[string]any) (any, string) {
 		path, _ := args["path"].(string)
 		switch op {
+		case "project_info":
+			return map[string]any{"scan": conReglas}, ""
 		case "ping":
 			return map[string]any{"capabilities": []string{jigd.CapLandFilesBase}}, ""
 		case "log":

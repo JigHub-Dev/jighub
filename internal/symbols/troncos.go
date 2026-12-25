@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"jighub/internal/ajeno"
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
@@ -25,7 +26,8 @@ import (
 const (
 	// TrunkMaxDirs son las carpetas que se piden a jig para listar un árbol.
 	TrunkMaxDirs = 800
-	// TrunkMaxFiles y TrunkMaxBytes son lo que se indexa: los archivos de código por orden de ruta hasta llegar a uno de los dos.
+	// TrunkMaxFiles y TrunkMaxBytes son lo que se indexa: los archivos de código, carpeta a carpeta (los de cada una antes que los
+	// de sus subcarpetas), hasta llegar a uno de los dos.
 	TrunkMaxFiles = 1500
 	TrunkMaxBytes = 32 << 20
 	// trunkCacheBytes es lo que ocupa como mucho lo guardado de todos los troncos; sale primero lo que hace más que no se usa.
@@ -172,6 +174,10 @@ func (s *Service) Trunk(ctx context.Context, p store.Project, trunk string, tx u
 			f = got.(*trunkFile)
 		} else if time.Now().Before(deadline) && ctx.Err() == nil {
 			if f, err = s.trunkRead(ctx, p, file); err != nil {
+				if errors.Is(err, ajeno.ErrNoAnalizado) { // no se guarda: la petición siguiente lo reintenta
+					ix.Cover.Skipped++
+					continue
+				}
 				if ctx.Err() != nil {
 					ix.Cover.Missing++
 					continue
@@ -225,7 +231,7 @@ func (s *Service) trunkTreeAt(ctx context.Context, p store.Project, base string,
 			}
 			switch {
 			case e.Kind == "dir":
-				if e.Name != "node_modules" && e.Name != "vendor" && e.Name != "dist" {
+				if !depDir(e.Name) { // no se abren, y así tampoco cuentan en Cover
 					sub = append(sub, path)
 				}
 			case e.Kind != "file" || LangOf(path) == "":
@@ -258,22 +264,24 @@ func (s *Service) trunkRead(ctx context.Context, p store.Project, file trunkPath
 	}
 	data, _, err := s.JD.ReadFile(ctx, p.JigdProject, file.tx, file.path, MaxBytes)
 	if err != nil {
-		var je *jigd.Error
-		if ctx.Err() == nil && errors.As(err, &je) {
+		if ctx.Err() == nil && fileFault(err) {
 			return &trunkFile{lang: lang, skip: "ilegible"}, nil
 		}
 		return nil, err
 	}
-	return parseTrunkFile(file.path, data), nil
+	return parseTrunkFile(file.path, data)
 }
 
-func parseTrunkFile(path string, data []byte) *trunkFile {
+func parseTrunkFile(path string, data []byte) (*trunkFile, error) {
 	lang := LangOf(path)
 	f := &trunkFile{lang: lang, skip: Skip(path, data)}
 	if f.skip != "" || lang == "" {
-		return f
+		return f, nil
 	}
-	f.syms, f.words = Extract(lang, data), WordsIn(lang, data)
+	var err error
+	if f.syms, f.words, err = analyze(lang, data); err != nil {
+		return nil, err
+	}
 	if len(f.syms) > maxSymbolsPerFile {
 		f.syms, f.skip = f.syms[:maxSymbolsPerFile], SkipCut
 	}
@@ -289,7 +297,7 @@ func parseTrunkFile(path string, data []byte) *trunkFile {
 		f.words[i] = strings.Clone(f.words[i])
 	}
 	slices.Sort(f.words)
-	return f
+	return f, nil
 }
 
 func (x indexedFile) def(sy Symbol) Def {
@@ -306,11 +314,7 @@ func (ix *TrunkIndex) Search(q Query) []Def {
 	if q.Limit <= 0 {
 		q.Limit = 50
 	}
-	type hit struct {
-		rank int
-		d    Def
-	}
-	var hits []hit
+	var hits [3][]Def // por grupo y cada uno con su tope: muchos de los que solo lo contienen no dejan fuera al exacto
 	for _, x := range ix.files {
 		for _, sy := range x.f.syms {
 			lower, rank := strings.ToLower(sy.Name), 0
@@ -326,23 +330,20 @@ func (ix *TrunkIndex) Search(q Query) []Def {
 			if len(q.Kinds) > 0 && !slices.Contains(q.Kinds, sy.Kind) || len(q.Langs) > 0 && !slices.Contains(q.Langs, x.f.lang) {
 				continue
 			}
-			if len(hits) < 20*searchCandidates {
-				hits = append(hits, hit{rank, x.def(sy)})
+			if len(hits[rank]) < 20*searchCandidates {
+				hits[rank] = append(hits[rank], x.def(sy))
 			}
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b hit) int {
-		if a.rank != b.rank {
-			return a.rank - b.rank
-		}
-		if len(a.d.Name) != len(b.d.Name) {
-			return len(a.d.Name) - len(b.d.Name)
-		}
-		return strings.Compare(a.d.Name, b.d.Name)
-	})
-	out := make([]Def, 0, min(len(hits), q.Limit))
-	for _, h := range hits[:min(len(hits), q.Limit)] {
-		out = append(out, h.d)
+	out := []Def{}
+	for _, group := range hits {
+		slices.SortStableFunc(group, func(a, b Def) int {
+			if len(a.Name) != len(b.Name) {
+				return len(a.Name) - len(b.Name)
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
+		out = append(out, group[:min(len(group), q.Limit-len(out))]...)
 	}
 	return out
 }

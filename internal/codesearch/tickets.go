@@ -154,6 +154,7 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		{q.Response != "", "respuesta:"},
 		{len(q.Estimate) > 0 || q.Estimated != "", "estimacion:"},
 		{q.UsesDue(), "vence:"},
+		{q.Sort == "estimacion" || q.Sort == "vence", "orden:" + q.Sort},
 		// Lo que ticketsSQL no filtra se rechaza: pasarlo por alto daría de más.
 		{q.Commenter != "", "comenta:"}, {q.Involves != "", "participa:"}, {!q.Closed.IsZero(), "cerrado:"},
 		{len(q.NotLabels)+len(q.NotAuthors)+len(q.NotAssignees)+len(q.NotMilestones) > 0, "Excluir con -"},

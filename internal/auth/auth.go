@@ -376,15 +376,16 @@ func (s *Service) UseRecovery(ctx context.Context, token string, c Client) (u st
 	return u, session, uuid.Nil, err
 }
 
-// Purge borra sesiones y ceremonias vencidas.
-func (s *Service) Purge(ctx context.Context) {
-	_, _ = s.q.PurgeSessions(ctx)
-	_, _ = s.q.PurgeKnownDevices(ctx)
-	_, _ = s.q.PurgeLoginAlerts(ctx)
-	_, _ = s.q.PurgeCeremonies(ctx)
-	_, _ = s.q.PurgeSecondFactorChallenges(ctx)
-	_, _ = s.q.PurgeEmailCodes(ctx)
-	_, _ = s.q.PurgeThrottle(ctx)
+// Purge borra sesiones, ceremonias y demás restos vencidos de la entrada. Si una limpieza falla, las otras se hacen igual.
+func (s *Service) Purge(ctx context.Context) error {
+	_, sessions := s.q.PurgeSessions(ctx)
+	_, devices := s.q.PurgeKnownDevices(ctx)
+	_, alerts := s.q.PurgeLoginAlerts(ctx)
+	_, ceremonies := s.q.PurgeCeremonies(ctx)
+	_, challenges := s.q.PurgeSecondFactorChallenges(ctx)
+	_, codes := s.q.PurgeEmailCodes(ctx)
+	_, throttle := s.q.PurgeThrottle(ctx)
+	return errors.Join(sessions, devices, alerts, ceremonies, challenges, codes, throttle)
 }
 
 // SetCookie escribe una cookie de la instalación con las banderas seguras.

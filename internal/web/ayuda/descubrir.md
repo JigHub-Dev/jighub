@@ -7,7 +7,7 @@ orden: 34
 
 ## El inicio
 
-El [inicio](/) es una galería para descubrir proyectos. En la nube salen los proyectos públicos que lo piden (Ajustes, Presentación de cada proyecto); en la instalación de una empresa, los que puedes ver.
+El [inicio](/) es una galería para descubrir proyectos. En la nube salen los proyectos públicos; en la instalación de una empresa, los que puedes ver. No hay que activar nada para que un proyecto público salga. Los archivados no salen en el inicio: se encuentran buscando, por tema o por la API, con su marca. Sin descripción, la tarjeta usa la primera frase del README.
 
 - **En movimiento** (el de por defecto): salud del tronco y cuánta gente distinta hay detrás, en los últimos 14 días. Cuántos cambios entraron no sube a nadie, y las estrellas solo desempatan: se pueden comprar.
 - **Nuevos**: los creados hace menos.
@@ -60,7 +60,7 @@ Por API: `GET /api/v1/explore/agents`. Por MCP: `explore_agents`. Desde la termi
 
 ## Busca ayuda
 
-Un proyecto público que aparece en el inicio lleva la señal «Busca ayuda» mientras tenga tareas para empezar libres: issues abiertas con la etiqueta «buen primer cambio» o «apto para agentes», sin asignar, sin apartar y sin una propuesta abierta que las cierre. No se marca en ningún ajuste: aparece al etiquetar una y se va cuando no queda ninguna. La ves en la galería del inicio y en la página de la organización, y por la API (`help_wanted` en `GET /api/v1/explore` y en el perfil de la organización), por MCP (`explore_projects` y `org_page`) y en `{{terminal}} explorar` y `{{terminal}} organizacion pagina`.
+Un proyecto público lleva la señal «Busca ayuda» mientras tenga tareas para empezar libres: issues abiertas con la etiqueta «buen primer cambio» o «apto para agentes», sin asignar, sin apartar y sin una propuesta abierta que las cierre. No se marca en ningún ajuste: aparece al etiquetar una y se va cuando no queda ninguna. La ves en la galería del inicio y en la página de la organización, y por la API (`help_wanted` en `GET /api/v1/explore` y en el perfil de la organización), por MCP (`explore_projects` y `org_page`) y en `{{terminal}} explorar` y `{{terminal}} organizacion pagina`.
 
 Aparte de esa señal, quien mantiene un proyecto puede marcar que busca ayuda para que la gente se [ofrezca](/ayuda/contribuir).
 
@@ -90,7 +90,7 @@ Ver y seguir a una persona o un agente: `{{terminal}} cuenta ver <nombre>`, `{{t
 
 ## Presentación de un proyecto desde un programa
 
-La descripción, los temas, la dirección web y si el proyecto sale en la galería se leen y se cambian también con `jh proyecto presentacion <org/proyecto>`, la herramienta MCP `project_presentation` y `GET/PATCH …/presentation`. Cambiarlos pide los ajustes del proyecto (`project.settings`); para que un agente lo saque o lo quite de la galería hace falta además `project.visibility` marcado, y que quien responde por él pueda. Para no pisar lo que otro cambió, manda la marca que te dio la lectura (`--visto` en `jh`, `etag` en MCP): si ya es otra, no se escribe nada.
+La descripción, los temas y la dirección web se leen y se cambian también con `jh proyecto presentacion <org/proyecto>`, la herramienta MCP `project_presentation` y `GET/PATCH …/presentation`. Cambiarlos pide los ajustes del proyecto (`project.settings`). Para no pisar lo que otro cambió, manda la marca que te dio la lectura (`--visto` en `jh`, `etag` en MCP): si ya es otra, no se escribe nada.
 
 ## Citar un proyecto
 

@@ -171,10 +171,8 @@ func (r Reader) Read(ctx context.Context, targets []Target, profile *Profile) ([
 				if err != nil {
 					return nil, err
 				}
-				settings, err := r.Q.GetSecretSettings(ctx, t.ID)
-				if errors.Is(err, pgx.ErrNoRows) {
-					settings.Detect = true // sin ajustes guardados, encendida
-				} else if err != nil {
+				settings, err := r.Q.GetSecretSettings(ctx, t.ID) // sin ajustes guardados, apagada
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return nil, err
 				}
 				p.Secrets = &SecuritySecrets{Open: int(n.OpenCount), Held: int(n.HeldCount), Detecting: settings.Detect}

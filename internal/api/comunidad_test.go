@@ -74,7 +74,7 @@ func TestAPIEscriturasPasanPorLaPuertaDeModeracion(t *testing.T) {
 	}
 
 	// Bloqueo del proyecto: puede leer, no escribir, tampoco editar lo propio.
-	if err := f.q.BlockProjectUser(ctx, store.BlockProjectUserParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
+	if err := f.q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
 		t.Fatal(err)
 	}
 	forbidden("bloqueo", "blocked_in_project")

@@ -25,7 +25,8 @@ WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.subject_kind = sqlc.arg(su
 ORDER BY c.created_at, c.id
 LIMIT sqlc.arg(n)::int;
 
--- Las conversaciones visitadas de un proyecto que tienen comentarios de otros posteriores a la visita.
+-- Las conversaciones visitadas de un proyecto que tienen comentarios de otros posteriores a la visita. hidden_too: quien
+-- mira modera, y también cuenta las discusiones ocultas.
 -- name: ListUnseenConversations :many
 SELECT v.subject_kind, v.subject_key, count(*)::int AS new_comments, max(c.created_at)::timestamptz AS last_at
 FROM conversation_visits v
@@ -34,6 +35,8 @@ WHERE v.user_id = sqlc.arg(viewer)::uuid AND v.project_id = sqlc.arg(project_id)
   AND c.role = 'comment' AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.created_at > v.seen_at
   AND c.author_id IS DISTINCT FROM sqlc.arg(viewer)::uuid
   AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = c.id AND m.kind = 'hidden')
+  AND (sqlc.arg(hidden_too)::boolean OR v.subject_kind <> 'discussion' OR NOT EXISTS (
+    SELECT 1 FROM discussions d WHERE d.project_id = v.project_id AND d.hidden AND d.number::text = v.subject_key))
 GROUP BY v.subject_kind, v.subject_key
 ORDER BY last_at DESC
 LIMIT 200;

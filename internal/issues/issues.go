@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -73,7 +74,7 @@ type Service struct {
 	labels *labels.Service
 
 	// Notes devuelve las notas largas de un @N (jig `--notes`). Nil las ignora: el motivo basta para `fixes #N`.
-	Notes func(ctx context.Context, jigdProject string, tx uint64) string
+	Notes func(ctx context.Context, jigdProject string, tx uint64) (string, error)
 	// Jig comprueba que un @N sea el cambio de su marca de unión (marks.go). Sin él, una marca que cierra algo no se gasta.
 	Jig Motor
 	// Now es el reloj (las pruebas lo cambian).
@@ -458,26 +459,30 @@ func (s *Service) Create(ctx context.Context, p conv.Project, actor conv.Actor, 
 	if err != nil {
 		return Issue{}, err
 	}
+	// El issue ya está guardado: un fallo de aquí en adelante se registra y no se devuelve, o quien reintenta abriría otro.
 	sub := Subject(p, int(row.Number))
+	late := func(what string, err error) {
+		slog.WarnContext(ctx, "issues: abierto sin "+what, "proyecto", p.Slug, "issue", row.Number, "error", err)
+	}
 	for _, id := range in.LabelIDs {
-		// Al aprobar uno que esperaba, una etiqueta que ya no existe no deja el issue a medias.
+		// Al aprobar uno que esperaba, una etiqueta que ya no existe no dice nada.
 		if _, err := s.labels.Apply(ctx, sub, id, actor); err != nil && !conv.IsReleasing(ctx) {
-			return Issue{}, err
+			late("una etiqueta", err)
 		}
 	}
 	for _, a := range in.Assignees {
-		// El issue ya está abierto: a quien no participa (un responsable de plantilla) se le salta. Lo que escribe una persona
-		// lo comprueba antes CheckAssignees.
+		// A quien no participa (un responsable de plantilla) se le salta. Lo que escribe una persona lo comprueba antes
+		// CheckAssignees.
 		if err := s.Assign(ctx, p, int(row.Number), actor, a); err != nil && !errors.Is(err, errOutsider) {
-			return Issue{}, err
+			late("un asignado", err)
 		}
 	}
 	out := fromRow(row)
 	if err := s.fillTypes(ctx, []conv.Project{p}, []*Issue{&out}); err != nil {
-		return Issue{}, err
+		late("el nombre del tipo", err)
 	}
 	if err := s.fillEstimates(ctx, []*Issue{&out}); err != nil {
-		return Issue{}, err
+		late("la estimación", err)
 	}
 	if s.OnOpen != nil {
 		s.OnOpen(ctx, p, actor, out)
@@ -654,14 +659,14 @@ func (s *Service) SetTitle(ctx context.Context, p conv.Project, number int, acto
 	if old.Title == t {
 		return nil
 	}
-	if err := s.conv.Charge(ctx, actor, p.ID, len(t)); err != nil {
-		return err
-	}
 	var notify func(context.Context)
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		var err error
-		notify, err = s.rename(ctx, q, p, number, actor, t)
-		return err
+		if notify, err = s.rename(ctx, q, p, number, actor, t); err != nil || notify == nil {
+			return err
+		}
+		// Se cobra con el cambio: si no se guarda, no cuenta.
+		return s.conv.ChargeIn(ctx, q, actor, p.ID, conv.WriteComment, len(t))
 	})
 	if err != nil {
 		return err

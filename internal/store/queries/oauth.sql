@@ -47,6 +47,10 @@ SELECT * FROM oauth_apps WHERE owner_user_id = $1 ORDER BY name, id;
 -- name: ListOAuthAppsOfOrg :many
 SELECT * FROM oauth_apps WHERE owner_org_id = $1 ORDER BY name, id;
 
+-- Antes de contar contra un tope e insertar: quien cuenta lo mismo espera a que termine. subject dice qué se cuenta.
+-- name: LockOAuthQuota :exec
+SELECT pg_advisory_xact_lock(hashtextextended('jighub:oauth:' || current_schema() || ':' || sqlc.arg(subject)::text, 0));
+
 -- name: CountOAuthAppsOfUser :one
 SELECT count(*)::int FROM oauth_apps WHERE owner_user_id = $1;
 

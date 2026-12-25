@@ -123,6 +123,7 @@ services:
       JIGHUB_DATABASE_URL: postgres://jighub:${POSTGRES_PASSWORD}@db:5432/jighub?sslmode=disable
       JIGHUB_SECRET_KEY: ${JIGHUB_SECRET_KEY:?define JIGHUB_SECRET_KEY en .env (openssl rand -base64 32; deploy/instalar.sh lo crea)}
       JIGHUB_SECRET_KEY_ANTERIOR: ${JIGHUB_SECRET_KEY_ANTERIOR:-} # solo mientras se cambia la de arriba (docs/ROTAR-CLAVES.md)
+      JIGHUB_DISK_FULL_FILE: ${JIGHUB_DISK_FULL_FILE:-} # freno de disco: ruta dentro de jighub, por ejemplo /data/disco-lleno
       JIGHUB_JIGD_URL: http://jigd:7080
       JIGHUB_JIGD_PUBLIC_URL: ${JIGD_PUBLIC_URL:-http://jigd:7080}
       JIGHUB_JIGD_AUDIENCE: ${JIGD_PUBLIC_URL:-http://jigd:7080}

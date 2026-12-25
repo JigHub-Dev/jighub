@@ -36,6 +36,9 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		// El aviso dice «el servidor revirtió»: lo que alguien pidió revertir no se le atribuye.
 		revert := trunkTx{trunk, r.RevertTx}
+		if st.told[revert] {
+			continue
+		}
 		mine, known := w.serverReverted(read, p, st, revert)
 		if !known {
 			failed = errors.Join(failed, fmt.Errorf("no se pudo leer la reversión %s", revert))
@@ -56,17 +59,17 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 			key = fmt.Sprintf("reversion:%s:%s:%d", p.ID, trunk, r.RevertTx)
 			data["trunk"], data["revert_tx"] = trunk, r.RevertTx
 		}
-		ok, err := w.Hub.Publish(ctx, notify.Event{
+		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindRevert, Tx: tx, Actor: r.Agent, Subject: ref,
 			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(w.removedText(read, p, st, revert)+mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
 			Href: href, Data: data, Key: key,
 		})
 		failed = errors.Join(failed, err)
-		// Los resúmenes por tarea solo cuentan lands del principal.
-		if ok && trunk == "" {
-			if rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(r.Tx)}); err == nil {
-				w.Hub.MarkRevertedInDigests(ctx, p, rec.Task, rec.Agent)
+		if err == nil {
+			if st.told == nil {
+				st.told = map[trunkTx]bool{}
 			}
+			st.told[revert] = true
 		}
 	}
 	return failed

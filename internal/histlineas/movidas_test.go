@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
@@ -69,4 +70,24 @@ func TestUnTramoCortoNoSeDaPorMovido(t *testing.T) {
 	if err != nil || res.Any() || !slices.Equal(res.LineTx, []uint64{1, 3}) {
 		t.Fatalf("%v %v", res.LineTx, err)
 	}
+}
+
+// slowRepo no contesta hasta que se acaba el plazo.
+type slowRepo struct{ movedRepo }
+
+func (slowRepo) DiffStat(ctx context.Context, _ string, _ uint64) (jigd.Diff, error) {
+	<-ctx.Done()
+	return jigd.Diff{}, ctx.Err()
+}
+
+func TestLoCortadoPorElPlazoSeMarcaYDuraPoco(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := histlineas.MoveInput{Path: "a", Lines: []string{movedA, movedB}, LineTx: []uint64{3, 3}}
+		src := slowRepo{movedRepo{diffs: map[uint64][]jigd.FileDiff{3: {{Path: "a", Op: "add", Added: 2,
+			Diff: "--- /dev/null\n+++ b/a\n@@ -0,0 +1,2 @@\n+" + movedA + "\n+" + movedB + "\n"}}}}}
+		res, err := histlineas.FollowMoves(context.Background(), src, "p", in)
+		if err != nil || !res.Cut || res.Lasts() <= 0 {
+			t.Fatalf("cortado sin marcar: %+v %v", res, err)
+		}
+	})
 }

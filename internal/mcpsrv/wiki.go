@@ -24,7 +24,7 @@ type wikiSearchInput struct {
 	Project string `json:"project,omitempty" jsonschema:"org/proyecto; vacío (con query): las wikis de todos los proyectos que alcanza el token"`
 	Org     string `json:"org,omitempty" jsonschema:"sin project: solo las wikis de los proyectos de esa organización"`
 	Query   string `json:"query,omitempty" jsonschema:"2 a 100 caracteres; todas las palabras o «frase»; vacío: el índice"`
-	Deleted bool   `json:"deleted,omitempty" jsonschema:"true: las páginas borradas que puedes restaurar"`
+	Deleted bool   `json:"deleted,omitempty" jsonschema:"true: las páginas borradas que puedes restaurar; sin query ni folder"`
 	Folder  string `json:"folder,omitempty" jsonschema:"en el índice (sin query): solo las páginas de esa carpeta, la de los títulos «carpeta / nombre»"`
 	cursorInput
 	textInput
@@ -110,6 +110,9 @@ func (s *session) wikiSearch(ctx context.Context, in wikiSearchInput) (string, e
 		return "", err
 	}
 	if in.Deleted {
+		if strings.TrimSpace(in.Query) != "" || strings.TrimSpace(in.Folder) != "" {
+			return "", errors.New("las borradas se listan enteras: deleted=true va sin query ni folder")
+		}
 		return s.wikiDeletedList(ctx, in, base)
 	}
 	q := strings.TrimSpace(in.Query)

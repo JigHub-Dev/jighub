@@ -41,7 +41,9 @@ func (s *Service) Archive(ctx context.Context, c accounts.Caller, p store.Projec
 			out, err = q.ArchiveProject(ctx, store.ArchiveProjectParams{ID: p.ID, ArchivedBy: &by})
 		} else {
 			act, msg = ActProjectRestore, "El proyecto no está archivado."
-			out, err = q.UnarchiveProject(ctx, p.ID)
+			if out, err = q.UnarchiveProject(ctx, p.ID); err == nil {
+				err = q.ResetProposalStaleNotices(ctx, p.ID)
+			}
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return conflict("%s", msg)
@@ -221,7 +223,7 @@ func deleteRefused(p store.Project, err error) error {
 	case errors.Is(err, jigd.ErrUnavailable):
 		return conflict("El proyecto no contestó y no sabemos si llegó a borrarse. Vuelve a intentarlo: si ya estaba borrado, desaparecerá de la lista.")
 	case errors.As(err, &je) && je.Code == "Forbidden":
-		slog.Error("borrar proyecto: jigd no deja a jighub borrar; el emisor necesita el alcance admin del proyecto (docs/PROYECTOS.md)", "proyecto", p.Slug, "error", err)
+		slog.Error("borrar proyecto: jigd no deja a jighub borrar; el emisor necesita el alcance admin del proyecto", "proyecto", p.Slug, "error", err)
 		return conflict("No se borró nada: esta instalación no tiene permiso para borrar proyectos. Avisa a quien la administra.")
 	case errors.As(err, &je):
 		return conflict("No se borró nada. %s", jigd.Plain(err))

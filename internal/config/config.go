@@ -271,7 +271,7 @@ func FromEnv() (Config, error) {
 	envMu.Lock()
 	defer envMu.Unlock()
 	envErrs = map[string]error{}
-	home, _ := os.UserHomeDir()
+	home, _ := os.UserHomeDir() // si falla, se comprueba abajo, con la carpeta de datos
 	mode := Mode(get("JIGHUB_MODE", "single"))
 	c := Config{
 		Mode:          mode,
@@ -284,7 +284,7 @@ func FromEnv() (Config, error) {
 		JigdURL:       strings.TrimRight(get("JIGHUB_JIGD_URL", ""), "/"),
 		JigdPublicURL: strings.TrimRight(get("JIGHUB_JIGD_PUBLIC_URL", ""), "/"),
 		JigdCAFile:    expandHome(get("JIGHUB_JIGD_CA_FILE", ""), home),
-		DataDir:       get("JIGHUB_DATA_DIR", filepath.Join(home, ".jighub")),
+		DataDir:       get("JIGHUB_DATA_DIR", "~/.jighub"),
 		SpoolDir:      get("JIGHUB_SPOOL_DIR", ""),
 		Dev:           getBool("JIGHUB_DEV", false),
 		PhotoUpload:   getBool("JIGHUB_FOTO_SUBIDA", false),
@@ -428,6 +428,10 @@ func FromEnv() (Config, error) {
 		c.JigdSocket = filepath.Join(home, ".jig", "jigd.sock")
 	}
 	c.JigdSocket = expandHome(c.JigdSocket, home)
+	// Sin carpeta personal, "~" quedaría relativo a donde se lance y ahí irían las claves.
+	if home == "" && strings.HasPrefix(c.DataDir, "~") {
+		return c, errors.New("falta HOME y no se sabe dónde guardar los datos: pon JIGHUB_DATA_DIR con la ruta completa")
+	}
 	c.DataDir = expandHome(c.DataDir, home)
 	if c.SpoolDir == "" { // en el volumen de datos: /tmp puede ser tmpfs, que cuenta como memoria
 		c.SpoolDir = filepath.Join(c.DataDir, "recepcion")

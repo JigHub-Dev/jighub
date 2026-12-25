@@ -134,16 +134,9 @@ func enumera(nombres []string, antes string) string {
 	return strings.Join(out, ", ")
 }
 
-func (p *peticion) propuestaEtiquetas() error {
-	ruta, err := p.propuestaRuta()
-	if err != nil {
-		return err
-	}
-	poner, quitar, err := p.ponerQuitar()
-	if err != nil {
-		return err
-	}
-	// La API las pone de una en una: si una falla, se dice cuál y cuántas quedaron hechas.
+// cambiarEtiquetas quita y pone etiquetas en lo que haya en ruta. La API las cambia de una en una: si una falla, se dice
+// cuál y cuántos cambios quedaron hechos.
+func (p *peticion) cambiarEtiquetas(ruta string, poner, quitar []string) error {
 	hechas := 0
 	for _, paso := range []struct {
 		metodo  string
@@ -159,6 +152,21 @@ func (p *peticion) propuestaEtiquetas() error {
 			}
 			hechas++
 		}
+	}
+	return nil
+}
+
+func (p *peticion) propuestaEtiquetas() error {
+	ruta, err := p.propuestaRuta()
+	if err != nil {
+		return err
+	}
+	poner, quitar, err := p.ponerQuitar()
+	if err != nil {
+		return err
+	}
+	if err := p.cambiarEtiquetas(ruta, poner, quitar); err != nil {
+		return err
 	}
 	return leer(p, ruta, nil, func(x propuesta) {
 		var nombres []string

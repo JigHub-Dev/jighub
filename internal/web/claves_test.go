@@ -80,6 +80,32 @@ func TestClavesSoloLasVeQuienContribuye(t *testing.T) {
 	}
 }
 
+// La revisión viene apagada: la página lo dice, con qué hace al encenderla, y quien mantiene la enciende con un botón.
+func TestLaRevisionDeClavesSeEnciendeConUnBoton(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	ctx := context.Background()
+	org, err := e.q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := "/equipo/jig/claves"
+	mustContain(t, "de fábrica", body(e.get(t, page)), "La revisión de claves está apagada", "Al encenderla", "Encender la revisión de claves")
+	if w := e.post(t, page+"/ajustes", url.Values{"detectar": {"on"}}, nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("encender: %d", w.Code)
+	}
+	if st, err := e.q.GetSecretSettings(ctx, p.ID); err != nil || !st.Detect || st.Hold {
+		t.Errorf("encendida sin retener: %+v %v", st, err)
+	}
+	if got := body(e.get(t, page)); strings.Contains(got, "La revisión de claves está apagada") {
+		t.Error("encendida y la sigue dando por apagada")
+	}
+}
+
 // Quien escribió la clave, habiendo otra persona que mantiene, no tiene botones: se le dice por qué.
 func TestClavesSinBotonesParaQuienLaEscribio(t *testing.T) {
 	e := newEnv(t)

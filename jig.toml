@@ -1,0 +1,350 @@
+# jig.toml of the jighub project. Commands run at the root of the tree with an almost empty environment:
+# scripts/jig/env.sh completes it.
+
+[commands]
+# No `check`: `land` only merges; `test` is the whole battery in one command.
+test = "bash scripts/jig/bateria.sh"
+test_timeout_s = 1800
+
+[folders]
+template_exclude = ["node_modules", "tmp", "data", "motor/target"]
+
+[resources]
+port_base = 22000
+port_step = 10
+
+# Checks what already entered. Manual: `jig verify --project <project> --now --wait`.
+[verify]
+enabled = true
+mode = "manual"
+failure_format = "go"
+rerun = "bash scripts/jig/repetir.sh '{tests_re}' {packages}"
+command = "bash scripts/jig/bateria.sh"
+affected = "bash scripts/jig/afectadas.sh"
+affected_timeout_s = 600
+run_affected = "bash scripts/jig/bateria.sh {}"
+# Without this jig runs the whole battery every fifth verification; 1000 is the maximum.
+full_every = 1000
+green = "affected"
+timeout_s = 1800
+min_pause_s = 120
+
+[agent_kit]
+enabled = true
+language = "es"
+
+# go.sum is a list of lines: two folders adding to it both enter.
+[[merge.rules]]
+paths = ["go.sum"]
+rule = "set-lines"
+
+# Where many add rows at once: if both sides only add, both enter.
+[[merge.rules]]
+paths = ["docs/API.md"]
+rule = "union"
+
+# What this project refuses at `land`. It is public: whatever enters can be read by anyone.
+[scan]
+env = "block"
+keys = "block"
+email = "block"
+ip = "block"
+home = "block"
+out = ["docs/**", "prototipos/**", "cmd/uigallery/**", ".github/**", ".claude/**", "**/CLAUDE.md", "CLAUDE.md", "**/AGENTS.md", "AGENTS.md",
+  "deploy/linux/**", "deploy/ensayo/**", "deploy/macos/**", "deploy/jig/**", "deploy/espejo-github.sh",
+  "scripts/release/**", "scripts/publico/**", "scripts/recorrido/**", "scripts/d10/**", "scripts/carga/**", "scripts/a11y/**",
+  "scripts/dev/keycloak/**", "scripts/dev/medir-*", "scripts/dev/scim-okta-entra.py",
+  "scripts/jig/**"]
+
+[[scan.allow]]
+class = "out"
+path = "AGENTS.md"
+reason = "instructions for agents, public"
+
+[[scan.allow]]
+class = "out"
+path = "docs/design/**"
+reason = "public design documents"
+
+[[scan.allow]]
+class = "out"
+path = "docs/API.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/DESPLIEGUE.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/ACTUALIZAR.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/ROTAR-CLAVES.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/diseno/RLS-INVENTARIO.md"
+reason = "a test reads it"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/bateria.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/bateria.py"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/env.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/pg.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/pg-memoria.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/saltadas.txt"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/afectadas.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/check.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/repetir.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/jig-bin.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/version.sh"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/jig/JIG_VERSION"
+reason = "test battery"
+
+[[scan.allow]]
+class = "out"
+path = "docs/GUIA-AGENTE-JH.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/GUIA-DE-GITHUB-A-JIGHUB.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/README-RICOS.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/WEBHOOKS.md"
+reason = "public documentation"
+
+[[scan.allow]]
+class = "out"
+path = "docs/docs.go"
+reason = "the docs the server embeds"
+
+[[scan.allow]]
+class = "out"
+path = "docs/img/**"
+reason = "images of the public README"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/release/jh.sh"
+reason = "builds the jh client"
+
+[[scan.allow]]
+class = "out"
+path = "scripts/release/install-jh.sh"
+reason = "the jh install script"
+
+[[scan.allow]]
+class = "email"
+path = "**"
+value = '^(2\.\.[@]6\.diff|ANA[@]acme\.com|Ana[@]Acme\.com|Ana[@]Empresa\.com|Ana[@]Example\.com|Beto[@]Gmail\.com|K9q[@]db\.interno\.empresa\.com|\-u[@]github\.com|a[@]b\.cl|a[@]b\.co|a[@]b\.com|a[@]b\.dev|a[@]b\.txt|a[@]example\.com|a[@]gmail\.com|a[@]mailinator\.com|a[@]notmailinator\.com|a[@]propio\.test|a[@]x\.guerrillamail\.com|a\.com[@]b\.com|a\.n\.a[@]gmail\.com|abc123[@]github\.com|an\.a[@]googlemail\.com|ana[@]EMPRESA\.com|ana[@]Empresa\.com|ana[@]acme\.com|ana[@]bitbucket\.org|ana[@]correo\.com|ana[@]cualquiera\.org|ana[@]ejemplo\.org|ana[@]empresa\.com|ana[@]empresa\.com\.malo\.net|ana[@]example\.com|ana[@]filial\.es|ana[@]gmail\.com|ana[@]otra\.com|ana[@]sub\.empresa\.com|ana\+x[@]gmail\.com|ana\.p[@]acme\.com|beto[@]gmail\.com|c[@]d\.cl|c[@]d\.com|clave[@]bitbucket\.org|clave[@]db\.interna|clave[@]github\.com|clave[@]gitlab\.com|clave[@]jighub\.dev|clave\-secreta[@]github\.com|equipo[@]ejemplo\.org|fcm\.googleapis\.com[@]example\.com|ghp_abc[@]github\.com|ghp_secreto[@]github\.com|git[@]GitHub\.com|git[@]github\.com|git[@]gitlab\.com|glpat\-abc[@]gitlab\.com|intruso[@]otra\.com|jig\-[@]1\.tar\.gz|jig\-v1\-[@]3\.tar\.gz|nuevo\-[@]7\.tar\.gz|otro[@]acme\.com|otro[@]x\.com|otro\-[@]7\.tar\.gz|p[@]a\.com|p[@]acme\.okta\.com|p[@]ejemplo\.net|p[@]git\.empresa\.com|p[@]gitlab\.com|p\-[@]7\.tar\.gz|p\-src\-[@]7\.tar\.gz|paquete[@]1\.2\.3|proyecto\-[@]N\.tar\.gz|proyecto\-src\-web\-[@]N\.tar\.gz|publico[@]x\.com|pw[@]github\.com|pw[@]gitlab\.com|sin[@]x\.com|soporte[@]b\.dev|t[@]ui\.Button|touch[@]github\.com|u[@]gitlab\.com|user[@]fcm\.googleapis\.com|valor\-de\-prueba[@]github\.com|x[@]mailinator\.com|x[@]sub\.yopmail\.com|x[@]y\.com)$'
+reason = "made-up addresses of tests and examples"
+
+[[scan.allow]]
+class = "email"
+path = "third_party/gosaml2/test_constants.go"
+reason = "addresses inside the test data of the vendored library"
+
+[[scan.allow]]
+class = "ip"
+path = "**"
+value = '^(0\.0\.0\.0|104\.16\.0\.1|10\.0\.0\.0|10\.0\.0\.1|10\.0\.0\.7|10\.2\.3\.4|115\.0\.0\.0|122\.0\.0\.0|127\.0\.0\.1|128\.0\.0\.0|130\.0\.0\.0|131\.0\.0\.0|140\.82\.112\.3|141\.0\.0\.0|172\.18\.0\.1|172\.18\.0\.2|198\.51\.100\.7|198\.51\.100\.8|198\.51\.101\.1|198\.51\.101\.9|198\.51\.102\.1|198\.51\.103\.1|198\.51\.104\.1|1\.0\.0\.0|1\.0\.0\.1|1\.1\.1\.1|1\.2\.3\.4|203\.0\.113\.50|203\.0\.113\.8|203\.0\.113\.9|203\.0\.114\.5|2\.2\.2\.2|2\.5\.4\.3|2\.5\.4\.4|2\.5\.4\.42|2\.9\.10\.1|2\.9\.10\.8|3\.1\.3\.7|3\.4\.2\.2|3\.4\.4\.1|3\.5\.7\.7|4\.1\.2\.1|4\.1\.4\.2|4\.4\.3\.1|4\.4\.4\.4|5\.2\.4\.3|6\.6\.6\.6|7\.7\.7\.7|8\.8\.8\.8|93\.184\.216\.34|9\.9\.7\.9|9\.9\.8\.9|9\.9\.9\.9)$'
+reason = "made-up and well known public addresses used by tests"
+
+[[scan.allow]]
+class = "home"
+path = "**"
+value = '/(Users|home)/(ana|ci|jig|jighub|marta)\b'
+reason = "made-up accounts of tests and container images"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/accounts/auditoria_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/api/cuerpo_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/api/webhooks_org_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/auditstream/format_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/auditstream/receptores_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/auditstream/s3_errores_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/auditstream/s3_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/auditstream/send_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/auditstream/ssrf_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/claves/reglas_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/conv/purga_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/conv/segunda_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/histlineas/histlineas_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/issueimport/adjuntos_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/issueimport/motivo_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/obs/tapar_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/secretos/detectar_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/tasks/mask_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/terminal/mcp_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/terminal/terminal_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/auditoria_envio_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/code_lineas_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/code_subir_unit_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/ensayo_migracion_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/motivo_titulo_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/registro_secretos_test.go"
+reason = "made-up secrets of a redaction or detection test"
+
+[[scan.allow]]
+class = "keys"
+path = "internal/web/subir_repo_test.go"
+reason = "made-up secrets of a redaction or detection test"

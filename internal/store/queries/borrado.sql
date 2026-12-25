@@ -123,24 +123,25 @@ SELECT * FROM conv_events WHERE project_id = $1 AND subject_kind = $2 AND subjec
 -- name: SetEventData :exec
 UPDATE conv_events SET data = $2 WHERE id = $1;
 
--- Entregas de webhook guardadas con un título anterior. Las de un webhook de organización se reconocen por el proyecto de la
--- carga: vale si ningún otro proyecto de la organización usa ese nombre (así alcanza también a las de antes de renombrarlo).
+-- Entregas de webhook guardadas con un título anterior. El proyecto de una entrega es su project_id; solo en las anteriores a
+-- esa columna se reconoce por el webhook o, en los de organización, por el nombre que lleva la carga: vale si ningún otro
+-- proyecto de la organización lo usa (así alcanza también a las de antes de renombrarlo).
 -- name: ScrubIssueTitleDeliveries :exec
 UPDATE webhook_deliveries d SET payload = d.payload #- '{data,title}', response_excerpt = ''
 FROM webhooks w, projects p
-WHERE w.id = d.webhook_id AND p.id = sqlc.arg(project_id)::uuid AND w.org_id = p.org_id
+WHERE w.id = d.webhook_id AND p.id = sqlc.arg(project_id)::uuid
   AND d.event_type LIKE 'issue.%' AND d.payload->'data'->>'number' = sqlc.arg(number)::text AND d.payload->'data'->>'title' = sqlc.arg(title)::text
-  AND (w.project_id = p.id OR (w.project_id IS NULL AND NOT EXISTS (
-        SELECT 1 FROM projects o WHERE o.org_id = p.org_id AND o.id <> p.id AND o.slug = d.payload->'project'->>'slug')));
+  AND (d.project_id = p.id OR (d.project_id IS NULL AND w.org_id = p.org_id AND (w.project_id = p.id OR (w.project_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM projects o WHERE o.org_id = p.org_id AND o.id <> p.id AND o.slug = d.payload->'project'->>'slug')))));
 
 -- name: ScrubSubjectTitleDeliveries :exec
 UPDATE webhook_deliveries d SET payload = d.payload #- '{data,subject,title}', response_excerpt = ''
 FROM webhooks w, projects p
-WHERE w.id = d.webhook_id AND p.id = sqlc.arg(project_id)::uuid AND w.org_id = p.org_id
+WHERE w.id = d.webhook_id AND p.id = sqlc.arg(project_id)::uuid
   AND d.event_type = 'comment.created' AND d.payload->'data'->'subject'->>'kind' = 'issue'
   AND d.payload->'data'->'subject'->>'key' = sqlc.arg(number)::text AND d.payload->'data'->'subject'->>'title' = sqlc.arg(title)::text
-  AND (w.project_id = p.id OR (w.project_id IS NULL AND NOT EXISTS (
-        SELECT 1 FROM projects o WHERE o.org_id = p.org_id AND o.id <> p.id AND o.slug = d.payload->'project'->>'slug')));
+  AND (d.project_id = p.id OR (d.project_id IS NULL AND w.org_id = p.org_id AND (w.project_id = p.id OR (w.project_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM projects o WHERE o.org_id = p.org_id AND o.id <> p.id AND o.slug = d.payload->'project'->>'slug')))));
 
 -- ---- eliminar texto ajeno: la segunda persona (D111, conv/segunda.go) ----
 

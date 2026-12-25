@@ -31,22 +31,18 @@ func stuckFirst(a, b vrevision.SwarmCard) int {
 
 const swarmWindow = 80
 
-type swarmRaw struct {
-	Board    jigd.Board
-	HasBoard bool
-}
-
 // loadSwarmRaw lee `board`; es pequeño y se guarda unos segundos, porque la pantalla se sondea. La cola de land (`queue`, P4.3) tiene
 // su propia copia (`loadQueue`): la pantalla Cola y el resumen de aquí leen la misma.
-func (s *Server) loadSwarmRaw(ctx context.Context, p store.Project) swarmRaw {
-	r, _ := memo(s.cache, "swarm:"+s.llave(ctx, p), 3*time.Second, func() (swarmRaw, error) {
-		var out swarmRaw
-		if b, err := s.jd.Board(ctx, p.JigdProject); err == nil {
-			out.Board, out.HasBoard = b, true
-		}
-		return out, nil
+// Si jig no contesta sale vacío y no se guarda: la siguiente visita lo vuelve a pedir.
+func (s *Server) loadSwarmRaw(ctx context.Context, p store.Project) jigd.Board {
+	b, err := memo(s.cache, "swarm:"+s.llave(ctx, p), 3*time.Second, func() (jigd.Board, error) {
+		return s.jd.Board(ctx, p.JigdProject)
 	})
-	return r
+	if err != nil {
+		slog.DebugContext(ctx, "enjambre: tablero sin leer", "proyecto", p.Slug, "error", err)
+		return jigd.Board{}
+	}
+	return b
 }
 
 func (s *Server) swarm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -93,11 +89,11 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	vm.Vista = s.swarmVista(ctx, ref, u, st.Folders)
 	vm.Intents, vm.IntentsUnread = s.swarmIntents(ctx, ref.Project)
 	vm.Forecast = s.swarmForecast(ctx, ref)
-	raw := s.loadSwarmRaw(ctx, ref.Project)
-	vm.Hot, vm.Concerns, vm.Approvals = raw.Board.HotZones, raw.Board.Concerns, raw.Board.Approvals
+	board := s.loadSwarmRaw(ctx, ref.Project)
+	vm.Hot, vm.Concerns, vm.Approvals = board.HotZones, board.Concerns, board.Approvals
 	vm.Queue, vm.HasQueue = s.loadQueue(ctx, ref.Project)
 	byFolder := map[string]jigd.BoardFolder{}
-	for _, b := range raw.Board.Folders {
+	for _, b := range board.Folders {
 		byFolder[b.Folder] = b
 	}
 	s.refreshInline(ctx, ref.Project, st.Tip)
@@ -163,7 +159,7 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			c.Stalled = time.Since(c.LastPhoto) > c.StalledAfter()
 		}
 		if f.Reported() {
-			c.PresenceV(f.Presence, raw.Board.NowMs)
+			c.PresenceV(f.Presence, board.NowMs)
 		}
 		if x, has := said[f.Folder]; has {
 			c.Said = &x

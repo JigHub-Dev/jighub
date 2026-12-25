@@ -10,8 +10,12 @@ WHERE l.id IN (
     ORDER BY x.expires_at LIMIT $1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING l.project_id,
+RETURNING l.id, l.project_id,
     EXISTS (SELECT 1 FROM interaction_limits a WHERE a.project_id = l.project_id AND a.lifted_at IS NULL AND a.expires_at > now()) AS superseded;
+
+-- name: UnclaimExpiredInteractionLimit :exec
+-- No se pudo avisar: queda por avisar en la siguiente pasada.
+UPDATE interaction_limits SET expiry_notified_at = NULL WHERE id = $1;
 
 -- name: ClaimExpiredOrgInteractionLimits :many
 -- Lo mismo con los de toda la organización. superseded: la organización ya puso otro vigente.

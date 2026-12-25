@@ -32,9 +32,6 @@ func TestGaleriaNoMandaALaPortada(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET listed = true WHERE slug LIKE 'muestra-%'`); err != nil {
-		t.Fatal(err)
-	}
 	anon := &env{h: e.h, q: e.q}
 	e.login(t)
 
@@ -81,8 +78,8 @@ func TestTextosDeSeguirYDeAparecerEnElInicio(t *testing.T) {
 	e.login(t)
 	expect(t, e.cpost(t, "/orgs/equipo/seguir", url.Values{}), 303)
 	expect(t, e.get(t, "/equipo"), 200, `aria-label="Siguiendo, dejar de seguir"`)
-	b := expect(t, e.get(t, "/equipo/jig/ajustes/presentacion"), 200, "Aparecer en el inicio", "Buscar encuentra los proyectos públicos aunque no lo marques.")
-	if strings.Contains(b, "búsqueda global") {
-		t.Error("la casilla no decide si un proyecto público sale al buscar")
+	b := expect(t, e.get(t, "/equipo/jig/ajustes/presentacion"), 200, "Presentación")
+	if strings.Contains(b, `name="listar"`) || strings.Contains(b, "Aparecer en el inicio") {
+		t.Error("salir en el inicio no se elige: un proyecto público sale solo")
 	}
 }

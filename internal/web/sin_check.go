@@ -15,25 +15,30 @@ import (
 
 // Por qué jig metió un cambio sin correr el `check` (`check_skipped` al entrar, desde jig @234). Un jig anterior no lo manda y
 // queda el aviso de siempre.
-var sinCheckTexts = map[string]string{
-	"host_only":         "El cambio entró sin comprobación previa: el servidor de esta instalación no ejecuta código. Solo lo puede probar un runner.",
-	"server_exec_off":   "El cambio entró sin comprobación previa: la ejecución en el servidor está apagada para este proyecto. Solo lo puede probar un runner.",
-	"no_check_declared": "El cambio entró sin comprobación previa: el proyecto no declara ningún check en su jig.toml.",
+//
+// Cada motivo lleva sus dos textos: el aviso de una vez al entrar y el de la página del cambio, que cuenta lo que pasó
+// entonces y sigue siendo cierto aunque después lo pruebe un runner.
+var sinCheckTexts = map[string]struct{ aviso, ficha string }{
+	"host_only": {
+		aviso: "El cambio entró sin comprobación previa: el servidor de esta instalación no ejecuta código. Solo lo puede probar un runner.",
+		ficha: "Sin comprobación previa: el servidor de esta instalación no ejecuta código.",
+	},
+	"server_exec_off": {
+		aviso: "El cambio entró sin comprobación previa: la ejecución en el servidor está apagada para este proyecto. Solo lo puede probar un runner.",
+		ficha: "Sin comprobación previa: la ejecución en el servidor estaba apagada para este proyecto.",
+	},
+	"no_check_declared": {
+		aviso: "El cambio entró sin comprobación previa: el proyecto no declara ningún check en su jig.toml.",
+		ficha: "Sin comprobación previa: el proyecto no declaraba ningún check en su jig.toml.",
+	},
 }
 
 // No son «ok», porque nada se comprobó; van en warnedOK porque el cambio sí entró.
 func init() {
 	for why, text := range sinCheckTexts {
-		flashTexts["sin-check-"+why] = [2]string{"info", text}
+		flashTexts["sin-check-"+why] = [2]string{"info", text.aviso}
 		warnedOK["sin-check-"+why] = true
 	}
-}
-
-// Lo mismo en la página del cambio: cuenta lo que pasó al entrar, y sigue siendo cierto aunque después lo pruebe un runner.
-var sinCheckAlEntrar = map[string]string{
-	"host_only":         "Sin comprobación previa: el servidor de esta instalación no ejecuta código.",
-	"server_exec_off":   "Sin comprobación previa: la ejecución en el servidor estaba apagada para este proyecto.",
-	"no_check_declared": "Sin comprobación previa: el proyecto no declaraba ningún check en su jig.toml.",
 }
 
 // sinCheckDeCambio es el motivo guardado de un @N de principal; vacío si no consta. Si el tronco vuelve atrás, jig repite
@@ -50,12 +55,12 @@ func (s *Server) sinCheckDeCambio(ctx context.Context, project uuid.UUID, rec ji
 		}
 		return ""
 	}
-	return sinCheckAlEntrar[why]
+	return sinCheckTexts[why].ficha
 }
 
 // flashAlEntrar es el aviso de un cambio que entró: el de siempre o, si jig dice por qué no lo comprobó, ese motivo.
 func flashAlEntrar(normal, sinCheck string) string {
-	if sinCheckTexts[sinCheck] != "" {
+	if _, ok := sinCheckTexts[sinCheck]; ok {
 		return "sin-check-" + sinCheck
 	}
 	return normal

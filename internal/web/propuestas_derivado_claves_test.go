@@ -8,6 +8,7 @@ import (
 // Lo que entró en el derivado con jig no lo miró jighub: al proponerlo, y al subir otra versión, la web pide marcar la ruta.
 func TestLaClaveDelDerivadoPideCasillaAlProponerYAlActualizar(t *testing.T) {
 	e, fork := privateFork(t)
+	lastJigd.conReglas()
 	uno, dos := claveDeMentira(), "AKIA"+"H3JV8NQ5TB6SYFUC"
 	tree(map[string]string{"acme.jig-bea:1:a.go": "x\n", "acme.jig-bea:3:a.go": uno + "\n", "acme.jig-bea:5:a.go": uno + "\n" + dos + "\n", "jig:3:a.go": "x\n"})
 	const casilla = `name="secreto" value="a.go"`

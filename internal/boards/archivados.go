@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 )
 
 // MaxArchivedListed es cuántos archivados enseña la página de ajustes del tablero.
@@ -123,7 +124,7 @@ func (s *Service) unarchive(ctx context.Context, itemID uuid.UUID) error {
 // restore desarchiva el ítem de un issue; ErrAlready si ya estaba a la vista.
 func (s *Service) restore(ctx context.Context, boardID, projectID uuid.UUID, number int) (uuid.UUID, error) {
 	var id uuid.UUID
-	err := s.pool.QueryRow(ctx, `UPDATE board_items SET archived_at = NULL, unarchived_at = now()
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `UPDATE board_items SET archived_at = NULL, unarchived_at = now()
 WHERE board_id = $1 AND project_id = $2 AND issue_number = $3 AND archived_at IS NOT NULL RETURNING id`, boardID, projectID, number).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, ErrAlready

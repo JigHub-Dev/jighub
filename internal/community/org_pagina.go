@@ -68,7 +68,56 @@ func (s *Service) OrgLinks(ctx context.Context, orgID uuid.UUID) ([]Link, error)
 // SetOrgAbout reemplaza la descripción, el sitio y los enlaces (ya validados con CleanOrgAbout). Quién puede lo decide quien
 // llama.
 func (s *Service) SetOrgAbout(ctx context.Context, orgID uuid.UUID, a OrgAbout) error {
-	tx, err := s.pool.Begin(ctx)
+	return setOrgAbout(ctx, s.pool, orgID, a)
+}
+
+// OrgPageWrite es lo que cambia de la página de una organización; nil: se queda como está.
+type OrgPageWrite struct {
+	About        *OrgAbout
+	Contact      *OrgContact
+	MemberReadme *string
+	Readme       *string
+	Pins         *[]uuid.UUID
+}
+
+// SetOrgPage guarda todo lo que venga en una sola transacción. El permiso y la validación son de quien llama.
+func (s *Service) SetOrgPage(ctx context.Context, orgID uuid.UUID, w OrgPageWrite) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if w.About != nil {
+			if err := setOrgAbout(ctx, tx, orgID, *w.About); err != nil {
+				return err
+			}
+		}
+		if w.Contact != nil {
+			if err := setOrgContact(ctx, tx, orgID, *w.Contact); err != nil {
+				return err
+			}
+		}
+		if w.MemberReadme != nil {
+			if err := setMemberReadme(ctx, tx, orgID, *w.MemberReadme); err != nil {
+				return err
+			}
+		}
+		if w.Readme != nil {
+			if err := store.New(tx).SetOrgProfileReadme(ctx, store.SetOrgProfileReadmeParams{ID: orgID, ProfileReadme: *w.Readme}); err != nil {
+				return err
+			}
+		}
+		if w.Pins != nil {
+			return setPins(ctx, tx, OrgOwner(orgID), *w.Pins)
+		}
+		return nil
+	})
+}
+
+// pageDB es la base o una transacción abierta (donde Begin abre un punto de retorno).
+type pageDB interface {
+	store.DBTX
+	Begin(context.Context) (pgx.Tx, error)
+}
+
+func setOrgAbout(ctx context.Context, db pageDB, orgID uuid.UUID, a OrgAbout) error {
+	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -199,11 +248,15 @@ func (s *Service) MemberReadme(ctx context.Context, orgID uuid.UUID) (string, er
 
 // SetMemberReadme guarda el texto, ya validado con CleanProfileReadme; vacío lo quita.
 func (s *Service) SetMemberReadme(ctx context.Context, orgID uuid.UUID, text string) error {
+	return setMemberReadme(ctx, s.pool, orgID, text)
+}
+
+func setMemberReadme(ctx context.Context, db pageDB, orgID uuid.UUID, text string) error {
 	if text == "" {
-		_, err := s.pool.Exec(ctx, `DELETE FROM org_member_readmes WHERE org_id = $1`, orgID)
+		_, err := db.Exec(ctx, `DELETE FROM org_member_readmes WHERE org_id = $1`, orgID)
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := db.Exec(ctx, `
 		INSERT INTO org_member_readmes (org_id, readme) VALUES ($1, $2)
 		ON CONFLICT (org_id) DO UPDATE SET readme = excluded.readme`, orgID, text)
 	return err

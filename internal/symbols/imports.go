@@ -58,7 +58,11 @@ func importKeys(lang string, src []byte) []string {
 	var out []string
 	complete := true
 	add := func(spec string) {
-		if spec == "" || len(spec) > 300 || strings.ContainsRune(spec, 0) {
+		if spec == "" {
+			return
+		}
+		if len(spec) > 300 || strings.ContainsRune(spec, 0) { // no se guarda, así que la lista no está entera
+			complete = false
 			return
 		}
 		k := ImportKey(lang, spec)

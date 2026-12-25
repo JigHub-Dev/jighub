@@ -60,8 +60,20 @@ func setup(t *testing.T, versions ...map[string]string) (*claves.Service, store.
 	return setupAnswer(t, nil, versions...)
 }
 
-// setupAnswer es setup con un jig que puede contestar otra cosa (fakejigd.Repo.Answer).
+// setupAnswer es setup con un jig que puede contestar otra cosa (fakejigd.Repo.Answer). La revisión, que viene apagada, va
+// encendida.
 func setupAnswer(t *testing.T, answer func(string, map[string]any) (any, *jigd.Error, bool),
+	versions ...map[string]string) (*claves.Service, store.Project, *published) {
+	t.Helper()
+	s, p, hub := setupOff(t, answer, versions...)
+	if err := s.SetSettings(context.Background(), p.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	return s, p, hub
+}
+
+// setupOff es setupAnswer con el proyecto como nace: sin ajustes guardados.
+func setupOff(t *testing.T, answer func(string, map[string]any) (any, *jigd.Error, bool),
 	versions ...map[string]string) (*claves.Service, store.Project, *published) {
 	t.Helper()
 	pool := dbtest.Pool(t)
@@ -141,6 +153,41 @@ func TestLaHistoriaSeRevisaYNoSeRepite(t *testing.T) {
 	scanAll(t, s, p)
 	if len(findings(t, s, p)) != 1 || len(hub.events) != sent {
 		t.Error("repetir la revisión no repite hallazgos ni avisos")
+	}
+}
+
+// La revisión viene apagada: sin ajustes, o apagada a mano, no mira lo que entra ni avisa. La de antes de que más gente vea el
+// proyecto no depende de ese ajuste y mira la historia igual.
+func TestApagadaNoRevisaPeroAntesDeAbrirSeMira(t *testing.T) {
+	for name, saved := range map[string]bool{"sin fila": false, "apagada a mano": true} {
+		t.Run(name, func(t *testing.T) {
+			s, p, hub := setupOff(t, func(op string, _ map[string]any) (any, *jigd.Error, bool) {
+				if op != "trunks" {
+					return nil, nil, false
+				}
+				return map[string]any{"project": "jig", "trunks": []any{map[string]any{"name": "principal", "state": "abierto", "tip": 2, "green": 2}}}, nil, true
+			}, map[string]string{"a.go": "var t = \"" + fake + "\"\n"}, map[string]string{"a.go": "package x\n"})
+			ctx := context.Background()
+			if saved {
+				if err := s.SetSettings(ctx, p.ID, false, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if detect, hold, err := s.Settings(ctx, p.ID); err != nil || detect || hold {
+				t.Fatalf("de fábrica: %v %v %v", detect, hold, err)
+			}
+			if more, err := s.Step(ctx, p); err != nil || more || len(findings(t, s, p)) != 0 || len(hub.events) != 0 {
+				t.Fatalf("apagada no revisa: %v %v %d avisos", more, err, len(hub.events))
+			}
+			_, err := s.Review(ctx, p, nil)
+			var stop *claves.Stop
+			if !errors.As(err, &stop) || len(stop.Findings) != 1 || stop.Findings[0].Path != "a.go" {
+				t.Fatalf("antes de abrir se mira la historia: %v", err)
+			}
+			if rows := findings(t, s, p); len(rows) != 1 || rows[0].Tx != 1 {
+				t.Fatalf("lo hallado queda anotado: %+v", rows)
+			}
+		})
 	}
 }
 

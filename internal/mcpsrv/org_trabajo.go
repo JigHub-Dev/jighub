@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"jighub/internal/issues"
 )
 
 type orgWorkInput struct {
@@ -71,7 +69,6 @@ func (s *session) orgWork(ctx context.Context, in orgWorkInput) (string, error) 
 	if err := s.get(ctx, base+"/swarm/work", &out); err != nil {
 		return "", err
 	}
-	clean := func(v string) string { x, _ := issues.VisibleLine(v); return x }
 	n := strconv.Itoa
 	count := func(v int, one, many string) string {
 		if v == 1 {
@@ -79,7 +76,7 @@ func (s *session) orgWork(ctx context.Context, in orgWorkInput) (string, error) 
 		}
 		return n(v) + " " + many
 	}
-	var lines []string
+	t := newText(ctx, textInput{})
 	for _, p := range out.Projects {
 		l := p.Project + ": " + count(p.Taken, "tomada", "tomadas") + ", " + count(p.Ready, "libre", "libres") + ", " + count(p.Stopped, "parada", "paradas")
 		if p.Halted {
@@ -88,55 +85,61 @@ func (s *session) orgWork(ctx context.Context, in orgWorkInput) (string, error) 
 		if p.QueuePaused != nil {
 			l += "; reparto pausado"
 		}
-		lines = append(lines, l)
+		t.line("%s", l)
 	}
 	if len(out.Agents) > 0 {
-		lines = append(lines, "\nQuién hace qué:")
-	}
-	for _, a := range out.Agents {
-		l := clean(a.Agent)
-		if a.Stuck {
-			l += " (dice estar atascado)"
-		}
-		for _, w := range a.Says {
-			if line := clean(w.Line); line != "" {
-				l += "; en " + w.Project + " dice «" + line + "»"
+		t.line("\nQuién hace qué:")
+		t.foreign(func() {
+			for _, a := range out.Agents {
+				l := t.inline(a.Agent, 80)
+				if a.Stuck {
+					l += " (dice estar atascado)"
+				}
+				for _, w := range a.Says {
+					if line := t.inline(w.Line, 500); line != "" {
+						l += "; en " + w.Project + " dice «" + line + "»"
+					}
+				}
+				t.line("%s", l)
+				for _, w := range a.Doing {
+					l := "  " + w.Project
+					if w.Number > 0 {
+						l += "#" + n(w.Number) + " " + t.inline(w.Title, 200)
+					} else {
+						l += " en " + t.path(w.Folder) + ": " + t.inline(w.Task, 300)
+					}
+					if w.Since != nil {
+						l += " (desde " + w.Since.UTC().Format("2006-01-02 15:04 UTC") + ")"
+					}
+					switch {
+					case w.NoSignal:
+						l += " SIN SEÑAL"
+					case w.Stalled:
+						l += " PARADO"
+					}
+					t.line("%s", l)
+				}
 			}
-		}
-		lines = append(lines, l)
-		for _, w := range a.Doing {
-			l := "  " + w.Project
-			if w.Number > 0 {
-				l += "#" + n(w.Number) + " " + clean(w.Title)
-			} else {
-				l += " en " + w.Folder + ": " + clean(w.Task)
-			}
-			if w.Since != nil {
-				l += " (desde " + w.Since.UTC().Format("2006-01-02 15:04 UTC") + ")"
-			}
-			switch {
-			case w.NoSignal:
-				l += " SIN SEÑAL"
-			case w.Stalled:
-				l += " PARADO"
-			}
-			lines = append(lines, l)
-		}
+		})
 	}
 	if len(out.Causes) > 0 {
-		lines = append(lines, "\nParado, por causa:")
+		t.line("\nParado, por causa:")
 	}
 	for _, c := range out.Causes {
-		lines = append(lines, "  "+n(c.Count)+" "+c.Label)
+		t.line("  %d %s", c.Count, c.Label)
 	}
-	for _, x := range out.Stopped {
-		lines = append(lines, x.Project+"#"+n(x.Number)+" ["+x.Priority+"] "+clean(x.Title)+": "+clean(x.Reason))
+	if len(out.Stopped) > 0 {
+		t.foreign(func() {
+			for _, x := range out.Stopped {
+				t.line("%s#%d [%s] %s: %s", x.Project, x.Number, x.Priority, t.inline(x.Title, 200), t.inline(x.Reason, 500))
+			}
+		})
 	}
 	if len(out.Incomplete) > 0 {
-		lines = append(lines, "Sin leer: "+strings.Join(out.Incomplete, ", ")+".")
+		t.line("Sin leer: %s.", strings.Join(out.Incomplete, ", "))
 	}
-	if len(lines) == 0 {
+	if t.b.Len() == 0 {
 		return "Nada en marcha ni parado en tus proyectos de " + in.Org + ".", nil
 	}
-	return strings.Join(lines, "\n"), nil
+	return t.finish(), nil
 }

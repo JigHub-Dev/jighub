@@ -2,8 +2,7 @@
 # Corre cargo sobre motor/ con las bibliotecas de un @N del tronco de jig: entre versiones, motor/ trabaja contra él y no
 # contra la última etiqueta. La ruta solo existe mientras dura la orden: nunca queda escrita en el proyecto.
 #   motor/con-jig.sh <carpeta con jig @N> <orden de cargo> [argumentos]
-# La carpeta sale de jighub.dev, siempre con el número (el proyecto local «jig» está parado en @608):
-#   scripts/release/exportar-jig.sh @618 /tmp/jig-618
+# La carpeta es una exportación de jig en ese @N («jig export»), fuera de este proyecto. Por ejemplo, con el @618:
 #   JIGHUBD_JIG_N=618 motor/con-jig.sh /tmp/jig-618 test -j 3 -- --test-threads=3
 # El «jig @N» de «jighubd --version» sale de JIGHUBD_JIG_N.
 set -euo pipefail

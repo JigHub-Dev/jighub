@@ -79,7 +79,7 @@ func (s *Service) IndexPending(ctx context.Context, p store.Project, tx uint64, 
 		if err != nil {
 			return indexed, 0, err
 		}
-		if len(batch) < limit {
+		if len(batch) < limit || done == 0 {
 			break
 		}
 	}

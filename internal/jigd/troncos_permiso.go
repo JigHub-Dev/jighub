@@ -23,19 +23,7 @@ func (c *Client) RequireTrunk(allowed TrunkAllowed) { c.trunkAllowed.Store(&allo
 // trunkGate niega lo que escribiría en un tronco donde quien pide no puede entrar. El tronco de una propuesta es trabajo en
 // curso: lo que se limita es adonde se une.
 func (c *Client) trunkGate(ctx context.Context, op string, args map[string]any) error {
-	switch op {
-	case "land":
-		if files, ok := args["files"].([]map[string]any); ok && len(files) == 0 {
-			return nil
-		}
-		if files, ok := args["files"].([]any); ok && len(files) == 0 { // la sonda de actas.go
-			return nil
-		}
-	case "graft", "revert", "approve":
-	default:
-		return nil
-	}
-	if dry, _ := args["dry_run"].(bool); dry {
+	if !changesTrunk(op, args) {
 		return nil
 	}
 	ask := c.trunkAllowed.Load()
@@ -43,13 +31,7 @@ func (c *Client) trunkGate(ctx context.Context, op string, args map[string]any) 
 	if ask == nil || *ask == nil || project == "" {
 		return nil
 	}
-	trunk := TrunkOf(ctx)
-	if named, ok := args["trunk"].(string); ok {
-		trunk = named
-	}
-	if trunk == "" {
-		trunk = Principal
-	}
+	trunk := trunkAsked(ctx, args)
 	if strings.HasPrefix(trunk, "propuesta/") {
 		return nil
 	}

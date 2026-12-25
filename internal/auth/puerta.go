@@ -14,11 +14,11 @@ import (
 	"math/big"
 	"net/http"
 	"net/mail"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -86,6 +86,7 @@ var (
 	ErrNeedOwner    = errors.New("la primera cuenta de esta instalación se crea en /registro, por quien la instala")
 	errStartAgain   = errors.New("el alta venció: empieza de nuevo")
 	errRecoverAgain = errors.New("la recuperación venció: empieza de nuevo")
+	ErrLongName     = fmt.Errorf("el nombre admite hasta %d caracteres", accounts.MaxDisplayName)
 	// ErrFull no dice cuántas cuentas hay ni cuál es el tope.
 	ErrFull = errors.New("ahora mismo no se pueden crear cuentas nuevas: vuelve a probar más adelante")
 	// ErrDayFull es ErrFull por el tope de altas del día: viene en un *Throttled, que dice cuándo vuelve a haber sitio.
@@ -154,7 +155,7 @@ func DoorReason(err error) string {
 	}{
 		{ErrNoMoreCodes, "sin-cupo"}, {ErrThrottled, "frecuencia"}, {ErrBadEmail, "correo-invalido"}, {ErrDisposable, "correo-desechable"}, {ErrDomainNotAllowed, "dominio"},
 		{ErrBadCode, "codigo"}, {ErrCodeExpired, "vencido"}, {errStartAgain, "vencido"}, {errRecoverAgain, "vencido"},
-		{ErrNeedOwner, "sin-dueno"}, {ErrDayFull, "lleno-hoy"}, {ErrFull, "lleno"}, {ErrInviteClosed, "cerrado"}, {ErrNeedProvenEmail, "sin-correo"}, {ErrHandleUnavailable, accounts.HandleTaken}, {ErrPasskey, "passkey"}, {ErrAccountDisabled, "desactivada"},
+		{ErrNeedOwner, "sin-dueno"}, {ErrLongName, "nombre-largo"}, {ErrDayFull, "lleno-hoy"}, {ErrFull, "lleno"}, {ErrInviteClosed, "cerrado"}, {ErrNeedProvenEmail, "sin-correo"}, {ErrHandleUnavailable, accounts.HandleTaken}, {ErrPasskey, "passkey"}, {ErrAccountDisabled, "desactivada"},
 	} {
 		if errors.Is(err, k.err) {
 			return k.reason
@@ -203,22 +204,12 @@ func DisposableEmail(email string, extra []string) bool {
 	return false
 }
 
-// throttleNet es la clave de la red de una IP: /24 en IPv4 y /48 en IPv6.
+// throttleNet es la clave con la que se frena la red de una IP (NetPrefix). Lo que no es una dirección queda igual.
 func throttleNet(ip string) string {
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return ip
+	if net := NetPrefix(ip); net != "" {
+		return net
 	}
-	a = a.Unmap()
-	bits := 24
-	if a.Is6() {
-		bits = 48
-	}
-	p, err := a.Prefix(bits)
-	if err != nil {
-		return ip
-	}
-	return p.String()
+	return ip
 }
 
 // throttleAddress resume la dirección sin su etiqueta «+algo» (y en Gmail sin puntos, que no cuentan): el freno no se salta
@@ -256,12 +247,44 @@ func (s *Service) throttleIn(ctx context.Context, key, what string, window time.
 	return nil
 }
 
+type accountLimit struct {
+	key, what string
+	max       int32
+}
+
+// accountLimits son los frenos de altas de una IP, por hora: los de su conexión y los de su red.
+func accountLimits(ip string) []accountLimit {
+	return []accountLimit{
+		{"alta-ip:" + tope.OriginKey(ip), "cuentas nuevas desde tu conexión", accountsPerIP},
+		{"alta-red:" + throttleNet(ip), "cuentas nuevas desde tu red", accountsPerNet},
+	}
+}
+
 // AllowNewAccount cuenta un alta desde esa IP y la frena si ya van demasiadas, de ella o de su red, en la última hora.
 func (s *Service) AllowNewAccount(ctx context.Context, ip string) error {
-	if err := s.throttle(ctx, "alta-ip:"+tope.OriginKey(ip), "cuentas nuevas desde tu conexión", accountsPerIP); err != nil {
-		return err
+	for _, l := range accountLimits(ip) {
+		if err := s.throttle(ctx, l.key, l.what, l.max); err != nil {
+			return err
+		}
 	}
-	return s.throttle(ctx, "alta-red:"+throttleNet(ip), "cuentas nuevas desde tu red", accountsPerNet)
+	return nil
+}
+
+// newAccountFits es AllowNewAccount sin contar nada: se mira antes de que el navegador cree la passkey en su aparato.
+func (s *Service) newAccountFits(ctx context.Context, ip string) error {
+	for _, l := range accountLimits(ip) {
+		row, err := s.q.PeekThrottle(ctx, store.PeekThrottleParams{Key: l.key, WindowSeconds: time.Hour.Seconds()})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if row.Hits >= l.max {
+			return &Throttled{Of: ErrThrottled, Wait: row.WindowStart.Time.Add(time.Hour).Sub(s.now()), Max: l.max, What: l.what, Window: time.Hour}
+		}
+	}
+	return nil
 }
 
 // roomFor es el tope total de cuentas (MaxAccounts) y el de altas por día (SignupsPerDay) para quien se da de alta por su
@@ -643,7 +666,7 @@ type emailAccountData struct {
 }
 
 // BeginEmailAccount empieza la passkey de quien ya demostró su dirección y elige su nombre de usuario.
-func (s *Service) BeginEmailAccount(ctx context.Context, code uuid.UUID, handle, displayName string) (uuid.UUID, *protocol.CredentialCreation, error) {
+func (s *Service) BeginEmailAccount(ctx context.Context, code uuid.UUID, handle, displayName, ip string) (uuid.UUID, *protocol.CredentialCreation, error) {
 	proven, verified, err := s.PendingEmail(ctx, code, CodeSignup)
 	if err != nil || !verified {
 		return uuid.Nil, nil, errStartAgain
@@ -660,12 +683,17 @@ func (s *Service) BeginEmailAccount(ctx context.Context, code uuid.UUID, handle,
 	if err := s.roomFor(ctx, s.q, nil); err != nil {
 		return uuid.Nil, nil, err
 	}
+	if err := s.newAccountFits(ctx, ip); err != nil {
+		return uuid.Nil, nil, err
+	}
 	handle = accounts.NormalizeHandle(handle)
 	if err := accounts.CheckNewHandle(ctx, s.q, handle); err != nil {
 		return uuid.Nil, nil, err
 	}
-	if displayName = strings.TrimSpace(displayName); displayName == "" || len(displayName) > 100 {
+	if displayName = strings.TrimSpace(displayName); displayName == "" {
 		displayName = handle
+	} else if utf8.RuneCountInString(displayName) > accounts.MaxDisplayName {
+		return uuid.Nil, nil, ErrLongName
 	}
 	if err := accounts.CheckAccountName(ctx, s.q, displayName, handle); err != nil {
 		return uuid.Nil, nil, err

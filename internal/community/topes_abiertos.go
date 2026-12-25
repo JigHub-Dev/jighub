@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -161,4 +162,57 @@ func (s *Service) ReopenRoom(ctx context.Context, p store.Project, u store.User)
 	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		return capper.CheckOpen(ctx, q, p.ID, u.ID, conv.WriteDiscussion)
 	})
+}
+
+// OpenCapsChange son los topes que se cambian; el que va a nil se queda como está.
+type OpenCapsChange struct{ Issues, Proposals, Discussions *int }
+
+func (c OpenCapsChange) over(caps OpenCaps) OpenCaps {
+	for _, f := range []struct{ in, to *int }{{c.Issues, &caps.Issues}, {c.Proposals, &caps.Proposals}, {c.Discussions, &caps.Discussions}} {
+		if f.in != nil {
+			*f.to = *f.in
+		}
+	}
+	return caps
+}
+
+// inOrder corre fn en una transacción, una a una por key; las consultas de fn van por ella.
+func (s *Service) inOrder(ctx context.Context, key string, fn func(ctx context.Context) error) error {
+	return s.inTx(ctx, func(ctx context.Context, _ *store.Queries) error {
+		tx, ok := db.TxFrom(ctx)
+		if !ok {
+			return errors.New("topes: falta la transacción")
+		}
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}
+
+// ChangeOpenCaps cambia solo los topes del proyecto que llegan y devuelve cómo quedan: dos cambios a la vez van en orden y
+// ninguno repone lo que no mandó.
+func (s *Service) ChangeOpenCaps(ctx context.Context, p store.Project, by store.User, c OpenCapsChange) (caps OpenCaps, err error) {
+	err = s.inOrder(ctx, "topes:"+p.ID.String(), func(ctx context.Context) error {
+		was, err := s.OpenCapsOf(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		caps = c.over(was)
+		return s.SetOpenCaps(ctx, p, by, caps)
+	})
+	return caps, err
+}
+
+// ChangeOrgOpenCaps es ChangeOpenCaps para los de toda la organización.
+func (s *Service) ChangeOrgOpenCaps(ctx context.Context, orgID uuid.UUID, by store.User, c OpenCapsChange) (caps OpenCaps, err error) {
+	err = s.inOrder(ctx, "topes:"+orgID.String(), func(ctx context.Context) error {
+		was, err := s.OrgOpenCapsOf(ctx, orgID)
+		if err != nil {
+			return err
+		}
+		caps = c.over(was)
+		return s.SetOrgOpenCaps(ctx, orgID, by, caps)
+	})
+	return caps, err
 }

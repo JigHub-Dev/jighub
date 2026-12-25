@@ -180,6 +180,10 @@ func TestIncidenteDeTroncoDeVersionSaleEnParaMirar(t *testing.T) {
 	if got = step(); len(got) != 0 {
 		t.Fatalf("arreglado en jig, cerrado aquí: %+v", got)
 	}
+	// Y su cierre sale también fuera (webhook y actividad).
+	if closed, err := q.HubEventExists(ctx, "incidente-cerrado:"+p.ID.String()+":v1:5"); err != nil || !closed {
+		t.Fatalf("sin evento de cierre: %v", err)
+	}
 }
 
 // La reversión en un tronco de versión avisa como las de principal, una sola vez aunque jighub reinicie.

@@ -41,7 +41,10 @@ func (s *Server) Maintain(ctx context.Context) {
 			slog.Warn("mantenimiento: la base no responde; se pospone la pasada", "error", err)
 			return false
 		}
-		s.auth.Purge(ctx)
+		if err := s.auth.Purge(ctx); err != nil {
+			ok = false
+			fallo("mantenimiento: no se pudieron borrar las sesiones y ceremonias vencidas", err)
+		}
 		if _, err := s.q.PurgeDPoPProofs(ctx); err != nil {
 			ok = false
 			fallo("no se pudieron purgar las pruebas DPoP vencidas", err)

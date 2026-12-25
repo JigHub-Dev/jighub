@@ -266,3 +266,12 @@ func TestFormRequiredOptionsAndValues(t *testing.T) {
 		}
 	}
 }
+
+// buildCatalog arma el catálogo con los archivos ya leídos (ruta -> contenido); `paths` fija el orden.
+func buildCatalog(paths []string, files map[string][]byte) Catalog {
+	build := newCatalogBuilder()
+	for _, path := range paths {
+		build.add(path, files[path])
+	}
+	return build.catalog()
+}

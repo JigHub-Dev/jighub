@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// maxFormer son los nombres viejos que se leen de un proyecto, los más recientes primero.
+// maxFormer son los nombres viejos que se leen de cada etiqueta, los más recientes primero.
 const maxFormer = 200
 
 // Is dice si name nombra esta etiqueta: su nombre o el de una que se fusionó en ella.
@@ -19,14 +19,17 @@ func (l Label) Is(name string) bool {
 	return strings.EqualFold(l.Name, name) || slices.ContainsFunc(l.Formerly, func(f string) bool { return strings.EqualFold(f, name) })
 }
 
-// former devuelve por etiqueta los nombres viejos del proyecto. El que el proyecto volvió a usar en otra ya no cuenta.
-func (s *Service) former(ctx context.Context, project uuid.UUID) (map[uuid.UUID][]string, error) {
-	if s.conv == nil || s.conv.Pool() == nil {
+// former devuelve los nombres viejos de cada una de esas etiquetas en el proyecto. El que el proyecto volvió a usar en otra ya
+// no cuenta.
+func (s *Service) former(ctx context.Context, project uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]string, error) {
+	if s.conv == nil || s.conv.Pool() == nil || len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.conv.Pool().Query(ctx, `SELECT m.label_id, m.old_name FROM label_merges m
-WHERE m.project_id = $1 AND NOT EXISTS (SELECT 1 FROM labels n WHERE n.project_id = m.project_id AND lower(n.name) = lower(m.old_name))
-ORDER BY m.merged_at DESC LIMIT $2`, project, maxFormer)
+	rows, err := s.conv.Pool().Query(ctx, `SELECT label_id, old_name FROM (
+SELECT m.label_id, m.old_name, row_number() OVER (PARTITION BY m.label_id ORDER BY m.merged_at DESC) AS n FROM label_merges m
+WHERE m.project_id = $1 AND m.label_id = ANY($2)
+AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.project_id = m.project_id AND lower(l.name) = lower(m.old_name))
+) x WHERE n <= $3 ORDER BY label_id, n`, project, ids, maxFormer)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +48,7 @@ ORDER BY m.merged_at DESC LIMIT $2`, project, maxFormer)
 
 // FormerNames son los nombres viejos de esas etiquetas en el proyecto.
 func (s *Service) FormerNames(ctx context.Context, project uuid.UUID, ids []uuid.UUID) ([]string, error) {
-	m, err := s.former(ctx, project)
+	m, err := s.former(ctx, project, ids)
 	if err != nil {
 		return nil, err
 	}

@@ -15,13 +15,12 @@ type presentationInput struct {
 	Description *string   `json:"description,omitempty"`
 	Topics      *[]string `json:"topics,omitempty" jsonschema:"sustituyen a los que había; hasta 12"`
 	Homepage    *string   `json:"homepage,omitempty"`
-	Listed      *bool     `json:"listed,omitempty" jsonschema:"si sale en la galería del inicio; solo un proyecto público"`
 	ETag        string    `json:"etag,omitempty" jsonschema:"al cambiar: el etag que dio al leer; si la presentación ya es otra, no se escribe"`
 	textInput
 }
 
 func registerPresentationTool(srv *mcp.Server, s *session) {
-	add(srv, "project_presentation", "Presentación de un proyecto", "Descripción, temas, web y galería del proyecto; sin campos solo lee. Cámbialos solo si te lo pidieron: pide project.settings (listed, además project.visibility).", false, s.projectPresentation)
+	add(srv, "project_presentation", "Presentación de un proyecto", "Descripción, temas y web del proyecto; sin campos solo lee. Cámbialos solo si te lo pidieron: pide project.settings.", false, s.projectPresentation)
 }
 
 func (s *session) projectPresentation(ctx context.Context, in presentationInput) (string, error) {
@@ -39,14 +38,10 @@ func (s *session) projectPresentation(ctx context.Context, in presentationInput)
 	if in.Homepage != nil {
 		change["homepage"] = *in.Homepage
 	}
-	if in.Listed != nil {
-		change["listed"] = *in.Listed
-	}
 	var v struct {
 		Description string   `json:"description"`
 		Topics      []string `json:"topics"`
 		Homepage    string   `json:"homepage"`
-		Listed      bool     `json:"listed"`
 	}
 	path := base + "/presentation"
 	read := ""
@@ -67,10 +62,5 @@ func (s *session) projectPresentation(ctx context.Context, in presentationInput)
 	t.line("Temas: %s", t.inline(strings.Join(v.Topics, ", "), 500))
 	t.line("Web: %s", t.inline(v.Homepage, 250))
 	t.close()
-	if v.Listed {
-		t.line("Sale en la galería.")
-	} else {
-		t.line("No sale en la galería.")
-	}
 	return t.finish(), nil
 }

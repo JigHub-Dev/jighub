@@ -66,7 +66,7 @@ func (a *API) registerAppReviews() {
 
 // appReviewer pasa a quien administra la instalación y devuelve con quién se llama al directorio, que no admite tokens (el
 // suyo se miró aquí); con false ya respondió.
-func (a *API) appReviewer(w http.ResponseWriter, r *http.Request, c caller, write bool) (accounts.Caller, bool) {
+func (a *API) appReviewer(w http.ResponseWriter, r *http.Request, c caller) (accounts.Caller, bool) {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "app-reviews")
 		return accounts.Caller{}, false
@@ -78,7 +78,7 @@ func (a *API) appReviewer(w http.ResponseWriter, r *http.Request, c caller, writ
 }
 
 func (a *API) appReviewsList(w http.ResponseWriter, r *http.Request, c caller) {
-	who, allowed := a.appReviewer(w, r, c, false)
+	who, allowed := a.appReviewer(w, r, c)
 	if !allowed {
 		return
 	}
@@ -130,7 +130,7 @@ func (a *API) appReviewDone(w http.ResponseWriter, err error) {
 }
 
 func (a *API) appReviewApprove(w http.ResponseWriter, r *http.Request, c caller) {
-	who, allowed := a.appReviewer(w, r, c, true)
+	who, allowed := a.appReviewer(w, r, c)
 	if !allowed {
 		return
 	}
@@ -143,7 +143,7 @@ func (a *API) appReviewApprove(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (a *API) appReviewReject(w http.ResponseWriter, r *http.Request, c caller) {
-	who, allowed := a.appReviewer(w, r, c, true)
+	who, allowed := a.appReviewer(w, r, c)
 	if !allowed {
 		return
 	}
@@ -156,7 +156,7 @@ func (a *API) appReviewReject(w http.ResponseWriter, r *http.Request, c caller) 
 }
 
 func (a *API) appReviewRestore(w http.ResponseWriter, r *http.Request, c caller) {
-	who, allowed := a.appReviewer(w, r, c, true)
+	who, allowed := a.appReviewer(w, r, c)
 	if !allowed {
 		return
 	}
@@ -166,7 +166,7 @@ func (a *API) appReviewRestore(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (a *API) appReviewWithdraw(w http.ResponseWriter, r *http.Request, c caller) {
-	who, allowed := a.appReviewer(w, r, c, true)
+	who, allowed := a.appReviewer(w, r, c)
 	if !allowed {
 		return
 	}

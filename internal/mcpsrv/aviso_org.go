@@ -42,7 +42,7 @@ func (s *session) orgAnnouncement(ctx context.Context, in orgAnnouncementInput) 
 		t.line("No hay ningún aviso.")
 	} else {
 		t.line("Hasta %s:", t.inline(out.Ends, 40))
-		t.markdown(out.Text, 400)
+		t.foreign(func() { t.markdown(out.Text, 400) })
 	}
 	return t.finish(), nil
 }

@@ -1,16 +1,30 @@
--- name: UpstreamSyncedTo :one
--- Hasta qué @N del original estaba al día el derivado en su @upto: lo traído directo y las propuestas desde el original que se
--- unieron (0: nada). De una repartida, solo si en @upto ya habían entrado todas sus partes: con una sola no está traído el rango.
-SELECT GREATEST(
-    (SELECT COALESCE(max(u.to_tx), 0) FROM upstream_pulls u
-     WHERE u.project_id = sqlc.arg(project_id) AND u.origin_project_id = sqlc.arg(origin_id)::uuid AND u.tx <= sqlc.arg(upto)::bigint),
-    (SELECT COALESCE(max(p.source_to_tx), 0) FROM proposals p
-     WHERE p.project_id = sqlc.arg(project_id) AND p.source_project_id = sqlc.arg(origin_id)::uuid AND p.state = 'merged'
-       AND p.merged_tx <= sqlc.arg(upto)::bigint
-       AND (p.split_group IS NULL OR NOT EXISTS (SELECT 1 FROM proposals o
-            WHERE o.project_id = p.project_id AND o.split_group = p.split_group
-              AND (o.state <> 'merged' OR o.merged_tx IS NULL OR o.merged_tx > sqlc.arg(upto)::bigint))))
-)::bigint;
+-- name: UpstreamSyncedTo :many
+-- Los tramos del original que el derivado tenía en su @upto, ordenados por su comienzo: lo traído directo (una fila, desde 0) y
+-- las propuestas desde el `principal` del original que se unieron. Hasta dónde está al día lo dice syncedAt: un tramo solo cuenta
+-- si empieza donde ya se iba. De una repartida, solo si en @upto ya habían entrado todas sus partes: con una sola no está traído.
+SELECT 0::bigint AS from_tx, COALESCE(max(u.to_tx), 0)::bigint AS to_tx FROM upstream_pulls u
+WHERE u.project_id = sqlc.arg(project_id) AND u.origin_project_id = sqlc.arg(origin_id)::uuid AND u.tx <= sqlc.arg(upto)::bigint
+UNION ALL
+SELECT p.source_from_tx::bigint, p.source_to_tx::bigint FROM proposals p
+WHERE p.project_id = sqlc.arg(project_id) AND p.source_project_id = sqlc.arg(origin_id)::uuid AND p.state = 'merged'
+  AND p.source_trunk = '' AND p.source_from_tx IS NOT NULL AND p.source_to_tx IS NOT NULL
+  AND p.merged_tx <= sqlc.arg(upto)::bigint
+  AND (p.split_group IS NULL OR NOT EXISTS (SELECT 1 FROM proposals o
+       WHERE o.project_id = p.project_id AND o.split_group = p.split_group
+         AND (o.state <> 'merged' OR o.merged_tx IS NULL OR o.merged_tx > sqlc.arg(upto)::bigint)))
+ORDER BY from_tx;
+
+-- name: ListJoinedFromSource :many
+-- Lo que de source_id (por su tronco source_trunk) ya entró en project_id hasta su @upto, ruta por ruta y en orden de entrada.
+-- Lo deshecho después no cuenta.
+SELECT c.path, c.old_path, p.source_from_tx::bigint AS from_tx, p.source_to_tx::bigint AS to_tx, p.merged_tx::bigint AS merged_tx
+FROM proposals p
+JOIN proposal_revisions r ON r.proposal_id = p.id AND r.rev = p.rev
+JOIN proposal_changes c ON c.revision_id = r.id
+WHERE p.project_id = sqlc.arg(project_id) AND p.source_project_id = sqlc.arg(source_id)::uuid AND p.source_trunk = sqlc.arg(source_trunk)
+  AND p.state = 'merged' AND p.merged_tx <= sqlc.arg(upto)::bigint AND p.source_from_tx IS NOT NULL AND p.source_to_tx IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM proposal_undos u WHERE u.project_id = p.project_id AND u.of_tx = p.merged_tx)
+ORDER BY p.merged_tx, p.number, c.position;
 
 -- name: ListHeldUpstreamPulls :many
 -- Lo traído que todavía no consta que entrara: espera (o esperó) una aprobación de zona.

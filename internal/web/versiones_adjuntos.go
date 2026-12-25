@@ -338,7 +338,11 @@ func (s *Server) attachmentDownload(w http.ResponseWriter, r *http.Request, p st
 			s.notFound(w, r)
 			return
 		}
-		s.fail(w, r, http.StatusConflict, "Ese adjunto no está disponible", err.Error())
+		status, why := http.StatusServiceUnavailable, "Vuelve a intentarlo en un momento."
+		if releases.IsUserError(err) {
+			status, why = http.StatusConflict, err.Error()
+		}
+		s.fail(w, r, status, "Ese adjunto no está disponible", why)
 		return
 	}
 	defer f.Close()

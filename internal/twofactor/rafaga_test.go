@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/audit"
-	"jighub/internal/store"
+	"jighub/internal/dbtest"
 	"jighub/internal/twofactor"
 )
 
@@ -78,10 +78,7 @@ func TestUnaRafagaNoSaltaElBloqueo(t *testing.T) {
 	if invalid != twofactor.MaxAttempts-1 || refused != burst-invalid {
 		t.Fatalf("sin bloqueo pasaron %d y con bloqueo %d", invalid, refused)
 	}
-	rows, err := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 500})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := dbtest.Auditoria(t, e.q, nil, &e.user.ID)
 	evaluated, locks := 0, 0
 	for _, r := range rows {
 		switch r.Action {

@@ -6,7 +6,8 @@ import (
 	"encoding/csv"
 	"io"
 	"strconv"
-	"strings"
+
+	"jighub/internal/hojacsv"
 )
 
 var csvColumns = []string{"project", "detail",
@@ -21,7 +22,7 @@ func WriteCSV(w io.Writer, rows []ProjectSecurity) error {
 		return err
 	}
 	for _, p := range rows {
-		rec := []string{csvText(p.Project), strconv.FormatBool(p.Detail)}
+		rec := []string{hojacsv.Celda(p.Project), strconv.FormatBool(p.Detail)}
 		rec = append(rec, csvCounts(p.Dependencies)...)
 		rec = append(rec, csvBool(p.Checked))
 		rec = append(rec, csvCounts(p.Findings)...)
@@ -31,7 +32,7 @@ func WriteCSV(w io.Writer, rows []ProjectSecurity) error {
 			detecting = strconv.FormatBool(p.Secrets.Detecting)
 		}
 		if p.Policy != nil {
-			present, path, from = strconv.FormatBool(p.Policy.Present), csvText(p.Policy.Path), csvText(p.Policy.From)
+			present, path, from = strconv.FormatBool(p.Policy.Present), hojacsv.Celda(p.Policy.Path), hojacsv.Celda(p.Policy.From)
 		}
 		if err := out.Write(append(rec, csvBool(p.Analyzed), open, held, detecting, present, path, from)); err != nil {
 			return err
@@ -54,12 +55,4 @@ func csvBool(b *bool) string {
 		return ""
 	}
 	return strconv.FormatBool(*b)
-}
-
-// csvText evita que una hoja de cálculo lea un nombre como fórmula.
-func csvText(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
 }

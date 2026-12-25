@@ -47,8 +47,8 @@ type instanceLimitIn struct {
 	PerMinute *int `json:"per_minute"`
 }
 
-// limitsReady pasa a quien administra la instalación; para escribir, además con un token que no sea solo de lectura.
-func (a *API) limitsReady(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+// limitsReady pasa a quien administra la instalación.
+func (a *API) limitsReady(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "limits")
 		return false
@@ -78,13 +78,13 @@ func (a *API) writeInstanceLimits(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) instanceLimits(w http.ResponseWriter, r *http.Request, c caller) {
-	if a.limitsReady(w, r, c, false) {
+	if a.limitsReady(w, r, c) {
 		a.writeInstanceLimits(w, r)
 	}
 }
 
 func (a *API) instanceLimitPut(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.limitsReady(w, r, c, true) {
+	if !a.limitsReady(w, r, c) {
 		return
 	}
 	var in instanceLimitIn
@@ -99,7 +99,7 @@ func (a *API) instanceLimitPut(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (a *API) instanceLimitDelete(w http.ResponseWriter, r *http.Request, c caller) {
-	if a.limitsReady(w, r, c, true) {
+	if a.limitsReady(w, r, c) {
 		a.changeInstanceLimit(w, r, c, nil)
 	}
 }

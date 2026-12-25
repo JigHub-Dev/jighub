@@ -93,7 +93,7 @@ func (a *API) orgPageEdit(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	caller := accounts.Caller{Actor: c.actor, IP: c.ip}
 
-	// Todo se valida antes de escribir nada: o entra todo o nada.
+	// Todo se valida antes de escribir nada. El nombre se guarda aparte, con sus propias comprobaciones; lo demás entra junto.
 	links, err := com.OrgLinks(ctx, org.ID)
 	if err != nil {
 		a.failCommunity(w, err)
@@ -180,35 +180,25 @@ func (a *API) orgPageEdit(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
+	var page community.OrgPageWrite
 	if in.Description != nil || in.Website != nil || in.Links != nil {
-		if err := com.SetOrgAbout(ctx, org.ID, about); err != nil {
-			a.failCommunity(w, err)
-			return
-		}
+		page.About = &about
 	}
 	if in.Location != nil || in.ContactEmail != nil {
-		if err := com.SetOrgContact(ctx, org.ID, contact); err != nil {
-			a.failCommunity(w, err)
-			return
-		}
+		page.Contact = &contact
 	}
 	if in.MemberReadme != nil {
-		if err := com.SetMemberReadme(ctx, org.ID, members); err != nil {
-			a.failCommunity(w, err)
-			return
-		}
+		page.MemberReadme = &members
 	}
 	if in.Readme != nil {
-		if err := a.d.Q.SetOrgProfileReadme(ctx, store.SetOrgProfileReadmeParams{ID: org.ID, ProfileReadme: readme}); err != nil {
-			fail(w, http.StatusInternalServerError, "server_error", "No se pudo guardar la presentación.")
-			return
-		}
+		page.Readme = &readme
 	}
 	if in.Pins != nil {
-		if err := com.SetPins(ctx, community.OrgOwner(org.ID), pins); err != nil {
-			a.failCommunity(w, err)
-			return
-		}
+		page.Pins = &pins
+	}
+	if err := com.SetOrgPage(ctx, org.ID, page); err != nil {
+		a.failCommunity(w, err)
+		return
 	}
 	if in.Description != nil || in.Website != nil || in.Links != nil || in.Readme != nil || in.MemberReadme != nil || in.Pins != nil || in.Location != nil || in.ContactEmail != nil {
 		a.au.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &org.ID, Action: audit.OrgPageUpdated, ResourceKind: "org", ResourceID: org.Slug,

@@ -111,9 +111,3 @@ func basicUser(host string) string {
 	}
 	return "x-access-token"
 }
-
-// NameFromURL propone un nombre de proyecto con el último tramo de la dirección («…/organizacion/proyecto.git» → «proyecto»).
-func NameFromURL(u *url.URL) string {
-	last := u.Path[strings.LastIndex(u.Path, "/")+1:]
-	return Suggest(strings.TrimSuffix(last, ".git"))
-}

@@ -122,7 +122,8 @@ func feedData(typ string, d map[string]any) map[string]any {
 		}
 	}
 	if slices.Contains(swarmFeed, typ) { // identificadores, cifras y valores de listas fijas: nada de lo escrito
-		for _, k := range []string{"id", "agent", "answered_by", "blocked", "issue", "reason", "outcome", "priority", "needs", "tries", "max_tries", "task"} {
+		for _, k := range []string{"id", "agent", "answered_by", "blocked", "issue", "reason", "outcome", "priority", "needs", "tries", "max_tries", "task",
+			"done", "exhausted", "declared_tokens", "max_tokens", "minutes", "max_minutes", "released", "failures"} {
 			if v, ok := d[k]; ok {
 				out[k] = v
 			}

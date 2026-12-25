@@ -108,6 +108,13 @@ func (a *API) questionSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		byID[p.ID] = p
 		ids = append(ids, p.ID)
 	}
+	// El hueco y la cuota, antes de lo que cuesta: SearchQuestions usa el mismo.
+	ctx = codesearch.Enter(ctx)
+	defer codesearch.Leave(ctx)
+	if err := codesearch.Refused(ctx); err != nil {
+		a.failTickets(w, r, err)
+		return
+	}
 	// Ser miembro cuesta varias consultas y a la vista están todos los públicos: se pregunta solo por los que tienen preguntas.
 	asked, err := codesearch.AskedProjects(ctx, a.t.SearchDB, ids)
 	if err != nil {

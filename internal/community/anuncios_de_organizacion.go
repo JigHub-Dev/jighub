@@ -10,11 +10,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/db"
 )
 
 // SetOrgAnnouncements pide o deja de pedir el aviso. Sin seguir a la organización no hace nada; dejar de seguirla lo quita.
 func (s *Service) SetOrgAnnouncements(ctx context.Context, follower, orgID uuid.UUID, on bool) error {
-	_, err := s.pool.Exec(ctx, `UPDATE follows SET announcements = $3 WHERE follower_id = $1 AND followee_org_id = $2`, follower, orgID, on)
+	_, err := db.Joined{Pool: s.pool}.Exec(ctx, `UPDATE follows SET announcements = $3 WHERE follower_id = $1 AND followee_org_id = $2`, follower, orgID, on)
 	return err
 }
 

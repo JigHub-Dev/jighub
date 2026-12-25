@@ -46,7 +46,7 @@ func adminRotarSecreto(ctx context.Context, cfg config.Config, pool *pgxpool.Poo
 			return fmt.Errorf("%s no vale: %w", claveNueva, err)
 		}
 	}
-	vieja, err := secretbox.LoadMasterKey(cfg.SecretKey, cfg.DataDir)
+	vieja, err := secretbox.LoadExistingMasterKey(cfg.SecretKey, cfg.DataDir)
 	if err != nil {
 		return err
 	}

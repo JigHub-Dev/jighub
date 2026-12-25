@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"jighub/internal/averia"
@@ -75,15 +76,28 @@ func servidor(raw string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
+// redExterna y redLocal son una por proceso: así las peticiones reutilizan la conexión.
+var (
+	redExterna = sync.OnceValue(func() *http.Transport {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.MaxResponseHeaderBytes = maxCabeceras
+		return t
+	})
+	redLocal = sync.OnceValue(func() *http.Transport {
+		t := redExterna().Clone()
+		t.Proxy = nil
+		return t
+	})
+)
+
 // clienteHTTP no sigue redirecciones; hacia esta misma máquina no pasa por ningún proxy.
 func clienteHTTP(base string, rt http.RoundTripper) *http.Client {
 	if rt == nil {
-		t := http.DefaultTransport.(*http.Transport).Clone()
-		t.MaxResponseHeaderBytes = maxCabeceras
 		if strings.HasPrefix(base, "http://") {
-			t.Proxy = nil
+			rt = redLocal()
+		} else {
+			rt = redExterna()
 		}
-		rt = t
 	}
 	return &http.Client{Transport: oyeVencimiento{rt}, Timeout: plazo, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

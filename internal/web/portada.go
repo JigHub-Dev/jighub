@@ -36,7 +36,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
 		vm.Jig = append(st[:5:5], st[6]) // instalar, PATH, entrar, traer, carpeta y «land»
 	}
 	// Si no se puede saber, la portada sale sin el enlace.
-	gq := community.GalleryQuery{Only: []uuid.UUID(nil), Sort: community.SortMoving, Limit: 1}
+	gq := community.GalleryQuery{Only: []uuid.UUID(nil), Sort: community.SortMoving, Limit: 1, NoArchived: true}
 	if _, total, err := s.com.Gallery(r.Context(), gq); err != nil {
 		slog.ErrorContext(r.Context(), "portada: proyectos públicos", "error", err)
 	} else {

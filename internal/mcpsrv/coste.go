@@ -35,8 +35,9 @@ type issueCostRow struct {
 	QueueToLand *int64   `json:"seconds_queue_to_land"`
 }
 
-// line son las cifras de un issue en una línea.
-func (r issueCostRow) line() string {
+// line son las cifras de un issue en una línea; los nombres de agente van limpios como el resto del texto ajeno.
+func (r issueCostRow) line(t *text) string {
+	names := func(list []string) string { return t.inline(strings.Join(list, ", "), 600) }
 	took := "sin tiempo desde la cola que conste"
 	if r.QueueToLand != nil {
 		took = "de la cola a entrar " + (time.Duration(*r.QueueToLand) * time.Second).String()
@@ -44,10 +45,10 @@ func (r issueCostRow) line() string {
 	out := fmt.Sprintf("%d tokens declarados; %d cambios entrados (%d revertidos); tomado %d veces (%d terminaron, %d sin éxito, %d relevos, %d retiradas); %s",
 		r.Tokens, r.Changes, r.Reverted, r.Takes, r.Finished, r.Failed, r.Relays, r.Removed, took)
 	if len(r.Agents) > 0 {
-		out += "; agentes: " + strings.Join(r.Agents, ", ")
+		out += "; agentes: " + names(r.Agents)
 	}
 	if len(r.Holders) > 0 {
-		out += "; ahora lo tiene " + strings.Join(r.Holders, ", ")
+		out += "; ahora lo tiene " + names(r.Holders)
 	}
 	return out
 }
@@ -74,21 +75,25 @@ func (s *session) issueCost(ctx context.Context, in issueCostInput) (string, err
 	if err := s.get(ctx, base+"/issues/"+strconv.Itoa(in.Number)+"/cost", &out); err != nil {
 		return "", err
 	}
-	lines := []string{"#" + strconv.Itoa(out.Issue.Number) + " " + oneLine(out.Issue.Title, 200), out.Issue.line()}
-	if len(out.Tasks) > 0 {
-		lines = append(lines, "Con sus "+strconv.Itoa(len(out.Tasks))+" sub-issues, cada cambio una vez: "+out.Total.line())
-		for _, t := range out.Tasks {
-			lines = append(lines, "#"+strconv.Itoa(t.Number)+" "+oneLine(t.Title, 200)+": "+t.line())
+	t := newText(ctx, textInput{})
+	t.foreign(func() {
+		t.line("#%d %s", out.Issue.Number, t.inline(out.Issue.Title, 200))
+		t.line("%s", out.Issue.line(t))
+		if len(out.Tasks) > 0 {
+			t.line("Con sus %d sub-issues, cada cambio una vez: %s", len(out.Tasks), out.Total.line(t))
+			for _, x := range out.Tasks {
+				t.line("#%d %s: %s", x.Number, t.inline(x.Title, 200), x.line(t))
+			}
 		}
-	}
-	lines = append(lines, "Lo que no se sabe:")
+	})
+	t.line("Lo que no se sabe:")
 	for _, u := range out.Unknown {
-		lines = append(lines, "- "+u)
+		t.line("- %s", u)
 	}
 	if out.Truncated {
-		lines = append(lines, "Hay más gasto del que se lee de una vez: las cifras se quedan cortas.")
+		t.line("Hay más gasto del que se lee de una vez: las cifras se quedan cortas.")
 	}
-	return strings.Join(lines, "\n"), nil
+	return t.finish(), nil
 }
 
 func (s *session) issueCostTop(ctx context.Context, base string, days int) (string, error) {
@@ -115,17 +120,22 @@ func (s *session) issueCostTop(ctx context.Context, base string, days int) (stri
 	if err := s.get(ctx, path, &out); err != nil {
 		return "", err
 	}
-	lines := []string{fmt.Sprintf("Últimos %d días: %d tokens declarados, de ellos %d no se pueden atribuir a ningún issue (sin @N, o de un cambio que no enlaza ninguno).",
-		out.Days, out.Declared, out.Unattributed)}
-	for _, x := range out.Data {
-		l := fmt.Sprintf("#%d %s: %d tokens, %d cambios (%d revertidos), %d intentos sin éxito, %d relevos", x.Number, oneLine(x.Title, 200), x.Tokens, x.Changes, x.Reverted, x.Failed, x.Relays)
-		if x.Shared > 0 {
-			l += fmt.Sprintf("; %d cambios son también de otros issues y cuentan entero en cada uno", x.Shared)
-		}
-		lines = append(lines, l)
+	t := newText(ctx, textInput{})
+	t.line("Últimos %d días: %d tokens declarados, de ellos %d no se pueden atribuir a ningún issue (sin @N, o de un cambio que no enlaza ninguno).",
+		out.Days, out.Declared, out.Unattributed)
+	if len(out.Data) > 0 {
+		t.foreign(func() {
+			for _, x := range out.Data {
+				l := fmt.Sprintf("#%d %s: %d tokens, %d cambios (%d revertidos), %d intentos sin éxito, %d relevos", x.Number, t.inline(x.Title, 200), x.Tokens, x.Changes, x.Reverted, x.Failed, x.Relays)
+				if x.Shared > 0 {
+					l += fmt.Sprintf("; %d cambios son también de otros issues y cuentan entero en cada uno", x.Shared)
+				}
+				t.line("%s", l)
+			}
+		})
 	}
 	if out.Truncated {
-		lines = append(lines, "Hay más gasto del que se lee de una vez: las cifras se quedan cortas.")
+		t.line("Hay más gasto del que se lee de una vez: las cifras se quedan cortas.")
 	}
-	return strings.Join(lines, "\n"), nil
+	return t.finish(), nil
 }

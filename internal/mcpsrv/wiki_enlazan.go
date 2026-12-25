@@ -2,7 +2,6 @@ package mcpsrv
 
 import (
 	"context"
-	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -34,7 +33,11 @@ func (s *session) wikiBacklinks(ctx context.Context, in wikiBacklinksInput) (str
 		Total   int `json:"total"`
 		Old     int `json:"outdated"`
 	}
-	if err := s.get(ctx, base+"/pages/"+url.PathEscape(in.Page)+"/backlinks", &out); err != nil {
+	path, err := wikiPagePath(base, in.Page)
+	if err != nil {
+		return "", err
+	}
+	if err := s.get(ctx, path+"/backlinks", &out); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)

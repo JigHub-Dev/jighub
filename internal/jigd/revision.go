@@ -55,8 +55,10 @@ var exactRevert = map[string]bool{"project": true, "tx": true, "motive": true, "
 
 // entersPrincipal dice si la petición mete contenido nuevo en el tronco principal.
 func entersPrincipal(ctx context.Context, op string, args map[string]any) bool {
-	switch op {
-	case "revert": // solo la que no es exacta; la exacta la mira CheckRevert
+	if op == "approve" || !changesTrunk(op, args) {
+		return false
+	}
+	if op == "revert" { // solo la que no es exacta; la exacta la mira CheckRevert
 		exact := true
 		for k := range args {
 			exact = exact && exactRevert[k]
@@ -64,22 +66,8 @@ func entersPrincipal(ctx context.Context, op string, args map[string]any) bool {
 		if exact {
 			return false
 		}
-	case "land":
-		if files, ok := args["files"].([]map[string]any); ok && len(files) == 0 {
-			return false
-		}
-	case "graft":
-	default:
-		return false
 	}
-	if dry, _ := args["dry_run"].(bool); dry {
-		return false
-	}
-	trunk := TrunkOf(ctx)
-	if named, ok := args["trunk"].(string); ok {
-		trunk = named
-	}
-	return trunk == "" || trunk == Principal
+	return trunkAsked(ctx, args) == Principal
 }
 
 // reviewGate corta lo que entraría sin revisión en un proyecto que la exige. Si no se puede saber, no pasa.

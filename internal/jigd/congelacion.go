@@ -38,15 +38,20 @@ func (c *Client) thawed(ctx context.Context, project, trunk, op string) error {
 	return nil
 }
 
-// changesTrunk dice si la petición mete algo en un tronco.
+// changesTrunk dice si la petición mete algo en un tronco. Es la misma regla para las tres puertas: la congelación, los troncos
+// donde puede entrar quien pide (troncos_permiso.go) y la revisión (revision.go).
 func changesTrunk(op string, args map[string]any) bool {
 	switch op {
 	case "land":
-		if files, ok := args["files"].([]map[string]any); ok && len(files) == 0 {
-			return false
-		}
-		if files, ok := args["files"].([]any); ok && len(files) == 0 { // la sonda de actas.go
-			return false
+		switch files := args["files"].(type) {
+		case []map[string]any:
+			if len(files) == 0 {
+				return false
+			}
+		case []any: // la sonda de actas.go
+			if len(files) == 0 {
+				return false
+			}
 		}
 	case "graft", "revert", "approve":
 	default:
@@ -56,18 +61,23 @@ func changesTrunk(op string, args map[string]any) bool {
 	return !dry
 }
 
+// trunkAsked es el tronco al que va la petición: el que nombra o, si no, el de ctx.
+func trunkAsked(ctx context.Context, args map[string]any) string {
+	trunk := TrunkOf(ctx)
+	if named, ok := args["trunk"].(string); ok {
+		trunk = named
+	}
+	if trunk == "" {
+		return Principal
+	}
+	return trunk
+}
+
 // freezeGate niega lo que cambiaría un tronco congelado.
 func (c *Client) freezeGate(ctx context.Context, op string, args map[string]any) error {
 	if !changesTrunk(op, args) {
 		return nil
 	}
 	project, _ := args["project"].(string)
-	trunk := TrunkOf(ctx)
-	if named, ok := args["trunk"].(string); ok {
-		trunk = named
-	}
-	if trunk == "" {
-		trunk = Principal
-	}
-	return c.thawed(ctx, project, trunk, op)
+	return c.thawed(ctx, project, trunkAsked(ctx, args), op)
 }

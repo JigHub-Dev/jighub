@@ -42,7 +42,7 @@ func (s *Service) StreakOf(ctx context.Context, projectID uuid.UUID) (Streak, er
 	return st, nil
 }
 
-// SitemapProject es un proyecto público que pidió aparecer en Explorar, con la fecha de su último cambio.
+// SitemapProject es un proyecto público, con la fecha de su último cambio.
 type SitemapProject struct {
 	Org, Slug string
 	LastMod   time.Time // último @N, o la creación si todavía no hay
@@ -56,13 +56,13 @@ type SitemapDiscussion struct {
 	LastMod   time.Time
 }
 
-// SitemapPerson es una cuenta con perfil público y lands en proyectos públicos listados.
+// SitemapPerson es una cuenta con perfil público y lands en proyectos públicos.
 type SitemapPerson struct {
 	Handle  string
 	LastMod time.Time
 }
 
-// SitemapWiki es una página de wiki visible de un proyecto público y listado.
+// SitemapWiki es una página de wiki visible de un proyecto público.
 type SitemapWiki struct {
 	Org, Slug, Page string
 	LastMod         time.Time
@@ -90,14 +90,14 @@ func ProfileIndexable(created time.Time, lands int) bool {
 	return lands >= ProfileIndexLands || time.Since(created) >= ProfileIndexAge
 }
 
-// SitemapData lista, en orden estable, los proyectos públicos listados, sus discusiones y páginas de wiki visibles y los perfiles
-// públicos con actividad. Se lee cada vez: lo que deja de ser público sale en la siguiente petición. Un proyecto público que no pidió aparecer en Explorar no entra (la regla de «listed» vale también para buscadores).
+// SitemapData lista, en orden estable, los proyectos públicos, sus discusiones y páginas de wiki visibles y los perfiles
+// públicos con actividad. Se lee cada vez: lo que deja de ser público sale en la siguiente petición.
 func (s *Service) SitemapData(ctx context.Context) (Sitemap, error) {
 	var out Sitemap
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.slug, p.slug, coalesce((SELECT max(t.landed_at) FROM trunk_index t WHERE t.project_id = p.id), p.created_at), o.private
 		FROM projects p JOIN organizations o ON o.id = p.org_id
-		WHERE `+listedProject+`
+		WHERE `+publicProject+`
 		ORDER BY o.slug, p.slug LIMIT $1`, sitemapRows)
 	if err != nil {
 		return out, err
@@ -118,7 +118,7 @@ func (s *Service) SitemapData(ctx context.Context) (Sitemap, error) {
 	rows, err = s.pool.Query(ctx, `
 		SELECT o.slug, p.slug, d.number, d.last_activity_at
 		FROM discussions d JOIN projects p ON p.id = d.project_id JOIN organizations o ON o.id = p.org_id
-		WHERE `+listedProject+` AND p.discussions_on AND NOT d.hidden
+		WHERE `+publicProject+` AND p.discussions_on AND NOT d.hidden
 		ORDER BY o.slug, p.slug, d.number LIMIT $1`, sitemapRows)
 	if err != nil {
 		return out, err
@@ -139,7 +139,7 @@ func (s *Service) SitemapData(ctx context.Context) (Sitemap, error) {
 	rows, err = s.pool.Query(ctx, `
 		SELECT o.slug, p.slug, w.slug, w.updated_at
 		FROM wiki_pages w JOIN projects p ON p.id = w.project_id JOIN organizations o ON o.id = p.org_id
-		WHERE `+listedProject+` AND NOT p.wiki_off AND w.deleted_at IS NULL
+		WHERE `+publicProject+` AND NOT p.wiki_off AND w.deleted_at IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = w.comment_id AND m.kind = 'hidden')
 		ORDER BY o.slug, p.slug, w.number LIMIT $1`, sitemapRows)
 	if err != nil {
@@ -165,7 +165,7 @@ func (s *Service) SitemapData(ctx context.Context) (Sitemap, error) {
 		JOIN users a ON a.id = u.id OR a.responsible_user_id = u.id
 		JOIN change_authors ca ON ca.author_id = a.id
 		JOIN trunk_index t ON t.project_id = ca.project_id AND t.tx = ca.tx AND t.kind = 'land'
-		JOIN projects p ON p.id = t.project_id AND `+listedProject+`
+		JOIN projects p ON p.id = t.project_id AND `+publicProject+`
 		WHERE u.disabled_at IS NULL AND u.quarantined_at IS NULL
 		  AND ((u.kind = 'agent' AND u.agent_public
 		    AND NOT EXISTS (SELECT 1 FROM organizations ro WHERE ro.id = u.responsible_org_id AND ro.private))

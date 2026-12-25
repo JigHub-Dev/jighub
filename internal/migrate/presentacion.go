@@ -108,7 +108,7 @@ func (r *runner) presentation(ctx context.Context) {
 		return
 	}
 	set := store.SetProjectPresentationParams{ID: p.ID, Description: p.Description, Homepage: p.Homepage, Topics: p.Topics,
-		Listed: p.Listed, DiscussionsOn: p.DiscussionsOn}
+		DiscussionsOn: p.DiscussionsOn}
 	if set.Topics == nil {
 		set.Topics = []string{}
 	}

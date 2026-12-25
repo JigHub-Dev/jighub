@@ -516,7 +516,7 @@ templ WikiCompareView(vm WikiCompareVM) {
 						<h2>Texto</h2>
 						<p class="ed-cuenta"><span class="ed-mas">+{ strconv.Itoa(vm.Added) }</span> <span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span></p>
 					</header>
-					if vm.Added == 0 && vm.Removed == 0 {
+					if len(vm.Lines) == 0 {
 						<div class="caja-cuerpo"><p class="mut">El texto es el mismo.</p></div>
 					} else {
 						@vbase.DiffView(vm.Lines, "Cambios entre las dos versiones")

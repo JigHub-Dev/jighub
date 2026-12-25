@@ -18,14 +18,10 @@ var (
 	wikiFooterSlugs = []string{"pie-de-pagina", "footer"}
 )
 
-// wikiExtraOf es la primera de slugs que quien mira puede leer. No se enseña sobre sí misma ni oculta, y si falla la lectura
-// falta el adorno, no la página.
-func (s *Server) wikiExtraOf(ctx context.Context, ref vbase.ProjectRef, who wiki.Who, current, prefix string, slugs []string) vtrabajo.WikiExtra {
-	have, err := s.wiki.Slugs(ctx, ref.Project, who)
-	if err != nil {
-		return vtrabajo.WikiExtra{}
-	}
-	slug := wikiExtraSlug(have, slugs)
+// wikiExtraOf es la primera de wanted que está entre have, las direcciones que quien mira puede leer. No se enseña sobre sí
+// misma ni oculta, y si falla la lectura falta el adorno, no la página.
+func (s *Server) wikiExtraOf(ctx context.Context, ref vbase.ProjectRef, who wiki.Who, have []string, current, prefix string, wanted []string) vtrabajo.WikiExtra {
+	slug := wikiExtraSlug(have, wanted)
 	if slug == "" || slug == current {
 		return vtrabajo.WikiExtra{}
 	}
@@ -33,11 +29,7 @@ func (s *Server) wikiExtraOf(ctx context.Context, ref vbase.ProjectRef, who wiki
 	if err != nil || moved != "" || doc.Hidden {
 		return vtrabajo.WikiExtra{}
 	}
-	html, err := s.wikiRender(ctx, ref, who, doc.Body, prefix, false)
-	if err != nil {
-		return vtrabajo.WikiExtra{}
-	}
-	return vtrabajo.WikiExtra{Slug: slug, HTML: html}
+	return vtrabajo.WikiExtra{Slug: slug, HTML: s.wikiPaint(ctx, ref, have, doc.Body, prefix, false)}
 }
 
 // wikiExtraSlug es el primero de wanted que está entre have, que va ordenado.

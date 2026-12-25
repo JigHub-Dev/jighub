@@ -37,7 +37,7 @@ const (
 	discZipThread   = 4 << 20  // un comentarios.jsonl
 	discZipTotal    = 96 << 20 // lo que suman descomprimidos
 	discZipComments = 1000     // comentarios de una discusión
-	discZipNamed    = 20       // discusiones que no entraron y se nombran
+	discZipNamed    = 20       // discusiones que se nombran de las que no entraron, y de las que no entraron enteras
 
 	// ProviderFile marca lo que no viene de un origen con nombre sino de un archivo subido.
 	ProviderFile = "archivo"
@@ -49,7 +49,9 @@ type DiscussionZipResult struct {
 	Comments          int // comentarios y respuestas nuevos
 	Hidden            int // ocultos o borrados en el origen: no vienen
 	Skipped           []wiki.ImportSkipped
-	More              int // las que no entraron y no se nombran
+	More              int                  // las que no entraron y no se nombran
+	Cut               []wiki.ImportSkipped // entraron, pero no enteras
+	MoreCut           int                  // y las que no se nombran
 }
 
 func (r *DiscussionZipResult) skip(title, why string) {
@@ -58,6 +60,16 @@ func (r *DiscussionZipResult) skip(title, why string) {
 		return
 	}
 	r.Skipped = append(r.Skipped, wiki.ImportSkipped{Title: plainLine(title, maxDiscussionTitle), Why: why})
+}
+
+func (r *DiscussionZipResult) trimmed(title string, why []string) {
+	switch {
+	case len(why) == 0:
+	case len(r.Cut) >= discZipNamed:
+		r.MoreCut++
+	default:
+		r.Cut = append(r.Cut, wiki.ImportSkipped{Title: plainLine(title, maxDiscussionTitle), Why: strings.Join(why, "; ")})
+	}
 }
 
 var discZipImports = tope.New(2, 1, 2*time.Second) // cada archivo se tiene entero en memoria
@@ -264,6 +276,9 @@ func (a *discussionArchive) thread(n int, now time.Time) (zipThread, error) {
 		if err := dec.Decode(&c); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
+			if out.t.Cut { // lo que ya no se iba a traer no estropea lo demás
+				break
+			}
 			return out, errors.New("comentarios.jsonl no se puede leer")
 		}
 		if c.Role == "description" {
@@ -277,7 +292,7 @@ func (a *discussionArchive) thread(n int, now time.Time) (zipThread, error) {
 		}
 		if len(comments) == discZipComments {
 			out.t.Cut = true
-			break
+			continue // la descripción puede venir después
 		}
 		comments = append(comments, c)
 	}
@@ -354,12 +369,12 @@ func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Proje
 			res.Existing++
 			continue
 		}
-		body, _, err := run.discussionBody(ctx, th.d)
+		body, cutBody, err := run.discussionBody(ctx, th.d)
 		if err != nil {
 			res.skip(name, "su texto no se puede leer")
 			continue
 		}
-		texts, _, err := run.discussionTexts(th.t.Comments)
+		texts, cutTexts, err := run.discussionTexts(th.t.Comments)
 		if err != nil {
 			res.skip(name, "un comentario no se puede leer")
 			continue
@@ -384,6 +399,17 @@ func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Proje
 		}
 		res.Comments += got.added
 		res.Hidden += th.t.Hidden
+		var cut []string
+		if cutBody {
+			cut = append(cut, "el texto se recortó")
+		}
+		if cutTexts > 0 {
+			cut = append(cut, "comentarios recortados por largos: "+strconv.Itoa(cutTexts))
+		}
+		if th.t.Cut {
+			cut = append(cut, "solo se trajeron los primeros "+strconv.Itoa(discZipComments)+" comentarios")
+		}
+		res.trimmed(name, cut)
 	}
 	return res, nil
 }

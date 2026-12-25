@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"jighub/internal/config"
 	"jighub/internal/netguard"
 )
 
@@ -73,7 +74,7 @@ func CertificadoDe(base string) func(context.Context) (time.Time, error) {
 	}
 	// Los nombres de red interna (.internal, .local) sí se miran: su certificado también vence.
 	host, port := u.Hostname(), u.Port()
-	if ip := net.ParseIP(host); host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && ip.IsLoopback() {
+	if config.HostLocal(host) {
 		return nil
 	}
 	if port == "" {

@@ -23,6 +23,7 @@ type repoLocal struct {
 	raiz, ref, sha string
 	rama           string // la de ref, sin «refs/heads/»
 	principal      string // la rama principal del repositorio; «» si no se sabe
+	ramas          []string
 	comun          string // la carpeta de git que comparten las copias de trabajo
 	desnudo        bool
 	superficial    bool
@@ -109,7 +110,7 @@ func abrirRepo(ctx context.Context, carpeta, rama string, destino ...string) (re
 		return r, uso("No hay confirmaciones que subir: la rama «" + linea(r.rama) + "» no existe o está vacía. Las que hay: " +
 			linea(algunas(lista, 10)) + ". Di cuál: jh subir " + x + " --rama " + citar(lista[0]) + r.repetir)
 	}
-	r.principal = ramaPrincipal(ctx, r.raiz, lista)
+	r.principal, r.ramas = ramaPrincipal(ctx, r.raiz, lista), lista
 	return r, nil
 }
 

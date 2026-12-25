@@ -23,7 +23,7 @@ type Cuenta struct {
 	Usuario, Tipo                      string
 	Administra, Desactivada, Totp      bool
 	Passkeys, Entradas, Sesiones, Keys int64
-	Actividad                          *time.Time // lo último visto: sesión, token, passkey, aplicación (jig, MCP) o entrada
+	Actividad                          *time.Time // lo último visto de ella o de sus agentes (actividad.go)
 }
 
 // MaxDias es el filtro de inactividad más largo que se admite.
@@ -38,13 +38,7 @@ func Listar(ctx context.Context, pool *pgxpool.Pool, f Filtro, ahora time.Time) 
 		(SELECT count(*) FROM identities i WHERE i.user_id = u.id),
 		(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now()),
 		(SELECT count(*) FROM api_tokens k WHERE k.user_id = u.id AND k.revoked_at IS NULL AND k.expires_at > now()),
-		greatest((SELECT max(last_seen_at) FROM sessions s WHERE s.user_id = u.id),
-			(SELECT max(last_used_at) FROM api_tokens k WHERE k.user_id = u.id),
-			(SELECT max(last_used_at) FROM webauthn_credentials w WHERE w.user_id = u.id),
-			-- jig y MCP entran con una aplicación autorizada: sin esto parecerían quietos.
-			(SELECT max(last_used_at) FROM oauth_grants g WHERE g.user_id = u.id),
-			(SELECT max(last_login_at) FROM identities i WHERE i.user_id = u.id),
-			(SELECT max(last_seen_at) FROM known_devices d WHERE d.user_id = u.id))
+		`+actividadDe+`
 		FROM users u
 		WHERE u.deleted_at IS NULL
 			AND (NOT $1 OR u.is_instance_admin)

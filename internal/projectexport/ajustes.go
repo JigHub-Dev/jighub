@@ -15,7 +15,7 @@ const SettingsName = "ajustes.json"
 
 const settingsQuery = `SELECT jsonb_build_object(
 	'proyecto', jsonb_build_object('nombre', p.name, 'direccion', p.slug, 'descripcion', p.description, 'visibilidad', p.visibility,
-		'temas', p.topics, 'web', p.homepage, 'en_el_directorio', p.listed, 'creado', p.created_at, 'archivado', p.archived_at,
+		'temas', p.topics, 'web', p.homepage, 'creado', p.created_at, 'archivado', p.archived_at,
 		'secciones', jsonb_build_object('issues', NOT p.issues_off, 'wiki', NOT p.wiki_off, 'discusiones', p.discussions_on,
 			'wiki_solo_lectura', p.wiki_read_only, 'discusiones_solo_lectura', p.discussions_read_only)),
 	'reglas', (SELECT jsonb_build_object('pide_revision', r.require_review, 'dias_maximos_de_un_token', r.max_token_days)

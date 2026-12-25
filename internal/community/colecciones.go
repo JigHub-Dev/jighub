@@ -77,14 +77,14 @@ type Collection struct {
 	OrgID       *uuid.UUID
 	OrgSlug     string
 	OrgName     string
-	N           int // proyectos que hoy se pueden mostrar (públicos y listados)
+	N           int // proyectos que hoy se pueden mostrar (públicos)
 	Total       int // proyectos guardados, se muestren o no
 	UpdatedAt   time.Time
 }
 
 const collectionSelect = `
 SELECT c.id, c.slug, c.title, c.description, c.org_id, coalesce(o.slug, ''), coalesce(o.name, ''), c.updated_at,
-       (SELECT count(*) FROM collection_items i JOIN projects p ON p.id = i.project_id WHERE i.collection_id = c.id AND ` + listedProject + `),
+       (SELECT count(*) FROM collection_items i JOIN projects p ON p.id = i.project_id WHERE i.collection_id = c.id AND ` + publicProject + `),
        (SELECT count(*) FROM collection_items i WHERE i.collection_id = c.id)
 FROM collections c LEFT JOIN organizations o ON o.id = c.org_id`
 
@@ -121,11 +121,11 @@ func (s *Service) CollectionBySlug(ctx context.Context, slug string) (Collection
 	return c, err
 }
 
-// CollectionProjects son los proyectos de una colección que hoy se pueden mostrar (públicos y listados), en el orden de la lista.
+// CollectionProjects son los proyectos de una colección que hoy se pueden mostrar (públicos), en el orden de la lista.
 func (s *Service) CollectionProjects(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.project_id FROM collection_items i JOIN projects p ON p.id = i.project_id
-		WHERE i.collection_id = $1 AND `+listedProject+` ORDER BY i.position`, id)
+		WHERE i.collection_id = $1 AND `+publicProject+` ORDER BY i.position`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func (s *Service) CollectionRefs(ctx context.Context, id uuid.UUID) ([]string, e
 	return out, rows.Err()
 }
 
-// resolveRefs convierte líneas `org/proyecto` en ids. Cada una debe ser un proyecto público listado en Explorar.
+// resolveRefs convierte líneas `org/proyecto` en ids. Cada una debe ser un proyecto público.
 func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
 	seen := map[uuid.UUID]bool{}
@@ -173,9 +173,9 @@ func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, 
 		var id uuid.UUID
 		err := s.pool.QueryRow(ctx, `
 			SELECT p.id FROM projects p JOIN organizations o ON o.id = p.org_id
-			WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2) AND `+listedProject, org, proj).Scan(&id)
+			WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2) AND `+publicProject, org, proj).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, userError("«" + ref + "» no existe o no es un proyecto público que aparezca en el inicio")
+			return nil, userError("«" + ref + "» no existe o no es un proyecto público")
 		}
 		if err != nil {
 			return nil, err

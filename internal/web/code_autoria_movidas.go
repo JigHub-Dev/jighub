@@ -54,6 +54,9 @@ func (s *Server) followLines(ctx context.Context, vm *vbase.FileVM, p store.Proj
 		vm.Movidas.Note = "Ahora no pudimos seguir el código movido: esas líneas salen a nombre de quien las movió. Recarga para reintentar."
 		return histlineas.MoveResult{}, false
 	}
+	if res.Cut {
+		vm.Movidas.Note = "Seguir el código movido tardó demasiado: lo que faltó sale a nombre de quien lo movió. Recarga en un momento para reintentar."
+	}
 	if !res.Any() {
 		return histlineas.MoveResult{}, false
 	}

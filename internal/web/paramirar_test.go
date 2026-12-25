@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
 
@@ -224,7 +225,7 @@ func TestInboxMentionsFromTheConversationGetTheSameActions(t *testing.T) {
 		t.Fatal("dos menciones")
 	}
 	mk := func(i int) string { return "m" + rows[i].ID.String() }
-	count := func() int64 { n, _ := b.e.q.CountUnreadNotices(b.ctx, &b.u.ID); return n }
+	count := func() int64 { return dbtest.SinLeer(t, b.e.q, b.u.ID) }
 	if page := b.page(t, "?tipo=mencion"); !strings.Contains(page, "Menciones") || !strings.Contains(page, "te mencionó en el cambio @5") {
 		t.Error("las menciones de la conversación filtran como «Menciones»")
 	}

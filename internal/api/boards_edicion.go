@@ -222,7 +222,7 @@ func (a *boardAPI) boardOptionPatch(w http.ResponseWriter, r *http.Request, c ca
 	if !a.decodeBody(w, r, &in) {
 		return
 	}
-	next := boards.OptionInput{Name: cur.Name, Color: cur.Color, Description: cur.Description}
+	next := boards.OptionInput{Name: cur.Name, Color: cur.Color, Description: cur.Description, Closes: in.ClosesIssue}
 	if in.Name != nil {
 		next.Name = *in.Name
 	}
@@ -236,13 +236,6 @@ func (a *boardAPI) boardOptionPatch(w http.ResponseWriter, r *http.Request, c ca
 	if err != nil {
 		a.failBoard(w, err)
 		return
-	}
-	if in.ClosesIssue != nil {
-		if err := a.Boards.SetOptionCloses(r.Context(), b, cur.ID, *in.ClosesIssue); err != nil {
-			a.failBoard(w, err)
-			return
-		}
-		o.ClosesIssue = *in.ClosesIssue
 	}
 	ok(w, optionView(o))
 }

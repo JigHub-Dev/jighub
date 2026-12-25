@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -411,6 +412,21 @@ func (a *API) ownProfilePatch(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	if aboutChanged {
+		// Sobre la cuenta recién leída: lo que no llegó no pisa lo que cambiara mientras tanto.
+		now, err := a.d.Q.GetUser(ctx, u.ID)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
+			return
+		}
+		about = accounts.ProfileInput{DisplayName: now.DisplayName, Bio: now.Bio, Company: now.Company, Location: now.Location}
+		for _, f := range []struct {
+			from *string
+			to   *string
+		}{{in.DisplayName, &about.DisplayName}, {in.Bio, &about.Bio}, {in.Company, &about.Company}, {in.Location, &about.Location}} {
+			if f.from != nil {
+				*f.to = *f.from
+			}
+		}
 		if _, err := a.d.Accounts.UpdateOwnProfile(ctx, accounts.Caller{Actor: c.actor, IP: c.ip}, about); err != nil {
 			a.failAccounts(w, err)
 			return
@@ -430,7 +446,7 @@ func (a *API) ownProfilePatch(w http.ResponseWriter, r *http.Request, c caller) 
 		err = com.SetLinks(ctx, u.ID, links)
 	}
 	if err == nil && in.Hidden != nil {
-		err = a.d.Q.SetUserProfileFlags(ctx, store.SetUserProfileFlagsParams{ID: u.ID, ProfileHidden: *in.Hidden, AgentPublic: u.AgentPublic, DeclaredModel: u.DeclaredModel})
+		err = a.d.Q.SetUserProfileHidden(ctx, store.SetUserProfileHiddenParams{ID: u.ID, ProfileHidden: *in.Hidden})
 	}
 	if err != nil {
 		a.failCommunity(w, err)
@@ -562,6 +578,25 @@ func (a *API) ownListChanges(w http.ResponseWriter, r *http.Request, c caller, c
 	return add, remove, true
 }
 
+// listFits contesta 422 si lo que quedaría en la lista pasa del tope, antes de escribir nada.
+func listFits(w http.ResponseWriter, have, add, remove []uuid.UUID) bool {
+	left := map[uuid.UUID]bool{}
+	for _, id := range have {
+		left[id] = true
+	}
+	for _, id := range remove {
+		delete(left, id)
+	}
+	for _, id := range add {
+		left[id] = true
+	}
+	if len(left) <= community.MaxListItems {
+		return true
+	}
+	invalidProfile(w, "Una lista admite hasta "+strconv.Itoa(community.MaxListItems)+" proyectos.")
+	return false
+}
+
 func (a *API) applyList(ctx context.Context, com *community.Service, l community.ProjectList, add, remove []uuid.UUID) error {
 	for _, id := range remove {
 		if err := com.RemoveFromList(ctx, l, id); err != nil {
@@ -601,6 +636,9 @@ func (a *API) ownListCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if in.Description != nil {
 		desc = *in.Description
+	}
+	if !listFits(w, nil, add, nil) {
+		return
 	}
 	l, err := com.CreateList(r.Context(), community.UserOwner(u.ID), name, desc, in.Private == nil || !*in.Private)
 	if err != nil {
@@ -647,6 +685,16 @@ func (a *API) ownListPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if in.Private != nil {
 		public = !*in.Private
+	}
+	if len(add) > 0 {
+		have, err := com.ListItems(ctx, l.ID)
+		if err != nil {
+			a.failList(w, err)
+			return
+		}
+		if !listFits(w, have, add, remove) {
+			return
+		}
 	}
 	if err = com.UpdateList(ctx, l, name, desc, public); err == nil {
 		err = a.applyList(ctx, com, l, add, remove)

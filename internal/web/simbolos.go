@@ -206,19 +206,12 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.P
 	defer cancel()
 	why := s.symService().Why(dctx, ref.Project, defs)
 	vm.Rows = withUses(e.rows(defs, here), ref, u)
-	var motives []*string
 	for i := range vm.Rows {
 		if why[i] != nil {
 			vm.Rows[i].Why = e.why(*why[i])
-			motives = append(motives, &vm.Rows[i].Why.Motive)
 		}
 	}
-	s.titleMotives(ctx, ref.Project.ID, motives...)
-	whys := make([]*vcodigo.SymWhy, len(vm.Rows))
-	for i := range vm.Rows {
-		whys[i] = vm.Rows[i].Why
-	}
-	s.signWhy(ctx, ref.Project.ID, whys...)
+	s.finishDefWhys(ctx, ref.Project.ID, vm.Rows)
 	q := url.Values{"nombre": {name}, "en": {vbase.At(e.tx)}}
 	if here != "" {
 		q.Set("desde", here)
@@ -319,21 +312,39 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 		}
 		vm.Files = append(vm.Files, fv)
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(vm.Files, func(f *vcodigo.SymRefFileVM) *string {
-		if f.Why == nil {
-			return new(string)
-		}
-		return &f.Why.Motive
-	})...)
-	whys := make([]*vcodigo.SymWhy, len(vm.Files))
-	for i := range vm.Files {
-		whys[i] = vm.Files[i].Why
-	}
-	s.signWhy(ctx, p.ID, whys...)
+	s.finishRefWhys(ctx, p.ID, vm.Files)
 	if refs.Failed && len(vm.Files) == 0 {
 		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
 	}
 	return vm
+}
+
+// finishWhys deja los «por qué» como se enseñan, en principal y en un tronco: el motivo con su título y la firma.
+func (s *Server) finishWhys(ctx context.Context, project uuid.UUID, whys []*vcodigo.SymWhy) {
+	var motives []*string
+	for _, w := range whys {
+		if w != nil {
+			motives = append(motives, &w.Motive)
+		}
+	}
+	s.titleMotives(ctx, project, motives...)
+	s.signWhy(ctx, project, whys...)
+}
+
+func (s *Server) finishDefWhys(ctx context.Context, project uuid.UUID, rows []vcodigo.SymRow) {
+	whys := make([]*vcodigo.SymWhy, len(rows))
+	for i := range rows {
+		whys[i] = rows[i].Why
+	}
+	s.finishWhys(ctx, project, whys)
+}
+
+func (s *Server) finishRefWhys(ctx context.Context, project uuid.UUID, files []vcodigo.SymRefFileVM) {
+	whys := make([]*vcodigo.SymWhy, len(files))
+	for i := range files {
+		whys[i] = files[i].Why
+	}
+	s.finishWhys(ctx, project, whys)
 }
 
 func (e symEnv) why(c symbols.Change) *vcodigo.SymWhy {

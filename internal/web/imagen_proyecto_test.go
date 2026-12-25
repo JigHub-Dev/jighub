@@ -19,7 +19,7 @@ func TestImagenDelProyectoEnCabeceraYTarjeta(t *testing.T) {
 	anon := &env{h: e.h, q: e.q}
 	const card, src, up = "/equipo/jig/tarjeta.png", "/equipo/jig/portada", "/equipo/jig/ajustes/portada"
 
-	setVis(t, e, jig, "public", true)
+	setVis(t, e, jig, "public")
 	generated := anon.get(t, card)
 	isPNG(t, generated)
 	if strings.Contains(body(e.get(t, "/equipo/jig/")), `class="cod-imagen"`) {
@@ -58,7 +58,7 @@ func TestImagenDelProyectoEnCabeceraYTarjeta(t *testing.T) {
 	}
 
 	// Privado: la imagen ni sin cuenta ni con una cuenta que no ve el proyecto, y la tarjeta no existe para nadie.
-	setVis(t, e, jig, "private", false)
+	setVis(t, e, jig, "private")
 	for _, p := range []string{card, src} {
 		if w := anon.get(t, p); w.Code != http.StatusNotFound {
 			t.Errorf("privado sin sesión %s: %d", p, w.Code)
@@ -86,7 +86,7 @@ func TestImagenDelProyectoEnCabeceraYTarjeta(t *testing.T) {
 	}
 
 	// Interno: tampoco sale sin cuenta.
-	setVis(t, e, jig, "internal", false)
+	setVis(t, e, jig, "internal")
 	for _, p := range []string{card, src} {
 		if w := anon.get(t, p); w.Code != http.StatusNotFound {
 			t.Errorf("interno sin sesión %s: %d", p, w.Code)
@@ -95,7 +95,7 @@ func TestImagenDelProyectoEnCabeceraYTarjeta(t *testing.T) {
 
 	// Quitarla la borra y vuelve la generada.
 	e.cookie = owner
-	setVis(t, e, jig, "public", true)
+	setVis(t, e, jig, "public")
 	expect(t, e.cpost(t, up+"/quitar", url.Values{}), http.StatusSeeOther)
 	back := anon.get(t, card)
 	isPNG(t, back)

@@ -238,7 +238,7 @@ templ switchPanel(a *vbase.AdvVM) {
 							if a.Policy.RequiresAcceptedIssue {
 								<span>con issue aceptada</span>
 							}
-							<span>{ "Discusiones de fuera: " + onOff(a.Policy.DiscussionsNonMembers) }</span>
+							<span>{ "Discusiones de fuera: " + onOff(a.Policy.OutsideDiscussions()) }</span>
 							<span>{ "Comentarios de fuera: " + onOff(a.Policy.CommentsNonMembers) }</span>
 						</small>
 					</div>

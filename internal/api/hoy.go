@@ -205,16 +205,21 @@ func (a *API) todayEmail(w http.ResponseWriter, r *http.Request, c caller) {
 			invalid("`hour` y `timezone`: " + err.Error() + ".")
 			return
 		}
-		if err := notify.SetDaySchedule(ctx, a.d.Q, c.actor.ID, sched); err != nil {
-			broken(err)
-			return
-		}
 	}
-	if in.Frequency != "" {
-		if _, err := notify.SetDayFrequency(ctx, a.d.Q, c.actor.ID, in.Frequency); err != nil {
-			broken(err)
-			return
+	if err := a.allOrNothing(ctx, func(q store.Querier) error {
+		if reschedule {
+			if err := notify.SetDaySchedule(ctx, q, c.actor.ID, sched); err != nil {
+				return err
+			}
 		}
+		if in.Frequency == "" {
+			return nil
+		}
+		_, err := notify.SetDayFrequency(ctx, q, c.actor.ID, in.Frequency)
+		return err
+	}); err != nil {
+		broken(err)
+		return
 	}
 	out, err := a.todayEmailState(ctx, c, c.actor.ID)
 	if err != nil {
@@ -392,8 +397,12 @@ func (a *API) today(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, x := range s.Announcements {
 		out.Announcements = append(out.Announcements, todayAnnouncementJSON{Project: x.Project, Number: x.Number, Title: x.Title, PublishedAt: x.At})
 	}
-	if prefs, err := a.d.Q.GetPrefs(ctx, u.ID); err == nil {
+	switch prefs, err := a.d.Q.GetPrefs(ctx, u.ID); {
+	case err == nil:
 		out.EmailFrequency = notify.DayFrequency(prefs.DailySummary, prefs.SummaryWeekly)
+	case !errors.Is(err, pgx.ErrNoRows): // sin fila es «nunca»
+		broken(err)
+		return
 	}
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	for _, x := range s.Agents {

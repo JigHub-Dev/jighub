@@ -32,7 +32,7 @@ func (s *Service) AnnounceExpiredLimits(ctx context.Context, limit int32) (int, 
 			continue
 		}
 		if err != nil {
-			failed = append(failed, err)
+			failed = append(failed, err, s.q.UnclaimExpiredInteractionLimit(context.WithoutCancel(all), r.ID))
 			continue
 		}
 		s.OnLimit(rls.WithOrg(ctx, p.OrgID), p, "", time.Time{})

@@ -65,12 +65,9 @@ func (s *Server) sectionsSave(w http.ResponseWriter, r *http.Request, ref vbase.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	out, err := s.accounts.SetProjectSections(r.Context(), c, ref.Project,
-		r.PostFormValue("issues") == "on", r.PostFormValue("wiki") == "on", r.PostFormValue("discusiones") == "on")
-	if err == nil {
-		_, err = s.accounts.SetProjectReadOnly(r.Context(), c, out,
-			r.PostFormValue("wiki_lectura") == "on", r.PostFormValue("discusiones_lectura") == "on")
-	}
+	_, err := s.accounts.SaveProjectSections(r.Context(), c, ref.Project,
+		r.PostFormValue("issues") == "on", r.PostFormValue("wiki") == "on", r.PostFormValue("discusiones") == "on",
+		r.PostFormValue("wiki_lectura") == "on", r.PostFormValue("discusiones_lectura") == "on")
 	// El permiso lo decide la operación: a quien no puede cambiar no se le manda a una pantalla que tampoco puede ver.
 	to := ref.Base() + "/ajustes/secciones"
 	if !s.authz.Can(r.Context(), c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) {

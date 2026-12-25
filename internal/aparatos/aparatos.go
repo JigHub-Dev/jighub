@@ -44,9 +44,6 @@ const (
 	Token    Kind = "token"      // token de la API, personal o de agente
 )
 
-// Kinds son las clases, en el orden en que se enseñan.
-var Kinds = []Kind{Web, Terminal, Machine, App, Token}
-
 // Label es el nombre de la clase para leerlo.
 func (k Kind) Label() string {
 	switch k {

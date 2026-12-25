@@ -87,7 +87,7 @@ type Meta struct {
 	Type        string // og:type: website | article | profile
 	Image       string // tarjeta social 1200 por 630
 	ImageAlt    string
-	NoIndex     bool // página pública pero no indexable (por ejemplo un proyecto que no pidió aparecer en Explorar)
+	NoIndex     bool // página pública pero no indexable (por ejemplo una búsqueda)
 }
 
 // ---------- auxiliares ----------

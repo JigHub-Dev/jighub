@@ -37,7 +37,7 @@ type CallSource struct {
 	// Complete: el índice cubre todo el árbol, así que «solo hay una definición» se puede afirmar.
 	Complete bool
 	// aliases es lo que un archivo trae por un alias de su tsconfig (alias.go); nil si no se mira.
-	aliases func(ctx context.Context, file string, src []byte) []fromImport
+	aliases func(ctx context.Context, file string, src []byte) ([]fromImport, error)
 }
 
 // CallSource es la de principal en @tx.
@@ -190,6 +190,8 @@ type callFile struct {
 type judger struct {
 	complete bool
 	lookups  int
+	// unread: no se pudo leer lo que algún archivo trae por alias, así que puede faltar quien llama.
+	unread bool
 }
 
 func (f *callFile) from() []fromImport {
@@ -427,9 +429,11 @@ func Calls(ctx context.Context, src CallSource, q CallQuery) (CallGraph, error) 
 		if out.Target != nil {
 			err = j.callees(ctx, src, &out)
 		}
+		out.Partial = out.Partial || j.unread
 		return out, err
 	}
 	err = j.callers(ctx, src, q, &out)
+	out.Partial = out.Partial || j.unread
 	return out, err
 }
 
@@ -450,7 +454,13 @@ func (j *judger) load(ctx context.Context, src CallSource, file string, tx uint6
 	}
 	f := &callFile{path: file, src: data, calls: calls}
 	if src.aliases != nil {
-		f.aliased = func() []fromImport { return src.aliases(ctx, file, data) }
+		f.aliased = func() []fromImport {
+			found, err := src.aliases(ctx, file, data)
+			if err != nil {
+				j.unread = true
+			}
+			return found
+		}
 	}
 	return f, true
 }

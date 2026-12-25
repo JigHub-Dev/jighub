@@ -149,7 +149,7 @@ func (a *API) tokenUsageReport(w http.ResponseWriter, r *http.Request, c caller)
 		}
 	}
 	if err == nil {
-		err = a.d.Q.UpsertTokenUsage(r.Context(), store.UpsertTokenUsageParams{ProjectID: p.ID, AccountID: c.actor.ID, Rows: raw})
+		err = a.d.Q.UpsertTokenUsage(r.Context(), store.UpsertTokenUsageParams{ProjectID: p.ID, AccountID: c.actor.ID, Rows: raw, OnlyUp: !c.actor.IsHuman()})
 	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo guardar el gasto.")

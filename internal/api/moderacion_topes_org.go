@@ -71,20 +71,8 @@ func (a *API) orgOpenCapsSet(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
 		return
 	}
-	caps, err := a.com.Com.OrgOpenCapsOf(ctx, org.ID)
+	caps, err := a.com.Com.ChangeOrgOpenCaps(ctx, org.ID, u, community.OpenCapsChange{Issues: in.Issues, Proposals: in.Proposals, Discussions: in.Discussions})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los topes.")
-		return
-	}
-	for _, f := range []struct {
-		in *int
-		to *int
-	}{{in.Issues, &caps.Issues}, {in.Proposals, &caps.Proposals}, {in.Discussions, &caps.Discussions}} {
-		if f.in != nil {
-			*f.to = *f.in
-		}
-	}
-	if err := a.com.Com.SetOrgOpenCaps(ctx, org.ID, u, caps); err != nil {
 		if community.IsUser(err) {
 			for _, f := range []struct {
 				name string

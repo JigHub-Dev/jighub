@@ -14,4 +14,5 @@ WHERE EXCLUDED.seen_at >= client_versions.seen_at;
 SELECT u.handle, c.client, c.version, c.seen_at
 FROM client_versions c
 JOIN users u ON u.id = c.user_id
+WHERE u.handle = ANY(@handles::text[])
 ORDER BY u.handle, c.client;

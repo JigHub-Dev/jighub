@@ -36,7 +36,7 @@ func (a *API) unreadList(w http.ResponseWriter, r *http.Request, c caller) {
 		a.deny(w, r, c, authz.ProjectRead, "project", p.Slug)
 		return
 	}
-	got, err := visitas.New(a.d.Q).Unread(r.Context(), p.ID, c.actor.ID)
+	got, err := visitas.New(a.d.Q).Unread(r.Context(), p.ID, c.actor.ID, a.discussionModerator(r.Context(), c, p))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer lo nuevo.")
 		return

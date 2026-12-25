@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -83,6 +84,8 @@ type deploymentJSON struct {
 	FinishedAt  time.Time             `json:"finished_at,omitzero"`
 	URL         string                `json:"url"`
 	Events      []deploymentEventJSON `json:"events,omitempty"`
+	// Incomplete: lo que no se pudo leer ahora (los eventos), para no tomarlo por vacío.
+	Incomplete []string `json:"incomplete,omitempty"`
 	// Automatic: lo pidió jighub solo; no lo aprueba quien escribió lo que entra. NoApprover: por qué no queda quien lo apruebe.
 	Automatic  bool   `json:"automatic,omitempty"`
 	NoApprover string `json:"no_approver,omitempty"`
@@ -513,6 +516,8 @@ func (a *API) depDetail(ctx context.Context, base string, p store.Project, d dep
 	j = a.withDecision(ctx, p, d, j)
 	events, err := a.dep.Deployments.Events(ctx, p, d.ID)
 	if err != nil {
+		slog.WarnContext(ctx, "api: eventos de un despliegue", "despliegue", d.ID, "error", err)
+		j.Incomplete = []string{"los eventos"}
 		return j
 	}
 	for _, e := range events {

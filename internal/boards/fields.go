@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/authz"
 	"jighub/internal/papelera"
@@ -195,6 +194,7 @@ type OptionInput struct {
 	Name        string
 	Color       string // seis cifras hexadecimales; vacío reparte la paleta
 	Description string
+	Closes      *bool // solo al cambiarla: si llegar a ella cierra el issue; nil lo deja como está
 }
 
 // FieldInput describe un campo nuevo.
@@ -220,10 +220,7 @@ func validFieldName(n string) bool {
 	return n != "" && len([]rune(n)) <= 40 && !strings.ContainsAny(n, "\":\r\n\t")
 }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
+func isUnique(err error) bool { return store.IsUnique(err) }
 
 // AddField crea un campo propio. Una selección puede nacer con opciones; una iteración nace con sus primeras iteraciones.
 func (s *Service) AddField(ctx context.Context, b Board, in FieldInput) (Field, error) {
@@ -263,6 +260,9 @@ func (s *Service) AddField(ctx context.Context, b Board, in FieldInput) (Field, 
 				continue
 			}
 			opt, err := insertOption(ctx, q, r.ID, i, o)
+			if isUnique(err) {
+				return ErrOptionTaken
+			}
 			if err != nil {
 				return err
 			}
@@ -411,11 +411,29 @@ func (s *Service) UpdateOption(ctx context.Context, b Board, optionID uuid.UUID,
 	if !hexColor.MatchString(color) {
 		return Option{}, ErrColor
 	}
-	r, err := s.q.UpdateBoardOption(ctx, store.UpdateBoardOptionParams{ID: optionID, Name: name, Color: color, Description: strings.TrimSpace(in.Description)})
-	if isUnique(err) {
-		return Option{}, ErrOptionTaken
+	var o Option
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		r, err := q.UpdateBoardOption(ctx, store.UpdateBoardOptionParams{ID: optionID, Name: name, Color: color, Description: strings.TrimSpace(in.Description)})
+		if isUnique(err) {
+			return ErrOptionTaken
+		}
+		if err != nil {
+			return err
+		}
+		o = optionOf(r)
+		if in.Closes == nil {
+			return nil
+		}
+		o.ClosesIssue = *in.Closes
+		return q.SetBoardOptionCloses(ctx, store.SetBoardOptionClosesParams{ID: optionID, ClosesIssue: *in.Closes})
+	})
+	if err != nil {
+		return Option{}, err
 	}
-	return optionOf(r), err
+	if in.Closes != nil {
+		s.touch(ctx, b)
+	}
+	return o, nil
 }
 
 // DeleteOption borra una opción: los ítems que la tenían quedan sin valor en ese campo.

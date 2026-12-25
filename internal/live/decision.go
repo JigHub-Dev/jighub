@@ -132,7 +132,11 @@ func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []a
 		if a.Pending() || a.Decision == nil || time.Since(time.UnixMilli(a.Decision.Time)) > decisionGap {
 			continue
 		}
-		if announced, err := w.Q.HubEventExists(ctx, pendingKey(p, a)); err != nil || !announced {
+		announced, err := w.Q.HubEventExists(ctx, pendingKey(p, a))
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err))
+		}
+		if !announced {
 			continue
 		}
 		if a.State == "approved" {

@@ -1,11 +1,12 @@
 package live
 
 // Lo que entra en un tronco que no es principal: en los de versión, para avisarlo fuera (OnVersionLand); en cualquiera, si está
-// congelado. El principal se sigue por sus eventos (landEvents); de los demás jighub no guarda índice, así que se leen de jig.
-// No se repasa lo anterior a este proceso: tras un reinicio no vuelve a avisar de lo ya avisado.
+// congelado. El principal se sigue por sus eventos (landEvents); de los demás jighub no guarda índice, así que se leen de jig
+// desde lo último avisado (troncos_vistos.go).
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,13 +15,10 @@ import (
 	"jighub/internal/store"
 )
 
-// otherTrunkPage es cuántos cambios de un tronco se miran por pasada.
+// otherTrunkPage es cuántos cambios de un tronco se piden de una vez.
 const otherTrunkPage = 100
 
 func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *projState, trunks []jigd.TrunkInfo) error {
-	if st.otherBorn.IsZero() {
-		st.otherBorn = time.Now()
-	}
 	var since time.Time
 	frozen := false
 	if w.OtherTrunksFrozen != nil && w.OnOtherTrunkLand != nil {
@@ -32,11 +30,16 @@ func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *proj
 	if !frozen && w.OnVersionLand == nil {
 		return nil
 	}
-	if st.otherSeen == nil {
-		st.otherSeen = map[string]uint64{}
+	s, err := w.seenOf(ctx, p, st)
+	if err != nil {
+		return err
 	}
 	for _, t := range trunks {
-		seen := st.otherSeen[t.Name]
+		mark := s.Trunks[t.Name]
+		if mark.Tx > t.Tip {
+			mark.Tx = 0 // otro tronco con el mismo nombre
+		}
+		seen := mark.Tx
 		if t.Origin != nil && seen < 1 {
 			seen = 1 // cada tronco numera lo suyo, y su @1 es el nacimiento
 		}
@@ -44,18 +47,20 @@ func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *proj
 		if t.Name == jigd.Principal || t.IsClosed() || t.Tip <= seen || !frozen && !version {
 			continue
 		}
-		page, err := w.JD.LogQuery(jigd.WithTrunk(ctx, t.Name), p.JigdProject, jigd.LogQuery{Since: strconv.FormatInt(st.otherBorn.UnixMilli(), 10), Limit: otherTrunkPage})
+		from := strconv.FormatInt(s.AtMs, 10)
+		if mark.Tx > 0 {
+			from = "@" + strconv.FormatUint(mark.Tx, 10)
+		}
+		lands, err := w.landsAfter(jigd.WithTrunk(ctx, t.Name), p.JigdProject, from, seen)
 		if err != nil {
 			return err
 		}
 		if err := w.still(ctx, p); err != nil {
 			return err
 		}
-		for i := len(page.Records) - 1; i >= 0; i-- { // del más viejo al más nuevo
-			r := page.Records[i]
-			if r.Tx <= seen || r.IndexKind() != "land" {
-				continue
-			}
+		mark.Tx = t.Tip
+		for _, r := range lands {
+			mark.Tx = max(mark.Tx, r.Tx)
 			if frozen && !r.Time().Before(since) {
 				w.OnOtherTrunkLand(ctx, p, t.Name, r.Tx, r.Agent, r.Time())
 			}
@@ -63,7 +68,34 @@ func (w *Watcher) otherTrunkLands(ctx context.Context, p store.Project, st *proj
 				w.OnVersionLand(ctx, p, t.Name, r)
 			}
 		}
-		st.otherSeen[t.Name] = t.Tip
+		s.mark(t.Name, mark)
 	}
 	return nil
+}
+
+// landsAfter son los lands del tronco de ctx posteriores a seen, del más viejo al más nuevo, en las páginas que hagan falta.
+func (w *Watcher) landsAfter(ctx context.Context, project, since string, seen uint64) ([]jigd.Record, error) {
+	var out []jigd.Record
+	q := jigd.LogQuery{Since: since, Limit: otherTrunkPage}
+	for {
+		page, err := w.JD.LogQuery(ctx, project, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range page.Records {
+			if r.Tx > seen && r.IndexKind() == "land" {
+				out = append(out, r)
+			}
+		}
+		next := page.NextBefore
+		if !page.More || next == nil || *next <= seen+1 || q.Before > 0 && *next >= q.Before {
+			break
+		}
+		q.Before = *next
+		if err := jigd.Turn(ctx); err != nil {
+			return nil, err
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }

@@ -326,7 +326,7 @@ func TestUnirCuandoPaseAPIQuienPuedePedirla(t *testing.T) {
 func TestUnirCuandoPaseAPIBloqueadaOArchivado(t *testing.T) {
 	t.Run("bloqueada", func(t *testing.T) {
 		a := newAutoAPI(t)
-		if err := a.q.BlockProjectUser(context.Background(), store.BlockProjectUserParams{ProjectID: a.pub.ID, UserID: a.diego.ID, Reason: "spam", CreatedBy: &a.ana.ID}); err != nil {
+		if err := a.q.SanctionBlock(context.Background(), store.SanctionBlockParams{ProjectID: a.pub.ID, UserID: a.diego.ID, Reason: "spam", CreatedBy: &a.ana.ID}); err != nil {
 			t.Fatal(err)
 		}
 		if code, o := a.ask(autoBase, a.landTok); code != 422 || !strings.Contains(fmt.Sprint(o), "bloqueada") || a.asked() {
@@ -384,7 +384,7 @@ func TestUnirCuandoPaseAPIPierdeElPermisoAntesDelVerde(t *testing.T) {
 			}
 		},
 		"le bloquean en el proyecto": func(a *autoAPI) {
-			if err := a.q.BlockProjectUser(ctx, store.BlockProjectUserParams{ProjectID: a.pub.ID, UserID: a.diego.ID, Reason: "spam", CreatedBy: &a.ana.ID}); err != nil {
+			if err := a.q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: a.pub.ID, UserID: a.diego.ID, Reason: "spam", CreatedBy: &a.ana.ID}); err != nil {
 				a.t.Fatal(err)
 			}
 		},

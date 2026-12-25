@@ -39,6 +39,15 @@ func (s *Service) SetOptionCloses(ctx context.Context, b Board, optionID uuid.UU
 // Arriving dice, ANTES de cambiar el valor, si raw (id o nombre de opción) lleva el ítem a una columna que cierra: es un issue
 // abierto que quien lo mueve ve y que no está ya en ella.
 func (s *Service) Arriving(ctx context.Context, b Board, readable func(uuid.UUID) bool, itemID, fieldID uuid.UUID, raw string) (Arrival, bool, error) {
+	return s.arriving(ctx, b, readable, itemID, fieldID, raw, false)
+}
+
+// Arrived es Arriving para un ítem recién añadido, que ya tiene el valor puesto.
+func (s *Service) Arrived(ctx context.Context, b Board, readable func(uuid.UUID) bool, itemID, fieldID uuid.UUID, raw string) (Arrival, bool, error) {
+	return s.arriving(ctx, b, readable, itemID, fieldID, raw, true)
+}
+
+func (s *Service) arriving(ctx context.Context, b Board, readable func(uuid.UUID) bool, itemID, fieldID uuid.UUID, raw string, fresh bool) (Arrival, bool, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return Arrival{}, false, nil
@@ -60,6 +69,13 @@ func (s *Service) Arriving(ctx context.Context, b Board, readable func(uuid.UUID
 	d, err := s.Load(ctx, b, readable)
 	if err != nil {
 		return Arrival{}, false, err
+	}
+	if fresh {
+		for _, it := range d.Items {
+			if it.ID == itemID {
+				delete(it.Values, fieldID)
+			}
+		}
 	}
 	a, ok := arrivalIn(d.Items, itemID, fieldID, target)
 	return a, ok, nil

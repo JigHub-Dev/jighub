@@ -498,3 +498,19 @@ func TestSkippedCommentNamesItsIssue(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+// Un texto que no cabe entra recortado, y el resumen dice de qué issue es.
+func TestCutTextsAreSaid(t *testing.T) {
+	long := strings.Repeat("d", conv.MaxBody+100)
+	srv := hostile(t, func(w http.ResponseWriter, r *http.Request, page int) {
+		if !strings.HasSuffix(r.URL.Path, "/notes") {
+			_ = json.NewEncoder(w).Encode([]any{glHostile(3, 1, long)})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(glNotes(page, 1, long))
+	})
+	out := setup(t).run(t, gitlabFrom(srv))
+	if out.Status != issueimport.Done || out.Created != 1 || !strings.Contains(omitted(out), "#3 (descripción)") || !strings.Contains(omitted(out), "#3 (comentarios: 1)") {
+		t.Fatalf("%+v", out)
+	}
+}

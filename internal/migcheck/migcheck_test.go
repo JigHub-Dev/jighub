@@ -131,3 +131,21 @@ func TestMigracionesNuevas(t *testing.T) {
 		}
 	}
 }
+
+// En un proyecto alojado org_id es una columna como otra: borrarla o cambiarla se avisa; añadirla con valor por omisión, no.
+func TestPeligrosConColumnasOrgID(t *testing.T) {
+	for _, c := range []struct {
+		sql  string
+		want int
+	}{
+		{"ALTER TABLE facturas DROP COLUMN org_id;", 1},
+		{"ALTER TABLE facturas ALTER COLUMN org_id TYPE text;", 1},
+		{"DROP TABLE org_id_map;", 1},
+		{"ALTER TABLE facturas ADD COLUMN org_id uuid NOT NULL;", 1},
+		{"ALTER TABLE facturas ADD COLUMN org_id uuid;", 0},
+	} {
+		if got := Suelto().Peligros("m.sql", c.sql); len(got) != c.want {
+			t.Errorf("%s: %v, se esperaban %d avisos", c.sql, got, c.want)
+		}
+	}
+}

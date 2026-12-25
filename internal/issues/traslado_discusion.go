@@ -172,11 +172,6 @@ func (s *Service) TransferDiscussion(ctx context.Context, from conv.Project, num
 	if wider && !in.ConfirmWider {
 		return res, ErrDiscussionWider
 	}
-	// Cada traslado crea otra discusión y deja la anterior: cuenta como una escritura.
-	if err := s.conv.Charge(ctx, actor, to.ID, 0); err != nil {
-		return res, err
-	}
-
 	srcSub := conv.Subject{Project: from, Kind: "discussion", Key: key}
 	rows, err := s.q.ListComments(ctx, store.ListCommentsParams{ProjectID: from.ID, SubjectKind: srcSub.Kind, SubjectKey: srcSub.Key})
 	if err != nil {
@@ -257,6 +252,10 @@ func (s *Service) TransferDiscussion(ctx context.Context, from conv.Project, num
 		}
 		n, err := q.NextDiscussionNumber(ctx, to.ID)
 		if err != nil {
+			return err
+		}
+		// Cada traslado crea otra discusión y deja la anterior: cuenta como una escritura, solo si llega a hacerse.
+		if err := s.conv.ChargeIn(ctx, q, actor, to.ID, conv.WriteComment, 0); err != nil {
 			return err
 		}
 		moved, err := q.InsertDiscussionTransferred(ctx, store.InsertDiscussionTransferredParams{ToProject: to.ID, Number: n, CategoryID: cat.ID, FromID: now.ID})

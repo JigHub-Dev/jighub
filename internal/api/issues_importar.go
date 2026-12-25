@@ -328,7 +328,11 @@ func csvColumnNames(f *issueimport.CSVFile, m issueimport.CSVMapping) map[string
 func sourceCSV(w http.ResponseWriter, r *http.Request, in issueSourceIn) (file *issueimport.CSVFile, m issueimport.CSVMapping, free func(), good bool) {
 	var data []byte
 	if in.File != nil {
-		data, _ = base64.StdEncoding.DecodeString(in.File.Content)
+		var err error
+		if data, err = base64.StdEncoding.DecodeString(in.File.Content); err != nil {
+			fail(w, http.StatusBadRequest, "invalid_request", "`file.content` no es base64 válido.")
+			return nil, m, nil, false
+		}
 	}
 	if len(data) == 0 {
 		fail(w, http.StatusBadRequest, "invalid_request", "Falta el archivo: `file.name` y `file.content` (en base64).")

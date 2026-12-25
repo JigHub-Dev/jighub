@@ -68,16 +68,19 @@ func (c Config) validateCloud() error {
 	return fmt.Errorf("JIGHUB_MODE=cloud no puede arrancar:\n%w", errors.Join(errs...))
 }
 
+// HostLocal dice si ese nombre o IP (sin puerto ni corchetes) es la propia máquina: localhost y *.localhost, con las mayúsculas
+// que sean y con o sin punto final, las IP de loopback y las no especificadas (0.0.0.0, ::).
+func HostLocal(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
 // loopbackURL dice si la dirección es de la propia máquina.
 func loopbackURL(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	h := u.Hostname()
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
+	return err == nil && HostLocal(u.Hostname())
 }

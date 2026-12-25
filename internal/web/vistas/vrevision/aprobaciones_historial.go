@@ -74,8 +74,7 @@ type AprobHistoryVM struct {
 	Hist      AprobHistPage
 	Outsider  bool
 	Trunks    []string // los troncos que no son principal, abiertos y cerrados
-	States    []struct{ Key, Label string }
-	Base      string // /{org}/{proj}/aprobaciones/historial
+	Base      string   // /{org}/{proj}/aprobaciones/historial
 	NextHref  string
 	FirstHref string // vuelve a la primera página con los mismos filtros; vacío si ya está en ella
 }

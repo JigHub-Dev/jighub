@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
@@ -47,15 +49,24 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 	if len(raw) <= 200 && (strings.HasPrefix(raw, PrefixAccess) || strings.HasPrefix(raw, PrefixRefresh)) {
 		row, err := s.q.GetOAuthTokenByHash(ctx, secret.Hash(raw))
 		if err == nil && row.AppID == app.ID {
+			// Suelta de la petición y, para la familia, en una transacción: la revocación y su línea de auditoría no quedan a medias.
+			dctx, cancel := audit.Detach(ctx)
+			defer cancel()
+			var runner uuid.UUID
 			if row.Kind == "refresh" {
-				// Sin transacción: la revocación y su línea de auditoría no quedan a medias porque se corte la petición.
-				dctx, cancel := audit.Detach(ctx)
-				runner := s.revokeFamily(dctx, s.q, row.GrantID, "revocada por la aplicación", ip, false)
-				cancel()
-				s.notifyRunner(ctx, runner, "cerrada desde la máquina")
+				err = s.tx(dctx, func(q *store.Queries) (err error) {
+					runner, err = s.revokeFamily(dctx, q, row.GrantID, "revocada por la aplicación", ip, false)
+					return err
+				})
 			} else {
-				_ = s.q.RevokeOAuthToken(ctx, row.TokenID)
+				err = s.q.RevokeOAuthToken(dctx, row.TokenID)
 			}
+			if err != nil {
+				slog.ErrorContext(ctx, "oauth: no se pudo revocar", "autorización", row.GrantID, "error", err)
+				writeError(w, serverErr())
+				return
+			}
+			s.notifyRunner(ctx, runner, "cerrada desde la máquina")
 			s.au.Log(ctx, audit.Event{OrgID: app.OwnerOrgID, ActorID: row.UserID, ActorKind: "person", Action: audit.OAuthTokenRevoked, ResourceKind: "oauth_grant",
 				ResourceID: row.GrantID.String(), IP: ip, Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "clase": row.Kind, "familia": row.Kind == "refresh"}})
 		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -212,26 +223,42 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	if validWebURL(homepage) != nil {
 		homepage = ""
 	}
-	if n, err := s.q.CountRecentDynamicOAuthApps(ctx, tope.OriginKey(ip)); err != nil {
-		writeError(w, serverErr())
-		return
-	} else if int(n) >= s.DynamicPerHour {
-		w.Header().Set("Retry-After", "3600")
-		writeError(w, oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d registros de clientes por hora desde esta dirección; espera una hora", s.DynamicPerHour)))
-		return
-	}
-	_ = s.q.PruneDynamicOAuthApps(ctx)
-	if n, err := s.q.CountDynamicOAuthApps(ctx); err != nil {
-		writeError(w, serverErr())
-		return
-	} else if int(n) >= s.DynamicMax {
-		writeError(w, oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "el registro dinámico está lleno; inténtalo más tarde"))
-		return
-	}
-	app, err := s.q.CreateOAuthApp(ctx, store.CreateOAuthAppParams{ClientID: newClientID(), Name: name, HomepageUrl: homepage, Dynamic: true, RegisteredIp: ip,
-		RedirectUris: uris, Scopes: scopes})
+	var app store.OauthApp
+	var refused *Error
+	err := s.tx(ctx, func(q *store.Queries) error {
+		// Un solo cerrojo para todos los registros: los dos topes se cuentan y se llenan sin nadie en medio.
+		if err := q.LockOAuthQuota(ctx, "registro-dinamico"); err != nil {
+			return err
+		}
+		if n, err := q.CountRecentDynamicOAuthApps(ctx, tope.OriginKey(ip)); err != nil {
+			return err
+		} else if int(n) >= s.DynamicPerHour {
+			refused = oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d registros de clientes por hora desde esta dirección; espera una hora", s.DynamicPerHour))
+			return nil
+		}
+		if err := q.PruneDynamicOAuthApps(ctx); err != nil {
+			return err
+		}
+		if n, err := q.CountDynamicOAuthApps(ctx); err != nil {
+			return err
+		} else if int(n) >= s.DynamicMax {
+			refused = oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "el registro dinámico está lleno; inténtalo más tarde")
+			return nil
+		}
+		var err error
+		app, err = q.CreateOAuthApp(ctx, store.CreateOAuthAppParams{ClientID: newClientID(), Name: name, HomepageUrl: homepage, Dynamic: true, RegisteredIp: ip,
+			RedirectUris: uris, Scopes: scopes})
+		return err
+	})
 	if err != nil {
 		writeError(w, serverErr())
+		return
+	}
+	if refused != nil {
+		if refused.Status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "3600")
+		}
+		writeError(w, refused)
 		return
 	}
 	s.au.Log(ctx, audit.Event{Action: audit.OAuthAppRegistered, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: ip,

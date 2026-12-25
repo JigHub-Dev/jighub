@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jighub/internal/auth"
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
 
@@ -16,13 +17,13 @@ import (
 func TestComunidadAnonimoYPerfiles(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	// Un proyecto público que pide aparecer en Explorar.
+	// Un proyecto público.
 	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
 	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', listed=true, description='Control de versiones para agentes', topics='{agentes,jig}' WHERE id=$1`, p.ID); err != nil {
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', description='Control de versiones para agentes', topics='{agentes,jig}' WHERE id=$1`, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Sin cuenta, con la instalación ya estrenada: el inicio enseña lo público.
@@ -78,15 +79,15 @@ func TestComunidadAnonimoYPerfiles(t *testing.T) {
 		t.Errorf("estrellas = %d", n)
 	}
 	// Solo los dueños mueven la presentación y los temas se validan.
-	expect(t, e.cpost(t, "/equipo/jig/ajustes/presentacion", url.Values{"descripcion": {"Nueva"}, "temas": {"con ñ"}, "listar": {"on"}}), 303)
+	expect(t, e.cpost(t, "/equipo/jig/ajustes/presentacion", url.Values{"descripcion": {"Nueva"}, "temas": {"con ñ"}}), 303)
 	if p2, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"}); p2.Description != "Control de versiones para agentes" {
 		t.Errorf("un tema inválido no guarda nada: %q", p2.Description)
 	}
-	expect(t, e.cpost(t, "/equipo/jig/ajustes/presentacion", url.Values{"descripcion": {"Nueva"}, "temas": {"a-b, jig"}, "listar": {"on"}, "discusiones": {"on"}}), 303)
-	if p2, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"}); p2.Description != "Nueva" || len(p2.Topics) != 2 || !p2.Listed {
+	expect(t, e.cpost(t, "/equipo/jig/ajustes/presentacion", url.Values{"descripcion": {"Nueva"}, "temas": {"a-b, jig"}, "discusiones": {"on"}}), 303)
+	if p2, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"}); p2.Description != "Nueva" || len(p2.Topics) != 2 {
 		t.Errorf("presentación guardada: %+v", p2)
 	}
-	expect(t, e.get(t, "/equipo/jig/ajustes/presentacion"), 200, "Presentación", "Aparecer en el inicio")
+	expect(t, e.get(t, "/equipo/jig/ajustes/presentacion"), 200, "Presentación")
 	_ = auth.CookieName
 }
 
@@ -127,7 +128,7 @@ func TestComunidadDiscusionesModeracionYDerivados(t *testing.T) {
 	if w := e.cpost(t, "/equipo/jig/discusiones/1/reportar", url.Values{"motivo": {"spam"}}); w.Code != 303 {
 		t.Fatalf("reportar lo propio: %d", w.Code)
 	}
-	if n, _ := e.q.CountOpenReportsOfProject(ctx, &p.ID); n != 0 {
+	if n := dbtest.ReportesAbiertos(t, e.q, p.ID); n != 0 {
 		t.Errorf("no se puede reportar lo propio: %d reportes", n)
 	}
 	beto, _ := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
@@ -137,7 +138,7 @@ func TestComunidadDiscusionesModeracionYDerivados(t *testing.T) {
 	rep := &env{srv: e.srv, h: e.h, q: e.q, service: e.service, pl: e.pl}
 	rep.sessionFor(t, beto.ID)
 	expect(t, rep.cpost(t, "/equipo/jig/discusiones/1/reportar", url.Values{"motivo": {"spam"}}), 303)
-	if n, _ := e.q.CountOpenReportsOfProject(ctx, &p.ID); n != 0 {
+	if n := dbtest.ReportesAbiertos(t, e.q, p.ID); n != 0 {
 		t.Errorf("un reporte contra quien mantiene no le llega a ella: %d en la cola del proyecto", n)
 	}
 	if w := rep.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Oferta"}, "texto": {"Compra aquí."}}); w.Header().Get("Location") != "/equipo/jig/discusiones/2" {
@@ -147,7 +148,7 @@ func TestComunidadDiscusionesModeracionYDerivados(t *testing.T) {
 	tercera := &env{srv: e.srv, h: e.h, q: e.q, service: e.service, pl: e.pl}
 	tercera.sessionFor(t, carla.ID)
 	expect(t, tercera.cpost(t, "/equipo/jig/discusiones/2/reportar", url.Values{"motivo": {"spam"}, "detalle": {"publicidad"}}), 303)
-	if n, _ := e.q.CountOpenReportsOfProject(ctx, &p.ID); n != 1 {
+	if n := dbtest.ReportesAbiertos(t, e.q, p.ID); n != 1 {
 		t.Fatalf("reportes abiertos = %d", n)
 	}
 	expect(t, e.get(t, "/equipo/jig/moderacion"), 200, "Moderación de jig", "publicidad", "Spam o ruido")

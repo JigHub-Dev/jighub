@@ -21,10 +21,10 @@ func TestForYouSuggestsFromWhatIsFollowedAndSaysWhy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exec(`UPDATE projects SET topics = $2, listed = true WHERE id = $1`, p.ID, append([]string{}, topics...))
+		exec(`UPDATE projects SET topics = $2 WHERE id = $1`, p.ID, append([]string{}, topics...))
 		return p
 	}
-	exec(`UPDATE projects SET topics = ARRAY['compiladores'], listed = true WHERE id = $1`, e.proj.ID)
+	exec(`UPDATE projects SET topics = ARRAY['compiladores'] WHERE id = $1`, e.proj.ID)
 	byTopic := project("por-tema", "public", "agentes")
 	byStar := project("por-estrella", "public")
 	shared := project("afin", "public", "compiladores")

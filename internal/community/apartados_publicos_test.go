@@ -18,7 +18,7 @@ func TestLoApartadoNoSaleAunqueSigaPublico(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{"apartado"}, Listed: true, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{"apartado"}, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -45,7 +45,12 @@ func TestLoApartadoNoSaleAunqueSigaPublico(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got["mapa del sitio"] = len(sm.Projects)
+		got["mapa del sitio"] = 0
+		for _, x := range sm.Projects {
+			if x.Slug == p.Slug || x.Slug == fork.Slug { // «herramientas», de newEnv, no cambia de estado
+				got["mapa del sitio"]++
+			}
+		}
 		found, err := e.svc.SearchTopics(e.ctx, "apartado", 10)
 		if err != nil {
 			t.Fatal(err)

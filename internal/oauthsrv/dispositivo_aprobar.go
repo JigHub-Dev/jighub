@@ -362,6 +362,13 @@ func (s *Service) DenyDevice(ctx context.Context, c accounts.Caller, code string
 		return err
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
+		// Con la petición tomada, como al aprobar: de las dos decisiones a la vez solo vale la primera.
+		if _, err := q.LockPendingDeviceCode(ctx, req.id); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNoSuchCode
+			}
+			return err
+		}
 		if err := q.DecideDeviceCode(ctx, store.DecideDeviceCodeParams{ID: req.id, State: "denied", DecidedBy: &c.Actor.ID}); err != nil {
 			return err
 		}

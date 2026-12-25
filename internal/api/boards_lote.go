@@ -3,8 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/authz"
 	"jighub/internal/boards"
 )
@@ -58,14 +56,15 @@ func (a *boardAPI) boardItemsBulk(w http.ResponseWriter, r *http.Request, c call
 	if st, agent := w.(*boardStatus); agent && in.DryRun {
 		st.dry = true // un simulacro no es un cambio: no se audita (boards_edicion.go)
 	}
-	ids := make([]uuid.UUID, 0, len(in.Items))
-	for _, v := range in.Items {
-		id, err := a.itemByRef(r.Context(), c, b, v)
-		if err != nil {
-			a.failBoard(w, err)
-			return
-		}
-		ids = append(ids, id)
+	if len(in.Items) > boards.MaxBulk { // antes de resolver ninguna referencia
+		a.failBoard(w, boards.ErrBulkMax)
+		return
+	}
+	// Lo que no se encuentra va como uuid.Nil: no se cambia ni se cuenta, y no detiene a los demás.
+	ids, err := a.itemRefs(r.Context(), c, b, in.Items)
+	if err != nil {
+		a.failBoard(w, err)
+		return
 	}
 	res, err := a.Boards.BulkEdit(r.Context(), b, a.Access, c.actor, a.boardActor(c), ids, boards.BulkChange{Do: in.Action, Field: in.Field, Value: in.Value, DryRun: in.DryRun})
 	if err != nil {

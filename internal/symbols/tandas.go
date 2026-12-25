@@ -8,6 +8,8 @@ import (
 	"path"
 	"time"
 
+	"jighub/internal/ajeno"
+	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
@@ -25,14 +27,17 @@ type lote struct {
 	tx       uint64
 	deadline time.Time
 	carpetas map[string]map[string]jigd.TreeEntry
+	// sinAnalizar son los que no se pudieron analizar: quedan pendientes y no se repiten en esta pasada.
+	sinAnalizar map[string]bool
 }
 
 func (s *Service) nuevoLote(p store.Project, tx uint64, deadline time.Time) *lote {
-	return &lote{s: s, p: p, tx: tx, deadline: deadline, carpetas: map[string]map[string]jigd.TreeEntry{}}
+	return &lote{s: s, p: p, tx: tx, deadline: deadline, carpetas: map[string]map[string]jigd.TreeEntry{},
+		sinAnalizar: map[string]bool{}}
 }
 
 func (l *lote) acabado(ctx context.Context) bool {
-	return ctx.Err() != nil || time.Now().After(l.deadline)
+	return ctx.Err() != nil || time.Now().After(l.deadline) || authz.DiskFull() // con el disco lleno no se guarda nada
 }
 
 // entrada es lo que `tree` dice de un archivo en @tx.
@@ -63,11 +68,7 @@ func (l *lote) entrada(ctx context.Context, file string) (jigd.TreeEntry, bool, 
 
 // definitivo dice si jig contestó que no puede y repetir daría lo mismo (no que esté ocupado ni un fallo de conexión).
 func definitivo(err error) bool {
-	if _, limited := jigd.Limited(err); limited {
-		return false
-	}
-	var je *jigd.Error
-	return errors.As(err, &je) || errors.Is(err, os.ErrNotExist)
+	return fileFault(err) || errors.Is(err, os.ErrNotExist)
 }
 
 // uno indexa una versión leyéndola sola: lo que no se pudo pedir por tandas.
@@ -79,9 +80,23 @@ func (l *lote) uno(ctx context.Context, f MissingFile) error {
 func (l *lote) indexar(ctx context.Context, files []MissingFile) (done int, err error) {
 	var want []MissingFile
 	var hashes []string
+	apuntar := func(f MissingFile, err error) error {
+		switch {
+		case errors.Is(err, ajeno.ErrNoAnalizado):
+			l.sinAnalizar[f.Path] = true
+		case err != nil:
+			return err
+		default:
+			done++
+		}
+		return nil
+	}
 	for _, f := range files {
 		if l.acabado(ctx) {
 			return done, nil
+		}
+		if l.sinAnalizar[f.Path] {
+			continue
 		}
 		if f.Size > MaxBytes {
 			if err := l.s.markSkipped(ctx, l.p, f.Path, f.Tx, "grande"); err != nil {
@@ -95,10 +110,9 @@ func (l *lote) indexar(ctx context.Context, files []MissingFile) (done int, err 
 			return done, err
 		}
 		if !found || e.Kind != "file" || e.Hash == nil {
-			if err := l.uno(ctx, f); err != nil {
+			if err := apuntar(f, l.uno(ctx, f)); err != nil {
 				return done, err
 			}
-			done++
 			continue
 		}
 		want, hashes = append(want, f), append(hashes, *e.Hash)
@@ -110,23 +124,22 @@ func (l *lote) indexar(ctx context.Context, files []MissingFile) (done int, err 
 			return done, err
 		}
 		for i, f := range want[:k] {
+			if authz.DiskFull() {
+				return done, nil
+			}
 			b, ok := data[hashes[i]]
+			var fail error
 			switch {
 			case err != nil || !ok: // uno de la tanda no se puede leer: de uno en uno se aparta solo ese
-				err := l.uno(ctx, f)
-				if err != nil {
-					return done, err
-				}
+				fail = l.uno(ctx, f)
 			case bytes.IndexByte(b, 0) >= 0:
-				if err := l.s.markSkipped(ctx, l.p, f.Path, f.Tx, "ilegible"); err != nil {
-					return done, err
-				}
+				fail = l.s.markSkipped(ctx, l.p, f.Path, f.Tx, "ilegible")
 			default:
-				if err := l.s.IndexContent(ctx, l.p, f.Path, f.Tx, b); err != nil {
-					return done, err
-				}
+				fail = l.s.IndexContent(ctx, l.p, f.Path, f.Tx, b)
 			}
-			done++
+			if err := apuntar(f, fail); err != nil {
+				return done, err
+			}
 		}
 		want, hashes = want[k:], hashes[k:]
 	}

@@ -5,6 +5,7 @@ import (
 	"jighub/internal/webhooks"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -13,7 +14,6 @@ type HookRow struct {
 	webhooks.Hook
 	Href      string
 	EventText string
-	Last      string // estado de la última entrega: delivered | failed | ""
 }
 
 // DeliveryRow es una entrega para pintar.
@@ -36,10 +36,10 @@ type WebhooksVM struct {
 	Next    string // cursor de «Más antiguas»
 	Secret  string // solo justo tras crear o rotar
 	Types   []webhooks.Type
-	Chat    []string // eventos por defecto de los formatos de chat
 	Max     int
-	NowText string
 	Private bool // esta instalación entrega también a http y a redes privadas
+	// HistoryDays es el plazo del historial de entregas; 0, no se pudo leer.
+	HistoryDays int
 	// DailyHour y DailyZone rellenan el formulario del parte diario.
 	DailyHour int
 	DailyZone string
@@ -67,6 +67,17 @@ func hookScopeKey(events []string) string {
 }
 
 func hasEvent(events []string, name string) bool { return webhooks.Matches(events, name) }
+
+// historyText dice cuánto se guarda el historial de entregas.
+func historyText(days int) string {
+	switch {
+	case days <= 0:
+		return "Se guardan el tiempo que fije la instalación."
+	case days == 1:
+		return "Se guardan 1 día."
+	}
+	return "Se guardan " + strconv.Itoa(days) + " días."
+}
 
 // headerLines pinta unas cabeceras, una por línea y en orden.
 func headerLines(h map[string]string) string {

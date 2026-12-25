@@ -31,7 +31,8 @@
 //
 // Lo que For comprueba: la definición es la de `@N` de la ejecución (B la vuelve a cargar con Load), la tarea nombra los
 // secretos, un administrador aceptó ESA huella, la máquina es del proyecto, no está revocada y está autorizada para
-// secretos, y todos los secretos nombrados existen; deja la línea de auditoría `task.secrets.delivered`. Lo que comprueba B
+// secretos, y todos los secretos nombrados existen. B deja la línea de auditoría `task.secrets.delivered` junto con lo
+// entregado. Lo que comprueba B
 // ANTES de llamar: la máquina demostró su clave (DPoP sobre el buzón), es la que jig dice que tiene el trabajo
 // (job_status) y a esa ejecución no se le habían entregado ya (una sola vez).
 //

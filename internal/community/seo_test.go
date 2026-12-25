@@ -36,22 +36,21 @@ func TestStreakOfRachaDeVerdeEIncidente(t *testing.T) {
 	}
 }
 
-func TestSitemapDataSoloPublicoYListado(t *testing.T) {
+func TestSitemapDataSoloPublico(t *testing.T) {
 	e := newEnv(t)
-	mk := func(slug, vis string, listed bool) store.Project {
+	mk := func(slug, vis string) store.Project {
 		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: vis})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{}, Listed: listed, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{}, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
-	pub := mk("abierto", "public", true)
-	mk("sin-listar", "public", false)
-	mk("reservado", "private", true)
-	mk("interno", "internal", true)
+	pub := mk("abierto", "public")
+	mk("reservado", "private")
+	mk("interno", "internal")
 	e.land(t, pub, 1, "robot-ana", "ana", "t", 5*time.Hour)
 	e.land(t, pub, 2, "robot-ana", "ana", "t", 2*time.Hour)
 
@@ -63,9 +62,9 @@ func TestSitemapDataSoloPublicoYListado(t *testing.T) {
 	for _, p := range sm.Projects {
 		slugs = append(slugs, p.Slug)
 	}
-	// «herramientas» (de newEnv) es público pero no pidió aparecer.
-	if len(slugs) != 1 || slugs[0] != "abierto" {
-		t.Fatalf("solo entran los públicos y listados: %v", slugs)
+	// «herramientas» (de newEnv) también es público.
+	if len(slugs) != 2 || slugs[0] != "abierto" || slugs[1] != "herramientas" {
+		t.Fatalf("solo entran los públicos: %v", slugs)
 	}
 	if d := time.Since(sm.Projects[0].LastMod); d < time.Hour+55*time.Minute || d > 2*time.Hour+5*time.Minute {
 		t.Errorf("lastmod es el último @N (hace ~2 h): %v", d)

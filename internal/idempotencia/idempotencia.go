@@ -51,7 +51,7 @@ type Store struct {
 // Prior es lo que ya había con una clave.
 type Prior struct {
 	Query []byte
-	Body  []byte // huella del cuerpo; nil: la petición en curso todavía lo está leyendo
+	Body  []byte // huella del cuerpo; nil: la petición en curso todavía lo está leyendo, o terminó sin recibirlo entero
 	Done  bool
 	// Lost: se hizo, pero su respuesta no se puede devolver (demasiado grande, o cifrada con una clave que ya no está).
 	Lost     bool
@@ -72,7 +72,7 @@ func aad(id string) string { return "idempotencia:" + id }
 func (s Store) Begin(ctx context.Context, k Kind, id string, account uuid.UUID, query, body []byte, lease time.Duration) (claim uuid.UUID, prior *Prior, err error) {
 	claim = uuid.New()
 	for range 2 { // la fila que estorbaba puede soltarse entre una consulta y otra
-		tag, err := s.DB.Exec(ctx, `INSERT INTO api_idempotency_keys AS k (id, kind, account, claim, query_hash, body_hash, expires_at)
+		rows, err := s.reserve(ctx, account, `INSERT INTO api_idempotency_keys AS k (id, kind, account, claim, query_hash, body_hash, expires_at)
 			SELECT $1::text, $2::text, $3::uuid, $4::uuid, $5::bytea, $6::bytea, now() + make_interval(secs => $7::float8)
 			WHERE (SELECT count(*) FROM api_idempotency_keys
 			       WHERE account = $3::uuid AND kind = $2::text AND status IS NULL AND expires_at > now()) < $8::bigint
@@ -84,7 +84,7 @@ func (s Store) Begin(ctx context.Context, k Kind, id string, account uuid.UUID, 
 		if err != nil {
 			return uuid.Nil, nil, err
 		}
-		if tag.RowsAffected() == 1 {
+		if rows == 1 {
 			return claim, nil, nil
 		}
 		prior, err = s.find(ctx, id)
@@ -93,6 +93,32 @@ func (s Store) Begin(ctx context.Context, k Kind, id string, account uuid.UUID, 
 		}
 	}
 	return uuid.Nil, nil, ErrFull
+}
+
+// reserve corre la inserción de una reserva y devuelve cuántas filas puso. Las de una misma cuenta van de una en una: la
+// cuenta de envíos en curso y la inserción van tras un cerrojo, así dos a la vez no ocupan el mismo hueco.
+func (s Store) reserve(ctx context.Context, account uuid.UUID, insert string, args ...any) (int64, error) {
+	pool, ok := s.DB.(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		tag, err := s.DB.Exec(ctx, insert, args...)
+		return tag.RowsAffected(), err
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('jighub:idempotencia:' || current_schema() || ':' || $1::uuid::text, 0))`,
+		account); err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, insert, args...)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), tx.Commit(ctx)
 }
 
 func (s Store) find(ctx context.Context, id string) (*Prior, error) {

@@ -58,6 +58,8 @@ type exposedJSON struct {
 
 type exposedListJSON struct {
 	Exposed []exposedJSON `json:"exposed"`
+	// Truncated: hay más de los que salen; al anular estos salen los demás.
+	Truncated bool `json:"truncated"`
 }
 
 func init() {
@@ -124,12 +126,12 @@ func (a *API) exposedList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !a.exposedViewer(w, r, c) {
 		return
 	}
-	found, err := a.d.Tokens.Exposed(r.Context(), c.actor)
+	found, truncated, err := a.d.Tokens.Exposed(r.Context(), c.actor)
 	if err != nil {
 		a.failAccounts(w, err)
 		return
 	}
-	out := exposedListJSON{Exposed: make([]exposedJSON, 0, len(found))}
+	out := exposedListJSON{Exposed: make([]exposedJSON, 0, len(found)), Truncated: truncated}
 	for _, x := range found {
 		out.Exposed = append(out.Exposed, exposedJSON{ID: x.ID.String(), Kind: x.Kind, Name: x.Name, Account: x.Holder, Where: x.Where, FoundAt: x.Found})
 	}

@@ -208,6 +208,9 @@ func (s *Service) CancelDelete(ctx context.Context, c accounts.Caller, p store.P
 			out, err := q.UnarchiveProject(in, p.ID)
 			if err == nil {
 				reopened = &out
+				if err := q.ResetProposalStaleNotices(in, p.ID); err != nil {
+					return err
+				}
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}

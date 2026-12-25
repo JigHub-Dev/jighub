@@ -191,6 +191,9 @@ SELECT
    + COALESCE((SELECT sum(f.size) FROM task_run_files f), 0)
    + COALESCE((SELECT sum(octet_length(l.data)) FROM task_run_log l), 0)
    + COALESCE((SELECT sum(octet_length(r.output)) FROM task_runs r), 0)
+   -- Los fragmentos: lo que SnippetStoredBytes (fragmentos.sql) suma a cada persona.
+   + COALESCE((SELECT sum(v.bytes) FROM snippet_versions v), 0)
+   + COALESCE((SELECT sum(octet_length(c.body)) FROM snippet_comments c), 0)
    + COALESCE((SELECT sum(b.bytes) FROM deleted_backups b WHERE b.expires_ms > sqlc.arg(now_ms)::bigint), 0))::bigint AS files,
     COALESCE((SELECT sum(held.bytes) FROM held), 0)::bigint AS project_bytes,
     COALESCE((SELECT sum(held.bytes) FROM held WHERE held.mine), 0)::bigint AS mine_bytes,

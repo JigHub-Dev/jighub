@@ -14,7 +14,6 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -373,10 +372,7 @@ func (s *Service) inTxIn(ctx context.Context, fn func(ctx context.Context, q *st
 	return tx.Commit(ctx)
 }
 
-func isUniqueViolation(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
+func isUniqueViolation(err error) bool { return store.IsUnique(err) }
 
 // uniqueHandle deriva un nombre de usuario válido y libre de un nombre de GitHub o del correo.
 func (s *Service) uniqueHandle(ctx context.Context, q *store.Queries, base string) (string, error) {
@@ -433,7 +429,7 @@ func deadLink(err error) error {
 
 // BeginInvitedRegistration empieza el alta con passkey de alguien que abrió un enlace de invitación. proof es el código de correo ya
 // escrito en este navegador (uuid.Nil: ninguno); solo lo exigen las invitaciones que no son de la administración.
-func (s *Service) BeginInvitedRegistration(ctx context.Context, token, handle, displayName string, proof uuid.UUID) (uuid.UUID, *protocol.CredentialCreation, error) {
+func (s *Service) BeginInvitedRegistration(ctx context.Context, token, handle, displayName string, proof uuid.UUID, ip string) (uuid.UUID, *protocol.CredentialCreation, error) {
 	link, err := accounts.FindLink(ctx, s.q, accounts.LinkHashes(token), uuid.Nil)
 	if err != nil {
 		return uuid.Nil, nil, deadLink(err)
@@ -446,6 +442,8 @@ func (s *Service) BeginInvitedRegistration(ctx context.Context, token, handle, d
 		proof = uuid.Nil
 	} else if _, verified, err := s.PendingEmail(ctx, proof, CodeSignup); err != nil || !verified {
 		return uuid.Nil, nil, ErrNeedProvenEmail
+	} else if err := s.newAccountFits(ctx, ip); err != nil { // antes de crear la passkey en su aparato
+		return uuid.Nil, nil, err
 	}
 	handle = strings.ToLower(strings.TrimSpace(handle))
 	if err := accounts.CheckNewHandle(ctx, s.q, handle); err != nil {

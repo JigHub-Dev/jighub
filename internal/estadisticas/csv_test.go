@@ -7,17 +7,6 @@ import (
 	"time"
 )
 
-func TestCeldaNoEsFormula(t *testing.T) {
-	for in, want := range map[string]string{
-		"=1+1": "'=1+1", "+a": "'+a", "-a": "'-a", "@ana": "'@ana", "\t=x": "'=x", "\r@x": "'@x",
-		"\u200b=x": "'=x", "a\nb": "a b", "ana": "ana", "": "",
-	} {
-		if got := celda(in); got != want {
-			t.Errorf("celda(%q) = %q, se quería %q", in, got, want)
-		}
-	}
-}
-
 // Sin ser miembro no hay personas ni choques en el archivo, aunque la estructura los trajera.
 func TestCSVNoDaMasQueLaPagina(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)

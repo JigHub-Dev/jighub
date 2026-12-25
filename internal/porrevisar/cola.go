@@ -21,6 +21,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/tasks"
 	"jighub/internal/topesagente"
 )
@@ -285,7 +286,7 @@ func (s Service) approvals(ctx context.Context, actor authz.Actor, byID map[uuid
 			if err != nil || st.Own { // ante la duda, no se ofrece decidirla
 				continue
 			}
-			it := Item{Kind: KindApproval, Project: p.ID, Approval: h.ID, Trunk: h.Trunk, Title: h.Motive, Author: h.Agent}
+			it := Item{Kind: KindApproval, Project: p.ID, Approval: h.ID, Trunk: h.Trunk, Title: tapado.Texto(h.Motive), Author: h.Agent}
 			if h.CreatedMs > 0 {
 				it.Since = time.UnixMilli(h.CreatedMs)
 			}

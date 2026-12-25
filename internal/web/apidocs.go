@@ -46,7 +46,8 @@ export function verify(secret, header, body, toleranceSeconds = 300) {
   const parts = Object.fromEntries(header.split(",").map((p) => p.trim().split("=")))
   if (Math.abs(Date.now() / 1000 - Number(parts.t)) > toleranceSeconds) return false
   const mine = crypto.createHmac("sha256", secret).update(parts.t + ".").update(body).digest("hex")
-  return crypto.timingSafeEqual(Buffer.from(mine), Buffer.from(parts.v1 ?? ""))
+  const [a, b] = [Buffer.from(mine), Buffer.from(parts.v1 ?? "")]
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
 }`,
 		"python": `import hashlib, hmac, time
 

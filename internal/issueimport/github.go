@@ -194,13 +194,16 @@ func (g *GitHub) neutral(i ghIssue) Issue {
 		}
 		out.ClosedBy = ghLogin(i.ClosedBy)
 	}
-	for _, l := range i.Labels {
+	labels, moreLabels := capped(i.Labels)
+	assignees, moreAssignees := capped(i.Assignees)
+	out.over = moreLabels || moreAssignees
+	for _, l := range labels {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: l.Color, Description: l.Description})
 	}
 	if m := i.Milestone; m != nil && m.Title != "" {
 		out.Milestone = &issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.DueOn, Closed: m.State == "closed"}
 	}
-	for _, a := range i.Assignees {
+	for _, a := range assignees {
 		out.Assignees = append(out.Assignees, a.Login)
 	}
 	if i.Type != nil {

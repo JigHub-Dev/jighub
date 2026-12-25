@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"jighub/internal/auth"
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 	"jighub/internal/totp"
 )
@@ -78,7 +79,7 @@ func TestDosPasosDesdeLaWeb(t *testing.T) {
 	expect(t, e.get(t, "/ajustes/dos-pasos"), 200, "Desactivada")
 	// Todo queda en la auditoría de la cuenta.
 	ana := mustUser(t, e, "ana")
-	rows, _ := e.q.ListAuditForActor(context.Background(), store.ListAuditForActorParams{ActorID: &ana.ID, ID: 1 << 62, Limit: 50})
+	rows := dbtest.Auditoria(t, e.q, nil, &ana.ID)
 	seen := map[string]bool{}
 	for _, r := range rows {
 		seen[r.Action] = true

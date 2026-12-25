@@ -104,15 +104,21 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 
 // visibleProjects son los proyectos que quien mira puede leer, con sus ids (para limitar cualquier cifra a lo que ve).
 func (s *Server) visibleProjects(ctx context.Context, u *store.User) ([]store.Project, []uuid.UUID) {
+	ps, ids, _ := s.readableProjects(ctx, u)
+	return ps, ids
+}
+
+// readableProjects es visibleProjects para quien tiene que distinguir «no hay ninguno» de «no se pudo leer».
+func (s *Server) readableProjects(ctx context.Context, u *store.User) ([]store.Project, []uuid.UUID, error) {
 	ps, err := s.authz.VisibleProjects(ctx, actorOf(u))
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
 	ids := make([]uuid.UUID, len(ps))
 	for i, p := range ps {
 		ids[i] = p.ID
 	}
-	return ps, ids
+	return ps, ids, nil
 }
 
 // lite arma el Page de una pantalla de proyecto que no necesita el estado vivo de jigd.
@@ -341,7 +347,7 @@ func (s *Server) presentationForm(w http.ResponseWriter, r *http.Request, ref vb
 	if !ok {
 		return
 	}
-	vm := vbase.PresentationVM{ProjectSettingsVM: base, Topics: strings.Join(ref.Project.Topics, ", "), Public: ref.Project.Visibility == authz.VisPublic}
+	vm := vbase.PresentationVM{ProjectSettingsVM: base, Topics: strings.Join(ref.Project.Topics, ", ")}
 	vm.Notice = s.projectNoticeForm(r.Context(), ref)
 	var err error
 	if vm.CoverSrc, vm.CoverFrom, vm.CoverUploaded, err = s.coverState(r.Context(), ref); err != nil {
@@ -372,9 +378,8 @@ func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref vb
 		s.finish(w, r, to, errString(fault), "")
 		return
 	}
-	listed := r.PostFormValue("listar") == "on" && ref.Project.Visibility == authz.VisPublic
 	err = s.q.SetProjectPresentation(ctx, store.SetProjectPresentationParams{
-		ID: ref.Project.ID, Description: desc, Topics: topics, Homepage: home, Listed: listed, DiscussionsOn: ref.Project.DiscussionsOn, // se cambia en Ajustes → Secciones
+		ID: ref.Project.ID, Description: desc, Topics: topics, Homepage: home, DiscussionsOn: ref.Project.DiscussionsOn, // se cambia en Ajustes → Secciones
 	})
 	if err == nil {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "project.presentation", ResourceKind: "project", ResourceID: ref.Project.ID.String(), IP: clientIP(r)}.By(c.Actor))

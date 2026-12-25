@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/auth"
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 	"jighub/internal/totp"
 	"jighub/internal/twofactor"
@@ -58,7 +59,7 @@ func TestEntradaSocialConTOTPPideSegundoFactor(t *testing.T) {
 	if _, err := tf.Verify(ctx, ana, "000000", "ip"); !errors.Is(err, twofactor.ErrInvalidCode) {
 		t.Fatalf("código malo: %v", err)
 	}
-	rows, _ := a.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &ana.ID, ID: 1 << 62, Limit: 50})
+	rows := dbtest.Auditoria(t, a.q, nil, &ana.ID)
 	var asked bool
 	for _, r := range rows {
 		asked = asked || r.Action == "auth.2fa.required"

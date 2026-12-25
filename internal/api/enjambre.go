@@ -17,7 +17,6 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
-	"jighub/internal/jigd"
 	"jighub/internal/prevision"
 	"jighub/internal/vistazo"
 )
@@ -118,15 +117,11 @@ func (a *API) swarm(w http.ResponseWriter, r *http.Request, c caller) {
 	// trabajo sin terminar. Es la misma regla que la pantalla Enjambre.
 	var view vistazo.View
 	folders := f.Folders
-	signs := map[string]vistazo.Sign{}
+	var signs map[string]vistazo.Sign
 	if a.member(ctx, c, p) {
 		out.HaltReason = haltReason
 		view = a.swarmSources().Load(ctx, c.actor, p, cp, "/"+org.Slug+"/"+p.Slug, f.Folders)
-		board, err := a.t.JD.Board(ctx, p.JigdProject)
-		if err != nil { // sin tablero quedan las fotos; el vistazo ya lo dice en `incomplete`
-			board = jigd.Board{}
-		}
-		signs = vistazo.Signs(f.Folders, board, time.Now())
+		signs = view.Signs
 		if out.Forecast, err = a.swarmSources().Forecast(ctx, c.actor, p, cp); err != nil {
 			slog.WarnContext(ctx, "api: previsión del enjambre", "proyecto", p.Slug, "error", err)
 			out.Incomplete = append(out.Incomplete, "la previsión")

@@ -97,9 +97,18 @@ func (s *Service) SaveLater(ctx context.Context, project, userID uuid.UUID, kind
 	if err != nil {
 		return err
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Los guardados a la vez de una cuenta en el proyecto van de uno en uno: el tope se cuenta sobre lo ya confirmado.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "para-despues:"+project.String()+":"+userID.String()); err != nil {
+		return err
+	}
 	var has bool
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT coalesce(bool_or(`+column+` = $3), false), count(*) FROM saved_later
+	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(`+column+` = $3), false), count(*) FROM saved_later
 		WHERE project_id = $1 AND user_id = $2`, project, userID, id).Scan(&has, &total); err != nil {
 		return err
 	}
@@ -109,9 +118,11 @@ func (s *Service) SaveLater(ctx context.Context, project, userID uuid.UUID, kind
 	if total >= SavedLaterMax {
 		return ErrSavedLaterFull
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO saved_later (project_id, user_id, `+column+`) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-		project, userID, id)
-	return err
+	if _, err := tx.Exec(ctx, `INSERT INTO saved_later (project_id, user_id, `+column+`) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+		project, userID, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // IsSavedLater dice si la cuenta tiene guardada esa discusión (key, su número) o esa página (key, su dirección actual).

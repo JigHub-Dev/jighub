@@ -1,0 +1,18 @@
+# Pruebas que la batería da por saltadas a propósito: «paquete Prueba  # porqué» (el nombre admite * y ?).
+# Cualquier otra saltada pone la batería en rojo.
+
+# Necesitan algo que no es de la batería: un S3 real, o son mediciones que se piden aparte.
+internal/auditstream TestS3Real  # sin JIGHUB_E2E_S3 (S3 o MinIO de verdad)
+internal/codesearch TestMedirArbolSintetico  # medición: JIGHUB_MEDIR=1
+internal/issueload TestMedirTope  # medición: JIGHUB_MEDIR=1
+
+# Leen un archivo que no todos los árboles traen: se saltan solo sin él; con él corren y cuentan como las demás.
+internal/tope TestRepartoDeNuestraInstalacion  # sin el guion de instalación en Ubuntu
+
+# De un solo sistema.
+deploy/backup TestElBucleRecogeElPedido  # en un Mac: el bucle necesita el date de GNU
+
+# Sin /usr/sbin/sshd en la máquina, el espejo por SSH queda sin probar.
+internal/onboarding TestImportAndMirrorBySSH  # sin sshd
+internal/onboarding TestMirrorBySSHWithoutKey  # sin sshd
+internal/onboarding TestSSHHostKeyChanged  # sin sshd

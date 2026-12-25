@@ -61,7 +61,7 @@ func (s *session) listCuts(ctx context.Context, in listCutsInput) (string, error
 	if err := s.call(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return "", err
 	}
-	t := &text{}
+	t := newText(ctx, textInput{})
 	switch {
 	case !out.Available:
 		t.line("Los tropiezos no están disponibles en esta instalación.")
@@ -70,20 +70,24 @@ func (s *session) listCuts(ctx context.Context, in listCutsInput) (string, error
 	default:
 		t.line("%d de %d grupos.", len(out.Cuts), out.Total)
 	}
-	for _, c := range out.Cuts {
-		t.line("%s [%s] %s %s: %s (%d aquí, %d en total)", c.ID, enClaro(c.State), c.Op, c.Code, c.Message, c.Here, c.Total)
-		if r := c.Resolved; r != nil {
-			t.line("  resuelto en @%d %s", r.Change, r.Note)
-		}
-		if len(c.Agents) > 0 {
-			t.line("  agentes: %s", strings.Join(c.Agents, ", "))
-		}
-		for _, e := range c.Examples {
-			t.line("  ejemplo %s: %s", e.Agent, e.Message)
-		}
-		if c.CanResolve {
-			t.line("  puedes marcarlo con resolve_cut")
-		}
+	if len(out.Cuts) > 0 {
+		t.foreign(func() {
+			for _, c := range out.Cuts {
+				t.line("%s [%s] %s %s: %s (%d aquí, %d en total)", c.ID, enClaro(c.State), t.inline(c.Op, 80), t.inline(c.Code, 80), t.inline(c.Message, 1000), c.Here, c.Total)
+				if r := c.Resolved; r != nil {
+					t.line("  resuelto en @%d %s", r.Change, t.inline(r.Note, 500))
+				}
+				if len(c.Agents) > 0 {
+					t.line("  agentes: %s", t.inline(strings.Join(c.Agents, ", "), 600))
+				}
+				for _, e := range c.Examples {
+					t.line("  ejemplo %s: %s", t.inline(e.Agent, 80), t.inline(e.Message, 1000))
+				}
+				if c.CanResolve {
+					t.line("  puedes marcarlo con resolve_cut")
+				}
+			}
+		})
 	}
 	if out.Available && out.Total > len(out.Cuts) {
 		t.line("Hay más: %d grupos sin listar. Con state=open o state=resolved ves cada parte.", out.Total-len(out.Cuts))

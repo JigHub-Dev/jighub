@@ -65,7 +65,7 @@ var Never = []string{
 	"Lo borrado, las versiones anteriores de los textos (menos las de las páginas de la wiki), los borradores de revisión sin enviar y los borradores de versión de otras personas.",
 	"El código de los otros troncos y las etiquetas de jig (los marcadores de la web van, como lista).",
 	"Filtros, paquetes (sus archivos se bajan con `jh paquete bajar`), fragmentos, sitio web, tareas y resultados de CI.",
-	"De las discusiones: las ocultas, quién votó, las reacciones, las imágenes y la línea de tiempo.",
+	"De las discusiones: las ocultas, quién votó, las reacciones y la línea de tiempo.",
 	"De los tableros: los que no puedes ver, las tarjetas de otros proyectos, los borradores, las tarjetas archivadas, la descripción, las vistas y las reglas.",
 	"De las propuestas: las versiones anteriores, las reacciones, las imágenes y la línea de tiempo, menos las revisiones enviadas.",
 	"De las versiones: los archivos que genera jighub a partir del código y los contadores de descargas.",
@@ -789,8 +789,13 @@ func (w *writing) attachment(ctx context.Context, r store.Release, name string, 
 		return "", fmt.Sprintf("los adjuntos juntos pasarían de %d MiB", w.max.AttachmentsBytes>>20), nil
 	}
 	f, _, err := w.s.Releases.OpenAttachment(ctx, releases.Release{ID: r.ID}, name)
-	if err != nil {
+	switch {
+	case errors.Is(err, releases.ErrNotFound):
+		return "", "se quitó de la versión mientras se preparaba el archivo", nil
+	case releases.IsUserError(err):
 		return "", "no está en el disco de jighub", nil
+	case err != nil:
+		return "", "", err // un fallo al leer no es un adjunto que falte
 	}
 	defer f.Close()
 	// Sin comprimir: casi todos son binarios ya comprimidos.

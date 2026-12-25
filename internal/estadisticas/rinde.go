@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/hojacsv"
 	"jighub/internal/store"
 )
 
@@ -168,7 +169,7 @@ func EscribirRindeCSV(w io.Writer, r Rinde) error {
 	}
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	fila := func(tabla string, f FilaRinde) {
-		_ = cw.Write([]string{tabla, celda(f.Nombre), strconv.Itoa(f.Cambios), strconv.Itoa(f.Revertidos), n(f.Tokens), n(f.Mediana),
+		_ = cw.Write([]string{tabla, hojacsv.Celda(f.Nombre), strconv.Itoa(f.Cambios), strconv.Itoa(f.Revertidos), n(f.Tokens), n(f.Mediana),
 			n(f.TokensRevertidos), n(f.Otros), n(f.SinCambio)})
 	}
 	fila("total", r.Total)

@@ -51,6 +51,7 @@ type edToy struct {
 	reverts  []map[string]any // los `revert` recibidos, sin contar ensayos (revertir_test.go)
 	noRevert bool             // un jigd sin la operación `revert`
 	linked   bool             // enlazado por `jig push`: `push_state` da su origen
+	reglas   bool             // el `[scan]` del proyecto no se entiende: hay reglas y jighub frena (conReglas)
 	v308     bool             // sabe desenlazar: `push_state` trae `unlinked` y hay `push_unlink`
 	unlinked bool             // ya desenlazado
 	hold     bool             // `land` retiene el cambio en una zona protegida (retener)
@@ -132,6 +133,15 @@ func (j *edToy) externo(agent, motive, path, content string, del bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.cambio(agent, motive, path, content, del)
+}
+
+// scanRoto es un `[scan]` que jig no pudo leer: es cuando jighub frena todo sin nada escrito que mirar (reglaclaves).
+var scanRoto = map[string]any{"error": "jig.toml: [scan] no se entiende"}
+
+func (j *edToy) conReglas() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.reglas = true
 }
 
 // retener hace que el próximo `land` quede esperando una aprobación; alAunir deja una acción para el próximo `land` (se toma una vez).
@@ -264,6 +274,9 @@ func (j *edToy) handle(op string, args map[string]any) (any, *jigd.Error) {
 		j.unlinked = true
 		return map[string]any{"project": "jig", "unlinked": true}, nil
 	case "project_info":
+		if j.reglas {
+			return map[string]any{"project": "jig", "scan": scanRoto}, nil
+		}
 		if j.v308 {
 			return map[string]any{"project": "jig"}, nil
 		}

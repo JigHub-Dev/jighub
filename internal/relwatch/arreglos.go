@@ -18,6 +18,7 @@ func (s *Service) FixReleased(ctx context.Context, p store.Project, user uuid.UU
 	if prerelease {
 		version = "la versión preliminar "
 	}
-	return s.notify(ctx, p, []uuid.UUID{user}, notify.KindRelease, "version "+tag+" issue "+n,
+	_, err := s.notify(ctx, p, []uuid.UUID{user}, notify.KindRelease, "version "+tag+" issue "+n,
 		"El arreglo de #"+n+" salió en "+version+tag+" de ", "", "", "/issues/"+n)
+	return err
 }

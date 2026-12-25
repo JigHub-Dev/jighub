@@ -14,7 +14,7 @@ func TestResumenSemanalDeTemas(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	p := proyectoJig(t, e)
-	e.sql(t, `UPDATE projects SET visibility = 'public', listed = true, topics = ARRAY['agentes'] WHERE id = $1`, p)
+	e.sql(t, `UPDATE projects SET visibility = 'public', topics = ARRAY['agentes'] WHERE id = $1`, p)
 	cleo, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "cleo", DisplayName: "Cleo"})
 	if err != nil {
 		t.Fatal(err)

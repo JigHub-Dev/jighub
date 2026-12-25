@@ -85,9 +85,6 @@ ON CONFLICT (org_id, user_id) DO UPDATE
 SET external_id = EXCLUDED.external_id, user_name = EXCLUDED.user_name, active = EXCLUDED.active,
     stored_role = EXCLUDED.stored_role, updated_at = now();
 
--- name: ScimDeleteProjectRolesOfUser :execrows
-DELETE FROM project_roles WHERE org_id = $1 AND user_id = $2;
-
 -- name: CountOtherOrgMemberships :one
 SELECT count(*)::int FROM org_members WHERE user_id = $1 AND org_id <> $2;
 

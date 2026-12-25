@@ -63,7 +63,7 @@ type UnderChange struct {
 	Task      string      `json:"task,omitempty"`
 	CreatedAt *time.Time  `json:"created_at,omitempty"`
 	Files     []UnderFile `json:"files"`
-	MoreFiles int         `json:"more_files,omitempty"`
+	MoreFiles int         `json:"more_files,omitempty"` // al menos: de un cambio enorme no se leen todos
 	// Proposal y quién unió, si el cambio entró al unir una propuesta (Firmar).
 	Proposal int `json:"proposal,omitempty"`
 	firmado.Otros
@@ -211,10 +211,18 @@ func (l Looker) Look(ctx context.Context, tip uint64, u *Watch) (Under, error) {
 	if len(rows) > maxTouches {
 		// El último @N puede haber quedado a medias: se deja para la siguiente.
 		last := rows[len(rows)-1].Tx
+		whole := rows
 		for len(rows) > 0 && rows[len(rows)-1].Tx == last {
 			rows = rows[:len(rows)-1]
 		}
 		out.Incomplete, out.Next = true, uint64(last-1)
+		if len(rows) == 0 { // él solo no cabe: se da por visto con lo leído, o quien sigue Next no avanzaría nunca
+			var err error
+			if rows, err = l.withRanges(ctx, whole[:maxTouches], u); err != nil {
+				return out, err
+			}
+			out.Next = uint64(last)
+		}
 	}
 	if out.Incomplete {
 		verdict("unknown")
@@ -355,6 +363,21 @@ func (l Looker) Look(ctx context.Context, tip uint64, u *Watch) (Under, error) {
 		out.Notice = notice
 	}
 	return out, nil
+}
+
+// withRanges añade a lo leído de un solo cambio los archivos con líneas vigiladas que se quedaron fuera del tope: sin ellos
+// se perdería dónde van esas líneas.
+func (l Looker) withRanges(ctx context.Context, rows []store.TouchesSinceRow, u *Watch) ([]store.TouchesSinceRow, error) {
+	missing := slices.DeleteFunc(slices.Sorted(maps.Keys(u.Ranges)), func(path string) bool {
+		return slices.ContainsFunc(rows, func(r store.TouchesSinceRow) bool { return r.Path == path })
+	})
+	if len(missing) == 0 {
+		return rows, nil
+	}
+	tx := rows[0].Tx
+	rest, err := l.Index.TouchesSince(ctx, store.TouchesSinceParams{ProjectID: l.Project, Since: tx - 1, Upto: tx,
+		Files: missing, Prefixes: []string{}, Lim: int32(len(missing))})
+	return append(slices.Clone(rows), rest...), err
 }
 
 // lineRank ordena los archivos de un cambio por lo que importan a quien pregunta.

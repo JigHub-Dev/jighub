@@ -52,6 +52,7 @@ func (s *Server) wireAgentLimits() {
 	}
 	s.exch.Frenos = append(s.exch.Frenos, s.agentLimits.Freno())
 	s.exch.OnMint = s.agentLimits.Signed
+	s.exch.Caps = s.agentLimits.TokenCaps
 	if s.jd != nil {
 		s.agentLimits.Jig = s.jd
 		s.jd.Guard = entryGuard{s: s, next: s.jd.Guard}

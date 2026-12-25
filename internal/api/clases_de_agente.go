@@ -494,7 +494,7 @@ var AgentClasses = map[string]AgentClass{
 	"DELETE /api/v1/projects/{org}/{project}/review-queue":                                                  AgentFree,
 	"DELETE /api/v1/projects/{org}/{project}/review-requests/{id}":                                          AgentReversible,
 	"POST /api/v1/projects/{org}/{project}/reviews/{id}/resolve":                                            AgentHarden,
-	"PUT /api/v1/projects/{org}/{project}/secrets/settings":                                                 AgentNever,
+	"PUT /api/v1/projects/{org}/{project}/secrets/settings":                                                 AgentReversible, // `detect`; `hold` es de persona
 	"PUT /api/v1/projects/{org}/{project}/secrets/{id}/state":                                               AgentNever,
 	"POST /api/v1/projects/{org}/{project}/security-reports":                                                AgentNever,
 	"DELETE /api/v1/projects/{org}/{project}/security-reports/{id}":                                         AgentNever,

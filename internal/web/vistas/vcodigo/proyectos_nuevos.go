@@ -26,7 +26,6 @@ type FirstStepsVM struct {
 	Ref     vbase.ProjectRef
 	Fresh   bool
 	Guide   onboarding.Guide
-	Empty   bool
 	Talk    []vbase.HomeTalk // como en el inicio, solo si el proyecto no tiene archivos (inicio_discusiones.go)
 	WebOnly bool             // nube: no hay carpetas de jig para quien lee, así que van los pasos desde la web
 	Prueba  jigd.Pruebas

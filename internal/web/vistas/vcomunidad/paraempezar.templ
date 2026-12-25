@@ -76,7 +76,7 @@ templ StartersPage(vm StartersVM) {
 			} else if len(vm.Rows) == 0 && vm.Language != "" {
 				@ui.EmptyState("Ninguna issue en "+vm.Language, "Quita el filtro para ver las de otros lenguajes.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar filtro", Icon: "x", Href: vm.ClearHref}))
 			} else if len(vm.Rows) == 0 {
-				@ui.EmptyState("No hay issues con «"+vm.Label+"»", "Aparecen aquí cuando quien mantiene un proyecto público y que aparece en el inicio le pone esa etiqueta a una issue sin responsable.", nil)
+				@ui.EmptyState("No hay issues con «"+vm.Label+"»", "Aparecen aquí cuando quien mantiene un proyecto público le pone esa etiqueta a una issue sin responsable.", nil)
 			} else {
 				<ul class="filas trabajo" role="list">
 					for _, it := range vm.Rows {

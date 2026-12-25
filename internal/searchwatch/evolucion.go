@@ -20,6 +20,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/hojacsv"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/tope"
@@ -136,21 +137,13 @@ func plural(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-// csvName es un nombre como celda: una hoja de cálculo no lo lee como fórmula.
-func csvName(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 // CSV escribe una fila por punto. No lleva la consulta.
 func (e Evolution) CSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"proyecto", "cambio", "anotado", "lineas", "archivos", "parcial"})
 	for _, s := range e.Series {
 		for _, c := range s.Points {
-			_ = cw.Write([]string{csvName(s.Project), strconv.FormatUint(c.Tx, 10), c.At.UTC().Format(time.RFC3339),
+			_ = cw.Write([]string{hojacsv.Celda(s.Project), strconv.FormatUint(c.Tx, 10), c.At.UTC().Format(time.RFC3339),
 				strconv.Itoa(c.Lines), strconv.Itoa(c.Files), strconv.FormatBool(c.Partial)})
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jighub/internal/authz"
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 )
@@ -72,10 +73,7 @@ func TestAgenteConPermisoMarcadoPublicaArchivaYRenombra(t *testing.T) {
 	}
 
 	// La auditoría apunta al agente y a quien responde por él.
-	rows, err := m.q.ListAuditForOrg(ctx, store.ListAuditForOrgParams{OrgID: &m.org.ID, ID: 1 << 60, Limit: 200})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := dbtest.Auditoria(t, m.q, &m.org.ID, nil)
 	for _, r := range rows {
 		if r.Action == "project.visibility" && r.ResourceID == "cerrado" && r.Result == "ok" {
 			if r.ActorID == nil || *r.ActorID != m.bot.ID || r.OnBehalfOf == nil || *r.OnBehalfOf != m.ana.ID {

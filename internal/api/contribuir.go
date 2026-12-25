@@ -114,7 +114,7 @@ func (a *API) registerContributing() {
 
 func init() {
 	docs["GET "+projectGroup+"/contributing"] = opDoc{Tag: tCodigo, Summary: "Cómo contribuir a un proyecto", Public: true, Perm: authz.ProjectRead, Resp: contributingJSON{},
-		Desc: "La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría (las suyas o, si no trae ninguna, las de `perfil`), y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`. Léelo antes de proponer un cambio."}
+		Desc: "La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría (las suyas o, si no trae ninguna, las de `perfil`), y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`, que también sale cuando entrarías directo pero ahora no se puede (congelación, horario, parada o solo lectura: `GET …/land-status` dice por qué). Léelo antes de proponer un cambio."}
 }
 
 // contribText lee un archivo de la punta del tronco; lo que no se puede leer o no es texto queda vacío.
@@ -229,6 +229,10 @@ func (a *API) contributing(w http.ResponseWriter, r *http.Request, c caller) {
 			out.Route = "none"
 		case a.writesDirect(ctx, c, p):
 			out.Route = "direct"
+			// Con un freno puesto, POST …/commits no lo pasa a propuesta: contesta que ahora no.
+			if a.gate != nil && a.gate.PuedeEntrar(ctx, c.actor, p) != nil {
+				out.Route = "none"
+			}
 		case y.Propose && a.can(ctx, c, authz.ProjectPropose, p):
 			out.Route = "propose"
 		default:
@@ -241,7 +245,7 @@ func (a *API) contributing(w http.ResponseWriter, r *http.Request, c caller) {
 // participation dice cómo está la moderación del proyecto y, a quien tiene cuenta, qué puede hacer ahora. Lo que es del proyecto se
 // mide como en gateWrite: un token que no puede cambiar los ajustes no hereda lo de quien mantiene.
 func (a *API) participation(ctx context.Context, c caller, p store.Project, policy community.Policy) (participationJSON, error) {
-	out := participationJSON{CommentsFromOutside: policy.CommentsNonMembers, DiscussionsFromOutside: policy.DiscussionsNonMembers}
+	out := participationJSON{CommentsFromOutside: policy.CommentsNonMembers, DiscussionsFromOutside: policy.OutsideDiscussions()}
 	var err error
 	if out.Limits, err = a.com.Com.ActiveLimits(ctx, p); err != nil {
 		return out, err

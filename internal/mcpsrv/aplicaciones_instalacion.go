@@ -58,14 +58,18 @@ func (s *session) instanceAppReviews(ctx context.Context, _ instanceAppReviewsIn
 	if len(out.Pending) == 0 {
 		t.line("No hay fichas por revisar.")
 	}
-	for _, x := range out.Pending {
-		t.line("%s revisión %d: %q (%s) %q %s", x.ID, x.Revision, x.Name, x.ClientID, x.Summary, x.Home)
-		for _, scope := range x.Scopes {
-			t.line("  pide %s: %q", scope, x.Reasons[scope])
-		}
-	}
-	for _, x := range out.Withdrawn {
-		t.line("RETIRADA %s: %q (%s). %s", x.ID, x.Name, x.ClientID, x.Reason)
+	if len(out.Pending)+len(out.Withdrawn) > 0 {
+		t.foreign(func() {
+			for _, x := range out.Pending {
+				t.line("%s revisión %d: %q (%s) %q %s", x.ID, x.Revision, t.inline(x.Name, 100), x.ClientID, t.inline(x.Summary, 1000), t.inline(x.Home, 500))
+				for _, scope := range x.Scopes {
+					t.line("  pide %s: %q", t.inline(scope, 100), t.inline(x.Reasons[scope], 1000))
+				}
+			}
+			for _, x := range out.Withdrawn {
+				t.line("RETIRADA %s: %q (%s). %s", x.ID, t.inline(x.Name, 100), x.ClientID, t.inline(x.Reason, 1000))
+			}
+		})
 	}
 	return t.finish(), nil
 }

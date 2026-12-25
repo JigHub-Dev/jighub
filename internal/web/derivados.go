@@ -44,7 +44,11 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if u != nil {
 		viewer = u.ID
 	}
-	rows, _ := s.com.ForksAcross(ctx, ref.Project.ID, viewer)
+	rows, err := s.com.ForksAcross(ctx, ref.Project.ID, viewer)
+	if err != nil {
+		s.forksUnread(w, r, err)
+		return
+	}
 	var ids []uuid.UUID
 	for _, f := range rows {
 		if s.canViewThere(ctx, store.Project{ID: f.ID, OrgID: f.OrgID, Visibility: f.Visibility, JigdDoubtMs: f.JigdDoubtMs}, u) {
@@ -53,11 +57,21 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	vm.Total = len(ids)
 	// Las tarjetas son de los que ya pasaron authz, cada uno en su organización.
-	cards, _ := s.com.CardsOf(rls.Maintenance(ctx, "derivados: tarjetas de los que quien mira puede ver"), ids)
+	cards, err := s.com.CardsOf(rls.Maintenance(ctx, "derivados: tarjetas de los que quien mira puede ver"), ids)
+	if err != nil {
+		s.forksUnread(w, r, err)
+		return
+	}
 	vm.Forks = cardVMs(cards)
 	s.forkNetwork(ctx, &vm, cards, rows, ref.Project)
-	vm.CanDerive = true
+	vm.CanDerive = u != nil && s.canDerive(ctx, *u, ref)
 	s.render(w, r, http.StatusOK, vcodigo.ForksPageView(vm))
+}
+
+// forksUnread: sin la lista no se pinta la página, que diría que no hay derivados.
+func (s *Server) forksUnread(w http.ResponseWriter, r *http.Request, err error) {
+	s.logErr(r, err)
+	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los derivados", "Vuelve a cargar la página en un momento.")
 }
 
 // forkNetwork dice en cada tarjeta cuántos cambios del original le faltan a ese derivado. cards ya pasaron authz y van en el

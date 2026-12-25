@@ -107,6 +107,8 @@ func TestLimitesDeInteraccionEnLaWeb(t *testing.T) {
 	if flash == "" {
 		t.Error("beto recibe un aviso con el motivo")
 	}
+	// La vista previa no publica nada: el límite no la frena.
+	expect(t, m.other.post(t, "/equipo/jig/vista-previa", url.Values{"body": {"hola **mundo**"}}, map[string]string{"HX-Request": "true"}), 200, "<strong>mundo</strong>")
 	// Los reportes siguen abiertos.
 	expect(t, m.other.cpost(t, "/equipo/jig/discusiones/1/reportar", url.Values{"motivo": {"spam"}}), 303)
 	// Quien mantiene sigue participando.

@@ -60,7 +60,9 @@ func (s *session) listMembers(ctx context.Context, in membersInput) (string, err
 		if size > accessCSVMax {
 			return "", errTooLong("la lista", accessCSVMax, "acótala con search, role o kind")
 		}
-		return string(data), nil
+		t := newText(ctx, textInput{})
+		t.foreign(func() { t.code(string(data), len(data)) })
+		return t.finish(), nil
 	}
 	var pg struct {
 		Data []struct {
@@ -74,12 +76,15 @@ func (s *session) listMembers(ctx context.Context, in membersInput) (string, err
 	if err := s.get(ctx, path, &pg); err != nil {
 		return "", err
 	}
-	t := &text{}
+	t := newText(ctx, textInput{})
 	if len(pg.Data) == 0 {
 		t.line("Nadie cumple eso.")
-	}
-	for _, m := range pg.Data {
-		t.line("@%s %s %s %s", m.Handle, m.Kind, enclaro.Rol(m.Role), m.Name)
+	} else {
+		t.foreign(func() {
+			for _, m := range pg.Data {
+				t.line("@%s %s %s %s", m.Handle, m.Kind, enclaro.Rol(m.Role), t.inline(m.Name, 80))
+			}
+		})
 	}
 	if pg.Next != "" {
 		t.line("Hay más: cursor %s", pg.Next)

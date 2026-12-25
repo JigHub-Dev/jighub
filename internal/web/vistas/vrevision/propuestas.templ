@@ -551,8 +551,6 @@ func propFormAction(vm vbase.PropFormVM) string {
 	return vm.Base
 }
 
-func propSlotName(i int) string { return "contenido" + strconv.Itoa(i) }
-
 func propSlotID(i int) string   { return "slot-" + strconv.Itoa(i) }
 
 func propSlotNum(i int) string  { return strconv.Itoa(i) }
@@ -1325,7 +1323,7 @@ templ ActAsBox(n *vbase.ActAsNotice) {
 		if n.Admin {
 			<p>Añade esto a <code>{ n.File }</code> (si ya tiene <code>[delegates]</code>, suma el usuario a <code>allow</code>) y reinicia jigd, que solo lo lee al arrancar:</p>
 			<pre tabindex="0"><code>{ n.Lines }</code></pre>
-			<p>El permiso es del usuario del sistema: lo recibe cualquier proceso suyo que abra el socket. Antes de ponerlo, mira «Permiso act_as» en <code>docs/INSTALACION-LOCAL.md</code>.</p>
+			<p>El permiso es del usuario del sistema: lo recibe cualquier proceso suyo que abra el socket. Es opcional: ponlo solo si aceptas eso.</p>
 		} else if n.Admins != "" {
 			<p>Pídeselo a quien administra esta instalación: <strong>{ n.Admins }</strong>.</p>
 		} else {

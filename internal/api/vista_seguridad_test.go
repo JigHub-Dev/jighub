@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/analysis"
 	"jighub/internal/api"
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
 	"jighub/internal/community"
@@ -50,6 +51,62 @@ func seguridadFixture(t *testing.T) *fixture {
 	return f
 }
 
+// La revisión de claves viene apagada; por la API la enciende quien tiene los ajustes del proyecto.
+func TestLaRevisionDeClavesVieneApagadaYSeEnciende(t *testing.T) {
+	f := setup(t)
+	f.a.SetSecrets(&claves.Service{Q: f.q})
+	const url = "/api/v1/projects/acme/cerrado/secrets/settings"
+	token := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectSettings)
+	if code, obj, _, _ := f.get(url, token); code != 200 || obj["detect"] != false || obj["hold"] != false {
+		t.Fatalf("de fábrica: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PUT", url, token, `{"detect":true}`); code != 200 || obj["detect"] != true || obj["hold"] != false {
+		t.Fatalf("encender: %d %v", code, obj)
+	}
+}
+
+// La revisión la enciende y la apaga también un agente que tenga los ajustes del proyecto; la retención, solo una persona.
+func TestUnAgenteConLosAjustesEnciendeLaRevisionDeClaves(t *testing.T) {
+	f := setup(t)
+	f.a.SetSecrets(&claves.Service{Q: f.q})
+	ctx := context.Background()
+	const url = "/api/v1/projects/acme/cerrado/secrets/settings"
+	if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: f.priv.ID, UserID: &f.bot.ID, Role: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectLand, authz.ProjectSettings)
+	sinPermiso := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectLand)
+	put := func(quien, token, body string, want int) map[string]any {
+		t.Helper()
+		code, obj, _ := f.send("PUT", url, token, body)
+		if code != want {
+			t.Errorf("%s %s: se esperaba %d y contestó %d %v", quien, body, want, code, obj)
+		}
+		return obj
+	}
+	put("agente sin el rol", bot, `{"detect":true}`, 403)
+	f.maintains(t, f.bot, f.priv)
+	put("agente sin el permiso", sinPermiso, `{"detect":true}`, 403)
+	if obj := put("agente", bot, `{"detect":true}`, 200); obj["detect"] != true || obj["hold"] != false {
+		t.Errorf("encender: %v", obj)
+	}
+	if obj := put("agente", bot, `{"detect":false}`, 200); obj["detect"] != false {
+		t.Errorf("apagar: %v", obj)
+	}
+	put("agente", bot, `{"hold":true}`, 403)
+	put("persona", f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectSettings), `{"hold":true}`, 200)
+	put("agente con retención", bot, `{"detect":false}`, 403)
+	put("agente con retención", bot, `{"hold":false}`, 403)
+	if _, obj, _, _ := f.get(url, bot); obj["detect"] != true || obj["hold"] != true {
+		t.Errorf("la retención de la persona se queda: %v", obj)
+	}
+	var n int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = $1 AND actor_id = $2 AND actor_kind = 'agent'`,
+		audit.SecretSettings, f.bot.ID).Scan(&n); err != nil || n != 2 {
+		t.Errorf("la auditoría anota al agente: %d %v", n, err)
+	}
+}
+
 // Quien solo lee ve la política y nada más: ni cifras ni ceros. Quien no lee el proyecto no sabe que existe.
 func TestEstadoDeSeguridadDeUnProyecto(t *testing.T) {
 	f := seguridadFixture(t)
@@ -73,7 +130,7 @@ func TestEstadoDeSeguridadDeUnProyecto(t *testing.T) {
 	}
 	code, obj, _, _ := f.get(priv, f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectLand))
 	got := fmt.Sprint(obj["dependency_alerts"], obj["security_findings"], obj["secrets"], obj["policy"])
-	want := "map[critical:1 high:0 low:0 medium:0 total:1 unknown:0] map[critical:0 high:1 low:0 medium:0 total:1 unknown:0] map[detecting:true held:1 open:1] map[present:false]"
+	want := "map[critical:1 high:0 low:0 medium:0 total:1 unknown:0] map[critical:0 high:1 low:0 medium:0 total:1 unknown:0] map[detecting:false held:1 open:1] map[present:false]"
 	if code != 200 || obj["detail"] != true || obj["security_analyzed"] != true || obj["dependencies_checked"] != false || got != want {
 		t.Errorf("con el detalle: %d %v %s", code, obj["detail"], got)
 	}

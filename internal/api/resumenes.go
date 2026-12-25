@@ -341,9 +341,15 @@ func (a *API) summaryRequests(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	out := []summaryRequestJSON{}
+	reads := map[uuid.UUID]bool{} // cada proyecto se decide una vez
 	for _, q := range rows {
-		p, err := a.d.Q.GetProjectByID(r.Context(), q.ProjectID)
-		if err != nil || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p)) {
+		may, known := reads[q.ProjectID]
+		if !known {
+			p, err := a.d.Q.GetProjectByID(r.Context(), q.ProjectID)
+			may = err == nil && a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p))
+			reads[q.ProjectID] = may
+		}
+		if !may {
 			continue
 		}
 		n, err := strconv.Atoi(q.SubjectKey)

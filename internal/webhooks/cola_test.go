@@ -247,3 +247,29 @@ func TestParadasSinCifrasDelTope(t *testing.T) {
 		}
 	}
 }
+
+func TestElFeedLlevaLasCifrasDelEnjambre(t *testing.T) {
+	e := setup(t)
+	b := webhooks.Bridge{S: e.s}
+	p := conv.Project{ID: e.p.ID}
+	b.QueueMoved(e.ctx, p, issues.QueueMove{Number: 1, Kind: issues.MoveCapped, Agent: "seis", Cap: &issues.QueueCap{MaxTokens: 100, Tokens: 120}, Released: true})
+	if err := b.QueueDrained(e.ctx, p, issues.QueueDrain{Done: 4, Exhausted: 1, Since: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.q.ListFeedEvents(e.ctx, store.ListFeedEventsParams{ProjectID: e.p.ID, Kinds: webhooks.FeedKinds(true), MaxRows: 10})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("anotados: %d %v", len(rows), err)
+	}
+	want := [][]string{
+		{`"declared_tokens":120`, `"max_tokens":100`, `"released":true`},
+		{`"done":4`, `"exhausted":1`},
+	}
+	for k, parts := range want {
+		got := compacto(rows[k].Data)
+		for _, w := range parts {
+			if !strings.Contains(got, w) {
+				t.Errorf("falta %s: %s", w, got)
+			}
+		}
+	}
+}

@@ -63,7 +63,7 @@ type Request struct {
 	Task, Origin string
 	// Patch es el parche del que salieron Changes (parche.go): una propuesta se crea de él, para conservar sus renombres.
 	Patch string
-	// Rule es la regla de claves del proyecto (reglaclaves.For); sin ponerla, `today`.
+	// Rule es la regla de claves del proyecto (reglaclaves.For); sin ponerla, frena entero.
 	Rule reglaclaves.Rule
 	// Moved son las rutas nuevas de algo que se mueve o duplica: su contenido ya estaba en el tronco y no se vuelve a mirar.
 	Moved []string

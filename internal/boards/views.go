@@ -186,13 +186,22 @@ func (s *Service) DeleteView(ctx context.Context, b Board, by authz.Actor, id uu
 	if err != nil {
 		return err
 	}
-	if len(vs) <= 1 {
-		return errors.New("el tablero necesita al menos una vista")
-	}
-	if !slices.ContainsFunc(vs, func(v store.BoardView) bool { return v.ID == id }) {
+	isIt := func(v store.BoardView) bool { return v.ID == id }
+	if !slices.ContainsFunc(vs, isIt) {
 		return nil // no es de este tablero o ya no está: borrar no cambia nada
 	}
 	return s.discard(ctx, b, by, papelera.BoardView, id, func(ctx context.Context, q *store.Queries) error {
+		// Se cuenta con el tablero bloqueado: de dos borrados a la vez, el segundo ve lo que dejó el primero.
+		if _, err := q.LockBoardRow(ctx, b.ID); err != nil {
+			return err
+		}
+		left, err := q.ListBoardViews(ctx, b.ID)
+		if err != nil {
+			return err
+		}
+		if len(left) <= 1 && slices.ContainsFunc(left, isIt) {
+			return ErrLastView
+		}
 		return q.DeleteBoardView(ctx, store.DeleteBoardViewParams{BoardID: b.ID, ID: id})
 	})
 }
@@ -323,12 +332,11 @@ func (s *Service) OnIssueState(ctx context.Context, projectID uuid.UUID, number 
 	if err != nil {
 		return err
 	}
+	var errs []error // un ítem que falla no deja sin regla a los de los demás tableros
 	for _, r := range rows {
-		if err := s.react(ctx, r.BoardID, r.ID, r.SeenState, state); err != nil {
-			return err
-		}
+		errs = append(errs, s.react(ctx, r.BoardID, r.ID, r.SeenState, state))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func ptrInt(n int) *int32 { v := int32(n); return &v }
@@ -350,12 +358,11 @@ func (s *Service) onIssue(ctx context.Context, projectID uuid.UUID, number int, 
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, r := range rows {
-		if err := s.applyRule(ctx, s.q, r.BoardID, r.ID, trigger, automation); err != nil {
-			return err
-		}
+		errs = append(errs, s.applyRule(ctx, s.q, r.BoardID, r.ID, trigger, automation))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s *Service) react(ctx context.Context, boardID, itemID uuid.UUID, seen *string, state string) error {
@@ -386,10 +393,12 @@ func (s *Service) Reconcile(ctx context.Context, b Board) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, r := range rows {
-		if err := s.react(ctx, b.ID, r.ID, r.SeenState, r.IssueState); err != nil {
-			return err
-		}
+		errs = append(errs, s.react(ctx, b.ID, r.ID, r.SeenState, r.IssueState))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
 	return s.archiveOld(ctx, b) // después de las reglas: lo recién cerrado primero cambia de columna
 }

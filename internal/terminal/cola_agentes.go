@@ -866,7 +866,10 @@ func (p *peticion) colaPoner() error {
 	if err != nil {
 		return err
 	}
-	cuerpo := map[string]any{"priority": p.valores["prioridad"]}
+	cuerpo := map[string]any{}
+	if v, ok := p.valores["prioridad"]; ok {
+		cuerpo["priority"] = v
+	}
 	if v, ok := p.valores["necesita"]; ok {
 		cuerpo["needs"] = separados(v)
 	}

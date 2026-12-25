@@ -125,8 +125,6 @@ porque la primera petición llega a su servidor desde jighub.
 
 ## Fórmulas y diagramas
 
-El porqué de cada elección está en `docs/DECISIONES.md`, «diagramas Mermaid y fórmulas».
-
 ### Fórmulas: MathML en el servidor
 
 - `$…$`, `$$…$$` y ```` ```math ```` (`internal/md/formulas.go`). Las reglas contra falsos positivos están probadas en
@@ -163,7 +161,7 @@ Al editar o crear un `.md` desde la web (`internal/web/code_readme_editor.go` y 
   de dejar de escribir. Usa `RenderReadme` con las mismas `HTMLOptions` que la página del archivo, en el `@N` con que se abrió el
   editor: una imagen que todavía no está en el tronco sale rota hasta guardarla.
 - `POST /{org}/{proj}/vista-previa` (`ruta`, `base`, `contenido`) devuelve el fragmento ya seguro (la comparten las tablas,
-  los mapas y los cuadernos: `docs/diseno/EDITOR-CUADERNOS-Y-VISTA-PREVIA.md`). Exige sesión,
+  los mapas y los cuadernos). Exige sesión,
   `project.propose` y el origen de la página, como guardar; admite hasta 512 KiB de texto y 600 peticiones por persona cada
   10 minutos. No lee ni escribe en jig.
 - **Sin JavaScript** el botón «Vista previa» envía el formulario (`accion=vista`) y muestra el resultado debajo del cuadro.

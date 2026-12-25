@@ -1,10 +1,12 @@
 package mcpsrv
 
-// Las claves y contraseñas que jighub encontró en el código de un proyecto (GET …/secrets). Solo lectura: marcarlas y cambiar
-// los ajustes lo hace una persona. Ninguna respuesta lleva el valor de una clave.
+// Las claves y contraseñas que jighub encontró en el código de un proyecto (GET …/secrets) y el encendido de la revisión,
+// que viene apagada. Marcarlas y cambiar la retención lo hace una persona (la API se lo niega a un agente); encender y apagar la búsqueda, también un agente con los ajustes del proyecto. Ninguna respuesta
+// lleva el valor de una clave.
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strconv"
 
@@ -38,6 +40,44 @@ var secretStates = map[string]string{"open": "abierta", "rotated": "rotada", "fa
 
 func registerLeakedSecrets(srv *mcp.Server, s *session) {
 	add(srv, "leaked_secrets", "Claves filtradas", "Claves y contraseñas halladas en el código de un proyecto y su historia: tipo, archivo, línea, @N y qué hacer; nunca el valor. Pide poder entrar cambios. Marcarlas lo hace una persona.", true, s.leakedSecrets)
+	add(srv, "set_secret_scanning", "Revisión de claves", "Enseña o cambia si el proyecto busca claves en lo que entra y en su historia (viene apagado) y si retiene lo que entra por jighub con una. Encender y apagar la búsqueda (detect) pide project.settings y lo puede hacer un agente; hold lo cambia una persona. Cambia algo solo si te lo pidieron.", false, s.setSecretScanning)
+}
+
+type secretScanningInput struct {
+	Project string `json:"project" jsonschema:"org/proyecto"`
+	Detect  *bool  `json:"detect,omitempty" jsonschema:"buscar claves y avisar; vacío no lo cambia"`
+	Hold    *bool  `json:"hold,omitempty" jsonschema:"retener lo que entra por jighub con una clave (enciende detect); solo una persona; vacío no lo cambia"`
+}
+
+func (s *session) setSecretScanning(ctx context.Context, in secretScanningInput) (string, error) {
+	path, err := projectPath(in.Project)
+	if err != nil {
+		return "", err
+	}
+	path += "/secrets/settings"
+	body := map[string]any{}
+	if in.Detect != nil {
+		body["detect"] = *in.Detect
+	}
+	if in.Hold != nil {
+		body["hold"] = *in.Hold
+	}
+	var v struct {
+		Detect bool `json:"detect"`
+		Hold   bool `json:"hold"`
+	}
+	if len(body) == 0 {
+		err = s.get(ctx, path, &v)
+	} else {
+		err = s.call(ctx, http.MethodPut, path, body, &v)
+	}
+	if err != nil {
+		return "", err
+	}
+	on := map[bool]string{true: "encendido", false: "apagado"}
+	t := newText(ctx, textInput{})
+	t.line("Buscar claves: %s. Retener lo que las traiga: %s.", on[v.Detect], on[v.Hold])
+	return t.finish(), nil
 }
 
 func (s *session) leakedSecrets(ctx context.Context, in leakedSecretsInput) (string, error) {
@@ -74,7 +114,7 @@ func (s *session) leakedSecrets(ctx context.Context, in leakedSecretsInput) (str
 			Detect bool `json:"detect"`
 		}
 		if err := s.get(ctx, base+"/settings", &set); err == nil && !set.Detect {
-			t.line("La búsqueda de claves está apagada en este proyecto: que no salga ninguna no dice nada. Encenderla es de una persona.")
+			t.line("La revisión de claves está apagada en este proyecto (viene así): que no salga ninguna no dice nada. La enciende quien tenga los ajustes del proyecto, persona o agente (set_secret_scanning con detect, o en la web).")
 		}
 		return t.finish(), nil
 	}

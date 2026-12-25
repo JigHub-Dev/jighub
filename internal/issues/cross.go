@@ -464,10 +464,29 @@ func (s *Service) moveCross(ctx context.Context, from conv.Project, number int, 
 		}
 		for _, rule := range []error{ErrBlockCycle, ErrParentCycle, ErrDepth} {
 			if errors.Is(err, rule) {
-				err = nil
+				// No cabe entre los de siempre: se suelta, pero queda en la historia de los dos.
+				err = s.noteDropped(ctx, to, r.Kind == crossParent, a.Number, b.Number, actor)
 			}
 		}
 		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// noteDropped anota en los dos issues que la relación entre a y b (a es el padre o quien bloquea) no se pudo rehacer al
+// transferir.
+func (s *Service) noteDropped(ctx context.Context, p conv.Project, parent bool, a, b int, actor conv.Actor) error {
+	kind, ofA, ofB := "dep_removed", "blocks", "blocked_by"
+	if parent {
+		kind, ofA, ofB = "sub_removed", "child", "parent"
+	}
+	for _, side := range []struct {
+		on, other int
+		rel       string
+	}{{a, b, ofA}, {b, a, ofB}} {
+		if err := s.conv.RecordEvent(ctx, Subject(p, side.on), actor, kind, map[string]any{"rel": side.rel, "n": side.other, "transfer": true}); err != nil {
 			return err
 		}
 	}

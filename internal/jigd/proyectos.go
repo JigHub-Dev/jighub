@@ -319,9 +319,3 @@ func IsBusy(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Code == "Busy"
 }
-
-// IsConflict dice si el error es un Conflict de jigd (por ejemplo, un proyecto con ese nombre ya existe).
-func IsConflict(err error) bool {
-	var e *Error
-	return errors.As(err, &e) && e.Code == "Conflict"
-}

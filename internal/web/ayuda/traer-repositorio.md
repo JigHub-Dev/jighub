@@ -89,7 +89,7 @@ La historia subida no manda avisos ni webhooks por cada confirmación, ni cierra
 
 - {{topes}}
 - Todo se comprueba antes de que entre nada, y una subida entra entera o no entra. Si un solo cambio toca algo que pide la aprobación de una persona, se rechaza la subida entera.
-- Los archivos de claves (`.env` y sus variantes, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) se quedan fuera, sin parar la subida, cuando las reglas `[scan]` del proyecto o tu versión de jig no los admiten, y la orden los nombra. Si no, **entran**: un proyecto nuevo no frena nada mientras su `jig.toml` no tenga `[scan]`. `.env.example` entra siempre. Si alguna clave estuvo en git, cámbiala: dejarla fuera de jighub no la vuelve secreta.
+- Los archivos de claves (`.env` y sus variantes, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) se quedan fuera, sin parar la subida, cuando las reglas `[scan]` del proyecto o tu versión de jig no los admiten, y la orden los nombra. Si no, **entran**: un proyecto no frena nada mientras su `jig.toml` no tenga `[scan]`. `.env.example` entra siempre. Si alguna clave estuvo en git, cámbiala: dejarla fuera de jighub no la vuelve secreta.
 - No vale un clon superficial: trae antes su historia con `git fetch --unshallow`.
 
 Si la subida se corta, repite la misma orden: lo que ya enviaste se guarda 24 horas y solo va lo que falta.

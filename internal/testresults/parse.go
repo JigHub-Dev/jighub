@@ -109,6 +109,9 @@ func Parse(r io.Reader, strip string) (Parsed, error) {
 	}
 	var out Parsed
 	var bad, rest []Case
+	// De las que pasaron se quedan las más lentas: al juntar el doble de las que caben se ordenan y se sueltan las rápidas.
+	slower := func(a, b Case) int { return int(min(max(b.Millis-a.Millis, -1), 1)) }
+	full, floor := false, int64(0) // con full, una que no tarde más que floor ya no entra
 	_, ok := junit.ParseAll(data, func(c junit.Case) {
 		out.Tests++
 		out.Millis += c.Millis
@@ -122,8 +125,10 @@ func Parse(r io.Reader, strip string) (Parsed, error) {
 		list := &rest
 		if c.Status <= junit.Flaky {
 			list = &bad
-		}
-		if len(*list) >= MaxCases {
+			if len(bad) >= MaxCases {
+				return
+			}
+		} else if full && c.Millis <= floor {
 			return
 		}
 		x := Case{Suite: analysis.CleanText(c.Suite, maxName, false), Class: analysis.CleanText(c.Class, maxName, false),
@@ -139,14 +144,19 @@ func Parse(r io.Reader, strip string) (Parsed, error) {
 		}
 		x.Path, x.Line = Where(c.File, c.Line, c.Detail+"\n"+c.Message, strip)
 		*list = append(*list, x)
+		if len(rest) >= 2*MaxCases {
+			slices.SortStableFunc(rest, slower)
+			rest = rest[:MaxCases]
+			full, floor = true, rest[MaxCases-1].Millis
+		}
 	})
 	if !ok {
 		return Parsed{}, ErrFormat
 	}
 	// Si no caben todas, se quedan las que no pasaron y, del resto, las más lentas.
 	if len(bad)+len(rest) > MaxCases {
-		slices.SortStableFunc(rest, func(a, b Case) int { return int(min(max(b.Millis-a.Millis, -1), 1)) })
-		rest = rest[:MaxCases-len(bad)]
+		slices.SortStableFunc(rest, slower)
+		rest = rest[:min(len(rest), MaxCases-len(bad))]
 	}
 	out.Cases = append(bad, rest...)
 	for i := range out.Cases {

@@ -17,15 +17,17 @@ func TestDeclaredMemoryFits(t *testing.T) {
 		for i := range v.NumField() {
 			caches += v.Field(i).Int()
 		}
-		children, heavy := ReservedFor(limit), tope.BudgetFor(limit, ReservedFor(limit))
-		sum := caches + tope.BodyMemory + children + heavy
-		t.Logf("límite %d MiB: memorias %d, cuerpos %d, pintores %d, pesado %d, suma %d de %d",
-			limit>>20, caches>>20, tope.BodyMemory>>20, children>>20, heavy>>20, sum>>20, tope.Declarable(limit)>>20)
-		if sum > limit*75/100 {
-			t.Errorf("límite %d MiB: los topes suman %d MiB, más del 75 %% (%d MiB)", limit>>20, sum>>20, (limit*75/100)>>20)
-		}
-		if heavy < tope.MinTotal {
-			t.Errorf("límite %d MiB: el hueco pesado queda en %d MiB", limit>>20, heavy>>20)
+		for _, goLimit := range []int64{0, 350 << 20, limit / 2} { // sin GOMEMLIMIT, con el de los archivos de despliegue y con uno mayor
+			children, heavy := ReservedFor(limit), tope.BudgetFor(goLimit, limit, ReservedFor(limit))
+			sum := caches + tope.BodyMemory + children + heavy
+			t.Logf("límite %d MiB, de Go %d: memorias %d, cuerpos %d, pintores %d, pesado %d, suma %d de %d", limit>>20, goLimit>>20,
+				caches>>20, tope.BodyMemory>>20, children>>20, heavy>>20, sum>>20, tope.Declarable(limit)>>20)
+			if sum > limit*75/100 {
+				t.Errorf("límite %d MiB, de Go %d: los topes suman %d MiB, más del 75 %% (%d MiB)", limit>>20, goLimit>>20, sum>>20, (limit*75/100)>>20)
+			}
+			if heavy < tope.MinTotal {
+				t.Errorf("límite %d MiB, de Go %d: el hueco pesado queda en %d MiB", limit>>20, goLimit>>20, heavy>>20)
+			}
 		}
 	}
 }

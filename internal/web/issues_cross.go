@@ -60,7 +60,7 @@ func (s *Server) issueCross(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		back(nil, "rel-otro-permiso")
 		return
 	}
-	if blocked, _ := s.com.BlockedInProject(ctx, dest.ID, u); blocked {
+	if blocked, err := s.com.BlockedInProject(ctx, dest.ID, u); err != nil || blocked {
 		back(nil, "rel-otro-permiso")
 		return
 	}

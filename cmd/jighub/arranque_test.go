@@ -164,7 +164,7 @@ func baseDeProduccion(t *testing.T) string {
 	t.Helper()
 	raiz := os.Getenv("JIGHUB_TEST_DATABASE_URL")
 	if raiz == "" {
-		t.Fatal("falta JIGHUB_TEST_DATABASE_URL: el arranque no se puede dar por probado sin base (bash scripts/jig/probar.sh ./cmd/jighub)")
+		t.Fatal("falta JIGHUB_TEST_DATABASE_URL: el arranque no se puede dar por probado sin base (bash scripts/jig/bateria.sh ./cmd/jighub)")
 	}
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, raiz)

@@ -181,7 +181,12 @@ func (s *Server) orgFeedTarget(w http.ResponseWriter, r *http.Request) (store.Or
 		s.notFound(w, r)
 		return store.Organization{}, nil, nil, false
 	}
-	projects, _ := s.visibleProjects(ctx, nil)
+	projects, err := s.authz.VisibleProjects(ctx, actorOf(nil))
+	if err != nil { // un canal vacío haría que los lectores dieran por borradas las entradas
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer los proyectos", "Vuelve a intentarlo en unos minutos.")
+		return store.Organization{}, nil, nil, false
+	}
 	byID := map[uuid.UUID]store.Project{}
 	var ids []uuid.UUID
 	for _, p := range projects {

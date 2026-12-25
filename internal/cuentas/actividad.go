@@ -2,7 +2,7 @@ package cuentas
 
 // La actividad de cada persona: lo último visto de ella o de sus agentes por cualquier puerta (sesión, token, passkey,
 // aplicación autorizada como jig o MCP, entrada con un proveedor o dispositivo conocido). La usan el informe de uso de la
-// instalación y la desactivación de cuentas inactivas.
+// instalación, la revisión de accesos y la desactivación de cuentas inactivas.
 
 import (
 	"context"
@@ -51,11 +51,14 @@ const visto = `greatest((SELECT max(last_seen_at) FROM sessions s WHERE s.user_i
 	-- Una máquina de pruebas suya que sigue latiendo: desactivarlo la revocaría.
 	(SELECT max(last_seen_at) FROM runners n WHERE n.owner_user_id = a.id AND n.revoked_at IS NULL))`
 
+// actividadDe es lo último visto de la cuenta u, sumando lo de sus agentes. La usan la revisión de accesos y Personas.
+const actividadDe = `(SELECT max(` + visto + `) FROM users a WHERE a.id = u.id OR a.responsible_user_id = u.id)`
+
 // Personas devuelve las personas por nombre de usuario, con la actividad de sus agentes sumada a la suya.
 func Personas(ctx context.Context, pool *pgxpool.Pool) ([]Persona, error) {
 	ctx = rls.Maintenance(ctx, "actividad de las cuentas de la instalación")
 	rows, err := pool.Query(ctx, `SELECT u.id, u.handle, u.is_instance_admin, u.disabled_at IS NOT NULL, u.created_at,
-		(SELECT max(`+visto+`) FROM users a WHERE a.id = u.id OR a.responsible_user_id = u.id), u.reactivated_at
+		`+actividadDe+`, u.reactivated_at
 		FROM users u WHERE u.kind = 'person' AND u.deleted_at IS NULL ORDER BY u.handle`)
 	if err != nil {
 		return nil, err

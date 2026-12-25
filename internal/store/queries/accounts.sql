@@ -44,9 +44,6 @@ FROM organizations o JOIN org_members m ON m.org_id = o.id WHERE m.user_id = $1 
 -- Las organizaciones de una cuenta, enteras (con rls.Maintenance: es lo suyo en varias).
 SELECT o.* FROM organizations o JOIN org_members m ON m.org_id = o.id WHERE m.user_id = $1 ORDER BY o.name;
 
--- name: ListAllOrgs :many
-SELECT * FROM organizations ORDER BY name;
-
 -- name: GetOrgMemberRole :one
 SELECT role FROM org_members WHERE org_id = $1 AND user_id = $2;
 
@@ -118,9 +115,6 @@ SELECT pg_advisory_xact_lock(hashtextextended('jighub:acceso:' || current_schema
 -- name: CountOrgOwners :one
 SELECT count(*) FROM org_members m JOIN users u ON u.id = m.user_id
 WHERE m.org_id = $1 AND m.role = 'owner' AND u.disabled_at IS NULL;
-
--- name: DeleteTeamMembershipsOfUserInOrg :exec
-DELETE FROM team_members WHERE org_id = $1 AND user_id = $2;
 
 -- ---- invitaciones ----
 
@@ -427,9 +421,6 @@ SELECT * FROM api_tokens WHERE user_id = $1 AND revoked_at IS NULL ORDER BY crea
 -- name: RevokeToken :execrows
 UPDATE api_tokens SET revoked_at = now(), revoked_by = $3 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL;
 
--- name: RevokeAllTokensOfUser :execrows
-UPDATE api_tokens SET revoked_at = now(), revoked_by = $2 WHERE user_id = $1 AND revoked_at IS NULL;
-
 -- name: ShortenTokenExpiry :exec
 UPDATE api_tokens SET expires_at = LEAST(expires_at, $2) WHERE id = $1;
 
@@ -470,17 +461,6 @@ SELECT sqlc.narg(org_id), sqlc.narg(actor_id), sqlc.arg(actor_kind), sqlc.narg(o
 
 -- name: EnsureAuditPartition :exec
 SELECT jighub_audit_ensure_partition($1::date);
-
--- name: ListAuditForOrg :many
-SELECT a.id, a.at, a.org_id, a.actor_id, a.actor_kind, a.on_behalf_of, a.action, a.resource_kind, a.resource_id, a.result, a.ip, a.token_id, a.detail,
-       coalesce(u.handle, '')::text AS actor_handle
-FROM audit_events a LEFT JOIN users u ON u.id = a.actor_id
-WHERE a.org_id = $1 AND a.id < $2 ORDER BY a.id DESC LIMIT $3;
-
--- name: ListAuditForActor :many
-SELECT a.id, a.at, a.org_id, a.actor_id, a.actor_kind, a.on_behalf_of, a.action, a.resource_kind, a.resource_id, a.result, a.ip, a.token_id, a.detail,
-       ''::text AS actor_handle
-FROM audit_events a WHERE a.actor_id = $1 AND a.id < $2 ORDER BY a.id DESC LIMIT $3;
 
 -- name: SetInstanceAdmin :exec
 UPDATE users SET is_instance_admin = $2 WHERE id = $1;

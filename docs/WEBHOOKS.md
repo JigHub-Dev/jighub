@@ -38,7 +38,7 @@ Código: `internal/webhooks/troncos_filtro.go`; columna `webhooks.trunks`.
 | `land.created` | Hub (Watcher ← `folders`/`log` de jig) | Entra un `@N` de land (no la historia subida desde git, abajo) |
 | `history.uploaded` | Hub (`internal/live/historia.go`) | Alguien subió historia con `jig git upload`: **uno por subida**. `data`: `from`, `to` (los `@N`), `url` |
 | `verify.green`, `verify.red` | Watcher (`verify_status.last_run`) | Corrida nueva del verificador (solo si es de hace menos de 15 min: tras un reinicio no se repite la última) |
-| `trunk.land` | Watcher (`Bridge.VersionLand`) | Entra un cambio en un tronco de versión abierto (lo normal, un arreglo llevado con `graft`). `data`: `trunk`, `tx` (el `@K` de ese tronco), `agent`, `motive`, `task`, `url`. `land.created` sigue siendo solo de `principal`. Los troncos de propuestas no emiten; lo que entra con jighub parado no se repite al volver |
+| `trunk.land` | Watcher (`Bridge.VersionLand`) | Entra un cambio en un tronco de versión abierto (lo normal, un arreglo llevado con `graft`). `data`: `trunk`, `tx` (el `@K` de ese tronco), `agent`, `motive`, `task`, `url`. `land.created` sigue siendo solo de `principal`. Los troncos de propuestas no emiten; lo que entra con jighub parado se manda al volver |
 | `trunk.green`, `trunk.red` | Watcher (`Bridge.VersionRun`) | Corrida nueva del verificador en un tronco de versión **que se conserva**. `data`: `trunk`, `tip` (su `@K`), `scope`, `duration_ms`, `url` |
 | `incident.opened`, `incident.closed` | Hub | Abre y cierra el incidente (si es de otro tronco, `data.trunk` lo dice, `data.id` es de ese tronco y `data.url` lleva a él) |
 | `incident.note_added`, `incident.note_deleted` | `hechos.NotaDeIncidente` (web y API) | Se escribe o se borra una nota de postmortem de un incidente. `data`: `id` (del incidente), `note_id`, `url` y, si fue un agente, `agent` y `responsible`. **Nunca el texto**: se lee en el incidente, que pide ser miembro. En `GET …/events`, solo para miembros |
@@ -142,7 +142,7 @@ un comentario. Añade el tipo a `webhooks.Types` (y a `Summarize` para el chat).
 
 - `POST` con `Content-Type: application/json`, `User-Agent: jighub-webhooks/1` y las cabeceras `Jighub-Event`, `Jighub-Delivery`, `Jighub-Event-Id` (igual en un reenvío) y `Jighub-Signature`.
 - **Firma**: `t=<segundos>,v1=<hex>`, `v1 = HMAC-SHA256(secreto, "<t>." + cuerpo)`. `webhooks.Sign` y `webhooks.Verify` son la referencia (tolerancia recomendada: 5 minutos).
-- **Cifrada en la base** (`url_sealed`, misma clave maestra): no se guarda en claro. Sin esa clave no se recupera, ni desde un respaldo: `docs/diseno/WEBHOOKS-DIRECCION-CIFRADA.md`.
+- **Cifrada en la base** (`url_sealed`, misma clave maestra): no se guarda en claro. Sin esa clave no se recupera, ni desde un respaldo.
 - **Secreto** `whsec_…`: se muestra una sola vez al crear o rotar; en la base va cifrado con AES-GCM y la clave maestra (`JIGHUB_SECRET_KEY`).
 - **Rotar el secreto** no pierde entregas: durante 24 horas la cabecera lleva dos firmas, `v1=<con el nuevo>,v1=<con el anterior>`.
   Quien recibe da por buena la entrega si **alguna** `v1` coincide (así lo hacen `webhooks.Verify` y los SDK) y cambia su secreto
@@ -156,10 +156,11 @@ un comentario. Añade el tipo a `webhooks.Types` (y a `Summarize` para el chat).
 - **Errores**: el historial, la API y la prueba dicen un texto fijo por tipo de fallo (dirección, plazo, TLS, conexión, corte); el detalle queda en el registro del servidor. Un nombre que no existe y uno que apunta a una red interna se dicen igual.
 - **Cupo manual**: cada webhook admite 10 pruebas y reenvíos, juntos, por minuto, y cada organización 30, desde la web o la API (429 `rate_limited` con `Retry-After`).
 - **Seguridad del destino**: solo `https`, sin usuario ni contraseña, y la conexión se rechaza si resuelve a una IP privada, de bucle, local, multicast o CGNAT (se comprueba al conectar, no solo al guardar). Sin proxy. Para instalaciones internas: `JIGHUB_WEBHOOKS_ALLOW_PRIVATE=true` (en modo dev ya vale).
+- La entrega es «al menos una vez»: el receptor debe deduplicar por `Jighub-Event-Id`.
 
 ## Plantilla del cuerpo (formato `json`)
 
-`body_template` (columna `webhooks.body_template`; en la web, «Plantilla del cuerpo») sustituye el cuerpo del evento por un JSON propio con marcadores `{{campo}}` o `{{campo|N}}`. Diseño y garantías: `docs/diseno/WEBHOOKS-PLANTILLA.md`; código: `internal/webhooks/template.go`. Los chats no la admiten (422).
+`body_template` (columna `webhooks.body_template`; en la web, «Plantilla del cuerpo») sustituye el cuerpo del evento por un JSON propio con marcadores `{{campo}}` o `{{campo|N}}`. Código: `internal/webhooks/template.go`. Los chats no la admiten (422).
 
 - Campos: `webhooks.TemplateFields` (lista cerrada, todos del evento que ya recibe el webhook).
 - Se valida al guardar; `POST …/webhooks/template-preview` (`body_template`, `event`) y «Vista previa» la rellenan con un evento inventado sin enviar.
@@ -175,18 +176,12 @@ El texto que escribe la gente va escapado: no menciona a nadie (`<!channel>`, `@
 
 ## Insignia SVG
 
-`/{org}/{proyecto}/insignia/verde.svg` (`docs/COMUNIDAD-WEB.md`): «tronco | verde @142», «sin probar (N)», «incidente» o «sin verificador». Solo de proyectos públicos. El estado en palabras (`green`, `red`, `unverified`) también sale en la API: `GET …/trunk` y `…/swarm` (`api.StatusOf`).
+`/{org}/{proyecto}/insignia/verde.svg`: «tronco | verde @142», «sin probar (N)», «incidente» o «sin verificador». Solo de proyectos públicos. El estado en palabras (`green`, `red`, `unverified`) también sale en la API: `GET …/trunk` y `…/swarm` (`api.StatusOf`).
 
 ## Telegram
 
-`format` = `telegram` escribe con un bot en un chat: en lugar de `url` pide `token` y `chat_id`. El token se guarda cifrado y no se vuelve a mostrar; el mensaje es texto plano sin vista previa, y ante un 429 se espera lo que pida Telegram. Detalle: `docs/diseno/WEBHOOKS-TELEGRAM.md`.
+`format` = `telegram` escribe con un bot en un chat: en lugar de `url` pide `token` y `chat_id`. El token se guarda cifrado y no se vuelve a mostrar; el mensaje es texto plano sin vista previa, y ante un 429 se espera lo que pida Telegram.
 
 ## Probar en local
 
 `JIGHUB_DEV=1` permite destinos `http://127.0.0.1:…`. Un receptor mínimo que verifique la firma basta con `webhooks.Verify`. Con un `jigd` de prueba (`--home`/`--work` temporales) cada `jig land` dispara `land.created`.
-
-## Pendiente
-
-- **Prueba de punta a punta escrita y sin correr**: `internal/web/webhooks_e2e_test.go` (`TestWebhooksDeIssuesComentariosPropuestasYVersionesDePuntaAPunta`). Crea un webhook desde Ajustes, apunta a un receptor `httptest` que verifica la firma con `webhooks.Verify` y dispara por los formularios reales de la web `issue.opened`, `comment.created` (en un land y en un issue), `issue.closed`, `issue.reopened`, `proposal.opened`, `proposal.merged`, `proposal.closed` y `release.published` (publicada al crear y borrador publicado después). Usa `WebhooksAllowPrivate` y `Webhooks().Inline = true`; para unir una propuesta se añadieron `start`, `land` y `release` al jigd de juguete de `internal/web/web_test.go`. Falta correrla (la corrida nocturna) y ajustar lo que salga.
-- Entrega «at-least-once»: el receptor debe deduplicar por `Jighub-Event-Id`.
-- Eventos de `jig` que hoy se deducen comparando estado (verde/rojo, incidentes) pasarían a salir directos de `events` (ver `docs/PETICIONES-A-JIG.md`, hallazgos W1 y W2).

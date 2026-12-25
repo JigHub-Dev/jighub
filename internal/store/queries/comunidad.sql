@@ -1,7 +1,7 @@
 -- ---- presentación de proyectos y organizaciones ----
 
 -- name: SetProjectPresentation :exec
-UPDATE projects SET description = $2, topics = $3, homepage = $4, listed = $5, discussions_on = $6 WHERE id = $1;
+UPDATE projects SET description = $2, topics = $3, homepage = $4, discussions_on = $5 WHERE id = $1;
 
 -- name: ListPublicProjectsOfOrg :many
 SELECT * FROM projects WHERE org_id = $1 AND visibility = 'public' ORDER BY name;
@@ -20,6 +20,9 @@ SELECT * FROM users WHERE kind = 'agent' AND responsible_org_id = $1 AND agent_p
 
 -- name: SetUserProfileFlags :exec
 UPDATE users SET profile_hidden = $2, agent_public = $3, declared_model = $4 WHERE id = $1;
+
+-- name: SetUserProfileHidden :exec
+UPDATE users SET profile_hidden = $2 WHERE id = $1;
 
 -- ---- estrellas ----
 
@@ -43,6 +46,10 @@ ORDER BY s.created_at DESC LIMIT $2;
 
 -- name: ListStarredProjectIDs :many
 SELECT project_id FROM stars WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2;
+
+-- Los destacados de una cuenta entre los proyectos dados, todos, lo último destacado primero.
+-- name: ListStarredAmong :many
+SELECT project_id FROM stars WHERE user_id = sqlc.arg(user_id) AND project_id = ANY(sqlc.arg(projects)::uuid[]) ORDER BY created_at DESC;
 
 -- ---- observar (sobre project_subscriptions) ----
 
@@ -126,6 +133,10 @@ WHERE p.origin_project_id = sqlc.arg(origin_id)::uuid
   AND (p.visibility = 'public'
        OR p.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = sqlc.narg(viewer)::uuid)
        OR p.id IN (SELECT r.project_id FROM project_roles_live r WHERE r.user_id = sqlc.narg(viewer)::uuid))
+  -- Con members_only, solo donde la cuenta pertenece o tiene rol: sin lo público de otros.
+  AND (NOT sqlc.arg(members_only)::boolean
+       OR p.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = sqlc.narg(viewer)::uuid)
+       OR p.id IN (SELECT r.project_id FROM project_roles_live r WHERE r.user_id = sqlc.narg(viewer)::uuid))
   -- En cuarentena o cerrado al restaurar no lo ve nadie, aunque la fila siga diciendo «public».
   AND p.quarantined_at IS NULL AND p.restore_closed_at IS NULL
   -- Para seguir: los que van detrás del último de la página anterior.
@@ -163,10 +174,6 @@ SELECT EXISTS (
 -- name: BlockersAmong :many
 -- De estas cuentas (raíces), las que bloquearon a alguna de las otras: una mención de esas no les llega.
 SELECT DISTINCT blocker_id FROM user_blocks WHERE blocked_id = ANY(@blocked::uuid[]) AND blocker_id = ANY(@blockers::uuid[]);
-
--- name: BlockProjectUser :exec
-INSERT INTO project_blocks (project_id, user_id, reason, created_by) VALUES ($1, $2, $3, $4)
-ON CONFLICT (project_id, user_id) DO UPDATE SET reason = EXCLUDED.reason;
 
 -- name: UnblockProjectUser :execrows
 DELETE FROM project_blocks WHERE project_id = $1 AND user_id = $2;
@@ -207,9 +214,6 @@ LEFT JOIN organizations o ON o.id = p.org_id
 WHERE (r.project_id IS NULL OR r.escalated OR r.reason IN ('seguridad', 'derechos', 'suplantacion', 'phishing')) AND (@only_open::boolean = false OR r.state = 'abierto')
   AND (sqlc.narg(since)::timestamptz IS NULL OR r.created_at > sqlc.narg(since)::timestamptz)
 ORDER BY (r.state = 'abierto') DESC, (r.reporter_id IS NULL), r.created_at DESC LIMIT $1;
-
--- name: CountOpenReportsOfProject :one
-SELECT count(*) FROM reports WHERE project_id = $1 AND state = 'abierto' AND NOT escalated;
 
 -- name: CountOpenReportsOfInstance :one
 -- Cuenta hasta `tope`: la cabecera pinta «99+».
@@ -363,8 +367,14 @@ UPDATE discussions SET answer_comment_id = $3, last_activity_at = now() WHERE pr
 UPDATE discussions SET last_activity_at = now() WHERE project_id = $1 AND number = $2;
 
 -- name: ListDiscussionTimesBy :many
--- Las fechas y no solo cuántas: con el cupo del día gastado se dice cuándo vuelve a caber.
-SELECT created_at FROM discussions WHERE author_id = $1 AND created_at > $2 ORDER BY created_at;
+-- Las fechas y no solo cuántas: con el cupo del día gastado se dice cuándo vuelve a caber. Con autor y proyecto, porque lo que
+-- una persona abre donde mantiene no lo gasta.
+SELECT author_id, project_id, created_at FROM discussions
+WHERE author_id = ANY(sqlc.arg(authors)::uuid[]) AND created_at > sqlc.arg(since)::timestamptz ORDER BY created_at;
+
+-- name: LockDiscussionQuota :exec
+-- Hasta el fin de la transacción: dos altas a la vez no se saltan el cupo del mismo responsable.
+SELECT pg_advisory_xact_lock(hashtextextended('discussion-quota:' || sqlc.arg(owner)::uuid::text, 0));
 
 -- name: SealCopy :execrows
 -- Una copia de algo que no es público hecha fuera de jighub en otra organización: privada y sin poder subir nunca.

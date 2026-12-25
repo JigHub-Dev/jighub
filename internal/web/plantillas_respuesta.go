@@ -92,7 +92,7 @@ func (s *Server) orgReplyTemplatesAt(w http.ResponseWriter, r *http.Request, u s
 }
 
 func (s *Server) renderReplyTemplates(w http.ResponseWriter, r *http.Request, at replyTemplatesAt, status int, edit func(*vtrabajo.ReplyTemplatesVM)) {
-	list, err := replies.New(s.q).ListScope(r.Context(), at.scope)
+	list, err := replies.New(s.q, s.pool).ListScope(r.Context(), at.scope)
 	if err != nil {
 		s.logErr(r, err)
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las plantillas", "No se cambió nada. Vuelve a cargar la página.")
@@ -128,7 +128,7 @@ func (s *Server) replyTemplateCreate(w http.ResponseWriter, r *http.Request, at 
 		return
 	}
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
-	x, err := replies.New(s.q).CreateShared(r.Context(), at.scope, title, body)
+	x, err := replies.New(s.q, s.pool).CreateShared(r.Context(), at.scope, title, body)
 	switch msg := replyTemplateMessage(err); {
 	case err == nil:
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateCreated, x.ID.String())
@@ -152,7 +152,7 @@ func (s *Server) replyTemplateEdit(w http.ResponseWriter, r *http.Request, at re
 		return
 	}
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
-	_, err = replies.New(s.q).UpdateShared(r.Context(), at.scope, id, title, body)
+	_, err = replies.New(s.q, s.pool).UpdateShared(r.Context(), at.scope, id, title, body)
 	switch msg := replyTemplateMessage(err); {
 	case err == nil:
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateChanged, id.String())
@@ -180,7 +180,7 @@ func (s *Server) replyTemplateDelete(w http.ResponseWriter, r *http.Request, at 
 		s.notFound(w, r)
 		return
 	}
-	switch err = replies.New(s.q).DeleteShared(r.Context(), s.pool, at.actor, at.scope, id); {
+	switch err = replies.New(s.q, s.pool).DeleteShared(r.Context(), s.pool, at.actor, at.scope, id); {
 	case err == nil:
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateDeleted, id.String())
 		s.finish(w, r, at.vm.Base, nil, "Plantilla borrada.")

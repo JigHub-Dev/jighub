@@ -160,7 +160,7 @@ struct PublicSection {
     rate_per_min: u32,
     /// The most units an address may have saved up.
     burst: u32,
-    /// The address block (IPv4 /24, IPv6 /64) may spend this many times the budget of one address.
+    /// The address block (IPv4 /24, IPv6 /48) may spend this many times the budget of one address.
     subnet_factor: u32,
     /// Longest answer an anonymous request may get; a bigger one is refused with 413.
     max_response_bytes: usize,

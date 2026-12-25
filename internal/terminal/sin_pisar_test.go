@@ -22,7 +22,7 @@ func TestCambiarSinPisar(t *testing.T) {
 			}
 		}
 		w.Header().Set("ETag", `W/"abc"`) // como llega comprimida
-		_, _ = io.WriteString(w, `{"description":"d","topics":[],"homepage":"","listed":false}`)
+		_, _ = io.WriteString(w, `{"description":"d","topics":[],"homepage":""}`)
 	}))
 	defer ts.Close()
 	dir := conSesion(t, ts.URL)

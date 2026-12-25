@@ -222,25 +222,36 @@ func (s *Service) FinishRestore(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// PendingAppeals son las apelaciones sin decidir que by puede decidir; con projectID, solo las de ese proyecto.
+// PendingAppeals son las apelaciones sin decidir que by puede decidir, las 100 más antiguas; con projectID, solo las de ese
+// proyecto.
 func (s *Service) PendingAppeals(ctx context.Context, by store.User, projectID *uuid.UUID) ([]Takedown, error) {
-	all, err := s.takedownRows(ctx, `SELECT `+takedownCols+` FROM takedowns
-		WHERE appealed_at IS NOT NULL AND outcome = '' AND restored_at IS NULL AND ($1::uuid IS NULL OR project_id = $1)
-		ORDER BY appealed_at, id LIMIT 100`, projectID)
-	if err != nil {
-		return nil, err
-	}
+	const most = 100
 	var out []Takedown
-	for _, t := range all {
-		ids, err := s.TakedownReviewers(ctx, t)
+	var after *uuid.UUID // la última mirada: el tope cuenta las de by, no las leídas
+	for {
+		page, err := s.takedownRows(ctx, `SELECT `+takedownCols+` FROM takedowns
+			WHERE appealed_at IS NOT NULL AND outcome = '' AND restored_at IS NULL AND ($1::uuid IS NULL OR project_id = $1)
+			  AND ($2::uuid IS NULL OR (appealed_at, id) > (SELECT a.appealed_at, a.id FROM takedowns a WHERE a.id = $2))
+			ORDER BY appealed_at, id LIMIT $3`, projectID, after, most)
 		if err != nil {
 			return nil, err
 		}
-		if slices.Contains(ids, by.ID) {
-			out = append(out, t)
+		for _, t := range page {
+			ids, err := s.TakedownReviewers(ctx, t)
+			if err != nil {
+				return nil, err
+			}
+			if slices.Contains(ids, by.ID) {
+				if out = append(out, t); len(out) == most {
+					return out, nil
+				}
+			}
 		}
+		if len(page) < most {
+			return out, nil
+		}
+		after = &page[len(page)-1].ID
 	}
-	return out, nil
 }
 
 // TakedownPlace es dónde estaba lo retirado, para nombrarlo y enlazarlo. No lleva el texto oculto.

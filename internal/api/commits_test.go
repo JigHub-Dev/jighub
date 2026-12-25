@@ -25,6 +25,8 @@ func commitJig(t *testing.T, sent *[]map[string]any) *jigd.Client {
 	}
 	return fakeJigd(t, func(op string, args map[string]any) (any, string) {
 		switch op {
+		case "project_info":
+			return map[string]any{"scan": conReglas}, ""
 		case "ping":
 			return map[string]any{"capabilities": []string{"land_files_base"}}, ""
 		case "log":
@@ -244,7 +246,7 @@ func TestCommitsAPIPermisos(t *testing.T) {
 		t.Fatalf("ninguno de los dos entra en el tronco: %v", sent)
 	}
 
-	if err := f.q.BlockProjectUser(ctx, store.BlockProjectUserParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
+	if err := f.q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
 		t.Fatal(err)
 	}
 	for _, perms := range [][]authz.Action{{authz.ProjectRead, authz.ProjectPropose}, {authz.ProjectRead, authz.ProjectLand}} {

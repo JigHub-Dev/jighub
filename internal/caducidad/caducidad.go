@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/fecha"
 	"jighub/internal/notify"
@@ -75,7 +76,7 @@ const live = `WITH vivas AS (
 )
 `
 
-// Por caducar: dentro de los 7 días (30 lo del SSO, que se cambia en un proveedor ajeno), si nació con más vida que eso. Caducada: en los últimos 3 días (lo de antes ya no es
+// Por caducar: dentro de los 7 días (lo del SSO, que se cambia en un proveedor ajeno, con $3 segundos: accounts.SSOExpiryNotice), si nació con más vida que eso. Caducada: en los últimos 3 días (lo de antes ya no es
 // noticia), si vivió más de un día. De un acceso a proyecto no se avisa al caducar: project_roles_live lo esconde según el
 // reloj de la base, que no tiene que ser el de la vuelta ($1).
 const pending = live + `SELECT v.tipo, v.id, v.nombre, v.expires_at, v.vence, v.agente, v.org, e.etapa, d.ids, v.dio, v.titular, v.vuelve_a
@@ -88,7 +89,7 @@ CROSS JOIN LATERAL (
 ) d
 WHERE (d.ids IS NOT NULL OR v.dio IS NOT NULL)
   AND (v.tipo <> 'acceso' OR v.expires_at > $1::timestamptz)
-  AND (v.expires_at > $1::timestamptz AND v.expires_at <= $1::timestamptz + CASE WHEN v.tipo LIKE 'sso-%' THEN interval '30 days' ELSE interval '7 days' END AND v.expires_at - v.created_at > interval '7 days'
+  AND (v.expires_at > $1::timestamptz AND v.expires_at <= $1::timestamptz + CASE WHEN v.tipo LIKE 'sso-%' THEN make_interval(secs => $3::float8) ELSE interval '7 days' END AND v.expires_at - v.created_at > interval '7 days'
        OR v.expires_at <= $1::timestamptz AND v.expires_at > $1::timestamptz - interval '3 days' AND v.expires_at - v.created_at > interval '1 day')
   AND NOT EXISTS (SELECT 1 FROM events ev
                   WHERE ev.dedupe_key = 'caducidad:' || v.tipo || ':' || v.id::text || ':' || v.vence::text || ':' || e.etapa)
@@ -123,7 +124,7 @@ type credential struct {
 // Publish avisa de lo que toca a la hora now y devuelve cuántos avisos nuevos hubo. Se puede repetir: cada credencial,
 // vencimiento y etapa avisa una vez. ctx tiene que ver todas las organizaciones.
 func Publish(ctx context.Context, pool *pgxpool.Pool, hub *notify.Hub, now time.Time, limit int) (int, error) {
-	rows, err := pool.Query(ctx, pending, now, limit)
+	rows, err := pool.Query(ctx, pending, now, limit, accounts.SSOExpiryNotice.Seconds())
 	if err != nil {
 		return 0, err
 	}

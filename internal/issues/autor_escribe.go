@@ -96,17 +96,17 @@ func (s *Service) SetTitleAs(ctx context.Context, p conv.Project, number int, ac
 	if rights.Rewrite != nil || old.Title == t {
 		return rights.Rewrite
 	}
-	if err := s.conv.Charge(ctx, actor, p.ID, len(t)); err != nil {
-		return err
-	}
 	var notify func(context.Context)
 	err = s.inRow(ctx, p, number, actor, triage, func(ctx context.Context, q store.Querier, r Rights) error {
 		if r.Rewrite != nil {
 			return r.Rewrite
 		}
 		var err error
-		notify, err = s.rename(ctx, q, p, number, actor, t)
-		return err
+		if notify, err = s.rename(ctx, q, p, number, actor, t); err != nil || notify == nil {
+			return err
+		}
+		// Se cobra con el cambio: si no se guarda, no cuenta.
+		return s.conv.ChargeIn(ctx, q.(*store.Queries), actor, p.ID, conv.WriteComment, len(t)) // inRow entrega *store.Queries
 	})
 	if err != nil {
 		return err

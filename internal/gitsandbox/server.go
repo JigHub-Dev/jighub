@@ -102,17 +102,13 @@ func (s *Server) Serve(ctx context.Context, conn io.ReadWriter) error {
 }
 
 // jobDir comprueba que el repositorio cae dentro de la raíz, sin enlaces que saquen de ella, y devuelve la única carpeta en la
-// que git podrá escribir: la del repositorio, o la que lo contiene cuando hay que crearlo con un clon.
+// que git podrá escribir: la del repositorio.
 func (s *Server) jobDir(req *request) (string, error) {
 	repo := req.Repo
 	if !filepath.IsAbs(repo) || filepath.Clean(repo) != repo || !strings.HasSuffix(repo, ".git") {
 		return "", fmt.Errorf("ruta de repositorio no válida: %q", repo)
 	}
-	dir := repo
-	if req.Clone {
-		dir = filepath.Dir(repo)
-	}
-	rel, err := filepath.Rel(s.Root, dir)
+	rel, err := filepath.Rel(s.Root, repo)
 	if err != nil || !filepath.IsLocal(rel) || len(strings.Split(rel, string(filepath.Separator))) < 2 {
 		return "", fmt.Errorf("%q no es la carpeta de un trabajo dentro de %q", repo, s.Root)
 	}
@@ -121,12 +117,12 @@ func (s *Server) jobDir(req *request) (string, error) {
 		return "", err
 	}
 	// Se crea aquí y no en jighub para que sea de este usuario y del grupo de la carpeta.
-	if req.Clone || len(req.Args) > 0 && req.Args[0] == "init" {
-		if err := os.MkdirAll(dir, 0o775); err != nil {
+	if len(req.Args) > 0 && req.Args[0] == "init" {
+		if err := os.MkdirAll(repo, 0o775); err != nil {
 			return "", err
 		}
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
+	resolved, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		return "", err
 	}
@@ -177,21 +173,10 @@ func (s *Server) run(ctx context.Context, req *request, stdout, stderr io.Writer
 	}
 	// Ningún hook, y el repositorio puede ser de otro usuario: los clones de antes los hizo jighub.
 	args := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "safe.directory=" + req.Repo}, hardArgs...)
-	if req.Clone {
-		args = append(args, req.Args...)
-	} else {
-		args = append(append(args, "-C", req.Repo), req.Args...)
-	}
+	args = append(append(args, "-C", req.Repo), req.Args...)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if req.Analyze { // el propio binario, encerrado igual, lee la salida de git dentro de los topes de la unidad
-		if bin, err = os.Executable(); err != nil {
-			return fail(err)
-		}
-		args = append([]string{"git-analizar", req.Repo}, req.Args...)
-		env = append(env, "GOMEMLIMIT=300MiB", "GOMAXPROCS=2")
-	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, bytes.NewReader(req.Stdin), stdout, stderr
 	// En su propio grupo: al cancelar caen también ssh, index-pack y lo que haya lanzado.

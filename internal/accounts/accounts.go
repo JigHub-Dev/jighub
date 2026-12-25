@@ -300,10 +300,7 @@ func (s *Service) txIn(ctx context.Context, org *uuid.UUID, fn func(ctx context.
 	return asMemberDomain(tx.Commit(ctx)) // la regla de dominios se comprueba al confirmar
 }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
+func isUnique(err error) bool { return store.IsUnique(err) }
 
 func (s *Service) denied(ctx context.Context, c Caller, org *uuid.UUID, act authz.Action, kind, id string) error {
 	s.au.Log(ctx, audit.Event{OrgID: org, Action: audit.AccessDenied, ResourceKind: kind, ResourceID: id, Result: audit.Denied, IP: c.IP,
@@ -1148,19 +1145,26 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 	return out, nil
 }
 
+// CheckProjectName es lo que se le pide al nombre nuevo de un proyecto, para mirarlo antes de cambiar otra cosa.
+func (s *Service) CheckProjectName(ctx context.Context, p store.Project, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return campoerr.Con(invalid("El proyecto necesita un nombre."), campoerr.Dato{Field: "name", Expected: "texto que no esté vacío"})
+	}
+	if name == p.Name {
+		return nil
+	}
+	return CheckVisibleName(ctx, s.q, name)
+}
+
 // UpdateProject cambia el nombre y la descripción.
 func (s *Service) UpdateProject(ctx context.Context, c Caller, p store.Project, name, desc string) (store.Project, error) {
 	if err := s.must(ctx, c, authz.ProjectSettings, authz.ProjectRes(p), &p.OrgID, "project", p.Slug); err != nil {
 		return p, err
 	}
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return p, campoerr.Con(invalid("El proyecto necesita un nombre."), campoerr.Dato{Field: "name", Expected: "texto que no esté vacío"})
-	}
-	if name != p.Name {
-		if err := CheckVisibleName(ctx, s.q, name); err != nil {
-			return p, err
-		}
+	if err := s.CheckProjectName(ctx, p, name); err != nil {
+		return p, err
 	}
 	var out store.Project
 	err := s.tx(ctx, &p.OrgID, func(q *store.Queries) (err error) {
@@ -1537,13 +1541,16 @@ func (s *Service) mustAgent(ctx context.Context, c Caller, agent store.User) err
 	return s.must(ctx, c, authz.AgentManage, authz.AgentRes(agent), agent.ResponsibleOrgID, "agent", agent.Handle)
 }
 
+// MaxDisplayName es cuántos caracteres admite el nombre visible, al crear la cuenta por correo y al editar el perfil.
+const MaxDisplayName = 80
+
 func (s *Service) updateProfile(ctx context.Context, c Caller, u store.User, in ProfileInput) (store.User, error) {
 	in.DisplayName, in.Bio = strings.TrimSpace(in.DisplayName), strings.TrimSpace(in.Bio)
 	in.Company, in.Location = strings.TrimSpace(in.Company), strings.TrimSpace(in.Location)
 	if in.DisplayName == "" {
 		return u, invalid("El nombre para mostrar no puede quedar vacío.")
 	}
-	if utf8.RuneCountInString(in.DisplayName) > 80 || utf8.RuneCountInString(in.Bio) > 500 {
+	if utf8.RuneCountInString(in.DisplayName) > MaxDisplayName || utf8.RuneCountInString(in.Bio) > 500 {
 		return u, invalid("El nombre admite hasta 80 caracteres y la biografía hasta 500.")
 	}
 	if utf8.RuneCountInString(in.Company) > 80 || utf8.RuneCountInString(in.Location) > 80 {

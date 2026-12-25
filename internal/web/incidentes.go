@@ -254,7 +254,12 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 		vm.NotePages = max(notePages(total), 1)
 		vm.NotePage, _ = strconv.Atoi(r.URL.Query().Get("notas"))
 		vm.NotePage = min(max(vm.NotePage, 1), vm.NotePages)
-		vm.Notes = s.incidentNotes(ctx, p, id, vm.NotePage)
+		notes, err := s.incidentNotes(ctx, p, id, vm.NotePage)
+		if err != nil {
+			s.logErr(r, err)
+			vm.NotesFailed = true
+		}
+		vm.Notes = notes
 		for i := range vm.Notes {
 			vm.Notes[i].Mine = u != nil && vm.Notes[i].AuthorID == u.ID
 		}
@@ -487,10 +492,10 @@ func runEvt(base string, ok bool, scope string, tip uint64, finishedMs, durMs in
 
 // ---------- notas de postmortem ----------
 
-func (s *Server) incidentNotes(ctx context.Context, p store.Project, id int64, page int) []vadmin.NoteVM {
+func (s *Server) incidentNotes(ctx context.Context, p store.Project, id int64, page int) ([]vadmin.NoteVM, error) {
 	rows, err := s.q.ListIncidentNotes(ctx, store.ListIncidentNotesParams{ProjectID: p.ID, IncidentID: id, MaxRows: notesPerPage, Skip: int32((page - 1) * notesPerPage)})
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]vadmin.NoteVM, 0, len(rows))
 	for _, n := range rows {
@@ -509,7 +514,7 @@ func (s *Server) incidentNotes(ctx context.Context, p store.Project, id int64, p
 		}
 		out = append(out, x)
 	}
-	return out
+	return out, nil
 }
 
 // notesPerPage es cuántas notas se pintan de una vez.

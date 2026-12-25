@@ -19,6 +19,11 @@ func (s *Service) pinLines(ctx context.Context, sub Subject, body, old string) s
 	return s.pinWithin(ctx, sub, body, old, MaxBody)
 }
 
+// PinOpening es lo mismo para el texto con el que se abre un sujeto (ReadOpening).
+func (s *Service) PinOpening(ctx context.Context, sub Subject, body string) string {
+	return s.pinLines(ctx, sub, trimBody(body), "")
+}
+
 // PinDoc es lo mismo para un documento de la wiki (internal/wiki), con su tope de tamaño.
 func (s *Service) PinDoc(ctx context.Context, sub Subject, body, old string) string {
 	return s.pinWithin(ctx, sub, body, old, DocMax)

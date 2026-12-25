@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -39,14 +41,18 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	if vm.Text != "" {
 		var projTotal int
-		vm.Projects, projTotal = s.searchProjects(r, up, vm.Text)
-		people, _ := s.com.SearchPeople(ctx, vm.Text, vcomunidad.SearchPeopleLimit, vm.AgentFilter.On)
+		var err error
+		vm.Projects, projTotal, err = s.searchProjects(r, up, vm.Text)
+		searchFailed(ctx, &vm, "proyectos", err)
+		people, err := s.com.SearchPeople(ctx, vm.Text, vcomunidad.SearchPeopleLimit, vm.AgentFilter.On)
+		searchFailed(ctx, &vm, "personas", err)
 		for _, p := range people {
 			ref := personRef(p.Handle, p.DisplayName, p.Kind)
 			ref.Note = p.Bio
 			vm.People = append(vm.People, ref)
 		}
-		orgs, _ := s.com.SearchOrgs(ctx, vm.Text, vcomunidad.SearchOrgsLimit)
+		orgs, err := s.com.SearchOrgs(ctx, vm.Text, vcomunidad.SearchOrgsLimit)
+		searchFailed(ctx, &vm, "organizaciones", err)
 		for _, o := range orgs {
 			vm.Orgs = append(vm.Orgs, vbase.PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug, Note: o.Description})
 		}
@@ -60,7 +66,7 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 			"personas":    capCount(len(vm.People), vcomunidad.SearchPeopleLimit),
 			"orgs":        capCount(len(vm.Orgs), vcomunidad.SearchOrgsLimit),
 		}
-		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+vm.WikiTotal+len(vm.Topics) == 0 && vm.DiscProblem == ""
+		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+vm.WikiTotal+len(vm.Topics) == 0 && vm.DiscProblem == "" && !vm.Failed
 	}
 	if vm.Kind == "discusiones" {
 		current := vm.Text
@@ -75,11 +81,23 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, vcomunidad.GlobalSearchPage(vm))
 }
 
+// searchFailed apunta que una parte de la búsqueda no se pudo hacer: la página lo dice en vez de darla por vacía.
+func searchFailed(ctx context.Context, vm *vcomunidad.GlobalSearchVM, what string, err error) {
+	if err == nil {
+		return
+	}
+	slog.WarnContext(ctx, "búsqueda global", "parte", what, "error", err)
+	vm.Failed = true
+}
+
 // searchProjects busca entre los proyectos que quien mira puede leer (no solo los que aparecen en el inicio).
 // Devuelve las tarjetas de los primeros resultados y cuántos proyectos coinciden en total.
-func (s *Server) searchProjects(r *http.Request, viewer *store.User, text string) ([]vbase.CardVM, int) {
+func (s *Server) searchProjects(r *http.Request, viewer *store.User, text string) ([]vbase.CardVM, int, error) {
 	ctx := r.Context()
-	ps, _ := s.visibleProjects(ctx, viewer)
+	ps, _, err := s.readableProjects(ctx, viewer)
+	if err != nil {
+		return nil, 0, err
+	}
 	needle := strings.ToLower(text)
 	type hit struct {
 		Id    uuid.UUID `json:"-"`
@@ -118,11 +136,14 @@ func (s *Server) searchProjects(r *http.Request, viewer *store.User, text string
 	for i, h := range hits {
 		ids[i] = h.Id
 	}
-	cards, _ := s.com.CardsOf(ctx, ids)
+	cards, err := s.com.CardsOf(ctx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
 	order := map[uuid.UUID]int{}
 	for i, id := range ids {
 		order[id] = i
 	}
 	sort.SliceStable(cards, func(i, j int) bool { return order[cards[i].Project.ID] < order[cards[j].Project.ID] })
-	return cardVMs(cards), total
+	return cardVMs(cards), total, nil
 }

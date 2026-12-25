@@ -143,7 +143,7 @@ func TestBloqueadaMientrasLlegaLaPropuesta(t *testing.T) {
 	f.withCommunity()
 	tok := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.ProjectPropose)
 	w := f.enviaTarde("/api/v1/projects/acme/abierto/proposals", tok, `{"title":"Una guía","files":[{"path":"docs/guia.md","content":"# Guía\n"}]}`, func() {
-		if err := f.q.BlockProjectUser(context.Background(), store.BlockProjectUserParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
+		if err := f.q.SanctionBlock(context.Background(), store.SanctionBlockParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -158,7 +158,7 @@ func TestBloqueadaNoPublicaNiBorra(t *testing.T) {
 	f.withReleases(t)
 	f.withCommunity()
 	tok := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.ProjectLand)
-	if err := f.q.BlockProjectUser(context.Background(), store.BlockProjectUserParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
+	if err := f.q.SanctionBlock(context.Background(), store.SanctionBlockParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range [][2]string{{"POST", "releases/v1/publish"}, {"DELETE", "releases/v1"}, {"DELETE", "markers/listo"}} {

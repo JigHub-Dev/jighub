@@ -82,6 +82,7 @@ func (p *peticion) cambioParche() error {
 	}
 	_, err = f.Write(datos)
 	if cierre := f.Close(); err != nil || cierre != nil {
+		_ = os.Remove(destino) // lo creó esta orden: a medias estorbaría al repetirla
 		return fallo(salidaOtro, "No se pudo escribir "+linea(destino)+".")
 	}
 	p.di("Guardado en %s (%d B).", linea(destino), len(datos))

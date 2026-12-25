@@ -40,5 +40,12 @@ SELECT a.label_id, count(*)::bigint AS n FROM label_applications a WHERE a.proje
   AND jighub_asunto_abierto(a.project_id, a.subject_kind) -- ni lo de una sección apagada
 GROUP BY a.label_id;
 
--- name: MarkLabelsSeeded :execrows
-INSERT INTO labels_seeded (org_id) VALUES ($1) ON CONFLICT DO NOTHING;
+-- La marca y el juego entran en la misma sentencia: o quedan los dos o ninguno.
+-- name: SeedOrgLabels :exec
+WITH marked AS (
+    INSERT INTO labels_seeded (org_id) VALUES (sqlc.arg(org_id)) ON CONFLICT DO NOTHING RETURNING org_id
+)
+INSERT INTO labels (org_id, name, color, description)
+SELECT marked.org_id, unnest(sqlc.arg(names)::text[]), unnest(sqlc.arg(colors)::text[]), unnest(sqlc.arg(descriptions)::text[])
+FROM marked
+ON CONFLICT DO NOTHING;

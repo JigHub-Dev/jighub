@@ -152,7 +152,10 @@ func (l *TextLimit) Charge(ctx context.Context, q *store.Queries, project, by uu
 	if err := q.AddTextWrite(ctx, store.AddTextWriteParams{Account: account, Kind: kind, Bytes: int32(bytes), CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil {
 		return err
 	}
-	return l.stored(ctx, q, project, bytes, !member)
+	if !limited { // el issue de un agente de la administración gasta su cupo diario, pero no suma al proyecto: Release no lo restaría
+		return nil
+	}
+	return l.stored(ctx, q, project, &by, bytes, !member)
 }
 
 // caps son los topes de la cuenta para un tipo de escritura de u, con rol en el proyecto o sin él, y cómo se llama lo que
@@ -192,14 +195,15 @@ func (l *TextLimit) caps(ctx context.Context, u store.User, kind string, member 
 
 // Stored suma al proyecto texto que no escribe una cuenta a mano (lo importado), con el tope del proyecto y sin el de cuenta.
 func (l *TextLimit) Stored(ctx context.Context, q *store.Queries, project uuid.UUID, bytes int) error {
-	return l.stored(ctx, q, project, bytes, false)
+	return l.stored(ctx, q, project, nil, bytes, false)
 }
 
-func (l *TextLimit) stored(ctx context.Context, q *store.Queries, project uuid.UUID, bytes int, outside bool) error {
+// stored suma al proyecto; author (nil: lo importado) es a quién se le apunta lo que pone de fuera.
+func (l *TextLimit) stored(ctx context.Context, q *store.Queries, project uuid.UUID, author *uuid.UUID, bytes int, outside bool) error {
 	if bytes <= 0 || project == uuid.Nil {
 		return nil
 	}
-	p := store.AddProjectTextParams{ProjectID: project, Bytes: int64(bytes)}
+	p := store.AddProjectTextParams{ProjectID: project, Bytes: int64(bytes), Author: authorKey(author)}
 	if outside {
 		p.OutsideBytes = int64(bytes)
 	}
@@ -242,6 +246,7 @@ func (l *TextLimit) Release(ctx context.Context, q *store.Queries, project, by u
 		if err != nil || !limited {
 			return err
 		}
+		p.Author = authorKey(&by)
 		if l.HasRole == nil || !l.HasRole(ctx, u, project) {
 			p.OutsideBytes = int64(bytes)
 		}
@@ -274,7 +279,16 @@ func (l *TextLimit) Move(ctx context.Context, q *store.Queries, from, to, by uui
 	if err != nil {
 		return err
 	}
-	return l.stored(ctx, q, to, in, l.HasRole == nil || !l.HasRole(ctx, u, to))
+	return l.stored(ctx, q, to, &by, in, l.HasRole == nil || !l.HasRole(ctx, u, to))
+}
+
+// authorKey es la clave de un autor en project_text.outside_by.
+func authorKey(by *uuid.UUID) *string {
+	if by == nil {
+		return nil
+	}
+	k := by.String()
+	return &k
 }
 
 // writeResource es el nombre estable, en `error.details.resource`, de lo que cuenta un tope por tiempo.

@@ -223,3 +223,41 @@ func TestIssuesFormsValueRequiredOptionPreview(t *testing.T) {
 		t.Fatal("la vista previa y el envío incompleto no abren nada")
 	}
 }
+
+// Una plantilla con varios responsables: quien clasifica los ve todos marcados y no pierde ninguno al repintar.
+func TestIssueFormKeepsEveryTemplateAssignee(t *testing.T) {
+	e := newEnv(t)
+	setFakeTemplates(t, map[string]string{"dos.md": "---\nname: Dos\nabout: Con dos responsables\nassignees: [ana, beto]\n---\nTexto\n"})
+	e.login(t)
+	e.get(t, "/equipo/jig/tronco")
+	ctx := t.Context()
+	beto, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := e.q.GetOrgBySlug(ctx, "equipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: org.ID, UserID: beto.ID, Role: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+
+	both := []string{`value="ana" selected`, `value="beto" selected`}
+	b := body(e.get(t, formsBase+"/nuevo?plantilla=dos"))
+	for _, want := range both {
+		if !strings.Contains(b, want) {
+			t.Fatalf("el formulario marca a los dos: falta %q", want)
+		}
+	}
+	w := e.post(t, formsBase, url.Values{"plantilla": {"dos"}, "titulo": {"  "}, "body": {"x"}, "asignado": {"ana", "beto"}}, nil)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("sin título: %d", w.Code)
+	}
+	b = body(w)
+	for _, want := range both {
+		if !strings.Contains(b, want) {
+			t.Fatalf("al repintar siguen los dos: falta %q", want)
+		}
+	}
+}

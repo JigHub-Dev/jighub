@@ -53,11 +53,15 @@ func (s *Service) OrgContact(ctx context.Context, orgID uuid.UUID) (OrgContact, 
 
 // SetOrgContact guarda lo ya validado con CleanOrgContact; todo vacío lo quita. Quién puede lo decide quien llama.
 func (s *Service) SetOrgContact(ctx context.Context, orgID uuid.UUID, c OrgContact) error {
+	return setOrgContact(ctx, s.pool, orgID, c)
+}
+
+func setOrgContact(ctx context.Context, db pageDB, orgID uuid.UUID, c OrgContact) error {
 	if c == (OrgContact{}) {
-		_, err := s.pool.Exec(ctx, `DELETE FROM org_contacts WHERE org_id = $1`, orgID)
+		_, err := db.Exec(ctx, `DELETE FROM org_contacts WHERE org_id = $1`, orgID)
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO org_contacts (org_id, location, contact_email) VALUES ($1, $2, $3)
+	_, err := db.Exec(ctx, `INSERT INTO org_contacts (org_id, location, contact_email) VALUES ($1, $2, $3)
 		ON CONFLICT (org_id) DO UPDATE SET location = EXCLUDED.location, contact_email = EXCLUDED.contact_email`, orgID, c.Location, c.Email)
 	return err
 }

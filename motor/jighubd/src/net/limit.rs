@@ -1,5 +1,6 @@
 // Copiado de jig 311, crates/jig-server/src/net/limit.rs (Apache-2.0).
-// Cambios: ninguno.
+// Cambios: las lecturas de copia se cobran de todos sus cubos a la vez o de ninguno (`Copies`), y el peso de una respuesta se
+// cobra también a quien aún no tenía cubo.
 
 //! Rate limit of anonymous reads (P11): a token bucket per address and per address block, spent in
 //! cost units so that a `diff` of everything weighs far more than reading one file.
@@ -52,6 +53,54 @@ fn keys(ip: IpAddr) -> [String; 2] {
     [ip_key(ip), block]
 }
 
+/// The budget of heavy reads and the keys that also spend from it when what is read is a copy.
+pub(crate) type Copies<'a> = (&'a PublicLimits, &'a [String]);
+
+/// The budget of heavy reads: `units` a minute, with a minute's worth saved up.
+pub(crate) fn reads_budget(units: u32) -> PublicLimits {
+    PublicLimits {
+        rate_per_min: units,
+        burst: units,
+        subnet_factor: 1,
+        max_response_bytes: 0,
+    }
+}
+
+/// A bucket to spend from: its key, its units per minute and its capacity.
+type Entry = (String, f64, f64);
+
+fn of_person(limits: &PublicLimits, person: &str) -> Entry {
+    (
+        format!("who:{person}"),
+        f64::from(limits.rate_per_min),
+        f64::from(limits.burst),
+    )
+}
+
+/// Why nothing was spent: how long until there is enough, and which entry has to wait the longest.
+struct Short {
+    wait_s: u64,
+    entry: usize,
+}
+
+/// The bucket of `entry` with what has come back to it by now; a new one is full.
+fn refilled<'a>(
+    map: &'a mut HashMap<String, Bucket>,
+    (key, rate, cap): &Entry,
+    now_ms: u64,
+) -> &'a mut Bucket {
+    let bucket = map.entry(key.clone()).or_insert(Bucket {
+        tokens: *cap,
+        at_ms: now_ms,
+        cap: *cap,
+        rate: *rate,
+    });
+    let elapsed_min = now_ms.saturating_sub(bucket.at_ms) as f64 / 60_000.0;
+    bucket.tokens = (bucket.tokens + elapsed_min * rate).min(*cap);
+    bucket.at_ms = now_ms;
+    bucket
+}
+
 impl Limiter {
     /// Spends `cost` units for `ip`, or says in how many seconds there will be enough.
     pub(crate) fn take(
@@ -61,8 +110,22 @@ impl Limiter {
         cost: u32,
         now_ms: u64,
     ) -> Result<(), u64> {
+        self.take_copying(limits, ip, None, cost, now_ms)
+            .map_err(|(wait_s, _)| wait_s)
+    }
+
+    /// Like [`Limiter::take`], spending also from `copies`: from all or from none. The error says
+    /// besides whether it is the budget of the copies that has to wait.
+    pub(crate) fn take_copying(
+        &self,
+        limits: &PublicLimits,
+        ip: IpAddr,
+        copies: Option<Copies<'_>>,
+        cost: u32,
+        now_ms: u64,
+    ) -> Result<(), (u64, bool)> {
         let [one, block] = keys(ip);
-        let plan = [
+        let mut plan = vec![
             (one, f64::from(limits.rate_per_min), f64::from(limits.burst)),
             (
                 block,
@@ -70,7 +133,12 @@ impl Limiter {
                 f64::from(limits.burst) * f64::from(limits.subnet_factor),
             ),
         ];
+        let own = plan.len();
+        if let Some((budget, keys)) = copies {
+            plan.extend(keys.iter().map(|key| of_person(budget, key)));
+        }
         self.spend(&plan, cost, now_ms)
+            .map_err(|short| (short.wait_s, short.entry >= own))
     }
 
     /// The budget of one person, which follows them whatever address they call from.
@@ -81,42 +149,54 @@ impl Limiter {
         cost: u32,
         now_ms: u64,
     ) -> Result<(), u64> {
-        self.take_outsider(limits, person, None, cost, now_ms)
+        self.take_outsider(limits, person, None, None, cost, now_ms)
     }
 
     /// Like [`Limiter::take_person`], for who reads a public project their token has no scope for: it
     /// also spends the budget of the `address` they call from (with its units per minute), shared by
-    /// all the accounts behind it. Both or neither are spent.
+    /// all the accounts behind it, and what it copies, from `copies`. All or none are spent.
     pub(crate) fn take_outsider(
         &self,
         limits: &PublicLimits,
         person: &str,
         address: Option<(IpAddr, u32)>,
+        copies: Option<Copies<'_>>,
         cost: u32,
         now_ms: u64,
     ) -> Result<(), u64> {
-        let mut plan = vec![(
-            format!("who:{person}"),
-            f64::from(limits.rate_per_min),
-            f64::from(limits.burst),
-        )];
+        let mut plan = vec![of_person(limits, person)];
         if let Some((ip, units)) = address {
             let key = format!("out:{}", ip_key(ip));
             plan.push((key, f64::from(units), f64::from(units)));
         }
-        self.spend(&plan, cost, now_ms)
-    }
-
-    /// Charges a person for what an answer turned out to weigh: it may leave them owing.
-    pub(crate) fn charge_person(&self, person: &str, cost: u32) {
-        if let Some(bucket) = lock(&self.buckets).get_mut(&format!("who:{person}")) {
-            bucket.tokens = (bucket.tokens - f64::from(cost)).max(-bucket.cap);
+        if let Some((budget, keys)) = copies {
+            plan.extend(keys.iter().map(|key| of_person(budget, key)));
         }
+        self.spend(&plan, cost, now_ms)
+            .map_err(|short| short.wait_s)
     }
 
-    /// Takes `cost` from every bucket of `plan` (key, units per minute, capacity), or from none.
-    fn spend(&self, plan: &[(String, f64, f64)], cost: u32, now_ms: u64) -> Result<(), u64> {
+    /// Charges a person for what an answer turned out to weigh, also if they had spent nothing yet: it
+    /// may leave them owing.
+    pub(crate) fn charge_person(
+        &self,
+        limits: &PublicLimits,
+        person: &str,
+        cost: u32,
+        now_ms: u64,
+    ) {
+        if cost == 0 {
+            return;
+        }
         let mut map = lock(&self.buckets);
+        self.sweep(&mut map, now_ms);
+        let bucket = refilled(&mut map, &of_person(limits, person), now_ms);
+        bucket.tokens = (bucket.tokens - f64::from(cost)).max(-bucket.cap);
+    }
+
+    /// Forgets now and then the buckets that are full again and, with too many, the ones used
+    /// longest ago.
+    fn sweep(&self, map: &mut HashMap<String, Bucket>, now_ms: u64) {
         let due = now_ms.saturating_sub(self.swept_ms.load(Ordering::Relaxed)) >= SWEEP_MS;
         if due || map.len() >= MAX_BUCKETS {
             self.swept_ms.store(now_ms, Ordering::Relaxed);
@@ -131,25 +211,28 @@ impl Limiter {
             let old = used[used.len() / 2];
             map.retain(|_, b| b.at_ms > old);
         }
-        let mut wait_s: f64 = 0.0;
-        for (key, rate, cap) in plan {
-            let bucket = map.entry(key.clone()).or_insert(Bucket {
-                tokens: *cap,
-                at_ms: now_ms,
-                cap: *cap,
-                rate: *rate,
-            });
-            let elapsed_min = now_ms.saturating_sub(bucket.at_ms) as f64 / 60_000.0;
-            bucket.tokens = (bucket.tokens + elapsed_min * rate).min(*cap);
-            bucket.at_ms = now_ms;
+    }
+
+    /// Takes `cost` from every bucket of `plan`, or from none.
+    fn spend(&self, plan: &[Entry], cost: u32, now_ms: u64) -> Result<(), Short> {
+        let mut map = lock(&self.buckets);
+        self.sweep(&mut map, now_ms);
+        let (mut wait_s, mut longest) = (0.0_f64, 0);
+        for (i, entry) in plan.iter().enumerate() {
+            let (_, rate, cap) = entry;
+            let bucket = refilled(&mut map, entry, now_ms);
             // One request dearer than the whole capacity could never pass: it takes a full bucket.
             let need = f64::from(cost).min(*cap);
-            if bucket.tokens < need {
-                wait_s = wait_s.max((need - bucket.tokens) / rate * 60.0);
+            let wait = (need - bucket.tokens) / rate * 60.0;
+            if wait > wait_s {
+                (wait_s, longest) = (wait, i);
             }
         }
         if wait_s > 0.0 {
-            return Err(wait_s.ceil().max(1.0) as u64);
+            return Err(Short {
+                wait_s: wait_s.ceil().max(1.0) as u64,
+                entry: longest,
+            });
         }
         for (key, _, cap) in plan {
             if let Some(bucket) = map.get_mut(key) {

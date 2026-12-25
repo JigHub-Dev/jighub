@@ -454,20 +454,22 @@ func (a *API) discussionOpen(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
 		return
 	}
-	d, err := a.com.Com.OpenDiscussion(r.Context(), community.NewDiscussion{Project: p, Author: u, Category: in.Category, Title: in.Title,
-		IsMaintainer: a.discussionModerator(r.Context(), c, p), PollOptions: in.PollOptions, PollCloses: in.PollClosesAt, PollMultiple: in.PollMultiple, BodyBytes: len(body), Body: body})
+	sub := conv.Subject{Project: cp, Kind: "discussion"}
+	// Antes de abrir la transacción: leer el texto puede salir del proceso.
+	opening, err := conv.ReadOpening(r.Context(), a.iss.Conv.PinOpening(r.Context(), sub, body))
 	if err != nil {
-		a.failOpenDiscussion(w, r, c, p, err)
+		a.failConv(w, err)
 		return
 	}
-	sub := conv.Subject{Project: cp, Kind: "discussion", Key: strconv.Itoa(int(d.Number))}
-	// Quien la abre la sigue.
-	if err := a.iss.Conv.AutoSubscribe(r.Context(), sub, u.ID, conv.ReasonAuthor); err != nil {
-		slog.WarnContext(r.Context(), "api: quien abrió la discusión no quedó siguiéndola", "número", d.Number, "error", err)
-	}
-	if err := a.iss.Conv.SetDescription(conv.Charged(r.Context()), sub, c.convActor(), body); err != nil {
-		slog.ErrorContext(r.Context(), "api: la discusión se abrió sin texto", "número", d.Number, "error", err)
-		fail(w, http.StatusInternalServerError, "server_error", "La discusión "+strconv.Itoa(int(d.Number))+" se abrió, pero su texto no se guardó: no la abras otra vez.")
+	d, err := a.com.Com.OpenDiscussion(r.Context(), community.NewDiscussion{Project: p, Author: u, Category: in.Category, Title: in.Title,
+		IsMaintainer: a.discussionModerator(r.Context(), c, p), PollOptions: in.PollOptions, PollCloses: in.PollClosesAt, PollMultiple: in.PollMultiple, BodyBytes: len(body), Body: body,
+		// El texto entra con la discusión, y quien la abre la sigue.
+		InTx: func(ctx context.Context, q *store.Queries, d store.Discussion) error {
+			sub.Key = strconv.Itoa(int(d.Number))
+			return a.iss.Conv.OpenIn(ctx, q, sub, c.convActor(), opening)
+		}})
+	if err != nil {
+		a.failOpenDiscussion(w, r, c, p, err)
 		return
 	}
 	a.iss.Conv.Announce(r.Context(), sub, c.convActor(), conv.OccurredDiscussionOpened)

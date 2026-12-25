@@ -31,10 +31,11 @@ func registerOrgTokenAccess(srv *mcp.Server, s *session) {
 }
 
 func orgTokenAccessPath(org string) (string, error) {
-	if org == "" || org == "." || org == ".." || strings.ContainsAny(org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(org)
+	if err != nil {
+		return "", err
 	}
-	return "/api/v1/orgs/" + url.PathEscape(org) + "/token-access", nil
+	return base + "/token-access", nil
 }
 
 func (s *session) orgTokenAccess(ctx context.Context, in orgTokenAccessInput) (string, error) {

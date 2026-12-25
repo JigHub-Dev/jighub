@@ -70,7 +70,7 @@ var exentas = map[string]struct {
 	"JIGHUB_BACKUP_STATUS_DIR":    {enUbuntu, "la escribe la instalación"},
 	"JIGHUB_BACKUP_REQUEST_FILE":  {enUbuntu, "la escribe la instalación"},
 	// El vigilante del servidor es de Ubuntu; en los contenedores los avisos los manda jighub.
-	"JIGHUB_DISK_FULL_FILE": {enContenedor | enUbuntu, "la pone el vigilante de Ubuntu"},
+	"JIGHUB_DISK_FULL_FILE": {enHelm | enUbuntu, "la pone el vigilante de Ubuntu; en Helm va por jighubEnv"},
 	"JIGHUB_ALERT_EMAIL":    {enContenedor, "con ella jighub calla su correo: solo donde hay vigilante"},
 }
 

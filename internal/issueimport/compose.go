@@ -51,10 +51,16 @@ func refsNote(o Origin) string {
 // IssueBody arma la descripción del issue importado: el texto original con sus referencias neutralizadas, y una nota al
 // pie con el origen. Los asignados que no tienen cuenta con ese nombre en jighub se anotan en la nota.
 func IssueBody(o Origin, i Issue, unmatched []string) (string, error) {
+	text, _, err := issueBody(o, i, unmatched)
+	return text, err
+}
+
+// issueBody es IssueBody y dice además si el texto no cabía entero: se recorta él y no la nota.
+func issueBody(o Origin, i Issue, unmatched []string) (text string, cut bool, err error) {
 	orig := strings.ReplaceAll(i.Body, "\r\n", "\n")
 	body, err := md.Neutralize(context.Background(), orig)
 	if err != nil {
-		return "", err // sin neutralizar no se guarda
+		return "", false, err // sin neutralizar no se guarda
 	}
 	var foot strings.Builder
 	foot.WriteString("Importado de " + sourceLink(o, i.Number, i.URL))
@@ -75,14 +81,23 @@ func IssueBody(o Origin, i Issue, unmatched []string) (string, error) {
 		}
 		foot.WriteString(" Asignado en " + o.Name + " a " + strings.Join(l, ", ") + ".")
 	}
-	if strings.TrimSpace(body) == "" {
-		return "*" + foot.String() + "*", nil
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return "*" + foot.String() + "*", false, nil
 	}
-	return strings.TrimSpace(body) + "\n\n---\n\n*" + foot.String() + "*", nil
+	const rule = "\n\n---\n\n*"
+	fit := Clip(body, max(0, conv.MaxBody-len(rule)-foot.Len()-1))
+	return fit + rule + foot.String() + "*", len(fit) < len(body), nil
 }
 
 // CommentBody arma un comentario importado: una línea de procedencia con enlace al original y el texto neutralizado.
 func CommentBody(o Origin, c Comment) (string, error) {
+	text, _, err := commentBody(o, c)
+	return text, err
+}
+
+// commentBody es CommentBody y dice además si el texto no cabía entero.
+func commentBody(o Origin, c Comment) (text string, cut bool, err error) {
 	head := "*Importado de " + o.Name
 	if c.Author != "" {
 		head = "*Importado de " + userLink(o, c.Author) + " en " + o.Name
@@ -93,14 +108,16 @@ func CommentBody(o Origin, c Comment) (string, error) {
 	head += "*"
 	body, err := md.Neutralize(context.Background(), strings.ReplaceAll(c.Body, "\r\n", "\n"))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	foot := ""
 	if r := c.Reactions.text(); r != "" {
 		foot = "\n\n*Reacciones en " + o.Name + " al importar: " + r + "*"
 	}
 	// Se recorta el texto y no el pie: issues.TrimBody cortaría por el final.
-	return head + "\n\n" + Clip(strings.TrimSpace(body), max(0, conv.MaxBody-len(head)-len(foot)-2)) + foot, nil
+	body = strings.TrimSpace(body)
+	fit := Clip(body, max(0, conv.MaxBody-len(head)-len(foot)-2))
+	return head + "\n\n" + fit + foot, len(fit) < len(body), nil
 }
 
 // labelColumns son las etiquetas con las que GitHub, GitLab y Gitea suelen decir en qué va un issue (las listas de sus
@@ -132,12 +149,20 @@ func labelColumn(labels []issues.ImportLabel) (column string) {
 	return column
 }
 
+// Cuts es lo que de un issue no cupo entero: su descripción y cuántos comentarios.
+type Cuts struct {
+	Body     bool
+	Comments int
+}
+
 // ToInput convierte un issue de origen (con sus comentarios ya leídos) en lo que guarda issues.Service.Import.
-func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string, by string) (issues.ImportInput, error) {
-	body, err := IssueBody(o, i, unmatched)
+func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string, by string) (issues.ImportInput, Cuts, error) {
+	var cuts Cuts
+	body, cut, err := issueBody(o, i, unmatched)
 	if err != nil {
-		return issues.ImportInput{}, err
+		return issues.ImportInput{}, cuts, err
 	}
+	cuts.Body = cut
 	in := issues.ImportInput{
 		Source: o.Source, SourceNumber: i.Number, SourceUpdated: i.UpdatedAt, Title: i.Title,
 		Body: body, Open: i.Open, CreatedAt: i.CreatedAt, ClosedAt: i.ClosedAt,
@@ -149,11 +174,14 @@ func ToInput(o Origin, i Issue, comments []Comment, matched, unmatched []string,
 		in.ClosedBy = o.AuthorName(i.ClosedBy)
 	}
 	for _, c := range comments {
-		text, err := CommentBody(o, c)
+		text, cut, err := commentBody(o, c)
 		if err != nil {
-			return issues.ImportInput{}, err
+			return issues.ImportInput{}, cuts, err
+		}
+		if cut {
+			cuts.Comments++
 		}
 		in.Comments = append(in.Comments, issues.ImportComment{SourceID: c.ID, Author: o.AuthorName(c.Author), Body: issues.TrimBody(text), CreatedAt: c.CreatedAt})
 	}
-	return in, nil
+	return in, cuts, nil
 }

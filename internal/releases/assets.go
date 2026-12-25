@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,9 +46,16 @@ func assetKey(projectID, relID uuid.UUID, name string) string {
 
 // StartBuild pide los archivos de la versión y los construye en segundo plano (un solo proceso por versión a la vez). Vuelve en seguida.
 func (s *Service) StartBuild(p store.Project, rel Release, mtime time.Time) error {
+	return s.StartBuildInLine(p, rel, mtime, nil)
+}
+
+// StartBuildInLine es StartBuild para un lote (una migración): las de una misma fila (line) se construyen de una en una, así
+// el lote no acapara los puestos. Sin fila, line es nil.
+func (s *Service) StartBuildInLine(p store.Project, rel Release, mtime time.Time, line *sync.Mutex) error {
 	ctx := rls.WithOrg(context.Background(), p.OrgID)
 	for _, f := range Formats {
 		if _, err := s.q.UpsertReleaseAsset(ctx, store.UpsertReleaseAssetParams{ReleaseID: rel.ID, Format: f, Name: AssetName(p.Slug, rel.Tag, f)}); err != nil {
+			slog.Error("no se pudieron pedir los archivos de la versión", "proyecto", p.Slug, "versión", rel.Tag, "error", err)
 			return err
 		}
 	}
@@ -67,6 +75,10 @@ func (s *Service) StartBuild(p store.Project, rel Release, mtime time.Time) erro
 			delete(s.active, rel.ID)
 			s.mu.Unlock()
 		}()
+		if line != nil {
+			line.Lock()
+			defer line.Unlock()
+		}
 		s.slots <- struct{}{} // el plazo de construir empieza cuando hay puesto
 		defer func() { <-s.slots }()
 		bctx, cancel := context.WithTimeout(rls.WithOrg(context.Background(), p.OrgID), 10*time.Minute)
@@ -76,6 +88,14 @@ func (s *Service) StartBuild(p store.Project, rel Release, mtime time.Time) erro
 		}
 	}()
 	return nil
+}
+
+// Mtime es la fecha fija de los archivos de una versión: cuando entró su @tx.
+func (s *Service) Mtime(ctx context.Context, projectID uuid.UUID, tx uint64) time.Time {
+	if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: projectID, Tx: int64(tx)}); err == nil && rec.LandedAt.Valid {
+		return rec.LandedAt.Time.UTC().Truncate(time.Second)
+	}
+	return time.Unix(0, 0).UTC()
 }
 
 // SetMaxBuilds fija cuántas versiones se empaquetan a la vez (una si no se llama). Se llama antes de usar el servicio.

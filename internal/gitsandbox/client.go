@@ -76,11 +76,9 @@ type Cmd struct {
 	Stdout io.Writer
 	Stderr io.Writer
 
-	ctx     context.Context
-	repo    string
-	clone   bool
-	analyze bool
-	args    []string
+	ctx  context.Context
+	repo string
+	args []string
 
 	pipes   []*io.PipeWriter
 	readers []*io.PipeReader
@@ -91,27 +89,6 @@ type Cmd struct {
 // Command es `git -C repo args…`.
 func Command(ctx context.Context, repo string, args ...string) *Cmd {
 	return &Cmd{ctx: ctx, repo: repo, args: args}
-}
-
-// Clone es `git args…` cuando lo que hace es crear repo (un clon): args ya lo nombra como destino.
-func Clone(ctx context.Context, repo string, args ...string) *Cmd {
-	return &Cmd{ctx: ctx, repo: repo, args: args, clone: true}
-}
-
-// Analyze pide al servicio aislado que mida repo en su misma unidad (`jighub git-analizar repo args…`): así la memoria, el
-// tiempo y el procesador de quien lee la salida de git también tienen el tope del sistema. Solo con Isolated.
-func Analyze(ctx context.Context, repo string, args ...string) *Cmd {
-	return &Cmd{ctx: ctx, repo: repo, args: args, analyze: true}
-}
-
-// TrustRepo es para ese proceso, de un solo uso: su git abre el repositorio aunque lo haya creado otro usuario.
-func TrustRepo(repo string) { hardArgs = append(hardArgs, "-c", "safe.directory="+repo) }
-
-func (c *Cmd) argv() []string {
-	if c.clone {
-		return c.args
-	}
-	return append([]string{"-C", c.repo}, c.args...)
 }
 
 // StdoutPipe y StderrPipe se piden antes de Start.
@@ -187,10 +164,7 @@ func (c *Cmd) Output() ([]byte, error) {
 }
 
 func (c *Cmd) startLocal() error {
-	if c.analyze {
-		return errors.New("medir aparte necesita el servicio aislado")
-	}
-	cmd := exec.CommandContext(c.ctx, "git", append(slices.Clone(hardArgs), c.argv()...)...)
+	cmd := exec.CommandContext(c.ctx, "git", append(append(slices.Clone(hardArgs), "-C", c.repo), c.args...)...)
 	// En su propio grupo: al cancelar caen también ssh, index-pack y lo que haya lanzado.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -228,7 +202,7 @@ func splitSSH(env []string) (rest []string, ssh map[string]string) {
 
 func (c *Cmd) request() (*request, error) {
 	env, ssh := splitSSH(c.Env)
-	req := &request{Repo: c.repo, Clone: c.clone, Analyze: c.analyze, Args: c.args, Env: env}
+	req := &request{Repo: c.repo, Args: c.args, Env: env}
 	if c.Stdin != nil {
 		b, err := io.ReadAll(io.LimitReader(c.Stdin, maxRequest/2))
 		if err != nil {
@@ -317,7 +291,7 @@ func (c *Cmd) startRemote(socket string) error {
 			case res.Code != 0:
 				c.err = fmt.Errorf("exit status %d", res.Code)
 			}
-			if c.clone || slices.Contains(c.args, "fetch") {
+			if slices.Contains(c.args, "fetch") {
 				// Lo que acaba de llegar de fuera, haya terminado bien o no, lo leerán jighub y jigd: no puede apuntar a otra carpeta.
 				if bad := CheckRepo(c.repo); bad != nil && !(c.err != nil && errors.Is(bad, fs.ErrNotExist)) {
 					c.err = bad

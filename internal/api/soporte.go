@@ -27,9 +27,7 @@ type supportReportJSON struct {
 // instanceOwner pide lo mismo que las comprobaciones (salud.go): la persona que administra la instalación, con un token sin
 // recortar a unos proyectos u organizaciones.
 func (a *API) instanceOwner(ctx context.Context, c caller) bool {
-	t := c.actor.Token
-	narrowed := t != nil && (len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.PerProject != nil || t.Only != nil)
-	return c.actor.IsHuman() && c.actor.Admin && !narrowed && a.d.Authz.Can(ctx, c.actor, authz.InstanceManage, authz.UserRes(c.actor.ID))
+	return c.actor.IsHuman() && c.actor.Admin && !c.actor.Token.ListsProjects() && a.d.Authz.Can(ctx, c.actor, authz.InstanceManage, authz.UserRes(c.actor.ID))
 }
 
 func (a *API) instanceSupport(w http.ResponseWriter, r *http.Request, c caller) {

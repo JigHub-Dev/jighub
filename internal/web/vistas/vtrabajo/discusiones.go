@@ -42,6 +42,14 @@ var CloseReasons = []struct{ Slug, Code string }{
 	{"duplicada", community.CloseDuplicate},
 }
 
+// closeOption es un motivo como se ofrece al cerrar: la duplicada pide además de cuál.
+func closeOption(code string) string {
+	if code == community.CloseDuplicate {
+		return community.CloseReasonLabel(code) + " de…"
+	}
+	return community.CloseReasonLabel(code)
+}
+
 // DiscussionsVM es la lista de discusiones de un proyecto.
 type DiscussionsVM struct {
 	vbase.Page

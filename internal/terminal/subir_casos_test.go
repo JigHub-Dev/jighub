@@ -205,6 +205,20 @@ func TestSubirPideDecirLaRamaSiNoEsLaPrincipal(t *testing.T) {
 	}
 }
 
+func TestSubirPideDecirLaRamaSiNoHayPrincipal(t *testing.T) {
+	dir, git := gitDePrueba(t)
+	git("symbolic-ref", "HEAD", "refs/heads/develop")
+	git("commit", "-q", "--allow-empty", "-m", "uno")
+	git("switch", "-q", "-c", "idea")
+	code, _, errs, pedidos, _ := subirCon(t, `{"jig_remote":"https://jig.example.com","personal_org":"ana"}`, "subir", dir)
+	if code != salidaChoque || !strings.Contains(errs, "develop, idea") || !strings.Contains(errs, "--rama idea") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if slices.ContainsFunc(pedidos, func(p string) bool { return strings.HasPrefix(p, "POST") }) {
+		t.Errorf("no debía crear: %v", pedidos)
+	}
+}
+
 func TestLasOrdenesQueSeProponenGuardanElDestino(t *testing.T) {
 	ctx := context.Background()
 	dir, git := gitDePrueba(t)

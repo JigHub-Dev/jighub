@@ -9,7 +9,12 @@ import (
 // boardAddMatching añade al tablero los issues de un proyecto que cumplen una búsqueda (boards.Service.AddMatching).
 func (s *Server) boardAddMatching(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	slug := strings.TrimSpace(r.PostFormValue("proyecto"))
-	for _, p := range s.readableProjects(r.Context(), c) {
+	projects, err := s.boardProjects(r.Context(), c)
+	if err != nil {
+		s.boardFail(w, r, c, err, http.StatusInternalServerError)
+		return
+	}
+	for _, p := range projects {
 		if p.Slug != slug || p.IssuesOff {
 			continue
 		}

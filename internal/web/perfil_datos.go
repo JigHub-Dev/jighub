@@ -124,7 +124,7 @@ func (s *Server) profileCalendar(ctx context.Context, fam []store.User, handles 
 func (s *Server) profileProjects(ctx context.Context, who store.User, handles []string, visible []store.Project, ids []uuid.UUID) []uuid.UUID {
 	var out []uuid.UUID
 	seen := map[uuid.UUID]bool{}
-	use, err := s.com.Projects(ctx, handles, ids, 100)
+	use, err := s.com.Projects(ctx, handles, ids, len(ids)) // todos: la pestaña los cuenta
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudieron leer los proyectos del perfil", "error", err)
 	}

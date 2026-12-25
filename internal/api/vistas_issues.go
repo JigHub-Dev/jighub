@@ -15,6 +15,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -140,6 +141,19 @@ func (a *API) issueViewPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	var in issueViewIn
 	if !readStrict(w, r, &in) {
 		return
+	}
+	if in.Query != nil { // como al crearla: un filtro que no existe no se guarda
+		ds, err := a.iss.Issues.ViewsOf(r.Context(), c.actor.ID, issues.ViewDiscussions)
+		if err != nil {
+			a.issueViewFail(w, r, err)
+			return
+		}
+		if slices.ContainsFunc(ds, func(v issues.View) bool { return v.ID == id }) {
+			if _, err := codesearch.ParseDiscussionQuery(*in.Query); err != nil {
+				fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
+				return
+			}
+		}
 	}
 	v, err := a.iss.Issues.UpdateView(r.Context(), c.actor.ID, id, in.Name, in.Query)
 	if err != nil {

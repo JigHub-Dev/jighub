@@ -110,7 +110,7 @@ func actorFor(ctx context.Context, u store.User) authz.Actor {
 // Rewrite cambia el título o la descripción (nil: se queda) sin subir una versión: vale también en una propuesta cerrada. Lo
 type seenTitleKey struct{}
 
-// WithSeenTitle ata a Rewrite el título que la persona tenía delante: si ya es otro, devuelve conv.ErrStale y no toca nada. El
+// WithSeenTitle ata a Rewrite y a AddRevision el título que la persona tenía delante: si ya es otro, devuelve conv.ErrStale y no toca nada. El
 // texto se ata con conv.WithSeenText.
 func WithSeenTitle(ctx context.Context, title string) context.Context {
 	return context.WithValue(ctx, seenTitleKey{}, title)

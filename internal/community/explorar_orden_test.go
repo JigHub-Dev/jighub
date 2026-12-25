@@ -16,7 +16,7 @@ func TestExploreOrdenaPorLaPuntuacionGuardada(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{"orden"}, Listed: true, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{"orden"}, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.q.UpsertProjectGallery(e.ctx, store.UpsertProjectGalleryParams{ProjectID: p.ID, Score: score}); err != nil {

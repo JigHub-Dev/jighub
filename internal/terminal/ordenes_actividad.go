@@ -4,10 +4,7 @@ package terminal
 // descripción.
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
 	"time"
 )
 
@@ -71,22 +68,8 @@ func (p *peticion) cambioEtiquetas() error {
 	if err != nil {
 		return err
 	}
-	// La API las pone de una en una: si una falla, se dice cuál y cuántas quedaron hechas.
-	hechas := 0
-	for _, paso := range []struct {
-		metodo  string
-		nombres []string
-	}{{http.MethodDelete, quitar}, {http.MethodPut, poner}} {
-		for _, n := range paso.nombres {
-			if _, err := p.api(paso.metodo, ruta+"/labels/"+url.PathEscape(n), nil, nil); err != nil {
-				var f *falla
-				if errors.As(err, &f) {
-					f.msg += fmt.Sprintf("\nFalló con la etiqueta «%s»; antes de ella quedaron hechos %d cambios.", linea(n), hechas)
-				}
-				return err
-			}
-			hechas++
-		}
+	if err := p.cambiarEtiquetas(ruta, poner, quitar); err != nil {
+		return err
 	}
 	return leer(p, ruta, nil, func(x struct {
 		Tx     uint64 `json:"tx"`

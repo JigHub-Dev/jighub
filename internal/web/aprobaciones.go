@@ -16,6 +16,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -129,7 +130,7 @@ func taskShown(task string) string { return taskRef.ReplaceAllString(task, "") }
 
 // approvalRowOf arma lo de una aprobación que no depende de quien mira: fecha, zonas y rutas que la dispararon.
 func approvalRowOf(a jigd.Approval) vrevision.ApprovalRow {
-	a.Task = taskShown(a.Task)
+	a.Motive, a.Task = tapado.Texto(a.Motive), tapado.Texto(taskShown(a.Task))
 	row := vrevision.ApprovalRow{Approval: a}
 	if a.CreatedMs > 0 {
 		row.At = time.UnixMilli(a.CreatedMs)

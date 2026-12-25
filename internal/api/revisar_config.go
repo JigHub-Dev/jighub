@@ -63,7 +63,12 @@ func (a *API) configCheck(w http.ResponseWriter, r *http.Request, c caller) {
 		paths[i] = f.Path
 	}
 	unread := false
-	out.ConfigReport = revisarconfig.Check(revisarconfig.Input{Paths: paths, Tip: tip, Categories: a.categorySlugs(r, p),
+	categories, err := a.categorySlugs(r, p)
+	if err != nil {
+		slog.WarnContext(ctx, "api: categorías de discusiones", "proyecto", p.Slug, "error", err)
+		out.Skipped = append(out.Skipped, "las categorías de discusiones no se pudieron leer ahora: vuelve a intentarlo")
+	}
+	out.ConfigReport = revisarconfig.Check(revisarconfig.Input{Paths: paths, Tip: tip, Categories: categories,
 		Read: func(path string, max int) ([]byte, bool) {
 			b, info, err := a.t.JD.ReadHead(ctx, p.JigdProject, snap.Tx, path, int64(max))
 			if err != nil {
@@ -82,14 +87,14 @@ func (a *API) configCheck(w http.ResponseWriter, r *http.Request, c caller) {
 	ok(w, out)
 }
 
-// categorySlugs son las categorías de discusiones del proyecto; nil si las tiene apagadas o no se pudieron leer.
-func (a *API) categorySlugs(r *http.Request, p store.Project) []string {
+// categorySlugs son las categorías de discusiones del proyecto; nil si las tiene apagadas.
+func (a *API) categorySlugs(r *http.Request, p store.Project) ([]string, error) {
 	if !p.DiscussionsOn {
-		return nil
+		return nil, nil
 	}
 	list, err := a.d.Q.ListDiscussionCategories(r.Context(), p.ID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if len(list) == 0 { // aún sin sembrar: valen las de siempre
 		list = nil
@@ -101,7 +106,7 @@ func (a *API) categorySlugs(r *http.Request, p store.Project) []string {
 	for i, c := range list {
 		out[i] = c.Slug
 	}
-	return out
+	return out, nil
 }
 
 // checkZones añade las zonas protegidas que no alcanzan ningún archivo.

@@ -79,7 +79,7 @@ func (p *peticion) pintaEstadoSeguridad(x estadoSeguridad) {
 	if s := x.Secrets; s != nil {
 		p.di("  Claves abiertas: %d. Retenidas: %d.", s.Open, s.Held)
 		if !s.Detecting {
-			p.di("  La búsqueda de claves está apagada en este proyecto.")
+			p.di("  La revisión de claves está apagada en este proyecto (se enciende con «clave-filtrada ajustes --buscar si»).")
 		}
 	}
 	switch pol := x.Policy; {

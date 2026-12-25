@@ -382,7 +382,7 @@ func (a *API) taskList(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failTask(w, r, err)
 		return
 	}
-	mayLand := !c.actor.IsAnonymous() && !p.ArchivedAt.Valid && a.can(ctx, c, authz.ProjectLand, p)
+	mayLand := !c.actor.IsAnonymous() && !p.ArchivedAt.Valid && a.can(ctx, c, authz.ProjectLand, p) && a.gateOpen(ctx, c, p)
 	out := taskListJSON{Tx: defs.Tx, Supported: true, Tasks: []taskJSON{}, Retention: retention}
 	noMachine := ""
 	if a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p)) {
@@ -446,6 +446,25 @@ func (a *API) taskLauncher(w http.ResponseWriter, r *http.Request, c caller) (st
 		return org, p, u, false
 	}
 	return org, p, u, true
+}
+
+// gateOpen dice si ningún freno para ahora a quien pide: lo que taskLauncher exige además del permiso, sin contestar ni
+// anotar nada.
+func (a *API) gateOpen(ctx context.Context, c caller, p store.Project) bool {
+	if c.actor.Kind == "agent" && a.gate != nil && a.gate.PuedeEntrar(ctx, c.actor, p) != nil {
+		return false
+	}
+	if a.com.Com == nil {
+		return true
+	}
+	u, err := a.d.Q.GetUser(ctx, c.actor.ID)
+	if err != nil {
+		return false
+	}
+	if blocked, err := a.com.Com.BlockedInProject(ctx, p.ID, u); err == nil && blocked {
+		return false
+	}
+	return a.com.Com.CheckOrgBlock(ctx, p, u) == nil
 }
 
 // taskRunStarted contesta con la ejecución recién pedida, como haya quedado tras enviarla.

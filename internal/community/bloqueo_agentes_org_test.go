@@ -22,7 +22,7 @@ func TestBloquearAUnAgenteBloqueaALosDeSuOrganizacion(t *testing.T) {
 		return u
 	}
 	uno, dos, casa := bot("fuera-uno", other), bot("fuera-dos", other), bot("casa", e.org)
-	if err := e.q.BlockProjectUser(e.ctx, store.BlockProjectUserParams{ProjectID: e.proj.ID, UserID: uno.ID, Reason: "ruido", CreatedBy: &e.ana.ID}); err != nil {
+	if err := e.q.SanctionBlock(e.ctx, store.SanctionBlockParams{ProjectID: e.proj.ID, UserID: uno.ID, Reason: "ruido", CreatedBy: &e.ana.ID}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {

@@ -6,6 +6,7 @@ package symbols
 import (
 	"context"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -142,6 +143,11 @@ func LangLabel(l string) string {
 	return strings.ToUpper(l[:1]) + l[1:]
 }
 
+// depDirs son las carpetas de dependencias y de lo compilado: lo de dentro no se indexa.
+var depDirs = []string{"node_modules", "vendor", "dist"}
+
+func depDir(name string) bool { return slices.Contains(depDirs, strings.ToLower(name)) }
+
 // Skip dice por qué un archivo no se indexa ("" si sí): demasiado grande, minificado, gemelo generado de otra fuente o de dependencias.
 func Skip(p string, src []byte) string {
 	if len(src) > MaxBytes {
@@ -158,7 +164,7 @@ func Skip(p string, src []byte) string {
 			return "generado"
 		}
 	}
-	if strings.Contains(l, "/node_modules/") || strings.HasPrefix(l, "node_modules/") || strings.Contains(l, "/dist/") || strings.HasPrefix(l, "dist/") || strings.Contains(l, "/vendor/") || strings.HasPrefix(l, "vendor/") {
+	if dirs := strings.Split(l, "/"); slices.ContainsFunc(dirs[:len(dirs)-1], depDir) {
 		return "generado"
 	}
 	if minified(src) {
@@ -189,8 +195,12 @@ func minified(src []byte) bool {
 
 // Extract devuelve las definiciones de un archivo del lenguaje dado, ordenadas por posición.
 func Extract(lang string, src []byte) []Symbol {
-	out, _ := ajeno.Analizar(context.Background(), "symbols.extract", len(src), ajeno.Tope, ajeno.Plazo, func() ([]Symbol, error) { return extractHere(lang, src), nil })
+	out, _ := extractChecked(lang, src)
 	return out
+}
+
+func extractChecked(lang string, src []byte) ([]Symbol, error) {
+	return ajeno.Analizar(context.Background(), "symbols.extract", len(src), ajeno.Tope, ajeno.Plazo, func() ([]Symbol, error) { return extractHere(lang, src), nil })
 }
 
 func extractHere(lang string, src []byte) []Symbol {

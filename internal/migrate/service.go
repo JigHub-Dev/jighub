@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -109,11 +108,6 @@ func conflict(format string, a ...any) error {
 
 func forbidden(msg string) error { return &accounts.Error{Kind: accounts.KindForbidden, Msg: msg} }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
-
 // ---- token ----
 
 func (s *Service) seal(id uuid.UUID, token string) ([]byte, error) {
@@ -129,8 +123,8 @@ func (s *Service) open(id uuid.UUID, sealed []byte) (string, error) {
 }
 
 func cleanToken(t string) (string, error) {
-	t = strings.TrimSpace(t)
-	if len(t) > 4096 || strings.ContainsAny(t, "\r\n\x00 \t") {
+	t, ok := secretbox.CleanToken(t)
+	if !ok {
 		return "", invalid("El token tiene espacios o saltos de línea: pégalo tal cual lo dio el servicio de origen.")
 	}
 	return t, nil
@@ -262,7 +256,7 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 	}
 	q := store.New(tx)
 	row, err := q.CreateMigration(ctx, m)
-	if isUnique(err) {
+	if store.IsUnique(err) {
 		return store.Migration{}, conflict("Ya hay una migración en marcha de ese repositorio a «%s». Espera a que termine.", m.Slug)
 	}
 	if err != nil {

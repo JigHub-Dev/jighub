@@ -100,7 +100,7 @@ func (a *API) collectionGet(w http.ResponseWriter, r *http.Request, c caller) {
 	for i, id := range ids {
 		refs[i] = community.ExploreRef{ID: id}
 	}
-	cards, err := com.ListedCards(r.Context(), refs)
+	cards, err := com.PublicCards(r.Context(), refs)
 	if err != nil {
 		a.failCommunity(w, err)
 		return

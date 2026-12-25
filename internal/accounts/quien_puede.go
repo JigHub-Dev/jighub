@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,6 +23,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/hojacsv"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -823,23 +823,6 @@ func (s *Service) LogAccessExport(ctx context.Context, c Caller, org uuid.UUID, 
 	})
 }
 
-// sheetCell deja un texto en una línea, sin lo que no se ve y sin que una hoja de cálculo lo tome por fórmula.
-func sheetCell(s string) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t' || r == '\r' || r == '\n' || r == 0x2028 || r == 0x2029:
-			return ' '
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			return -1
-		}
-		return r
-	}, s))
-	if s != "" && strings.ContainsRune("=+-@", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 var accessCSVHeader = []string{"seccion", "cuenta", "nombre", "tipo", "responsable", "organizacion", "proyecto", "rol_hoy", "origen", "rol_del_origen", "caduca_utc", "ultimo_uso_utc", "nota"}
 
 func stamp(t *time.Time) string {
@@ -855,7 +838,7 @@ func (r AccessReport) WriteCSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
 	line := func(cells ...string) {
 		for i := range cells {
-			cells[i] = sheetCell(cells[i])
+			cells[i] = hojacsv.Celda(cells[i])
 		}
 		_ = cw.Write(cells)
 	}

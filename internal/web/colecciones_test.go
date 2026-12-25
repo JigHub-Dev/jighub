@@ -10,27 +10,24 @@ import (
 	"jighub/internal/store"
 )
 
-// seedExplore deja cuatro proyectos en «equipo»: jig y otro (públicos y listados), oculto (privado) y sinlistar (público sin pedir Explorar).
+// seedExplore deja cuatro proyectos en «equipo»: jig, otro y tercero (públicos) y oculto (privado).
 func seedExplore(t *testing.T, e *env) {
 	t.Helper()
 	ctx := context.Background()
 	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
 	jig, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', listed=true, description='Control de versiones', topics='{agentes,jig}' WHERE id=$1`, jig.ID); err != nil {
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', description='Control de versiones', topics='{agentes,jig}' WHERE id=$1`, jig.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []struct{ slug, vis string }{{"otro", "public"}, {"oculto", "private"}, {"sinlistar", "public"}} {
+	for _, p := range []struct{ slug, vis string }{{"otro", "public"}, {"oculto", "private"}, {"tercero", "public"}} {
 		if _, err := e.q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: p.slug, Name: p.slug, JigdProject: p.slug, Visibility: p.vis}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET listed=true, topics='{agentes,rust}' WHERE slug='otro'`); err != nil {
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET topics='{agentes,rust}' WHERE slug='otro'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET listed=true, topics='{agentes}' WHERE slug='oculto'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET listed=false, topics='{agentes}' WHERE slug='sinlistar'`); err != nil {
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET topics='{agentes}' WHERE slug='oculto'`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -65,8 +62,8 @@ func TestColecciones(t *testing.T) {
 	}
 	expect(t, e.get(t, "/colecciones/nueva"), 200, "Nueva colección", "La instalación (administración)", "Equipo")
 
-	// Solo proyectos públicos y listados; nada se guarda si uno no vale.
-	for _, bad := range []string{"equipo/oculto", "equipo/sinlistar", "equipo/nada", "sin-barra"} {
+	// Solo proyectos públicos; nada se guarda si uno no vale.
+	for _, bad := range []string{"equipo/oculto", "equipo/nada", "sin-barra"} {
 		w := e.cpost(t, "/colecciones", url.Values{"titulo": {"Mala"}, "donde": {""}, "proyectos": {"equipo/jig\n" + bad}})
 		if w.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("%q debería rechazarse: %d", bad, w.Code)

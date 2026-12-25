@@ -63,7 +63,7 @@ func jigdDeOrden(cfg config.Config, pool *pgxpool.Pool) (*jigd.Client, error) {
 	}
 	q := store.New(db.Joined{Pool: pool})
 	issuer := &jigdauth.Issuer{Iss: cfg.BaseURL, Aud: cfg.JigdAudiences[0], Accounts: q, Authz: authz.New(q)}
-	master, err := secretbox.LoadMasterKey(cfg.SecretKey, cfg.DataDir)
+	master, err := secretbox.LoadExistingMasterKey(cfg.SecretKey, cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}

@@ -10,7 +10,7 @@ import (
 func TestPrimerosPasosSinEnlaceAAccesoParaQuienNoPuede(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
-	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET visibility='public', listed=true WHERE slug='jig'`); err != nil {
+	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET visibility='public' WHERE slug='jig'`); err != nil {
 		t.Fatal(err)
 	}
 	const page, access = "/equipo/jig/primeros-pasos", "/equipo/jig/ajustes/acceso"

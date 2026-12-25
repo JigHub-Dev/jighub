@@ -1,14 +1,18 @@
 -- Gasto de tokens de los agentes (migración 20261231625000_gasto_de_tokens.sql, internal/api/gasto.go).
 
 -- name: UpsertTokenUsage :exec
--- Un envío entero de una vez. Repetir una clave reemplaza sus cifras, no las suma.
+-- Un envío entero de una vez. Repetir una clave reemplaza sus cifras, no las suma. Con only_up, una cifra menor que la
+-- anotada (o un día anterior) no la reemplaza: la comprobación va en la misma sentencia y vale con envíos a la vez.
 INSERT INTO agent_token_usage (project_id, account_id, key, day, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, change_tx, proposal, task)
 SELECT sqlc.arg(project_id)::uuid, sqlc.arg(account_id)::uuid, r.key, r.day, r.model, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens, r.change_tx, r.proposal, r.task
 FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(key text, day date, model text, input_tokens bigint, output_tokens bigint, cache_read_tokens bigint, cache_write_tokens bigint, change_tx bigint, proposal integer, task text)
 ON CONFLICT (project_id, account_id, key) DO UPDATE SET
     day = excluded.day, model = excluded.model, input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens,
     cache_read_tokens = excluded.cache_read_tokens, cache_write_tokens = excluded.cache_write_tokens,
-    change_tx = excluded.change_tx, proposal = excluded.proposal, task = excluded.task, updated_at = now();
+    change_tx = excluded.change_tx, proposal = excluded.proposal, task = excluded.task, updated_at = now()
+WHERE NOT sqlc.arg(only_up)::boolean OR (excluded.day >= agent_token_usage.day
+    AND excluded.input_tokens + excluded.output_tokens + excluded.cache_read_tokens + excluded.cache_write_tokens
+    >= agent_token_usage.input_tokens + agent_token_usage.output_tokens + agent_token_usage.cache_read_tokens + agent_token_usage.cache_write_tokens);
 
 -- name: TokenUsageLowered :one
 -- Cuántas claves de un envío dejarían menos de lo ya anotado (menos tokens, o un día anterior que sale del periodo).

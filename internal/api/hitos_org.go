@@ -46,7 +46,7 @@ func (a *API) orgOpenProjects(w http.ResponseWriter, r *http.Request, c caller) 
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return org, nil, false
 	}
-	visible, err := a.d.Authz.VisibleProjects(ctx, c.actor)
+	visible, err := a.visibleInOrg(ctx, c.actor, org.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
 		return org, nil, false
@@ -64,6 +64,19 @@ func (a *API) orgOpenProjects(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	slices.SortFunc(refs, func(x, y roadmap.Ref) int { return strings.Compare(x.Project.Slug, y.Project.Slug) })
 	return org, refs, true
+}
+
+// visibleInOrg son los proyectos de la organización que actor ve, sin leer los del resto de la instalación.
+func (a *API) visibleInOrg(ctx context.Context, actor authz.Actor, org uuid.UUID) ([]store.Project, error) {
+	all, err := a.d.Q.ListProjects(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(all))
+	for i, p := range all {
+		ids[i] = p.ID
+	}
+	return a.d.Authz.VisibleAmong(ctx, actor, ids)
 }
 
 func (a *API) orgMilestoneList(w http.ResponseWriter, r *http.Request, c caller) {

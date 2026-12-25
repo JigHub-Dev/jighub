@@ -8,8 +8,9 @@ const ExposedPath = "/ajustes/hallados"
 
 // ExposedVM es la pantalla de secretos a la vista.
 type ExposedVM struct {
-	Page  Page
-	Items []tokens.Exposed
+	Page      Page
+	Items     []tokens.Exposed
+	Truncated bool // hay más de los que salen
 }
 
 // exposedKind dice qué es cada credencial.

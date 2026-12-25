@@ -42,6 +42,9 @@ templ GlobalSearchPage(vm GlobalSearchVM) {
 				@ui.EmptyState("Nada con «"+vm.Text+"» sin contar agentes", "Vuelve a mostrar los agentes para buscar también entre ellos.", vbase.AgentFilterChip(vm.AgentFilter))
 			} else {
 				<div class="resultados">
+					if vm.Failed {
+						<p role="alert">No pudimos buscar en todo: puede haber resultados que no salen. Vuelve a intentarlo en un momento.</p>
+					}
 					if (vm.Kind == "todo" || vm.Kind == "discusiones") && vm.DiscProblem != "" {
 						<p role="alert">{ vm.DiscProblem }</p>
 					}
@@ -80,7 +83,7 @@ templ GlobalSearchPage(vm GlobalSearchVM) {
 						<h2>Organizaciones</h2>
 						@peopleList(vm.Orgs, "")
 					}
-					if vm.Kind != "todo" && vm.Counts[vm.Kind] == "0" && !(vm.Kind == "personas" && vm.AgentFilter.On) && !(vm.Kind == "discusiones" && vm.DiscProblem != "") {
+					if !vm.Failed && vm.Kind != "todo" && vm.Counts[vm.Kind] == "0" && !(vm.Kind == "personas" && vm.AgentFilter.On) && !(vm.Kind == "discusiones" && vm.DiscProblem != "") {
 						@ui.EmptyState("Nada de este tipo con «"+vm.Text+"»", "Mira la pestaña Todo para ver si coincide en otro tipo de resultado.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todo", Href: searchHref("todo", vm.Text)}))
 					}
 				</div>

@@ -17,7 +17,7 @@ RETURNING id;
 
 -- name: QuestionList :many
 -- Lo que espera primero (antes lo que tiene parado a un agente, y lo más antiguo); después lo cerrado, lo más reciente arriba.
--- Con `id`, solo esa.
+-- Con `id`, solo esa; con `on_issue`, solo las contestadas sobre ese issue.
 SELECT q.id, q.agent, q.asker, q.owner, q.question, q.options, q.path, q.blocked, q.hidden, q.state, q.answer,
     q.created_at, q.expires_at, q.closed_at, q.fallback, q.reviewed_at,
     COALESCE(i.number, 0)::integer AS number, COALESCE(u.handle::text, '')::text AS answered_handle
@@ -27,6 +27,7 @@ LEFT JOIN users u ON u.id = q.answered_by
 WHERE q.project_id = sqlc.arg(project_id)
   AND (sqlc.narg(id)::uuid IS NULL OR q.id = sqlc.narg(id)::uuid)
   AND (sqlc.arg(agent)::text = '' OR lower(q.agent) = lower(sqlc.arg(agent)::text))
+  AND (sqlc.arg(on_issue)::integer = 0 OR (i.number = sqlc.arg(on_issue)::integer AND q.answer <> ''))
 ORDER BY (q.state <> 'waiting'), (q.state = 'waiting' AND q.blocked) DESC,
     (CASE WHEN q.state = 'waiting' THEN q.created_at END), q.created_at DESC
 LIMIT sqlc.arg(max_rows);

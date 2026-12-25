@@ -575,6 +575,9 @@ func (s *Service) Take(ctx context.Context, p conv.Project, t Taker) (*Taken, er
 	}
 	s.queueMoved(ctx, p, QueueMove{Number: out.Issue.Number, Kind: MoveTaken, Agent: t.Agent, By: queueActor(t.Actor), Until: out.Until})
 	if assigned {
+		if s.OnAssigned != nil {
+			s.OnAssigned(ctx, p.ID, out.Issue.Number)
+		}
 		// Ya está tomado: un fallo al anotar o avisar no se le devuelve a quien lo tomó, que se quedaría sin saber cuál es.
 		sub := Subject(p, out.Issue.Number)
 		err := s.conv.RecordEvent(ctx, sub, t.Actor, "assigned", map[string]any{"who": t.Agent, "kind": "agent"})

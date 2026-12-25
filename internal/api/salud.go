@@ -36,12 +36,9 @@ type instanceHealthJSON struct {
 	Checks   []healthCheckJSON `json:"checks"`
 }
 
-// instanceHealth pide lo mismo que la web: la persona que administra la instalación. Un token recortado a unos proyectos u
-// organizaciones no sirve, porque esto es de la instalación entera.
+// instanceHealth pide lo mismo que la web: la persona que administra la instalación (instanceOwner).
 func (a *API) instanceHealth(w http.ResponseWriter, r *http.Request, c caller) {
-	t := c.actor.Token
-	narrowed := t != nil && (len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.PerProject != nil || t.Only != nil)
-	if !c.actor.IsHuman() || !c.actor.Admin || narrowed || !a.d.Authz.Can(r.Context(), c.actor, authz.InstanceManage, authz.UserRes(c.actor.ID)) {
+	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "health")
 		return
 	}

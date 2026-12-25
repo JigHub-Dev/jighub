@@ -100,6 +100,14 @@ func (s *Service) SAMLConfig(conn store.SsoConnection, ref string) (sso.SAMLConf
 	return cfg, nil
 }
 
+// currentMetadata rechaza los metadatos cuyo validUntil ya pasó: el proveedor dejó de responder por lo que dicen.
+func (s *Service) currentMetadata(md sso.IDPMetadata) error {
+	if md.ValidUntil.IsZero() || md.ValidUntil.After(s.now()) {
+		return nil
+	}
+	return invalid("Esos metadatos caducaron el %s (validUntil): pide a tu proveedor unos vigentes.", md.ValidUntil.UTC().Format("02/01/2006"))
+}
+
 // resolveIDP lee los datos del proveedor (red incluida). No toca la base: se llama antes de abrir la transacción.
 func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idpData, error) {
 	var out idpData
@@ -109,6 +117,9 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 		if err != nil {
 			return out, invalid("%s", capitalize(err.Error())+".")
 		}
+		if err := s.currentMetadata(md); err != nil {
+			return out, err
+		}
 		out = idpData{EntityID: md.EntityID, SSOURL: md.SSOURL, Certs: md.Certs, WantsSigned: md.WantsSigns, FromMeta: true}
 	case strings.TrimSpace(in.MetadataURL) != "":
 		raw := strings.TrimSpace(in.MetadataURL)
@@ -117,6 +128,9 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 		md, err := d.Client.FetchIDPMetadata(fctx, raw)
 		if err != nil {
 			return out, invalid("%s", capitalize(err.Error())+".")
+		}
+		if err := s.currentMetadata(md); err != nil {
+			return out, err
 		}
 		out = idpData{EntityID: md.EntityID, SSOURL: md.SSOURL, Certs: md.Certs, WantsSigned: md.WantsSigns, MetadataURL: raw, FromMeta: true}
 	default:

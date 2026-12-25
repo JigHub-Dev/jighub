@@ -291,13 +291,13 @@ func TestExploreRanksHealthNotVolume(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d " + slug, Topics: []string{"jig", slug}, Listed: true, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d " + slug, Topics: []string{"jig", slug}, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
 	sano, ruidoso, oculto := mkp("sano"), mkp("ruidoso"), mkp("oculto")
-	if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: oculto.ID, Topics: []string{}, Listed: false, DiscussionsOn: true}); err != nil {
+	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET visibility = 'private' WHERE id = ANY($1)`, []uuid.UUID{oculto.ID, e.proj.ID}); err != nil {
 		t.Fatal(err)
 	}
 	// «sano»: 12 lands, todos siguen, todos en verde. «ruidoso»: 40 lands y 25 revertidos, pruebas en rojo.
@@ -326,7 +326,7 @@ func TestExploreRanksHealthNotVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	if total != 2 || len(cards) != 2 {
-		t.Fatalf("solo los públicos listados salen: total=%d", total)
+		t.Fatalf("solo los públicos salen: total=%d", total)
 	}
 	if cards[0].Project.Slug != "sano" {
 		t.Fatalf("el tronco sano debe ir primero: %s (%.2f) antes que %s (%.2f)", cards[0].Project.Slug, cards[0].Rank, cards[1].Project.Slug, cards[1].Rank)
@@ -547,20 +547,7 @@ func TestLanguagesAndTopics(t *testing.T) {
 	}
 }
 
-func TestDetectLicenseAndCommunityFiles(t *testing.T) {
-	cases := map[string]string{
-		"MIT License\n\nCopyright (c) 2026 X\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software": "MIT",
-		"                                 Apache License\n                           Version 2.0, January 2004":                                "Apache-2.0",
-		"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007":                                                                                  "GPL-3.0",
-		"GNU AFFERO GENERAL PUBLIC LICENSE Version 3":                                                                                          "AGPL-3.0",
-		"Todos los derechos reservados.":                                                                                                       "Licencia propia",
-		"   \n":                                                                                                                                "",
-	}
-	for text, want := range cases {
-		if got := community.DetectLicense(text); got != want {
-			t.Errorf("DetectLicense(%.30q) = %q, quiero %q", text, got, want)
-		}
-	}
+func TestCommunityFiles(t *testing.T) {
 	found := community.FindCommunityFiles(map[string]string{"readme.md": "README.md", "docs/security.md": "docs/SECURITY.md", ".jighub/contributing.md": ".jighub/CONTRIBUTING.md"})
 	got := map[string]string{}
 	for _, f := range found {

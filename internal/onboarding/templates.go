@@ -19,14 +19,6 @@ const (
 
 var langLabels = map[Lang]string{LangGo: "Go", LangRust: "Rust", LangNode: "JavaScript o TypeScript (npm)", LangPython: "Python", LangOther: "Otro o todavía no sé"}
 
-// ParseLang entiende un lenguaje guardado (el detectado al importar); lo desconocido es LangOther.
-func ParseLang(s string) Lang {
-	if _, ok := langLabels[Lang(s)]; ok {
-		return Lang(s)
-	}
-	return LangOther
-}
-
 // LangLabel es el nombre legible de un lenguaje.
 func LangLabel(l Lang) string {
 	if s, ok := langLabels[l]; ok {

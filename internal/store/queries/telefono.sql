@@ -77,7 +77,7 @@ ORDER BY d.next_at, d.id
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListPushNotices :many
--- Los avisos de jighub que van al teléfono. Las propuestas, solo las que esperan a quien las recibe. Los bloqueos, el agente
+-- Los avisos de jighub que van al teléfono, de los tipos `kinds` (internal/push) y, con only_org, solo de esa organización. Las propuestas, solo las que esperan a quien las recibe. Los bloqueos, el agente
 -- silenciado y el texto de un comentario retirado, como en el correo (ListPendingEmail). El permiso de lectura lo comprueba
 -- internal/push antes de enviar. Las preguntas, solo mientras esperan respuesta. Los topes y los presupuestos pueden no ser de
 -- ningún proyecto: entonces project_id y org_id van a cero.
@@ -97,10 +97,10 @@ WHERE n.user_id = sqlc.arg(user_id) AND n.state = 'nueva' AND (n.snoozed_until I
   AND n.updated_at > sqlc.arg(since)::timestamptz AND n.updated_at <= sqlc.arg(upto)::timestamptz
   AND n.updated_at > now() - interval '3 days'
   AND jighub_enlace_abierto(n.project_id, n.href)
-  AND (n.kind IN ('incidente', 'reversion', 'reparacion', 'atascado', 'aprobacion', 'propuesta', 'mencion', 'pregunta',
-          'agente-atascado', 'enjambre-atascado', 'tope-agente', 'presupuesto', 'parado')
-      OR (n.kind = 'analisis-grave' AND n.urgency = 'inmediata')
-      OR (n.kind = 'cola-agentes' AND n.subject = 'cola-sin-tareas'))
+  AND n.kind = ANY(sqlc.arg(kinds)::text[])
+  AND (n.kind <> 'analisis-grave' OR n.urgency = 'inmediata')
+  AND (n.kind <> 'cola-agentes' OR n.subject = 'cola-sin-tareas')
+  AND (sqlc.narg(only_org)::uuid IS NULL OR p.org_id = sqlc.narg(only_org)::uuid)
   AND (n.project_id IS NOT NULL OR n.kind IN ('tope-agente', 'presupuesto'))
   AND (n.kind <> 'pregunta' OR (q.state = 'waiting' AND q.expires_at > now()))
   AND (n.kind <> 'propuesta' OR n.detail->>'te_espera' = 'true')
@@ -116,7 +116,7 @@ ORDER BY n.updated_at DESC, n.id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListPushConvNotices :many
--- Menciones, pedidos de revisión y avisos a quien sigue de la conversación, con los mismos bloqueos, silencio, cupo y extracto retirado que su correo
+-- Menciones, pedidos de revisión y avisos a quien sigue de la conversación, de los tipos `kinds` y, con only_org, solo de esa organización, con los mismos bloqueos, silencio, cupo y extracto retirado que su correo
 -- (ListPendingNoticeMail).
 SELECT n.id, n.kind, n.subject_kind, n.subject_key, n.comment_id, n.from_name, p.id AS project_id, p.org_id,
        p.slug AS project_slug, o.slug AS org_slug,
@@ -129,7 +129,8 @@ JOIN organizations o ON o.id = p.org_id
 LEFT JOIN conv_comments c ON c.id = n.comment_id
 LEFT JOIN conv_moderation h ON h.comment_id = n.comment_id AND h.kind = 'hidden'
 WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid
-  AND n.kind IN ('mention', 'review_request', 'follow_comment', 'follow_version', 'follow_merged', 'follow_closed', 'follow_approved', 'follow_changes')
+  AND n.kind = ANY(sqlc.arg(kinds)::text[])
+  AND (sqlc.narg(only_org)::uuid IS NULL OR p.org_id = sqlc.narg(only_org)::uuid)
   -- Como en el correo: lo de algo que sigue no sale si ya lo silenció o dejó de seguirlo.
   AND (left(n.kind, 7) <> 'follow_' OR EXISTS (SELECT 1 FROM conv_subscriptions f WHERE f.project_id = n.project_id
         AND f.subject_kind = n.subject_kind AND f.subject_key = n.subject_key AND f.user_id = n.recipient_user_id AND f.state = 'subscribed'))

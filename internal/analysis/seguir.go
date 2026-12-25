@@ -216,6 +216,7 @@ func (s *Service) noticeChange(ctx context.Context, p store.Project, tx uint64, 
 	}
 	kind, href, at := string(notify.KindAnalysis), "/"+to.name+"/analisis", int64(tx)
 	ctx = context.WithoutCancel(ctx) // el informe ya está guardado
+	var failed error                 // la primera; que falle una persona no deja sin aviso a las demás
 	for _, user := range to.users {
 		_, err := s.Q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{UserID: user, ProjectID: &p.ID, Kind: kind,
 			Subject: subject, Title: title, Body: body, Href: href, Detail: detail})
@@ -223,9 +224,11 @@ func (s *Service) noticeChange(ctx context.Context, p store.Project, tx uint64, 
 			_, err = s.Q.InsertNotification(ctx, store.InsertNotificationParams{UserID: user, ProjectID: &p.ID, Kind: kind,
 				Urgency: string(notify.Summary), Subject: subject, Title: title, Body: body, Href: href, Tx: &at, Detail: detail})
 		}
-		if err != nil {
-			slog.WarnContext(ctx, "análisis: no se pudo avisar de un cambio", "proyecto", p.Slug, "error", err)
-			return
+		if err != nil && failed == nil {
+			failed = err
 		}
+	}
+	if failed != nil {
+		slog.WarnContext(ctx, "análisis: no se pudo avisar de un cambio", "proyecto", p.Slug, "error", failed)
 	}
 }

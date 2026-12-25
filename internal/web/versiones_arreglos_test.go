@@ -2,11 +2,30 @@ package web_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"testing"
 
 	"jighub/internal/store"
 )
+
+// Si jig no contesta al publicar un borrador, la respuesta dice que algo falló y no que la versión no existe.
+func TestPublicarSinJigNoEsNoEncontrado(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	base := "/equipo/jig/versiones"
+	expect(t, e.postForm(t, base, url.Values{"etiqueta": {"v1"}, "cambio": {"1"}, "accion": {"borrador"}}), http.StatusSeeOther)
+	st := lastJigd
+	st.mu.Lock()
+	st.down = true
+	st.mu.Unlock()
+	if w := e.postForm(t, base+"/v1/publicar", url.Values{}); w.Code < 500 {
+		t.Fatalf("publicar con jig caído: %d", w.Code)
+	}
+	if n := e.cuenta(t, `SELECT count(*) FROM releases WHERE tag = 'v1' AND state = 'draft'`); n != 1 {
+		t.Fatalf("el borrador debía seguir: %d", n)
+	}
+}
 
 // Quien abrió un issue se entera cuando su arreglo sale en una versión; quien ya no lee el proyecto, no.
 func TestAvisoDeArregloPublicado(t *testing.T) {

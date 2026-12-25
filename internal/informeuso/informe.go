@@ -9,14 +9,13 @@ import (
 	"errors"
 	"io"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/cuentas"
+	"jighub/internal/hojacsv"
 	"jighub/internal/rls"
 )
 
@@ -180,7 +179,7 @@ func (inf Informe) WriteCSV(w io.Writer, section string) error {
 		_ = cw.Write([]string{"organization", "name", "members", "projects", "archived_projects", "code_bytes", "release_bytes", "package_bytes", "other_bytes", "total_bytes"})
 		n := func(v int64) string { return strconv.FormatInt(v, 10) }
 		for _, o := range inf.Organizations {
-			_ = cw.Write([]string{celda(o.Slug), celda(o.Name), n(o.Members), n(o.Projects), n(o.Archived), n(o.Code), n(o.Releases), n(o.Packages), n(o.Other), n(o.Total)})
+			_ = cw.Write([]string{hojacsv.Celda(o.Slug), hojacsv.Celda(o.Name), n(o.Members), n(o.Projects), n(o.Archived), n(o.Code), n(o.Releases), n(o.Packages), n(o.Other), n(o.Total)})
 		}
 	case SeccionCuentas:
 		_ = cw.Write([]string{"account", "state", "admin", "created_at", "last_active"})
@@ -189,28 +188,11 @@ func (inf Informe) WriteCSV(w io.Writer, section string) error {
 			if c.LastActive != nil {
 				last = c.LastActive.UTC().Format(time.RFC3339)
 			}
-			_ = cw.Write([]string{celda(c.Handle), c.State, strconv.FormatBool(c.Admin), c.CreatedAt.UTC().Format(time.RFC3339), last})
+			_ = cw.Write([]string{hojacsv.Celda(c.Handle), c.State, strconv.FormatBool(c.Admin), c.CreatedAt.UTC().Format(time.RFC3339), last})
 		}
 	default:
 		return errors.New("la parte es organizations o accounts")
 	}
 	cw.Flush()
 	return cw.Error()
-}
-
-// celda deja un texto de quien usa la instalación sin saltos ni controles y sin que una hoja de cálculo lo tome por fórmula.
-func celda(s string) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t' || r == '\r' || r == '\n' || r == 0x2028 || r == 0x2029:
-			return ' '
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			return -1
-		}
-		return r
-	}, s))
-	if s != "" && strings.ContainsRune("=+-@", rune(s[0])) {
-		return "'" + s
-	}
-	return s
 }

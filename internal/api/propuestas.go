@@ -439,20 +439,30 @@ func (a *API) propList(w http.ResponseWriter, r *http.Request, c caller) {
 	} else if state == "" {
 		state = proposals.StateOpen
 	}
-	// El cursor se busca en la lista entera: hacen falta todas, no solo la primera tanda.
+	limit, cursor, good := params(w, r)
+	if !good {
+		return
+	}
+	// Se lee tanda a tanda y solo hasta tener la página: desde la del cursor, que paginate busca, y una de más.
 	filter := proposals.ListFilter{State: state, Author: r.URL.Query().Get("author"), Q: r.URL.Query().Get("q"), Me: c.actor.Handle, Limit: 100}
 	var items []proposals.Proposal
-	for filter.Page = 1; ; filter.Page++ {
-		batch, err := a.prop.Props.List(r.Context(), p, filter)
+	found := cursor == ""
+	for filter.Page = 1; len(items) <= limit+1; filter.Page++ {
+		batch, err := a.prop.Props.ListBatch(r.Context(), p, filter)
 		if err != nil {
 			a.failProp(w, err)
 			return
 		}
-		items = append(items, batch...)
+		for _, it := range batch {
+			if found = found || strconv.Itoa(it.Number) == cursor; found {
+				items = append(items, it)
+			}
+		}
 		if len(batch) < filter.Limit {
 			break
 		}
 	}
+	items = items[:min(len(items), limit+2)]
 	out := make([]propJSON, 0, len(items))
 	member := a.member(r.Context(), c, p)
 	waiting, err := a.prop.Props.AutoMergesOf(r.Context(), p, items)

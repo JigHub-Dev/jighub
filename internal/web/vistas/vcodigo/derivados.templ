@@ -17,7 +17,7 @@ templ ForksPageView(vm ForksVM) {
 				<div class="pagina-acciones">
 					if vbase.CodeClosed(ctx) {
 						@vbase.ClosedNote()
-					} else if vm.User != nil {
+					} else if vm.CanDerive {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Derivar este proyecto", Href: vm.Ref.Base() + "/derivar", Icon: "git-fork"})
 					}
 				</div>

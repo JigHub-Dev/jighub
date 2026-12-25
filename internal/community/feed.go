@@ -227,13 +227,13 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 			return nil, time.Time{}, err
 		}
 	}
-	// Proyectos nuevos de temas seguidos: solo públicos, listados y que quien mira puede leer. Los de organizaciones que sigue ya
+	// Proyectos nuevos de temas seguidos: solo públicos y que quien mira puede leer. Los de organizaciones que sigue ya
 	// salieron arriba.
 	if useFollowed && !filtered && len(in.Visible) > 0 && wants(ItemProject) {
 		rows, err := s.pool.Query(ctx, `
 			SELECT p.id, p.created_at, min(f.topic) FROM projects p
 			JOIN topic_follows f ON f.user_id = $1 AND f.topic = ANY(p.topics)
-			WHERE p.id = ANY($2) AND p.visibility = 'public' AND p.listed AND p.archived_at IS NULL AND NOT (p.org_id = ANY($6))
+			WHERE p.id = ANY($2) AND p.visibility = 'public' AND p.archived_at IS NULL AND NOT (p.org_id = ANY($6))
 			  AND p.created_at > now() - make_interval(days => $3) AND p.created_at < $4
 			GROUP BY p.id ORDER BY p.created_at DESC LIMIT $5`,
 			in.Viewer, in.Visible, in.Days, before, in.Limit+1, append([]uuid.UUID{}, in.OrgIDs...))
@@ -259,7 +259,7 @@ func (s *Service) Feed(ctx context.Context, in FeedInput) ([]FeedItem, time.Time
 			SELECT p.id, p.created_at, u.id, u.handle, u.display_name FROM projects p
 			JOIN users u ON u.id = p.created_by
 			WHERE p.created_by = ANY($1) AND p.id = ANY($2) AND p.archived_at IS NULL AND NOT (p.org_id = ANY($6))
-			  AND NOT (p.visibility = 'public' AND p.listed AND EXISTS (SELECT 1 FROM topic_follows f WHERE f.user_id = $7 AND f.topic = ANY(p.topics)))
+			  AND NOT (p.visibility = 'public' AND EXISTS (SELECT 1 FROM topic_follows f WHERE f.user_id = $7 AND f.topic = ANY(p.topics)))
 			  AND p.created_at > now() - make_interval(days => $3) AND p.created_at < $4
 			ORDER BY p.created_at DESC LIMIT $5`,
 			acctIDs, in.Visible, in.Days, before, in.Limit+1, append([]uuid.UUID{}, in.OrgIDs...), in.Viewer)

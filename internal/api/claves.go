@@ -16,8 +16,9 @@ import (
 )
 
 // API de claves filtradas: /api/v1/projects/{org}/{project}/secrets. Leer pide `project.land` (no basta con que el proyecto sea
-// público); marcar y ajustar, `project.settings` y ser una persona: un agente no descarta lo que otro agente filtró. Ninguna
-// respuesta lleva el valor de una clave.
+// público). Encender y apagar la revisión (`detect`) pide `project.settings`, sea persona o agente. Marcar un hallazgo y cambiar
+// la retención (`hold`) piden además ser una persona: un agente no descarta lo que otro agente filtró. Ninguna respuesta lleva
+// el valor de una clave.
 
 type secretJSON struct {
 	ID       string     `json:"id"`
@@ -77,11 +78,11 @@ func (a *API) secretProject(w http.ResponseWriter, r *http.Request, c caller, ac
 	return org, p, true
 }
 
-// secretWriter es secretProject para escribir: además de poder ajustar el proyecto, ha de ser una persona.
+// secretWriter es secretProject para marcar: además de poder ajustar el proyecto, ha de ser una persona.
 func (a *API) secretWriter(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, store.Project, bool) {
 	org, p, good := a.secretProject(w, r, c, authz.ProjectSettings)
 	if good && c.actor.Kind == "agent" {
-		fail(w, http.StatusForbidden, "forbidden", "Marcar claves y cambiar sus ajustes lo hace una persona, no un agente.")
+		fail(w, http.StatusForbidden, "forbidden", "Marcar claves lo hace una persona, no un agente.")
 		return org, p, false
 	}
 	return org, p, good
@@ -116,7 +117,7 @@ func (a *API) secretList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	rows, err := a.d.Q.ListLeakedSecrets(r.Context(), store.ListLeakedSecretsParams{ProjectID: p.ID, MaxRows: claves.MaxList})
+	rows, err := a.d.Q.ListLeakedSecrets(r.Context(), store.ListLeakedSecretsParams{ProjectID: p.ID, State: state, Path: path, Tx: int64(tx), MaxRows: claves.MaxList})
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los hallazgos.")
 		return
@@ -124,9 +125,6 @@ func (a *API) secretList(w http.ResponseWriter, r *http.Request, c caller) {
 	base := a.d.BaseURL + "/" + org.Slug + "/" + p.Slug
 	out := make([]secretJSON, 0, len(rows))
 	for _, f := range rows {
-		if state != "" && f.State != state || path != "" && f.Path != path || tx != 0 && (f.Trunk != "" || uint64(max(f.Tx, 0)) != tx) {
-			continue
-		}
 		out = append(out, secretView(base, store.LeakedSecret{ID: f.ID, Rule: f.Rule, Path: f.Path, Line: f.Line, Tx: f.Tx, Trunk: f.Trunk, Agent: f.Agent,
 			Human: f.Human, Hint: f.Hint, State: f.State, StateAt: f.StateAt, FoundAt: f.FoundAt}, f.StateByHandle))
 	}
@@ -183,7 +181,7 @@ func (a *API) secretSettingsGet(w http.ResponseWriter, r *http.Request, c caller
 }
 
 func (a *API) secretSettingsPut(w http.ResponseWriter, r *http.Request, c caller) {
-	org, p, good := a.secretWriter(w, r, c)
+	org, p, good := a.secretProject(w, r, c, authz.ProjectSettings)
 	if !good {
 		return
 	}
@@ -191,9 +189,18 @@ func (a *API) secretSettingsPut(w http.ResponseWriter, r *http.Request, c caller
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	agent := c.actor.Kind == "agent"
+	if agent && in.Hold != nil {
+		fail(w, http.StatusForbidden, "forbidden", "Retener lo que trae claves (`hold`) lo cambia una persona, no un agente. Encender y apagar la revisión (`detect`) sí lo hace un agente.")
+		return
+	}
 	detect, hold, err := a.leaks.Settings(r.Context(), p.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los ajustes.")
+		return
+	}
+	if agent && hold && in.Detect != nil && !*in.Detect {
+		fail(w, http.StatusForbidden, "forbidden", "El proyecto retiene lo que trae claves y para eso las busca: la retención la apaga una persona.")
 		return
 	}
 	if in.Detect != nil {

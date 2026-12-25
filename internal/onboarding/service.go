@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/accounts"
@@ -74,11 +73,13 @@ type Service struct {
 	WorkDir string
 	// OpenOwnSpace deja publicar en el espacio propio (accounts.OpenOwnSpace); nil: no se abre nada.
 	OpenOwnSpace func(context.Context, accounts.Caller, store.Organization, string) (store.Organization, error)
-	MasterKey    []byte // 32 bytes: con ella se cifran el token y la llave de un envío
-	Cloud        bool   // en la nube el nombre en jigd lleva la organización delante
-	MaxRepoBytes int64  // tope de la historia que se envía; 0: el del envío
-	SSHDir       string // known_hosts de ssh, persistente; vacío: WorkDir/ssh
-	KeyDir       string // dónde se escribe una llave mientras git la usa; vacío: la carpeta temporal del sistema
+	// CloseOwnSpace deshace lo anterior (accounts.CloseOwnSpace).
+	CloseOwnSpace func(context.Context, accounts.Caller, store.Organization) error
+	MasterKey     []byte // 32 bytes: con ella se cifran el token y la llave de un envío
+	Cloud         bool   // en la nube el nombre en jigd lleva la organización delante
+	MaxRepoBytes  int64  // tope de la historia que se envía; 0: el del envío
+	SSHDir        string // known_hosts de ssh, persistente; vacío: WorkDir/ssh
+	KeyDir        string // dónde se escribe una llave mientras git la usa; vacío: la carpeta temporal del sistema
 	// Quota aplica el límite de proyectos del plan (modo cloud). nil: nada se limita.
 	Quota *quota.Service
 	// Secrets mira la historia antes de encender el envío a un repositorio de fuera. nil: no se mira.
@@ -261,19 +262,31 @@ type NewProject struct {
 	Initial     Initial
 }
 
-// allowsVisibility es accounts.CheckOrgAllows, abriendo antes el espacio propio si es ahí donde se publica.
-func (s *Service) allowsVisibility(ctx context.Context, c accounts.Caller, org *store.Organization, visibility string) error {
+// allowsVisibility es accounts.CheckOrgAllows, abriendo antes el espacio propio si es ahí donde se publica. Por eso se llama
+// cuando ya está comprobado lo demás. unused deja el espacio como estaba: se llama si al final no se publicó nada en él.
+func (s *Service) allowsVisibility(ctx context.Context, c accounts.Caller, org *store.Organization, visibility string) (unused func(), err error) {
+	unused = func() {}
 	if s.OpenOwnSpace != nil {
 		out, err := s.OpenOwnSpace(ctx, c, *org, visibility)
 		if err != nil {
-			return err
+			return unused, err
+		}
+		if was := *org; was.Private && !out.Private && s.CloseOwnSpace != nil {
+			unused = func() {
+				if err := s.CloseOwnSpace(context.WithoutCancel(ctx), c, out); err != nil {
+					slog.WarnContext(ctx, "el espacio propio no volvió a privado", "org", out.Slug, "error", err)
+				}
+			}
 		}
 		*org = out
 	}
-	if err := accounts.CheckOrgAllows(*org, visibility); err != nil {
-		return err
+	if err = accounts.CheckOrgAllows(*org, visibility); err == nil {
+		err = accounts.CheckMemberVisibility(rls.WithOrg(ctx, org.ID), s.Q, c.Actor, org.ID, visibility)
 	}
-	return accounts.CheckMemberVisibility(rls.WithOrg(ctx, org.ID), s.Q, c.Actor, org.ID, visibility)
+	if err != nil {
+		unused()
+	}
+	return unused, err
 }
 
 // Create crea el proyecto en jigd con los archivos iniciales (un `@1`) y lo registra en jighub con quien lo crea como dueño (si
@@ -308,9 +321,6 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		}
 	}
 	if err := checkVisibility(in.Visibility); err != nil {
-		return store.Project{}, err
-	}
-	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil { // antes de que jig escriba nada
 		return store.Project{}, err
 	}
 	if err := accounts.CheckVisibilityRule(ctx, s.Q, in.Org.ID, in.Visibility); err != nil {
@@ -360,6 +370,16 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	if err := s.room(ctx, c, in.Org.ID, 1); err != nil {
 		return store.Project{}, err
 	}
+	unused, err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility) // antes de que jig escriba nada
+	if err != nil {
+		return store.Project{}, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			unused()
+		}
+	}()
 	// Primero la base y después jig: nombre y plaza quedan apartados antes de que exista nada en jig (internal/reservas).
 	res, err := s.take(ctx, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: preferred, By: c.Actor.ID})
 	if errors.Is(err, reservas.ErrCooling) {
@@ -404,7 +424,8 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		return store.Project{}, err
 	}
 	s.registered(ctx, p)
-	if p.Visibility == authz.VisPublic { // crearlo público es publicar
+	published = p.Visibility == authz.VisPublic
+	if published { // crearlo público es publicar
 		hechos.Anotar(ctx, s.Q, p, hechos.Visibility, c.Actor, map[string]any{"from": "", "to": p.Visibility})
 		hechos.AvisarVisibilidad(ctx, s.Q, p, c.Actor, "")
 	}
@@ -520,7 +541,7 @@ func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Cal
 		vis = authz.VisPrivate
 	}
 	p, err := q.AdoptOrCreateProject(ctx, store.AdoptOrCreateProjectParams{OrgID: org.ID, Slug: slug, Name: title, Description: desc, JigdProject: jigdName, Visibility: vis, CreatedBy: by})
-	if errors.Is(err, pgx.ErrNoRows) || isUnique(err) {
+	if errors.Is(err, pgx.ErrNoRows) || store.IsUnique(err) {
 		return store.Project{}, nameUnavailable(slug, org)
 	}
 	if err != nil {
@@ -538,11 +559,6 @@ func (s *Service) register(ctx context.Context, q *store.Queries, c accounts.Cal
 		return store.Project{}, err
 	}
 	return p, nil
-}
-
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
 }
 
 func (s *Service) tx(ctx context.Context, org *uuid.UUID, fn func(q *store.Queries) error) error {
@@ -572,7 +588,7 @@ func jigdFailure(err error) error {
 	case errors.Is(err, jigd.ErrUnavailable):
 		return &Failure{Code: CodeJigd, Msg: "El proyecto no responde ahora mismo. Inténtalo de nuevo en un momento."}
 	case errors.As(err, &je) && je.Code == "Forbidden":
-		slog.Error("crear proyecto: jigd no deja a jighub; el emisor necesita los alcances all:create y all:admin (docs/PROYECTOS.md)", "error", err)
+		slog.Error("crear proyecto: jigd no deja a jighub; el emisor necesita los alcances all:create y all:admin", "error", err)
 		return &Failure{Code: CodeJigd, Permanent: true, Msg: "Esta instalación no tiene permiso para crear proyectos. Avisa a quien la administra."}
 	case errors.As(err, &je) && je.Code == "Conflict":
 		return unavailable()
@@ -635,8 +651,8 @@ func (s *Service) open(id uuid.UUID, sealed []byte) (string, error) {
 }
 
 func cleanToken(t string) (string, error) {
-	t = strings.TrimSpace(t)
-	if len(t) > 4096 || strings.ContainsAny(t, "\r\n\x00 \t") {
+	t, ok := secretbox.CleanToken(t)
+	if !ok {
 		return "", invalid("El token tiene espacios o saltos de línea: pégalo tal cual lo dio el servidor de git.")
 	}
 	return t, nil

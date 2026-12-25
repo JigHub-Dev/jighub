@@ -37,12 +37,15 @@ func (s *session) listAssignees(ctx context.Context, in assigneesInput) (string,
 	if err := s.get(ctx, path, &pg); err != nil {
 		return "", err
 	}
-	t := &text{}
+	t := newText(ctx, textInput{})
 	if len(pg.Data) == 0 {
 		t.line("Nadie cumple eso.")
-	}
-	for _, m := range pg.Data {
-		t.line("@%s %s %s", m.Handle, m.Kind, m.Name)
+	} else {
+		t.foreign(func() {
+			for _, m := range pg.Data {
+				t.line("@%s %s %s", m.Handle, m.Kind, t.inline(m.Name, 80))
+			}
+		})
 	}
 	if pg.Next != "" {
 		t.line("Hay más: cursor %s", pg.Next)

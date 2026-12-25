@@ -66,6 +66,10 @@ func TestColaDeAgentes(t *testing.T) {
 	if code, _, errs = correr(dir, "cola", "poner", "o/p", "4", "--necesita", "go"); code != salidaBien {
 		t.Fatalf("poner: %d %s", code, errs)
 	}
+	// Sin --prioridad no se manda: la que tenía el issue se queda.
+	if puesto := vistas[len(vistas)-1]; !strings.Contains(puesto, "needs") || strings.Contains(puesto, "priority") {
+		t.Fatalf("poner: %q", puesto)
+	}
 	if code, _, errs = correr(dir, "cola", "sacar", "o/p", "#4"); code != salidaBien {
 		t.Fatalf("sacar: %d %s", code, errs)
 	}
@@ -92,7 +96,7 @@ func TestColaDeAgentes(t *testing.T) {
 		`GET /api/v1/projects/o/p/queue `,
 		`POST /api/v1/projects/o/p/issues/4/queue/release {"agent":"","reason":"no sale","tried":"reiniciar"}`,
 		`GET /api/v1/projects/o/p/issues/4/queue/attempts `,
-		`PUT /api/v1/projects/o/p/issues/4/queue {"needs":["go"],"priority":""}`,
+		`PUT /api/v1/projects/o/p/issues/4/queue {"needs":["go"]}`,
 		`DELETE /api/v1/projects/o/p/issues/4/queue `,
 		`GET /api/v1/projects/o/p/queue/limits `,
 		`POST /api/v1/projects/o/p/issues/4/queue/move {"to":"primero"}`,

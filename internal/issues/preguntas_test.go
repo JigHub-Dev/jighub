@@ -205,3 +205,21 @@ func TestQueueWaitsForTheAnswer(t *testing.T) {
 		t.Fatalf("lo contestado: %+v %v", list, err)
 	}
 }
+
+// La respuesta sobre un issue se entrega aunque después haya muchas más preguntas de las que se listan.
+func TestAnswersOnAnIssueSurviveManyOtherQuestions(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	n := e.create(t, e.cp, "Elegir la base")
+	x := e.ask(t, "uno", issues.AskInput{Text: "¿Cuál?", Issue: n})
+	if err := e.svc.AnswerQuestion(ctx, e.cp, x.ID, issues.Answerer{User: e.ana.ID, Human: true}, 0, "la de siempre"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO agent_questions (project_id, agent, owner, question, expires_at)
+		SELECT $1, 'otro', $2, 'relleno', now() + interval '1 day' FROM generate_series(1, 200)`, e.proj.ID, e.ana.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := e.svc.AnswersOn(ctx, e.cp, n); err != nil || len(list) != 1 || list[0].Answer != "la de siempre" {
+		t.Fatalf("respuestas: %+v %v", list, err)
+	}
+}

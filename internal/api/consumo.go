@@ -98,7 +98,7 @@ func tagged(lines []tope.Consumo, key, label string) []tope.Consumo {
 // accountDetail: lo que es solo de la cuenta pide un token suyo, con user.read y sin acotar (como las cifras de uso, uso.go).
 func (a *API) accountDetail(r *http.Request, c caller) bool {
 	t := c.actor.Token
-	bounded := t == nil || len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil
+	bounded := t == nil || t.ListsProjects()
 	return c.token != nil && c.token.App == uuid.Nil && !bounded && a.d.Authz.Can(r.Context(), c.actor, authz.UserRead, authz.UserRes(c.actor.ID))
 }
 

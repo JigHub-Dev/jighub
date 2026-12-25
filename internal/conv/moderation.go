@@ -176,7 +176,11 @@ func (s *Service) HideComment(ctx context.Context, id uuid.UUID, actor Actor, re
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		var err error
 		// La fila queda bloqueada: una eliminación en curso termina antes, y la que venga ya lo ve oculto.
-		if c, err = q.LockComment(ctx, id); err != nil || c.PendingBy != nil {
+		if c, err = q.LockComment(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		} else if c.PendingBy != nil {
 			return ErrNotFound
 		}
 		chain, err := q.CommentChain(ctx, id)

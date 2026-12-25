@@ -57,6 +57,8 @@ type Revisor struct {
 	fsys   fs.FS
 	unicos map[string]bool // índices y restricciones únicos de todo el historial: quitarlos rompe los `ON CONFLICT`
 	nuevas map[string]bool
+	// suelto: migraciones de un proyecto alojado, donde org_id es una columna como otra cualquiera.
+	suelto bool
 }
 
 // NuevoRevisor lee el historial de migraciones de fsys.
@@ -178,7 +180,7 @@ func (r *Revisor) sentencia(l *lector, recreadas map[string]bool, nota anotar) {
 			nota(false, "borra filas de %s en una sola transacción", t)
 		}
 	case l.come("SELECT"):
-		if !strings.EqualFold(l.nombre(), "jighub_rls_aplicar") {
+		if r.suelto || !strings.EqualFold(l.nombre(), "jighub_rls_aplicar") {
 			return
 		}
 		for _, p := range l.p[l.i:] {
@@ -298,7 +300,7 @@ func (r *Revisor) accion(tabla string, a *lector, nota anotar) {
 		col := a.nombre()
 		tienePorDefecto := a.contiene("DEFAULT") || a.contiene("GENERATED") || a.es(0, "serial") || a.es(0, "bigserial") || a.es(0, "smallserial")
 		switch {
-		case strings.EqualFold(col, "org_id"): // rls.VerifySchema de la anterior rechaza una tabla global con org_id
+		case !r.suelto && strings.EqualFold(col, "org_id"): // rls.VerifySchema de la anterior rechaza una tabla global con org_id
 			nota(true, "%s gana org_id: si la versión anterior la tiene por global, no vuelve a arrancar", tabla)
 		case a.contiene("PRIMARY", "KEY"):
 			nota(true, "clave primaria nueva en %s", tabla)

@@ -339,7 +339,7 @@ templ HookDetailPage(vm WebhooksVM) {
 					<a href={ templ.SafeURL(vm.Base) }>← Todos los webhooks</a>
 				</p>
 				if vm.Secret != "" {
-					@vbase.SecretBox(vm.Secret, "Secreto de firma", "Guárdalo en tu servidor para verificar la cabecera Jighub-Signature. Es la única vez que se muestra; uno anterior, si lo había, ya no vale.")
+					@vbase.SecretBox(vm.Secret, "Secreto de firma", "Guárdalo en tu servidor para verificar la cabecera Jighub-Signature. Es la única vez que se muestra; uno anterior, si lo había, sigue firmando las entregas durante 24 horas.")
 				}
 				if vm.Hook.Paused() {
 					@ui.Flash("aviso", "Pausado: "+vm.Hook.PausedReason+" Arregla el destino y reanúdalo; no se envía nada mientras tanto.")
@@ -398,7 +398,7 @@ templ HookDetailPage(vm WebhooksVM) {
 			}
 			<section class="seccion" aria-labelledby="hk-his-t">
 				<h2 id="hk-his-t">Historial de entregas</h2>
-				<p class="mut">Se guardan 30 días. «Reenviar» manda el mismo evento otra vez, con el mismo identificador, aunque el webhook esté pausado.</p>
+				<p class="mut">{ historyText(vm.HistoryDays) } «Reenviar» manda el mismo evento otra vez, con el mismo identificador, aunque el webhook esté pausado.</p>
 				if len(vm.Rows) == 0 {
 					@ui.EmptyState("Sin entregas todavía", "Pulsa «Enviar prueba» o espera al primer evento.", nil)
 				} else {

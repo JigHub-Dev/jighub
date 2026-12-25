@@ -21,26 +21,26 @@ import (
 // una historia entera con el tronco en @1 y sin archivos: con un README, un jig.toml o una licencia contesta non_fast_forward.
 
 // repoUploadOf decide si a quien mira se le ofrece subir un repositorio a este proyecto. Solo con jig abierto por red, con el
-// proyecto sin nada y a quien puede entrar cambios en él ahora mismo.
-func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *store.User, tip uint64) vcodigo.RepoUpload {
+// proyecto sin nada y a quien puede entrar cambios en él ahora mismo. Falla si no se pudo saber si el proyecto está vacío.
+func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *store.User, tip uint64) (vcodigo.RepoUpload, error) {
 	remote, p := s.cfg.JigdRemoteURL(), ref.Project
 	if remote == "" || u == nil || ref.Trunk != "" || tip != 1 || !s.can(ctx, u, authz.ProjectLand, ref) {
-		return vcodigo.RepoUpload{}
+		return vcodigo.RepoUpload{}, nil
 	}
 	if entries, err := s.treeMemo(ctx, p, tip, ""); err != nil || len(entries) > 0 {
-		return vcodigo.RepoUpload{}
+		return vcodigo.RepoUpload{}, err
 	}
 	const no = "Ahora no se puede subir un repositorio a este proyecto: "
 	switch {
 	case p.ArchivedAt.Valid:
-		return vcodigo.RepoUpload{Blocked: no + "está archivado."}
+		return vcodigo.RepoUpload{Blocked: no + "está archivado."}, nil
 	case vbase.CodeClosed(ctx) || p.JigdDoubtMs != nil:
-		return vcodigo.RepoUpload{Blocked: no + "no admite cambios desde tu cuenta."}
+		return vcodigo.RepoUpload{Blocked: no + "no admite cambios desde tu cuenta."}, nil
 	case s.reviewHeld(ctx, ref):
-		return vcodigo.RepoUpload{Blocked: no + "exige revisión, y una subida de historia entra sin ella."}
+		return vcodigo.RepoUpload{Blocked: no + "exige revisión, y una subida de historia entra sin ella."}, nil
 	}
 	if v := s.exch.PuedeEntrar(ctx, actorOf(u), p); v != nil {
-		return vcodigo.RepoUpload{Blocked: no + v.Motivo}
+		return vcodigo.RepoUpload{Blocked: no + v.Motivo}, nil
 	}
 	// Instalar va primero: quien llega sube antes de leer «Trabajar con jig», y sin jig `jig login` no existe.
 	steps := onboarding.RemoteSteps(s.cfg.BaseURL, remote, "", "")
@@ -56,7 +56,7 @@ func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *stor
 		upload.Note += " Cuando esté arriba, sus issues, versiones y pull requests cerrados se traen desde /migrar/github (o /migrar/gitlab, /migrar/gitea y, solo los pull requests, /migrar/bitbucket)."
 	}
 	return vcodigo.RepoUpload{Steps: append(steps, onboarding.PushSteps(remote, p.JigdProject)...), Git: []onboarding.Step{upload},
-		Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}
+		Caps: uploadCaps(topes), Troubles: uploadTroubles(topes)}, nil
 }
 
 // reCloneAddress es lo único que entra en la orden `git clone`: https sin usuario, «?» ni «#», y sin nada que una consola

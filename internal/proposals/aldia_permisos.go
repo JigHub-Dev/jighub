@@ -68,7 +68,7 @@ func (s *Service) PullStill(ctx context.Context, derivedID, originID, by uuid.UU
 		return Refuse("Ya no tienes permiso para escribir en este proyecto. No entró nada.")
 	}
 	if s.community != nil {
-		if blocked, _ := s.community.BlockedInProject(ctx, p.ID, u); blocked || s.community.CheckOrgBlock(ctx, p, u) != nil {
+		if blocked, err := s.community.BlockedInProject(ctx, p.ID, u); err != nil || blocked || s.community.CheckOrgBlock(ctx, p, u) != nil {
 			return Refuse("Quien mantiene este proyecto limitó tu participación. No entró nada.")
 		}
 	}

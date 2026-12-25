@@ -4,8 +4,11 @@ package mcpsrv
 // qué quedó hecho, para que quien llama no lo repita.
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -41,6 +44,30 @@ func aMedias(err error, done []string) error {
 		return err
 	}
 	return fmt.Errorf("%w\nYa quedó hecho: %s. No lo repitas: llama otra vez solo con lo que falta.", err, strings.Join(done, ", "))
+}
+
+// applyLabels quita y después pone etiquetas de una en una, como las cambia la API; at es la ruta que acaba en «/labels/».
+// Comprueba antes todos los nombres. Si una falla para ahí, y el error dice cuál y qué quedó hecho.
+func (s *session) applyLabels(ctx context.Context, at string, add, remove []string) (done []string, err error) {
+	if err := listEntries("", remove, add); err != nil {
+		return nil, err
+	}
+	for _, step := range []struct {
+		method, verb string
+		names        []string
+	}{{http.MethodDelete, "quitada", remove}, {http.MethodPut, "puesta", add}} {
+		for _, label := range step.names {
+			label, err := listEntry(label)
+			if err != nil {
+				return done, err
+			}
+			if err := s.call(ctx, step.method, at+url.PathEscape(label), nil, nil); err != nil {
+				return done, aMedias(fmt.Errorf("con la etiqueta «%s»: %w", oneLine(label, 80), err), done)
+			}
+			done = append(done, step.verb+" «"+oneLine(label, 80)+"»")
+		}
+	}
+	return done, nil
 }
 
 // sinReleer contesta cuando falla la lectura de cómo quedó: si antes hubo cambios, salieron, y dar un fallo haría repetirlos.

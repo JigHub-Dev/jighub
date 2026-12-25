@@ -56,6 +56,7 @@ func (b Bridge) AgentContained(ctx context.Context, agent, by uuid.UUID, project
 	defer cancel()
 	u, err := b.S.q.GetUser(ctx, agent)
 	if err != nil {
+		slog.Warn("webhooks: no se pudo avisar de un agente contenido", "cuenta", agent, "error", err)
 		return
 	}
 	all := slices.Clone(projects)
@@ -90,6 +91,7 @@ func (b Bridge) agentEmit(ctx context.Context, typ string, agent *uuid.UUID, by 
 	if agent != nil {
 		u, err := b.S.q.GetUser(ctx, *agent)
 		if err != nil {
+			slog.Warn("webhooks: no se pudo avisar sobre un agente", "tipo", typ, "cuenta", *agent, "error", err)
 			return
 		}
 		handle = u.Handle

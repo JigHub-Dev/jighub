@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/dbtest"
 	"jighub/internal/quota"
 	"jighub/internal/store"
 )
@@ -53,10 +54,7 @@ func (e *env) wantQuota(t *testing.T, err error, resource string, what string) {
 	if !errors.As(err, &ae) || ae.Quota == nil || string(ae.Quota.Resource) != resource || ae.Quota.BillingPath() != "/orgs/acme/facturacion" {
 		t.Errorf("%s: falta la cuota en el error: %+v", what, ae)
 	}
-	rows, qerr := e.q.ListAuditForOrg(context.Background(), store.ListAuditForOrgParams{OrgID: &e.org.ID, ID: 1 << 62, Limit: 200})
-	if qerr != nil {
-		t.Fatal(qerr)
-	}
+	rows := dbtest.Auditoria(t, e.q, &e.org.ID, nil)
 	for _, r := range rows {
 		if r.Action == "quota.exceeded" && r.Result == "denied" && strings.Contains(string(r.Detail), `"recurso": "`+resource+`"`) {
 			return

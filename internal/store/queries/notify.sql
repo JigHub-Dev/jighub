@@ -124,6 +124,18 @@ WHERE n.user_id = sqlc.arg(user_id) AND (n.state = 'hecha') <= sqlc.arg(incluir_
 ORDER BY (n.state = 'hecha'), n.updated_at DESC
 LIMIT sqlc.arg(max_filas);
 
+-- name: ListClosableNotifications :many
+-- Lo que «marcar todo como hecho» puede cerrar: ni hecho, ni guardado, ni pospuesto, ni un resumen.
+SELECT n.id, n.project_id, n.kind, n.detail, p.slug AS project_slug, o.slug AS org_slug FROM notifications n
+LEFT JOIN projects p ON p.id = n.project_id
+LEFT JOIN organizations o ON o.id = p.org_id
+WHERE n.user_id = sqlc.arg(user_id) AND (n.state = 'hecha') <= false
+  AND jighub_enlace_abierto(n.project_id, n.href)
+  AND n.saved_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND n.kind NOT IN ('resumen-tarea', 'digest-seguidos', 'resumen-dia')
+ORDER BY (n.state = 'hecha'), n.updated_at DESC
+LIMIT sqlc.arg(max_filas);
+
 -- name: GetNotification :one
 SELECT n.*, p.slug AS project_slug, p.name AS project_name FROM notifications n
 LEFT JOIN projects p ON p.id = n.project_id
@@ -135,7 +147,7 @@ WHERE user_id = $1 AND state = 'nueva' AND kind NOT IN ('resumen-tarea', 'digest
   AND jighub_enlace_abierto(project_id, href);
 
 -- name: PendingForBadge :many
--- Lo mismo que cuentan CountOpenNotifications y CountUnreadNotices, por proyecto (NULL: de la cuenta), para el contador de la
+-- Lo que cuenta CountOpenNotifications más los avisos de la conversación sin leer, por proyecto (NULL: de la cuenta), para el contador de la
 -- cabecera: quien llama suma solo lo de proyectos que la persona lee. Mira como mucho `tope` filas de cada fuente
 -- (`de_conv`): si una fuente llega al tope, hay más de lo que sale aquí.
 SELECT t.project_id, t.kind::text AS kind, t.de_conv::boolean AS de_conv, count(*) AS total
@@ -171,10 +183,6 @@ UPDATE notifications AS n SET state = 'hecha', done_at = now()
 WHERE n.user_id = (SELECT coalesce(u.responsible_user_id, u.id) FROM org_member_invites i JOIN users u ON u.id = i.user_id
                    WHERE i.id = sqlc.arg(invite))
   AND n.kind = sqlc.arg(kind) AND n.subject = sqlc.arg(subject) AND n.state <> 'hecha';
-
--- name: ResolveNotificationsBySubject :exec
-UPDATE notifications SET state = 'hecha', done_at = now()
-WHERE project_id = $1 AND kind = $2 AND subject = $3 AND state <> 'hecha';
 
 -- name: ListPendingSecurityEmail :many
 -- Los avisos de seguridad salen aunque la persona los haya cerrado, pospuesto o apagado el correo, y van a la dirección que
@@ -327,7 +335,9 @@ SELECT agent FROM muted_agents WHERE user_id = $1 ORDER BY agent;
 SELECT * FROM project_subscriptions WHERE user_id = $1;
 
 -- name: ListTrunkTxsByTask :many
-SELECT tx FROM trunk_index WHERE project_id = $1 AND task = $2;
+-- Los más nuevos hasta @upto: el filtro del Tronco mira como mucho n y dice hasta dónde llegó.
+SELECT tx FROM trunk_index WHERE project_id = sqlc.arg(project_id) AND task = sqlc.arg(task) AND tx <= sqlc.arg(upto)::bigint
+ORDER BY tx DESC LIMIT sqlc.arg(n);
 
 -- name: RetitleNotifications :exec
 -- Reescribe los avisos abiertos de un asunto cuando cambia lo que cuentan (quién lo tiene, hasta cuándo) sin volver a avisar.

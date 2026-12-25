@@ -30,9 +30,6 @@ UPDATE migrations SET detail = $2, requests = $3, updated_at = now() WHERE id = 
 UPDATE migrations SET state = 'waiting', detail = $2, wait_until = $3, updated_at = now()
 WHERE id = $1 AND state IN ('queued', 'running', 'waiting');
 
--- name: SetMigrationProject :exec
-UPDATE migrations SET project_id = $2, updated_at = now() WHERE id = $1;
-
 -- Termina la migración (done, failed o canceled) y suelta el token cifrado.
 -- name: FinishMigration :one
 UPDATE migrations SET state = $2, detail = $3, error_code = $4, error = $5, finished_at = now(), updated_at = now(), wait_until = NULL,

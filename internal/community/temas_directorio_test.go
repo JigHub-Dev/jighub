@@ -18,7 +18,7 @@ func TestTemasPorOrganizacionesDistintas(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{topic}, Listed: true, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Topics: []string{topic}, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

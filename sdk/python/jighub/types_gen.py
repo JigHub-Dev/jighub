@@ -772,6 +772,7 @@ class AllDone(_AllDoneRequired, total=False):
     """Esquema `AllDone` de la API."""
 
     dry_run: bool
+    truncated: bool
 
 
 class AllDoneInput(TypedDict, total=False):
@@ -3723,6 +3724,7 @@ class Deployment(_DeploymentRequired, total=False):
     started_at: str
     finished_at: str
     events: List[DeploymentEvent]
+    incomplete: List[str]
     automatic: bool
     no_approver: str
     retires: Optional[Retires]
@@ -4032,6 +4034,8 @@ class DiscussionImport(_DiscussionImportRequired, total=False):
     """Esquema `DiscussionImport` de la API."""
 
     more: int
+    cut: List[DiscussionImportSkipped]
+    more_cut: int
 
 
 class DiscussionImportSkipped(TypedDict):
@@ -4438,6 +4442,7 @@ class ExposedList(TypedDict):
     """Esquema `ExposedList` de la API."""
 
     exposed: List[Exposed]
+    truncated: bool
 
 
 class _ExternalDefinitionRequired(TypedDict):
@@ -9844,7 +9849,6 @@ class Presentation(TypedDict):
     description: str
     topics: List[str]
     homepage: str
-    listed: bool
 
 
 class PresentationInput(TypedDict, total=False):
@@ -9853,7 +9857,6 @@ class PresentationInput(TypedDict, total=False):
     description: Optional[str]
     topics: Optional[List[str]]
     homepage: Optional[str]
-    listed: Optional[bool]
 
 
 class _PreviousBlockerRequired(TypedDict):

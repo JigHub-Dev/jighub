@@ -195,3 +195,14 @@ func TestResolverDesdeLaInstalacionAnotaLaOrganizacion(t *testing.T) {
 		t.Fatalf("línea con organización: %d (%v)", n, err)
 	}
 }
+
+func TestNadieDecideUnReporteContraSiEnLaInstalacion(t *testing.T) {
+	m := newModEnv(t)
+	expect(t, m.other.cpost(t, "/equipo/jig/discusiones", url.Values{"categoria": {"general"}, "titulo": {"Una discusión"}, "texto": {"texto"}}), 303)
+	expect(t, m.owner.cpost(t, "/equipo/jig/discusiones/1/reportar", url.Values{"motivo": {"spam"}}), 303)
+	admin(t, m.env, "beto")
+	expect(t, m.other.cpost(t, "/moderacion/"+m.reporteAbierto(t)+"/resolver", url.Values{"resolucion": {"sin-accion"}}), 404)
+	if n := m.abiertos(t); n != 1 {
+		t.Fatalf("el reporte sigue abierto: %d", n)
+	}
+}

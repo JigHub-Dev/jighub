@@ -15,7 +15,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Rebotes en la respuesta SMTP. Un rechazo definitivo de la dirección no se reintenta. Uno pasajero se reintenta con espera que
+// Rebotes en la respuesta SMTP. Un rechazo definitivo de la dirección no se reintenta. Cualquier otro se reintenta con espera que
 // se dobla (de un minuto a seis horas) y, tras maxIntentos seguidos, se abandona el envío. Se cuenta por dirección en la base
 // (mail_retries). Los códigos de acceso se intentan siempre. Lo que el proveedor rechaza después de aceptar el mensaje no llega
 // aquí: haría falta recibir sus avisos.
@@ -35,24 +35,19 @@ const maxIntentos = 10
 // Definitivo dice si un envío no hay que volver a intentarlo.
 func Definitivo(err error) bool { return errors.Is(err, ErrRechazada) || errors.Is(err, ErrAgotada) }
 
-// rechazoDestino clasifica la respuesta a RCPT. Un 5.7.x es una política del servidor (relé, reputación), no la dirección, y un
-// 5.2.2 es un buzón lleno, que se vacía.
+// rechazoDestino clasifica la respuesta a RCPT. Solo es definitivo el rechazo de la dirección: un 5.7.x es una política del
+// servidor (relé, reputación) y un 5.2.2 un buzón lleno, que se vacía; como los demás, se reintentan con final.
 func rechazoDestino(err error) error {
 	var p *textproto.Error
-	if !errors.As(err, &p) {
-		return err
-	}
-	switch {
-	case p.Code/100 == 4 || strings.HasPrefix(p.Msg, "5.2.2"):
-		return fmt.Errorf("%w: %w", errPasajero, err)
-	case (p.Code == 550 || p.Code == 551 || p.Code == 553) && !strings.HasPrefix(p.Msg, "5.7."):
+	if errors.As(err, &p) && (p.Code == 550 || p.Code == 551 || p.Code == 553) &&
+		!strings.HasPrefix(p.Msg, "5.7.") && !strings.HasPrefix(p.Msg, "5.2.2") {
 		return fmt.Errorf("%w: %w", ErrRechazada, err)
 	}
-	return err
+	return rechazoMensaje(err)
 }
 
-// rechazoMensaje clasifica la respuesta al mensaje: cualquier negativa del servidor se reintenta con final. Un fallo de red no
-// dice nada de la dirección y no cuenta.
+// rechazoMensaje clasifica una negativa que no es de la dirección, al destinatario o al mensaje: se reintenta con final. Un
+// fallo de red no dice nada de la dirección y no cuenta.
 func rechazoMensaje(err error) error {
 	var p *textproto.Error
 	if errors.As(err, &p) {

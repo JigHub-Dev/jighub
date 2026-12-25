@@ -93,7 +93,7 @@ func digest(reports []ProposalReport, known map[[2]string]map[string]bool) *Prop
 			coverage = append(coverage, r)
 			continue
 		}
-		t := DigestTool{Tool: r.Tool, Category: r.Category, By: r.By, Results: r.Results, Cut: r.Results > len(r.Findings) && r.Results >= MaxProposalFindings}
+		t := DigestTool{Tool: r.Tool, Category: r.Category, By: r.By, Results: r.Results, Cut: r.cut()}
 		for _, f := range r.Findings {
 			if !known[[2]string{r.Tool, r.Category}][f.Fingerprint] {
 				t.New++

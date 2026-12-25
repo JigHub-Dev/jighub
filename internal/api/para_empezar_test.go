@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
@@ -63,9 +62,6 @@ func TestAPIBuscaAyuda(t *testing.T) {
 	f := setup(t)
 	f.withIssues()
 	f.withCommunity()
-	if _, err := f.pool.Exec(context.Background(), `UPDATE projects SET listed = true WHERE id = $1`, f.pub.ID); err != nil {
-		t.Fatal(err)
-	}
 	maint := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand)
 	if code, obj, _ := f.send("POST", "/api/v1/projects/acme/abierto/issues", maint, `{"title":"Libre","labels":["buen primer cambio"]}`); code != http.StatusCreated {
 		t.Skipf("no se pudo crear la issue de apoyo: %d %v", code, obj)

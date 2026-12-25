@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
+	"jighub/internal/quota"
 	"jighub/internal/store"
 )
 
@@ -204,7 +205,7 @@ func (p Sim) Renew(ctx context.Context, q store.Querier, org uuid.UUID, now time
 		return Renewal{}, nil
 	}
 	if sub.CancelAtPeriodEnd {
-		_, err := q.SetOrgSubscription(ctx, store.SetOrgSubscriptionParams{OrgID: org, PlanKey: "gratis", Status: "cancelada",
+		_, err := q.SetOrgSubscription(ctx, store.SetOrgSubscriptionParams{OrgID: org, PlanKey: quota.PlanFree, Status: "cancelada",
 			CurrentPeriodStart: ts(sub.CurrentPeriodEnd.Time), CancelAtPeriodEnd: false, TrialUsed: sub.TrialUsed})
 		return Renewal{Kind: "cancelada"}, err
 	}

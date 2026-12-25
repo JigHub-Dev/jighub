@@ -69,20 +69,24 @@ func (r *rewriter) Transform(doc *ast.Document, _ text.Reader, _ parser.Context)
 		}
 		switch v := n.(type) {
 		case *ast.Link:
-			v.Destination = []byte(r.resolve(string(v.Destination), r.o.FileBase))
+			v.Destination = []byte(r.resolve(string(v.Destination), false))
 		case *ast.Image:
 			if d := string(v.Destination); external(d) {
 				v.Destination = []byte(proxied(absolute(d)))
 			} else {
-				v.Destination = []byte(r.resolve(d, r.o.RawBase))
+				v.Destination = []byte(r.resolve(d, true))
 			}
 		}
 		return ast.WalkContinue, nil
 	})
 }
 
-// resolve devuelve la dirección reescrita; "#" si el destino se sale del proyecto.
-func (r *rewriter) resolve(dest, base string) string {
+// resolve devuelve la dirección reescrita, de un enlace o de una imagen; "#" si el destino se sale del proyecto.
+func (r *rewriter) resolve(dest string, image bool) string {
+	base := r.o.FileBase
+	if image {
+		base = r.o.RawBase
+	}
 	if dest == "" || strings.HasPrefix(dest, "#") || base == "" {
 		return dest
 	}
@@ -106,11 +110,20 @@ func (r *rewriter) resolve(dest, base string) string {
 	if joined == "." {
 		joined = ""
 	}
+	raw, code := false, ""
+	if !image {
+		if raw, code = asked(u, r.o.RawBase); raw {
+			base = r.o.RawBase
+		}
+	}
 	out := base
 	if joined != "" {
 		out += "/" + (&url.URL{Path: joined}).EscapedPath()
 	}
-	if u.Fragment != "" {
+	switch {
+	case code != "":
+		out += code
+	case u.Fragment != "" && !raw: // el contenido no lleva ancla
 		out += "#" + url.PathEscape(u.Fragment)
 	}
 	return out

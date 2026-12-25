@@ -134,13 +134,11 @@ func TestLabelsAndReview(t *testing.T) {
 	if len(items) != 2 || items[0].Open || items[0].ResolvedBy != "ana" {
 		t.Fatalf("lista: %+v", items)
 	}
-	notes, _ := q.ListAgentNotices(ctx, store.ListAgentNoticesParams{ProjectID: p.ID, RecipientAgent: strp("robot"), Limit: 5})
+	notes := dbtest.AvisosDeAgente(t, pool, p.ID, "robot")
 	if len(notes) != 1 || notes[0].Kind != "review" {
 		t.Fatalf("aviso al agente autor: %+v", notes)
 	}
 }
-
-func strp(s string) *string { return &s }
 
 func TestParseQuery(t *testing.T) {
 	q := labels.ParseQuery(`etiqueta:bug etiqueta:"buen primer cambio" agente:robot arreglo   parser`)

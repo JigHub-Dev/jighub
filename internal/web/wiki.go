@@ -138,10 +138,15 @@ func (s *Server) wikiRender(ctx context.Context, ref vbase.ProjectRef, who wiki.
 	if err != nil {
 		return "", err
 	}
+	return s.wikiPaint(ctx, ref, slugs, body, prefix, create), nil
+}
+
+// wikiPaint es wikiRender con las direcciones ya leídas, para quien pinta varios textos en la misma página.
+func (s *Server) wikiPaint(ctx context.Context, ref vbase.ProjectRef, slugs []string, body, prefix string, create bool) string {
 	res := s.conv.NewResolver(ctx, convProject(ref), body)
 	// Si no se pudo formatear, md devuelve el texto tal cual con su aviso: se enseña eso.
 	html, _ := md.RenderRichWith([]byte(body), res, md.RichOptions{Ctx: ctx, IDPrefix: prefix, Wiki: &md.WikiLinks{Base: wikiBase(ref), Slugs: slugs, New: create}})
-	return html, nil
+	return html
 }
 
 func (s *Server) wikiPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, title string, crumbs ...vbase.Crumb) vbase.Page {
@@ -216,15 +221,16 @@ func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		http.Redirect(w, r, wikiBase(ref)+"/"+moved, http.StatusFound)
 		return
 	}
-	html, err := s.wikiRender(ctx, ref, who, doc.Body, "wiki-", access.Edit)
+	slugs, err := s.wiki.Slugs(ctx, ref.Project, who)
 	if err != nil {
 		s.wikiFail(w, r, err)
 		return
 	}
+	html := s.wikiPaint(ctx, ref, slugs, doc.Body, "wiki-", access.Edit)
 	vm := vtrabajo.WikiShowVM{Base: wikiBase(ref), Doc: doc, HTML: html, Index: wikiIndexOf(html), Access: access, LoggedIn: u != nil}
 	vm.Saved = s.savedLater(ctx, ref, u, conv.SavedWikiPage, doc.Slug)
-	vm.Menu = s.wikiExtraOf(ctx, ref, who, slug, "wiki-menu-", wikiMenuSlugs)
-	vm.Footer = s.wikiExtraOf(ctx, ref, who, slug, "wiki-pie-", wikiFooterSlugs)
+	vm.Menu = s.wikiExtraOf(ctx, ref, who, slugs, slug, "wiki-menu-", wikiMenuSlugs)
+	vm.Footer = s.wikiExtraOf(ctx, ref, who, slugs, slug, "wiki-pie-", wikiFooterSlugs)
 	vm.Suggest = !doc.Hidden && s.wikiMaySuggest(ctx, ref, u, access)
 	vm.Page = s.wikiPage(w, r, ref, u, doc.Title, vbase.Crumb{Label: doc.Title})
 	vm.Page.Meta = s.metaWiki(ref, u, doc) // al compartir el enlace (seo_compartir.go)
@@ -548,7 +554,7 @@ func (s *Server) wikiHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.wikiFail(w, r, err)
 		return
 	}
-	vm := vtrabajo.WikiHistoryVM{Base: wikiBase(ref), Doc: doc, Versions: versions, Next: next, Before: int32(max(before, 0)), Access: access, LoggedIn: u != nil}
+	vm := vtrabajo.WikiHistoryVM{Base: wikiBase(ref), Doc: doc, Versions: versions, Next: next, Access: access, LoggedIn: u != nil}
 	vm.Page = s.wikiPage(w, r, ref, u, "Historia de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug}, vbase.Crumb{Label: "Historia"})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiHistoryView(vm))
 }

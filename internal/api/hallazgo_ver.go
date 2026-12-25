@@ -137,17 +137,21 @@ func (a *API) sameFinding(ctx context.Context, p store.Project, id uuid.UUID, ol
 	if i := slices.IndexFunc(found, func(f analysis.Finding) bool { return f.ID == id }); i >= 0 {
 		return &found[i], checked, nil
 	}
+	var sameRule []uuid.UUID
 	for i := range found {
-		if found[i].RuleID != old.RuleID {
-			continue
+		if found[i].RuleID == old.RuleID {
+			sameRule = append(sameRule, found[i].ID)
 		}
-		x, err := a.d.Q.GetAnalysisFinding(ctx, store.GetAnalysisFindingParams{ProjectID: p.ID, ID: found[i].ID})
-		if err != nil {
-			return nil, 0, err
-		}
-		if x.Fingerprint == old.Fingerprint {
-			return &found[i], checked, nil
-		}
+	}
+	if len(sameRule) == 0 {
+		return nil, checked, nil
+	}
+	match, err := a.d.Q.ListAnalysisFindingsWithFingerprint(ctx, store.ListAnalysisFindingsWithFingerprintParams{ProjectID: p.ID, Fingerprint: old.Fingerprint, Ids: sameRule})
+	if err != nil {
+		return nil, 0, err
+	}
+	if i := slices.IndexFunc(found, func(f analysis.Finding) bool { return f.RuleID == old.RuleID && slices.Contains(match, f.ID) }); i >= 0 {
+		return &found[i], checked, nil
 	}
 	return nil, checked, nil
 }

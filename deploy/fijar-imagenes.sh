@@ -9,6 +9,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ARCHIVOS=(Dockerfile docker-compose.yml deploy/jigd/Dockerfile deploy/backup/Dockerfile deploy/linux/construir.sh
   deploy/coolify/docker-compose.yml deploy/.env.example .github/workflows/ci.yml .github/workflows/a11y.yml
   deploy/ensayo/textos-hostiles.sh)
+# No todas las copias del árbol traen todos.
+presentes=()
+for f in "${ARCHIVOS[@]}"; do [[ ! -f $f ]] || presentes+=("$f"); done
+ARCHIVOS=("${presentes[@]}")
 
 # Dónde puede ir el nombre de una imagen. Las nuestras (localhost/…, ${JIGD_IMAGE}) no se fijan aquí.
 export ANTES='^(?:FROM (?:--platform=\S+ )?|\s*image: (?:\$\{[A-Z0-9_]+:-)?|S3_IMAGE=|.*\$\{ATAQUE_IMAGEN:-|docker_cmd run .*:ro" )'

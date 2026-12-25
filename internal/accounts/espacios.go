@@ -152,3 +152,10 @@ func (s *Service) OpenOwnSpace(ctx context.Context, c Caller, org store.Organiza
 	org.Private = false
 	return org, nil
 }
+
+// CloseOwnSpace deshace OpenOwnSpace cuando lo que se iba a publicar no llegó a existir: el espacio vuelve a ser privado. Si
+// entretanto hay en él algo público, no cambia nada.
+func (s *Service) CloseOwnSpace(ctx context.Context, c Caller, org store.Organization) error {
+	_, err := s.setOrgPrivate(rls.WithOrg(ctx, org.ID), c, org, true)
+	return err
+}

@@ -40,10 +40,13 @@ type Waiting struct {
 	Agent   string // handle del agente que la pidió, si no fue la propia persona
 }
 
-// WaitingFor son las uniones que me dejó pedidas, o un agente del que responde, y siguen esperando. Van también las de proyectos
-// que ya no vea: quien llama las quita antes de enseñarlas.
-func (s *Service) WaitingFor(ctx context.Context, me uuid.UUID) ([]Waiting, error) {
-	rows, err := s.q.ListProposalAutoMergesRequestedBy(ctx, me)
+// MaxWaiting es cuántas devuelve WaitingFor como mucho (el LIMIT de ListProposalAutoMergesRequestedBy).
+const MaxWaiting = 100
+
+// WaitingFor son las uniones que me dejó pedidas, o un agente del que responde, y siguen esperando. Sin projects van también las
+// de proyectos que ya no vea: quien llama las quita antes de enseñarlas. Con projects, solo las de esos.
+func (s *Service) WaitingFor(ctx context.Context, me uuid.UUID, projects ...uuid.UUID) ([]Waiting, error) {
+	rows, err := s.q.ListProposalAutoMergesRequestedBy(ctx, store.ListProposalAutoMergesRequestedByParams{Me: me, Projects: projects})
 	if err != nil {
 		return nil, err
 	}

@@ -44,10 +44,6 @@ INSERT INTO project_deploy_keys (project_id, org_id, public_key, key_sealed) VAL
 ON CONFLICT (project_id) DO UPDATE SET public_key = EXCLUDED.public_key, key_sealed = EXCLUDED.key_sealed, created_at = now()
 WHERE octet_length(project_deploy_keys.key_sealed) = 0;
 
--- name: ReplaceDeployKey :exec
-INSERT INTO project_deploy_keys (project_id, org_id, public_key, key_sealed) VALUES ($1, $2, $3, $4)
-ON CONFLICT (project_id) DO UPDATE SET public_key = EXCLUDED.public_key, key_sealed = EXCLUDED.key_sealed, created_at = now();
-
 -- Cuántos hay de cada cosa que se perdería al borrar el proyecto (para decírselo a quien confirma).
 -- name: CountProjectStuff :one
 SELECT

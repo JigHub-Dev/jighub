@@ -24,13 +24,13 @@ func (e *env) anonIfNone(t *testing.T, path, etag string) *httptest.ResponseReco
 	return w
 }
 
-// conTemaYVersion deja equipo/jig público, listado, con el tema «cosecha» y una versión publicada.
+// conTemaYVersion deja equipo/jig público, con el tema «cosecha» y una versión publicada.
 func conTemaYVersion(t *testing.T, e *env) store.Project {
 	t.Helper()
 	ctx := context.Background()
 	e.login(t)
 	jig := publicJig(t, e)
-	if err := e.q.SetProjectPresentation(ctx, store.SetProjectPresentationParams{ID: jig.ID, Topics: []string{"cosecha"}, Listed: true, DiscussionsOn: true}); err != nil {
+	if err := e.q.SetProjectPresentation(ctx, store.SetProjectPresentationParams{ID: jig.ID, Topics: []string{"cosecha"}, DiscussionsOn: true}); err != nil {
 		t.Fatal(err)
 	}
 	e.sql(t, `INSERT INTO releases (project_id, tag, tx, title, state, created_by, created_by_id, published_at)

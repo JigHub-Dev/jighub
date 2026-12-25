@@ -63,4 +63,6 @@ type SelectorVM struct {
 	Ov      trunks.Overview
 	Current string
 	Vista   string // a dónde lleva cada opción: «codigo» o «tronco» (selHref)
+	// MarkersFailed: no se pudieron leer los marcadores; sin decirlo parecería que no hay ninguno.
+	MarkersFailed bool
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -92,11 +93,19 @@ func (a *API) issueTaskConvert(w http.ResponseWriter, r *http.Request, c caller)
 		a.failIssue(w, err)
 		return
 	}
+	untold := err // el sub-issue se abrió, pero falló anotarlo en la historia
+	if untold != nil {
+		slog.ErrorContext(ctx, "api: casilla convertida sin anotar en la historia", "proyecto", p.ID, "número", child.Number, "error", untold)
+	}
 	full, err := a.iss.Issues.Load(ctx, cp, child.Number)
 	if err != nil {
 		a.failIssue(w, err)
 		return
 	}
+	j := issueView(a.base(store.Organization{Slug: org.Slug}, p), full)
+	if untold != nil {
+		j.Warnings = append(j.Warnings, "El sub-issue se abrió, pero no quedó anotado en la historia de los issues.")
+	}
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(issueView(a.base(store.Organization{Slug: org.Slug}, p), full))
+	_ = json.NewEncoder(w).Encode(j)
 }

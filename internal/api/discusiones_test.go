@@ -109,7 +109,7 @@ func TestAPIVotosDeDiscusion(t *testing.T) {
 	}
 
 	// Un bloqueo del proyecto frena votar (la misma puerta que comentar) pero no quitar el voto.
-	if err := f.q.BlockProjectUser(ctx, store.BlockProjectUserParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
+	if err := f.q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: f.pub.ID, UserID: f.beto.ID, Reason: "spam", CreatedBy: &f.ana.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if code, obj, _ := f.send("POST", base, voter, ""); code != 403 || errCode(obj) != "blocked_in_project" {

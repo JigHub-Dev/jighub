@@ -4,7 +4,6 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -46,13 +45,14 @@ func registerAuditLog(srv *mcp.Server, s *session) {
 }
 
 func (s *session) auditLog(ctx context.Context, in auditLogInput) (string, error) {
-	if in.Org == "" || in.Org == "." || in.Org == ".." || strings.ContainsAny(in.Org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(in.Org)
+	if err != nil {
+		return "", err
 	}
 	if in.Streams {
 		return s.auditStreams(ctx, in) // organizacion_accesos_y_envios.go
 	}
-	return s.auditPageOf(ctx, "/api/v1/orgs/"+url.PathEscape(in.Org)+"/audit-log", instanceAuditLogInput{Q: in.Q, Action: in.Action, Actor: in.Actor,
+	return s.auditPageOf(ctx, base+"/audit-log", instanceAuditLogInput{Q: in.Q, Action: in.Action, Actor: in.Actor,
 		Result: in.Result, ResourceKind: in.ResourceKind, ResourceID: in.ResourceID, From: in.From, Until: in.Until, Cursor: in.Cursor, Limit: in.Limit})
 }
 

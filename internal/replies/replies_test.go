@@ -37,7 +37,7 @@ func TestSavedRepliesCRUD(t *testing.T) {
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	q := store.New(pool)
-	svc := replies.New(q)
+	svc := replies.New(q, pool)
 	ana, _ := q.CreateUser(ctx, store.CreateUserParams{Handle: "ana", DisplayName: "Ana"})
 	beto, _ := q.CreateUser(ctx, store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
 
@@ -89,7 +89,7 @@ func TestSavedRepliesLimit(t *testing.T) {
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 	q := store.New(pool)
-	svc := replies.New(q)
+	svc := replies.New(q, pool)
 	ana, _ := q.CreateUser(ctx, store.CreateUserParams{Handle: "ana", DisplayName: "Ana"})
 	beto, _ := q.CreateUser(ctx, store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
 

@@ -107,15 +107,16 @@ func (a *API) cutList(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	out := cutsJSON{Available: true, Total: total, Cuts: make([]cutJSON, 0, len(cuts))}
+	maintains := a.d.Authz.Maintains(c.actor)
 	for _, x := range cuts {
-		out.Cuts = append(out.Cuts, a.cutView(ctx, c, p.JigdProject, x))
+		out.Cuts = append(out.Cuts, a.cutView(ctx, p.JigdProject, x, maintains))
 	}
 	ok(w, out)
 }
 
 // cutView enseña un tropiezo desde un proyecto: los ejemplos de otros no salen, y la cuenta por agente de jig, que suma todos,
 // solo vale si no se dio en otro.
-func (a *API) cutView(ctx context.Context, c caller, project string, x jigd.Cut) cutJSON {
+func (a *API) cutView(ctx context.Context, project string, x jigd.Cut, maintains func(context.Context, map[string]int) bool) cutJSON {
 	out := cutJSON{ID: x.ID, Op: x.Op, Code: x.Code, Message: x.Message, State: "open", Here: x.Projects[project], Total: x.Count,
 		LastAt: time.UnixMilli(x.LastMs).UTC(), Agents: []string{}, Examples: []cutExampleJSON{}}
 	str := func(s *string) string {
@@ -134,7 +135,7 @@ func (a *API) cutView(ctx context.Context, c caller, project string, x jigd.Cut)
 		out.State = "reopened"
 	}
 	if out.State != "resolved" {
-		out.CanResolve = a.d.Authz.MaintainsAll(ctx, c.actor, x.Projects) && (!a.t.JD.ByNetwork() || x.OnlyIn(project))
+		out.CanResolve = maintains(ctx, x.Projects) && (!a.t.JD.ByNetwork() || x.OnlyIn(project))
 	}
 	seen := map[string]bool{}
 	add := func(agent string) {

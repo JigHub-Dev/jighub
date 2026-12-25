@@ -38,7 +38,7 @@ func TestMergeClosesOnlyTheConfirmed(t *testing.T) {
 	shows := map[uint64]jigd.Show{} // lo que jig sabe de cada @N
 	is.Jig = motor{e.tj, shows}
 	notes := map[uint64]string{}
-	is.Notes = func(_ context.Context, _ string, tx uint64) string { return notes[tx] }
+	is.Notes = func(_ context.Context, _ string, tx uint64) (string, error) { return notes[tx], nil }
 	sync := func(tip uint64) {
 		t.Helper()
 		if err := is.Reconcile(ctx, e.p, cp, issues.Verde{Pruebas: jigd.PruebasAMano, Tip: tip}); err != nil {
@@ -51,6 +51,9 @@ func TestMergeClosesOnlyTheConfirmed(t *testing.T) {
 		notes[uint64(tx)] = note
 		if err := e.q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: e.p.ID, Tx: tx, Parent: tx - 1, Kind: "land", Agent: agent,
 			Motive: motive, Task: "t", Folder: "f", HasNotes: true, LandedAt: pgtype.Timestamptz{Time: time.Now().Add(time.Second), Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.q.SetIndexState(ctx, store.SetIndexStateParams{ProjectID: e.p.ID, IndexedTip: tx}); err != nil { // el índice, sin huecos
 			t.Fatal(err)
 		}
 		sync(uint64(tx))

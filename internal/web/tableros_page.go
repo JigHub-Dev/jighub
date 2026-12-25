@@ -160,7 +160,12 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		}
 	}
 	if c.Edit {
-		for _, p := range s.readableProjects(ctx, c) {
+		projects, err := s.boardProjects(ctx, c)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el tablero", err.Error())
+			return
+		}
+		for _, p := range projects {
 			if !p.IssuesOff {
 				vm.AddFrom = append(vm.AddFrom, p)
 			}
@@ -172,10 +177,11 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 	switch view.Layout {
 	case boards.LayoutTable:
 		vm.Cols = tableCols(d, cfg)
-		if len(vm.Items) > tableCap {
-			vm.Items, vm.Capped = vm.Items[:tableCap], true
+		limit := pageLimit(r, tableCap)
+		vm.Groups = d.GroupPage(vm.Items, cfg.Group, limit)
+		if rest := len(vm.Items) - limit; rest > 0 {
+			vm.Items, vm.Rest, vm.More = vm.Items[:limit], rest, moreHref(r, limit)
 		}
-		vm.Groups = d.GroupBy(vm.Items, cfg.Group)
 		// Agrupado por asignado un ítem sale en varios grupos: ahí no se mueve.
 		vm.Reorder = c.Edit && !c.Board.Closed() && cfg.Sort == "" && !cfg.Desc && cfg.Group != boards.ColAssignees
 	case boards.LayoutBoard:
@@ -447,7 +453,12 @@ func (s *Server) boardSearch(w http.ResponseWriter, r *http.Request, c *boardCtx
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	vm := vtrabajo.BoardSearchVM{Base: c.base(), Q: q, OnBoard: map[string]bool{}}
 	if q != "" {
-		ms, err := s.boards.svc.SearchIssues(ctx, s.readableProjects(ctx, c), q, 15)
+		projects, err := s.boardProjects(ctx, c)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar", err.Error())
+			return
+		}
+		ms, err := s.boards.svc.SearchIssues(ctx, projects, q, 15)
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar", err.Error())
 			return

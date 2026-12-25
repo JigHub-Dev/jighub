@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -23,7 +24,11 @@ import (
 // NoticeDiscussionFollow es el aviso de un comentario nuevo en una discusión que la persona sigue.
 const NoticeDiscussionFollow = "follow_discussion"
 
-const discussionFollowTimeout = 30 * time.Second
+const (
+	discussionFollowTimeout = 30 * time.Second
+	// discussionFollowBatch es cuántos seguidores entran en cada transacción: si el plazo vence, lo ya confirmado se queda.
+	discussionFollowBatch = 200
+)
 
 // noticeDiscussionFollowers avisa del comentario c, ya guardado, a quienes siguen la discusión. Un fallo se anota y no deshace
 // el comentario.
@@ -47,31 +52,53 @@ func (s *Service) notifyDiscussionFollowers(ctx context.Context, sub Subject, ac
 	if err != nil {
 		return err
 	}
+	// Los avisados por este comentario (mención, respuesta) se leen una vez, no por destinatario.
+	sent, err := s.q.CommentNoticeRecipients(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	told := map[uuid.UUID]bool{}
+	for _, r := range sent {
+		if r.RecipientUserID != nil {
+			told[*r.RecipientUserID] = true
+		}
+	}
+	count := len(sent)
 	excerpt := md.Excerpt(c.Body, 160)
-	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
-		for _, id := range ids {
-			if actor.UserID != nil && *actor.UserID == id || waiting[id] || !s.reads(ctx, id, sub.Project.ID) {
-				continue
-			}
-			if actor.Kind == "agent" {
-				muted, err := q.IsAgentMuted(ctx, store.IsAgentMutedParams{UserID: id, Agent: actor.Name})
+	for batch := range slices.Chunk(ids, discussionFollowBatch) {
+		err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+			for _, id := range batch {
+				if actor.UserID != nil && *actor.UserID == id || waiting[id] || told[id] || !s.reads(ctx, id, sub.Project.ID) {
+					continue
+				}
+				if actor.Kind == "agent" {
+					muted, err := q.IsAgentMuted(ctx, store.IsAgentMutedParams{UserID: id, Agent: actor.Name})
+					if err != nil {
+						return err
+					}
+					if muted {
+						continue
+					}
+				}
+				to := id
+				ok, err := s.notice(ctx, q, actor, outgoing{soFar: &count, InsertNoticeParams: store.InsertNoticeParams{
+					RecipientUserID: &to, ProjectID: sub.Project.ID, Kind: NoticeDiscussionFollow, SubjectKind: sub.Kind, SubjectKey: sub.Key,
+					CommentID: &c.ID, FromName: actor.Name, Excerpt: excerpt,
+				}})
 				if err != nil {
 					return err
 				}
-				if muted {
-					continue
+				if ok {
+					count++
 				}
 			}
-			to := id
-			if _, err := s.notice(ctx, q, actor, outgoing{InsertNoticeParams: store.InsertNoticeParams{
-				RecipientUserID: &to, ProjectID: sub.Project.ID, Kind: NoticeDiscussionFollow, SubjectKind: sub.Kind, SubjectKey: sub.Key,
-				CommentID: &c.ID, FromName: actor.Name, Excerpt: excerpt,
-			}}); err != nil {
-				return err
-			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // commentFollowers son quienes reciben los comentarios nuevos: en una discusión visible, quien la sigue; en lo demás, quien

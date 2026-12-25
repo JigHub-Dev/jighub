@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/campoerr"
 )
@@ -401,11 +400,6 @@ func (s *Service) ListBySlug(ctx context.Context, o Owner, slug string) (Project
 	return l, err
 }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
-
 // CreateList crea una lista (hasta 10 por cuenta u organización). La dirección sale del nombre; si ya existe, se le suma -2, -3…
 // Las de una organización son públicas pida lo que pida quien llama.
 func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, public bool) (ProjectList, error) {
@@ -415,8 +409,17 @@ func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, pu
 	if err != nil {
 		return ProjectList{}, err
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ProjectList{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Un candado por dueño: dos altas a la vez no se saltan el tope.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('project_lists:' || $1::text, 0))`, owner.String()); err != nil {
+		return ProjectList{}, err
+	}
 	var have int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM project_lists WHERE `+col+` = $1`, owner).Scan(&have); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM project_lists WHERE `+col+` = $1`, owner).Scan(&have); err != nil {
 		return ProjectList{}, err
 	}
 	if have >= MaxProjectLists {
@@ -431,15 +434,17 @@ func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, pu
 		if i > 1 {
 			slug = base + "-" + strconv.Itoa(i)
 		}
-		l, err := scanList(s.pool.QueryRow(ctx, `
-			WITH ins AS (INSERT INTO project_lists (`+col+`, slug, name, description, is_public) VALUES ($1, $2, $3, $4, $5) RETURNING *)
+		l, err := scanList(tx.QueryRow(ctx, `
+			WITH ins AS (INSERT INTO project_lists (`+col+`, slug, name, description, is_public) VALUES ($1, $2, $3, $4, $5)
+			             ON CONFLICT DO NOTHING RETURNING *)
 			SELECT `+listCols+` FROM ins l`, owner, slug, name, desc, public))
-		if err == nil {
-			return l, nil
+		if errors.Is(err, pgx.ErrNoRows) { // esa dirección ya existe
+			continue
 		}
-		if !isUnique(err) {
+		if err != nil {
 			return ProjectList{}, err
 		}
+		return l, tx.Commit(ctx)
 	}
 	return ProjectList{}, userError("no encontramos una dirección libre para esa lista; cambia el nombre")
 }
@@ -508,16 +513,27 @@ func (s *Service) AddToList(ctx context.Context, l ProjectList, projectID uuid.U
 			return userError("a una lista solo se añaden proyectos que ya destacaste")
 		}
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Un candado por lista: dos altas a la vez no se saltan el tope.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('project_list_items:' || $1::text, 0))`, l.ID.String()); err != nil {
+		return err
+	}
 	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM project_list_items WHERE list_id = $1`, l.ID).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM project_list_items WHERE list_id = $1`, l.ID).Scan(&n); err != nil {
 		return err
 	}
 	if n >= MaxListItems {
 		return userError("una lista admite hasta 100 proyectos")
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO project_list_items (list_id, project_id, position)
-		VALUES ($1, $2, coalesce((SELECT min(position) FROM project_list_items WHERE list_id = $1), 1) - 1) ON CONFLICT DO NOTHING`, l.ID, projectID)
-	return err
+	if _, err := tx.Exec(ctx, `INSERT INTO project_list_items (list_id, project_id, position)
+		VALUES ($1, $2, coalesce((SELECT min(position) FROM project_list_items WHERE list_id = $1), 1) - 1) ON CONFLICT DO NOTHING`, l.ID, projectID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // MoveInList sube o baja un proyecto un puesto. Se cambia con el vecino que quien administra ve (visible): los ocultos se quedan en

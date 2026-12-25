@@ -229,6 +229,7 @@ func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref vb
 			vm.Rows[i].Why = e.why(c)
 		}
 	}
+	s.finishDefWhys(ctx, ref.Project.ID, vm.Rows)
 	q := "nombre=" + vcodigo.EscQuery(name) + "&en=" + vcodigo.EscQuery(vbase.RefSeg(trunk, e.tx))
 	if here != "" {
 		q += "&desde=" + vcodigo.EscQuery(here)
@@ -316,6 +317,7 @@ func (s *Server) symTrunkRefs(ctx context.Context, e symEnv, ix *symbols.TrunkIn
 		}
 		vm.Files = append(vm.Files, fv)
 	}
+	s.finishRefWhys(ctx, p.ID, vm.Files)
 	if refs.Failed && len(vm.Files) == 0 {
 		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
 	}

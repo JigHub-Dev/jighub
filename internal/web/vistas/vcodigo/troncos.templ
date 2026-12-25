@@ -144,6 +144,9 @@ templ TrunkLists(vm SelectorVM) {
 				</li>
 			}
 		</ul>
+		if vm.MarkersFailed {
+			<p class="sel-titulo">No pudimos leer los marcadores de { vm.Current }</p>
+		}
 		if len(vm.Markers) > 0 {
 			<p class="sel-titulo">Marcadores de { vm.Current }</p>
 			<ul class="sel-lista" role="list">

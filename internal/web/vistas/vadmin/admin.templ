@@ -517,13 +517,13 @@ templ adminPublicReadsView(vm AdminReadsVM) {
 				<input type="hidden" name="lecturas" value="apagar"/>
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar", Type: "submit"})
 			</form>
-			<p class="mut">Si al encenderlo no lo aplicaste en el servidor, ejecuta allí <span class="mono">jighub-servidor.sh lecturas aplicar</span>.</p>
+			<p class="mut">Si al encenderlo no lo aplicaste en el servidor, ejecuta allí la orden <span class="mono">lecturas aplicar</span> de tu instalación.</p>
 		} else if vm.Blocked == "" {
 			<form method="post" action="/admin/lecturas">
 				<input type="hidden" name="lecturas" value="encender"/>
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Encender", Type: "submit"})
 			</form>
-			<p class="mut">Además hay que aplicarlo en el servidor con <span class="mono">jighub-servidor.sh lecturas aplicar</span>.</p>
+			<p class="mut">Además hay que aplicarlo en el servidor con la orden <span class="mono">lecturas aplicar</span> de tu instalación.</p>
 		}
 	</section>
 }

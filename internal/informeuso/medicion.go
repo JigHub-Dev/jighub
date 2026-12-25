@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/hojacsv"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -113,7 +114,7 @@ func (m Medicion) WriteCSV(w io.Writer) error {
 		"projects_peak", "storage_bytes_peak", "storage_bytes_average", "task_runs"})
 	for _, u := range m.Organizations {
 		n := strconv.Itoa
-		_ = cw.Write([]string{m.Month, strconv.FormatBool(m.Complete), celda(u.Slug), celda(u.Name), celda(u.Plan), n(u.Days),
+		_ = cw.Write([]string{m.Month, strconv.FormatBool(m.Complete), hojacsv.Celda(u.Slug), hojacsv.Celda(u.Name), hojacsv.Celda(u.Plan), n(u.Days),
 			n(u.MembersPeak), n(u.AgentsPeak), n(u.ProjectsPeak), strconv.FormatInt(u.StoragePeak, 10),
 			strconv.FormatInt(u.StorageAverage, 10), n(u.Runs)})
 	}

@@ -1,6 +1,6 @@
 // Copiado de jig 311, crates/jig-server/src/net/http.rs (Apache-2.0).
 // Cambios: sin `hold`, `project_server_exec` se rechaza antes de llegar al motor, y `presence` tiene tope de filas
-// por persona y de cuerpo.
+// por persona y de cuerpo. El peso de una respuesta se cobra también a quien solo hizo lecturas de coste 0.
 
 //! The HTTPS/HTTP2 transport: the same JSON messages as the socket, one per `POST /v1/<op>`, and the
 //! event diary as server-sent events on `GET /v1/events`. Authentication is per request (token and,
@@ -24,9 +24,9 @@ use tokio::sync::Semaphore;
 use super::audit::Access;
 use super::auth::{Authenticator, Credentials, Principal};
 use super::config::Topes as _;
-use super::config::{NetConfig, PublicLimits};
+use super::config::NetConfig;
 use super::jwt::Denied;
-use super::limit::{Gate, Pass, PerIdentity, Refused, ip_key};
+use super::limit::{Gate, Pass, PerIdentity, Refused, ip_key, reads_budget};
 use super::policy::{self, Refusal};
 use super::scope::{self, Class, Where};
 use crate::events::Leave;
@@ -893,16 +893,12 @@ async fn api(
     if let Some((payer, units)) = &payer
         && cost > 0
     {
-        let budget = PublicLimits {
-            rate_per_min: *units,
-            burst: *units,
-            subnet_factor: 1,
-            max_response_bytes: 0,
-        };
-        if let Err(wait_s) =
-            sh.limiter
-                .take_person(&budget, &format!("member\n{payer}"), cost, sh.now_ms())
-        {
+        if let Err(wait_s) = sh.limiter.take_person(
+            &reads_budget(*units),
+            &format!("member\n{payer}"),
+            cost,
+            sh.now_ms(),
+        ) {
             let why = "has gastado tu presupuesto de lecturas costosas; espera y reintenta";
             sh.audit(Audit {
                 who: Some(&who),
@@ -1119,7 +1115,7 @@ async fn api(
             .headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from(wait_s));
     }
-    if let Some((payer, _)) = &payer {
+    if let Some((payer, units)) = &payer {
         // By what was worked on, not only by what comes back: the whole file a `cat` read, and
         // every file a diff described.
         let worked = |key: &str| response["result"][key].as_u64().unwrap_or(0);
@@ -1131,8 +1127,10 @@ async fn api(
         };
         let weight = (reply.body().size_hint().exact().unwrap_or(0) >> 16).max(read);
         sh.limiter.charge_person(
+            &reads_budget(*units),
             &format!("member\n{payer}"),
             weight.min(u64::from(u32::MAX)) as u32,
+            sh.now_ms(),
         );
     }
     if ok && policy::immutable(&prepared) {

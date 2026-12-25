@@ -229,23 +229,26 @@ function VistaPrevia({ texto }) {
 // las variables ya puestas; se piden la primera vez que se abre.
 function Plantillas({ insertar }) {
   const [lista, setLista] = useState(null)
-  const pide = async (e) => {
-    if (!e.currentTarget.open || lista) return
+  const [fallo, setFallo] = useState(false) // no es lo mismo que no tener ninguna: se dice y se deja reintentar
+  const pide = async () => {
+    setFallo(false)
     const [, org, proyecto, , n] = location.pathname.split('/')
     const q = new URLSearchParams({ en: `${org}/${proyecto}` })
     if (/^\d+$/.test(n || '')) q.set('n', n)
     try {
       const r = await fetch(`/ajustes/respuestas/selector?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-      setLista(r.ok ? (await r.json()).replies : [])
+      if (!r.ok) throw new Error()
+      setLista((await r.json()).replies)
     } catch {
-      setLista([])
+      setFallo(true)
     }
   }
   return (
-    <details class="resp" onToggle={pide} onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.open) (e.preventDefault(), e.stopPropagation(), (e.currentTarget.open = false)) }}>
+    <details class="resp" onToggle={(e) => e.currentTarget.open && !lista && pide()} onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.open) (e.preventDefault(), e.stopPropagation(), (e.currentTarget.open = false)) }}>
       <summary class="btn btn-fantasma btn-pequeno">Respuestas guardadas</summary>
       <div class="resp-panel" role="group" aria-label="Respuestas guardadas" aria-live="polite">
-        {lista === null && <p class="resp-vacio">Cargando…</p>}
+        {lista === null && !fallo && <p class="resp-vacio">Cargando…</p>}
+        {fallo && <p class="resp-vacio">No se pudieron cargar las respuestas. <button type="button" class="btn btn-pequeno" onClick={pide}>Reintentar</button></p>}
         {lista && !lista.length && <p class="resp-vacio">No hay respuestas guardadas ni plantillas.</p>}
         <ul class="resp-lista" role="list">
           {(lista || []).map((x) => (
@@ -481,13 +484,13 @@ function Comentario({ c, com, base, hilo, onCita }) {
 }
 
 function Hilo({ h, com, base, tx }) {
-  const [responde, setResponde] = useState(() => borradores.has('r:' + h.id))
+  const borrador = `r:${base}:${h.id}` // lleva el proyecto, como la de un hilo nuevo (web/src/js/acceso.js)
+  const [responde, setResponde] = useState(() => borradores.has(borrador))
   const botonResponde = useVuelveFoco(responde)
   const [vuelta, setVuelta] = useState(0) // citar remonta la caja con la cita ya puesta
   const cita = (texto) => {
-    const k = 'r:' + h.id
-    const antes = (borradores.get(k) || '').replace(/\s+$/, '')
-    borradores.set(k, (antes ? antes + '\n\n' : '') + texto + '\n')
+    const antes = (borradores.get(borrador) || '').replace(/\s+$/, '')
+    borradores.set(borrador, (antes ? antes + '\n\n' : '') + texto + '\n')
     setResponde(true)
     setVuelta((v) => v + 1)
   }
@@ -512,7 +515,7 @@ function Hilo({ h, com, base, tx }) {
       {com.puede && !h.pending && (
         <div class="hilo-pie">
           {responde ? (
-            <Formulario key={vuelta} borrador={'r:' + h.id} etiqueta="Tu respuesta" placeholder="Responde en este hilo" boton="Responder" cierra={() => setResponde(false)}
+            <Formulario key={vuelta} borrador={borrador} etiqueta="Tu respuesta" placeholder="Responde en este hilo" boton="Responder" cierra={() => setResponde(false)}
               accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, thread: h.id }))} />
           ) : (
             <>

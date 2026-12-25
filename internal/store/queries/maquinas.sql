@@ -21,6 +21,17 @@ WHERE d.user_hash = $1 AND d.state = 'pending' AND d.expires_at > now();
 -- name: LockPendingDeviceCode :one
 SELECT * FROM device_codes WHERE id = $1 AND state = 'pending' AND expires_at > now() FOR UPDATE;
 
+-- El runner de una petición ya aprobada o de un refresco vivo, sin tomar filas: a jigd se le pregunta por él antes de abrir la
+-- transacción que emite el token.
+-- name: RunnerOfDeviceCode :one
+SELECT r.* FROM device_codes d JOIN oauth_grants g ON g.id = d.grant_id JOIN runners r ON r.id = g.runner_id
+WHERE d.device_hash = sqlc.arg(device_hash) AND d.jkt = sqlc.arg(jkt) AND d.state = 'approved' AND g.revoked_at IS NULL;
+
+-- name: RunnerOfRefresh :one
+SELECT r.* FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN runners r ON r.id = g.runner_id
+WHERE t.token_hash = sqlc.arg(token_hash) AND t.kind = 'refresh' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
+  AND g.revoked_at IS NULL AND g.jkt = sqlc.arg(jkt) AND g.app_id = sqlc.arg(app_id);
+
 -- name: PollDeviceCode :exec
 UPDATE device_codes SET last_poll_at = $2, interval_s = $3 WHERE id = $1;
 

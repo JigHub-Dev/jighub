@@ -236,3 +236,27 @@ func TestArchiveAndDeleteScreens(t *testing.T) {
 		t.Errorf("borrado: %d", w.Code)
 	}
 }
+
+// El nombre en vivo responde donde quien pregunta puede crear; lo demás se contesta igual que una organización que no existe.
+func TestNombreEnVivoSegunLaOrganizacion(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	e.withOnboarding(t)
+	ctx := context.Background()
+	org, err := e.q.CreateOrg(ctx, store.CreateOrgParams{Slug: "reservada", Name: "Reservada SA", Private: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.q.CreateProject(ctx, store.CreateProjectParams{OrgID: org.ID, Slug: "tomado", Name: "tomado", JigdProject: "reservada-tomado", Visibility: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(e.get(t, "/nuevo/nombre?org=equipo&nombre=libre")); !strings.Contains(b, "está libre") {
+		t.Fatalf("donde puede crear: %s", b)
+	}
+	for _, name := range []string{"tomado", "libre"} {
+		got := body(e.get(t, "/nuevo/nombre?org=reservada&nombre="+name))
+		if want := body(e.get(t, "/nuevo/nombre?org=no-existe&nombre="+name)); got != want {
+			t.Errorf("nombre %q: %q, se esperaba %q", name, got, want)
+		}
+	}
+}

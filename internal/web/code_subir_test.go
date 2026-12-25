@@ -168,6 +168,7 @@ func TestSubirPudiendoEntrarSePuedeProponer(t *testing.T) {
 
 func TestSubirReemplazosYSecretosSeConfirman(t *testing.T) {
 	e := newSubEnv(t)
+	e.toy.conReglas()
 	files := []subFile{{"a.go", "package a\n"}, {"secrets.yaml", "clave: no-es-de-verdad\n"}}
 	w := e.upload(t, subForm("cambia a y añade el entorno"), subJSON, files...)
 	var reply struct {
@@ -199,6 +200,7 @@ func TestSubirReemplazosYSecretosSeConfirman(t *testing.T) {
 // jig no deja entrar archivos de claves: no se pide confirmar, se dice cuál y qué hacer, también con la confirmación puesta.
 func TestSubirClavesQueJigNoAdmite(t *testing.T) {
 	e := newSubEnv(t)
+	e.toy.conReglas()
 	files := []subFile{{"a.go", "package a\n"}, {"api/.env", "CLAVE=no-es-de-verdad\n"}, {"k/servidor.pem", "no-es-de-verdad\n"}}
 	form := subForm("x", [2]string{"reemplaza", "a.go"}, [2]string{"secreto", "api/.env"}, [2]string{"secreto", "k/servidor.pem"})
 	w := e.upload(t, form, subJSON, files...)
@@ -219,6 +221,7 @@ func TestSubirClavesQueJigNoAdmite(t *testing.T) {
 // Un secreto visto en el contenido se nombra por archivo y línea, nunca por su valor, y se puede confirmar.
 func TestSubirSecretoEnElContenidoDiceArchivoYLinea(t *testing.T) {
 	e := newSubEnv(t)
+	e.toy.conReglas()
 	valor := "AKIA" + "Q7RXM2PL9KD4WZTN"
 	files := []subFile{{"conf.go", "package conf\n\nconst k = \"" + valor + "\"\n"}}
 	w := e.upload(t, subForm("x"), subJSON, files...)
@@ -346,6 +349,7 @@ func TestSubirSinEspacioNoEscribe(t *testing.T) {
 
 func TestSubirRevisarDiceQueReemplazaYQueNo(t *testing.T) {
 	e := newSubEnv(t)
+	e.toy.conReglas()
 	req := `{"carpeta":"","files":[{"p":"a.go","s":3},{"p":".env","s":3},{"p":"secrets.yaml","s":3},{"p":"sub/jig.toml","s":3},{"p":"nuevo.txt","s":3},{"p":"enorme.bin","s":4000000}]}`
 	w := e.send(t, "/equipo/jig/subir/revisar", []byte(req), "application/json", subJSON)
 	var reply struct {

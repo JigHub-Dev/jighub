@@ -150,6 +150,32 @@ func (e *avisosEnv) notice(t *testing.T, number int, days int) {
 	}
 }
 
+// Un proyecto archivado es de solo lectura: el repaso ni avisa ni cierra, tampoco a la que ya estaba avisada.
+func TestCloseStaleLeavesArchivedProjectAlone(t *testing.T) {
+	e := newAvisosEnv(t)
+	mkp := func(title string) proposals.Proposal {
+		pr, err := e.svc.Create(e.ctx, e.p, e.ana, proposals.Input{Title: title, Files: []proposals.FileInput{{Path: "docs/" + title + ".md", Content: []byte("x\n")}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pr
+	}
+	quiet, warned := mkp("quieta"), mkp("avisada")
+	e.ago(t, quiet.Number, 31)
+	e.ago(t, warned.Number, 60)
+	e.notice(t, warned.Number, 20)
+	archived, err := e.q.ArchiveProject(e.ctx, store.ArchiveProjectParams{ID: e.p.ID, ArchivedBy: &e.owner.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, c, err := e.svc.CloseStale(e.ctx, archived); err != nil || w != 0 || c != 0 {
+		t.Fatalf("archivado: avisadas=%d cerradas=%d %v", w, c, err)
+	}
+	if got, err := e.svc.Get(e.ctx, archived, warned.Number); err != nil || got.State != proposals.StateOpen {
+		t.Fatalf("la avisada sigue abierta: %+v %v", got, err)
+	}
+}
+
 func TestCloseStaleWarnsThenCloses(t *testing.T) {
 	e := newAvisosEnv(t)
 	mkp := func(title string) proposals.Proposal {

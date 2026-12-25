@@ -5,6 +5,7 @@ package webhooks
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 
 	"jighub/internal/jigd"
@@ -30,6 +31,7 @@ func (b Bridge) version(ctx context.Context, p store.Project, typ, trunk string,
 	defer cancel()
 	org, err := b.S.q.OrgByID(ctx, p.OrgID)
 	if err != nil {
+		slog.Warn("webhooks: no se pudo avisar de un tronco de versión", "tipo", typ, "proyecto", p.Slug, "error", err)
 		return
 	}
 	data["trunk"], data["url"] = trunk, b.S.ProjectURL(org, p, "/troncos/ver?tronco="+url.QueryEscape(trunk))

@@ -490,7 +490,7 @@ func (s *Server) signupAccountBegin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, creation, err := s.auth.BeginEmailAccount(r.Context(), code, req.Handle, req.DisplayName)
+	id, creation, err := s.auth.BeginEmailAccount(r.Context(), code, req.Handle, req.DisplayName, clientIP(r))
 	if err != nil {
 		s.doorError(w, r, err)
 		return

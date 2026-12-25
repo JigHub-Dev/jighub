@@ -281,10 +281,11 @@ func (a *API) changeView(base string, r store.TrunkIndex) changeJSON {
 }
 
 // enrich pone etiquetas, comentarios y estado de revisión a una lista de cambios, en tres consultas para todos. see son los
-// checks que cuenta: los que ve quien pide la lista.
-func (a *API) enrich(ctx context.Context, cp conv.Project, list []changeJSON, see checks.Sight) {
+// checks que cuenta: los que ve quien pide la lista. Si algo no se lee devuelve el error: sin él, un cambio revisado saldría
+// como sin revisar.
+func (a *API) enrich(ctx context.Context, cp conv.Project, list []changeJSON, see checks.Sight) error {
 	if len(list) == 0 {
-		return
+		return nil
 	}
 	keys := make([]string, len(list))
 	txs := make([]uint64, len(list))
@@ -293,39 +294,48 @@ func (a *API) enrich(ctx context.Context, cp conv.Project, list []changeJSON, se
 		txs[i] = c.Tx
 	}
 	if a.t.Labels != nil {
-		if m, err := a.t.Labels.ForSubjects(ctx, cp, "land", keys); err == nil {
-			for i, k := range keys {
-				for _, l := range m[k] {
-					list[i].Labels = append(list[i].Labels, labelJSON{Name: l.Name, Color: l.Color})
-				}
+		m, err := a.t.Labels.ForSubjects(ctx, cp, "land", keys)
+		if err != nil {
+			return err
+		}
+		for i, k := range keys {
+			for _, l := range m[k] {
+				list[i].Labels = append(list[i].Labels, labelJSON{Name: l.Name, Color: l.Color})
 			}
 		}
 	}
 	if a.t.Conv != nil {
-		if m, err := a.t.Conv.Counts(ctx, cp, "land", keys); err == nil {
-			for i, k := range keys {
-				list[i].Comments = m[k]
-			}
+		m, err := a.t.Conv.Counts(ctx, cp, "land", keys)
+		if err != nil {
+			return err
+		}
+		for i, k := range keys {
+			list[i].Comments = m[k]
 		}
 	}
 	if a.checks.Checks != nil {
-		if m, err := a.checks.Checks.Summaries(ctx, cp.ID, txs, see); err == nil {
-			for i, tx := range txs {
-				if s, ok := m[tx]; ok {
-					list[i].Checks = checkSummaryJSON{Total: s.Total, Success: s.Success, Failure: s.Failure, Pending: s.Pending}
-				}
+		m, err := a.checks.Checks.Summaries(ctx, cp.ID, txs, see)
+		if err != nil {
+			return err
+		}
+		for i, tx := range txs {
+			if s, ok := m[tx]; ok {
+				list[i].Checks = checkSummaryJSON{Total: s.Total, Success: s.Success, Failure: s.Failure, Pending: s.Pending}
 			}
 		}
 	}
 	if a.t.Reviews != nil {
-		if m, err := a.t.Reviews.Summaries(ctx, cp, txs); err == nil {
-			for i, tx := range txs {
-				if s, ok := m[tx]; ok {
-					list[i].Review = s.State()
-				}
+		m, err := a.t.Reviews.Summaries(ctx, cp, txs)
+		if err != nil {
+			return err
+		}
+		for i, tx := range txs {
+			if s, ok := m[tx]; ok {
+				list[i].Review = s.State()
 			}
 		}
 	}
+	return nil
 }
 
 // ---- tronco ----
@@ -597,7 +607,11 @@ func (a *API) changeList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	a.markDeclared(ctx, p, pg.Data)
 	a.signChanges(ctx, p.ID, pg.Data)
-	a.enrich(ctx, cp, pg.Data, a.checkSight(ctx, c, p))
+	if err := a.enrich(ctx, cp, pg.Data, a.checkSight(ctx, c, p)); err != nil {
+		slog.ErrorContext(ctx, "api: revisiones y marcas de los cambios", "proyecto", p.ID, "error", err)
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la revisión de los cambios.")
+		return
+	}
 	if q.Get("paths") == "true" {
 		if _, ready := a.pathIndexReady(w, ctx, p); !ready {
 			return
@@ -829,7 +843,11 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	out.changeJSON = signed[0]
 	if trunk == "" {
 		one := []changeJSON{out.changeJSON}
-		a.enrich(r.Context(), cp, one, a.checkSight(r.Context(), c, p))
+		if err := a.enrich(r.Context(), cp, one, a.checkSight(r.Context(), c, p)); err != nil {
+			slog.ErrorContext(r.Context(), "api: revisión y marcas del cambio", "proyecto", p.ID, "tx", tx, "error", err)
+			fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la revisión del cambio.")
+			return
+		}
 		out.changeJSON = one[0]
 		if d, err := a.t.Conv.Description(r.Context(), a.landSubject(cp, tx)); err == nil && d.Raw != "" {
 			raw := d.Raw

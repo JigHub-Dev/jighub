@@ -1,6 +1,6 @@
 package web
 
-// «Para empezar» (/para-empezar, docs/COMUNIDAD-WEB.md): issues abiertas de proyectos públicos y listados con una de
+// «Para empezar» (/para-empezar, docs/COMUNIDAD-WEB.md): issues abiertas de proyectos públicos con una de
 // las dos etiquetas de entrada, para personas o para agentes, filtrables por lenguaje.
 
 import (

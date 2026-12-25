@@ -1,7 +1,7 @@
 // Lógica de web/src/js/acceso.js: solo actúa con lo que dice el servidor. Se corre con: node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { creaAcceso } from '../src/js/acceso.js'
+import { creaAcceso, olvida } from '../src/js/acceso.js'
 
 function almacen(datos) {
   const m = new Map(Object.entries(datos))
@@ -64,6 +64,23 @@ test('«perdido» borra solo lo de ese proyecto y va a la página de sin acceso'
   assert.deepEqual(e.hecho, ['ir /proyectos/sin-acceso'])
   assert.deepEqual(e.local.claves(), ['jighub:borrador:/a/dos/issues/1:t', 'jighub:recientes:ana'])
   assert.equal(e.local.getItem('jighub:recientes:ana'), JSON.stringify([{ b: '/a/dos' }]))
+})
+
+test('olvidar un proyecto se lleva también lo de «Varios archivos» y lo escrito en el diff, y deja lo de los demás', () => {
+  const suyas = [
+    'jighub:conserva:varios:/a/uno:ana',
+    'jighub:borrador:diff:ana:n:/a/uno:3:x.go:n4',
+    'jighub:borrador:diff:ana:n:/a/uno/propuestas/2:1:x.go:archivo',
+    'jighub:borrador:diff:ana:r:/a/uno:7f0c',
+  ]
+  const ajenas = [
+    'jighub:conserva:varios:/a/uno-bis:ana',
+    'jighub:borrador:diff:ana:n:/a/uno-bis:3:x.go:n4',
+    'jighub:borrador:diff:ana:r:/a/dos:7f0c',
+  ]
+  const local = almacen(Object.fromEntries([...suyas, ...ajenas].map((k) => [k, 'x'])))
+  olvida('/a/uno', [local])
+  assert.deepEqual(local.claves(), ajenas)
 })
 
 test('si entre tanto se pasó a otro proyecto, se borra el perdido y la página nueva no se toca', async () => {

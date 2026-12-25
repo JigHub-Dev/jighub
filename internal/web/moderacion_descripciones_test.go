@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
 
@@ -43,11 +44,7 @@ func (m *modEnv) reporteAbierto(t *testing.T) string {
 
 func (m *modEnv) abiertos(t *testing.T) int {
 	t.Helper()
-	n, err := m.q.CountOpenReportsOfProject(context.Background(), &m.proj.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return int(n)
+	return dbtest.ReportesAbiertos(t, m.q, m.proj.ID)
 }
 
 // ocultar resuelve el reporte con «ocultar» y devuelve el aviso que ve quien modera.

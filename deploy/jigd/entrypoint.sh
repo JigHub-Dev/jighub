@@ -162,11 +162,14 @@ fi
 # Tope de archivos por proyecto (JIGHUB_MAX_FILES; sin ella, el de jig): jighub recibe el mismo valor y lo dice en la web.
 MAX_FILES="${JIGHUB_MAX_FILES:-}"
 case "$MAX_FILES" in *[!0-9]* | 0*) echo "jigd: JIGHUB_MAX_FILES es un número mayor que 0, no «${MAX_FILES}»" >&2; exit 1 ;; esac
+# [quota] va detrás de la última clave de [intake]: se guarda aparte y se añade al final.
+QUOTA=""
 if [ -n "$MAX_FILES" ] && conoce files_per_project; then
   [ -n "$INTAKE" ] || INTAKE="
 [intake]"
   INTAKE="$INTAKE
-entries_per_commit = $MAX_FILES
+entries_per_commit = $MAX_FILES"
+  QUOTA="
 
 [quota]
 files_per_project = $MAX_FILES"
@@ -250,7 +253,7 @@ $NET_LIMITS
 [server]
 host_only = $HOST_ONLY
 $TRUST_RUNNERS
-$INTAKE
+$INTAKE$QUOTA
 
 [auth]
 approvers = "${JIGD_APPROVERS:-human}"

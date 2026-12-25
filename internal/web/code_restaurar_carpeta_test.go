@@ -59,6 +59,7 @@ func TestRestaurarCarpetaNoPisaLoNuevo(t *testing.T) {
 // Un archivo que parece guardar secretos pide confirmarlo por su ruta; sin eso no entra nada de la carpeta.
 func TestRestaurarCarpetaPideConfirmarSecretos(t *testing.T) {
 	e, toy := newEdEnv(t)
+	toy.conReglas()
 	toy.poner(map[string]string{"conf/secrets.yaml": "a: 1\n", "conf/b.txt": "b\n"}) // @3
 	toy.externo("luis", "quita secretos", "conf/secrets.yaml", "", true)             // @4
 	form := url.Values{"de": {"3"}, "visto": {"4"}, "motivo": {"vuelve conf"}}

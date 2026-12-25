@@ -173,9 +173,11 @@ func Look(ctx context.Context, jig Jig, project string, from, to uint64, tasks [
 				out.Settings = append(out.Settings, Setting{Path: f.Path, Added: added, Removed: removed})
 			}
 		case isConfigExample(f.Path):
-			if len(out.Settings) < maxRead {
-				out.Settings = append(out.Settings, Setting{Path: f.Path})
+			if len(out.Settings) >= maxRead {
+				out.Partial = true
+				continue
 			}
+			out.Settings = append(out.Settings, Setting{Path: f.Path})
 		case isRunFile(f.Path):
 			if len(out.RunFiles) < maxListed {
 				out.RunFiles = append(out.RunFiles, f.Path)

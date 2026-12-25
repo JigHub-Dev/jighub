@@ -451,6 +451,9 @@ func rangeHead(d jigd.Diff) jigd.Diff {
 	return d
 }
 
+// rangeListed es cuántos cambios de la historia de una ruta se leen para un rango.
+const rangeListed = 1000
+
 // rangeChanges lista los cambios entre @A (excluido) y @B (incluido); con ruta, solo los que la tocaron.
 func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Status, a, b uint64, rel string) ([]vbase.TrunkRow, int64, error) {
 	if jigd.TrunkOf(ctx) != "" { // el índice de cambios es el de principal
@@ -463,7 +466,7 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 		if !s.ensurePaths(ctx, p, b) {
 			return nil, 0, errPathsPending // sin el índice, la lista saldría sin filtrar por la ruta
 		}
-		hist, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: rel, Tx: int64(b), Limit: 1000})
+		hist, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: rel, Tx: int64(b), Limit: rangeListed})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -474,7 +477,7 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 			}
 		}
 		if len(hist) == 0 { // no es un archivo: los cambios que tocaron algo de la carpeta
-			dir, err := s.q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: rel + "/", Tx: int64(b), Limit: 1000})
+			dir, err := s.q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: rel + "/", Tx: int64(b), Limit: rangeListed})
 			if err != nil {
 				return nil, 0, err
 			}
@@ -485,6 +488,16 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 			}
 		}
 		total = int64(len(txs))
+		if len(txs) == rangeListed { // puede haber más de los que se leyeron: se cuentan
+			if len(hist) > 0 {
+				total, err = s.q.CountFileRange(ctx, store.CountFileRangeParams{ProjectID: p.ID, Path: rel, AfterTx: int64(a), Tx: int64(b)})
+			} else {
+				total, err = s.q.CountDirRange(ctx, store.CountDirRangeParams{ProjectID: p.ID, Prefix: rel + "/", AfterTx: int64(a), Tx: int64(b)})
+			}
+			if err != nil {
+				return nil, 0, err
+			}
+		}
 		if len(txs) > compareChanges {
 			txs = txs[:compareChanges]
 		}

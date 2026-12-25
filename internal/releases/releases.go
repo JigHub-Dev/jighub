@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -77,13 +78,14 @@ type Service struct {
 	// Pool es para la papelera (papelera.go): copiar y borrar van en una transacción.
 	Pool *pgxpool.Pool
 
-	tags   [64]sync.Mutex // ver lockTag
-	latest sync.Mutex     // poner y quitar la marca de «la última»
-	mu     sync.Mutex
-	active map[uuid.UUID]bool // archivos en construcción en este proceso
-	builds sync.WaitGroup
-	slots  chan struct{} // construcciones a la vez (SetMaxBuilds)
-	now    func() time.Time
+	tags    [64]sync.Mutex // ver lockTag
+	latest  sync.Mutex     // poner y quitar la marca de «la última»
+	sources graftSources   // de dónde entró cada cambio de un tronco de versión (linea.go)
+	mu      sync.Mutex
+	active  map[uuid.UUID]bool // archivos en construcción en este proceso
+	builds  sync.WaitGroup
+	slots   chan struct{} // construcciones a la vez (SetMaxBuilds)
+	now     func() time.Time
 	// Storage aplica el tope de espacio del dueño a los adjuntos (internal/espacio).
 	Storage Storage
 	// OnPublish se llama con cada versión que se publica (también al crearla ya publicada). Nil no hace nada; los webhooks se enganchan aquí.
@@ -665,15 +667,23 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 	}
 	rel := fromRow(row)
 	if state == "published" && !in.Imported {
-		if err := s.settleLatest(ctx, p, rel, in.Latest); err != nil {
-			return Release{}, err
-		}
-		rel.MarkedLatest = in.Latest
-		if s.OnPublish != nil {
-			s.OnPublish(ctx, p, rel)
-		}
+		rel = s.published(ctx, p, rel, in.Latest)
 	}
 	return rel, nil
+}
+
+// published ajusta «la última» de una versión que acaba de salir y avisa (OnPublish). Ya está guardada y con su marcador
+// puesto: un fallo al mover la marca se anota y no se contesta como si no se hubiera publicado.
+func (s *Service) published(ctx context.Context, p store.Project, rel Release, mark bool) Release {
+	if err := s.settleLatest(ctx, p, rel, mark); err != nil {
+		slog.ErrorContext(ctx, "versiones: publicada sin ajustar «la última»", "proyecto", p.Slug, "versión", rel.Tag, "error", err)
+	} else {
+		rel.MarkedLatest = mark
+	}
+	if s.OnPublish != nil {
+		s.OnPublish(ctx, p, rel)
+	}
+	return rel
 }
 
 // Publish publica un borrador: crea el marcador fijo y vuelve a calcular el resumen con lo que haya entrado hasta su @N.
@@ -746,13 +756,7 @@ func (s *Service) publish(ctx context.Context, p store.Project, cp conv.Project,
 	if origin != nil {
 		return s.settleOrigin(ctx, p, out, *origin)
 	}
-	if err := s.settleLatest(ctx, p, out, false); err != nil {
-		return Release{}, err
-	}
-	if s.OnPublish != nil {
-		s.OnPublish(ctx, p, out)
-	}
-	return out, nil
+	return s.published(ctx, p, out, false), nil
 }
 
 // ErrNoTrunks: el marcador de una versión lo pone y lo protege el servicio de troncos; sin él no se publica, no se cambia lo
@@ -861,8 +865,12 @@ func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor,
 		return Release{}, err
 	}
 	if pre != nil && *pre && rel.MarkedLatest { // una preliminar no es «la última»
-		if err := s.q.ClearLatestMarks(ctx, p.ID); err != nil {
+		lost, err := s.unmarkLatest(ctx, p, tag)
+		if err != nil {
 			return Release{}, err
+		}
+		if lost {
+			changed = append(changed, "latest")
 		}
 		row.LatestMarkedAt = pgtype.Timestamptz{}
 	}
@@ -870,6 +878,17 @@ func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor,
 		s.edited(ctx, p, fromRow(row), who, changed...)
 	}
 	return fromRow(row), nil
+}
+
+// unmarkLatest quita la marca de «la última» si la versión tag todavía la tiene: publicar otra pudo moverla desde que se leyó.
+func (s *Service) unmarkLatest(ctx context.Context, p store.Project, tag string) (bool, error) {
+	s.latest.Lock()
+	defer s.latest.Unlock()
+	rel, err := s.Get(ctx, p.ID, tag)
+	if err != nil || !rel.MarkedLatest {
+		return false, err
+	}
+	return true, s.q.ClearLatestMarks(ctx, p.ID)
 }
 
 // edited avisa (OnEdit) de un cambio en una versión publicada; de un borrador no se avisa.

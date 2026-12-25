@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
@@ -353,14 +355,20 @@ func (a *API) claimsMine(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Solo lo de proyectos que esta credencial lee.
 	readable := list[:0]
+	reads := map[uuid.UUID]bool{} // cada proyecto se decide una vez
 	for _, x := range list {
-		in := rls.WithOrg(ctx, x.OrgID)
-		p, err := a.d.Q.GetProjectByID(in, x.ProjectID)
-		if err != nil {
-			a.failClaim(w, err)
-			return
+		may, known := reads[x.ProjectID]
+		if !known {
+			in := rls.WithOrg(ctx, x.OrgID)
+			p, err := a.d.Q.GetProjectByID(in, x.ProjectID)
+			if err != nil {
+				a.failClaim(w, err)
+				return
+			}
+			may = a.can(in, c, authz.ProjectRead, p)
+			reads[x.ProjectID] = may
 		}
-		if a.can(in, c, authz.ProjectRead, p) {
+		if may {
 			readable = append(readable, x)
 		}
 	}

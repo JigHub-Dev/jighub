@@ -80,7 +80,7 @@ var toolsets = []toolset{
 		"trunk_status", "verification_runs", "land_queue", "project_reliability", "review_metrics", "swarm_status", "org_work", "swarm_ready", "swarm_report", "mark_swarm_report_seen", "swarm_alerts", "cancel_verification", "list_checks", "check_history", "report_check",
 		"list_tasks", "run_task", "cancel_task_run", "task_runs", "project_machines", "incidents", "update_incident", "red_projects", "why_red", "flaky_tests", "test_history", "path_failures", "list_cuts", "resolve_cut",
 		"analysis_results", "follow_analysis", "set_analysis_threshold", "published_badges", "retire_badge", "triage_analysis_finding", "analysis_reports", "delete_analysis_report", "analysis_settings", "upload_analysis", "test_results",
-		"dependencies", "triage_dependency_alert", "security_overview", "leaked_secrets", "revoke_leaked_token", "my_exposed_tokens", "revoke_exposed_token", "list_security_reports", "get_security_report", "reply_security_report",
+		"dependencies", "triage_dependency_alert", "security_overview", "leaked_secrets", "set_secret_scanning", "revoke_leaked_token", "my_exposed_tokens", "revoke_exposed_token", "list_security_reports", "get_security_report", "reply_security_report",
 	}},
 	{"entregas", []string{
 		"set_package_tag", "list_releases", "get_release", "release_notes", "release_note_settings", "next_release_version", "create_release", "publish_release", "update_release", "rebuild_release", "upload_release_file",
@@ -153,7 +153,8 @@ var destructiveTools = map[string]bool{
 	"set_instance_signin_notice": true,
 	"disable_inactive_accounts":  true, "set_inactive_accounts_policy": true, "set_account_disabled": true,
 	"revoke_leaked_token": true, "revoke_exposed_token": true,
-	"close_session": true, "close_all_sessions": true, "remove_org_token_access": true, "set_block": true, "remove_profile_photo": true, "revert_changes": true, "withdraw_held_change": true,
+	"set_secret_scanning": true, // puede apagar algo que protege
+	"close_session":       true, "close_all_sessions": true, "remove_org_token_access": true, "set_block": true, "remove_profile_photo": true, "revert_changes": true, "withdraw_held_change": true,
 	"confirm_issue_archive": true, "import_issues": true, "migrate_project": true, "graft_change": true,
 	"create_release": true, "publish_release": true, "manage_trunk": true, "set_project_visibility": true, "bulk_issues": true, "set_project_relation": true,
 	"cut_agent_credentials": true, "end_freeze": true, "halt_agents": true, "pause_agent": true, "pause_all_agents": true, "retire_unused_access": true,
@@ -195,7 +196,7 @@ var idempotentTools = map[string]bool{
 	"set_package_tag": true, "set_profile_photo": true, "set_project_announcement": true, "set_project_archived": true,
 	"set_project_image": true, "set_project_template": true, "set_project_visibility": true,
 	"set_proposal_dependencies": true, "set_proposal_labels": true, "set_proposal_milestone": true,
-	"set_release_watch": true, "set_review_settings": true, "set_search_goal": true, "set_site": true,
+	"set_release_watch": true, "set_review_settings": true, "set_secret_scanning": true, "set_search_goal": true, "set_site": true,
 	"set_subscription": true, "set_wiki_editors": true, "set_wiki_suggestions": true, "star_project": true,
 	"today_email": true, "undo_issue_discussion": true, "watch_paths": true, "watch_project": true, "wiki_delete": true,
 	"wiki_pin": true, "withdraw_question": true, "withdraw_review_request": true,

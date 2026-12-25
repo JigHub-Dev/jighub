@@ -136,7 +136,7 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 			return Map{}, err
 		}
 		if more {
-			out.Partial = append(out.Partial, "Hay más usos en archivos de bloqueo de los que se miran.")
+			out.Partial = append(out.Partial, moreLockUses)
 		}
 		names := map[uuid.UUID]string{}
 		for _, m := range members {
@@ -174,8 +174,12 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 	if more {
 		out.Partial = append(out.Partial, "Hay más versiones distintas de las que se enseñan.")
 	}
-	if err := s.lockedVersions(ctx, members, versions); err != nil {
+	short, err := s.lockedVersions(ctx, members, versions)
+	if err != nil {
 		return Map{}, err
+	}
+	if short && !slices.Contains(out.Partial, moreLockUses) {
+		out.Partial = append(out.Partial, moreLockUses)
 	}
 	out.Versions = versions
 	return out, nil
@@ -239,9 +243,9 @@ func (s *Service) mapManifests(ctx context.Context, read Reader, p store.Project
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT path, tx, size FROM path_current
 		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
-			AND path !~ '(^|/)(node_modules|vendor|bower_components|testdata|\.venv|venv|site-packages)/'
+			AND path !~ $5
 		ORDER BY length(path) - length(replace(path, '/', '')), path LIMIT $4`,
-		p.ID, lockfile.Manifests, append(slices.Clone(lockfile.ManifestPatterns), "%.gemspec"), maxPublishManifests+1)
+		p.ID, lockfile.Manifests, append(slices.Clone(lockfile.ManifestPatterns), "%.gemspec"), maxPublishManifests+1, lockfile.IgnoredPattern)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -268,7 +272,7 @@ func (s *Service) mapManifests(ctx context.Context, read Reader, p store.Project
 	seen := map[string]bool{}
 	decl := declarations{room: room}
 	for _, m := range list {
-		if lockfile.Ignored(m.path) || len(m.path) > maxPath {
+		if len(m.path) > maxPath {
 			continue
 		}
 		if m.size > maxManifestBytes || *budget <= 0 {
@@ -610,18 +614,20 @@ func divergences(members []MapMember, declared [][]Declared) (out []Divergence, 
 	return out, more
 }
 
-// lockedVersions añade la versión que dicen los archivos de bloqueo, si consta.
-func (s *Service) lockedVersions(ctx context.Context, members []MapMember, list []Divergence) error {
+const moreLockUses = "Hay más usos en archivos de bloqueo de los que se miran."
+
+// lockedVersions añade la versión que dicen los archivos de bloqueo, si consta. more: había más usos de los que se miran.
+func (s *Service) lockedVersions(ctx context.Context, members []MapMember, list []Divergence) (more bool, err error) {
 	if len(list) == 0 {
-		return nil
+		return false, nil
 	}
 	wanted := make([]Published, len(list))
 	for i, d := range list {
 		wanted[i] = Published{Ecosystem: d.Ecosystem, Name: d.Name}
 	}
-	rows, _, err := s.Dependents(ctx, byOrgOf(members), wanted)
+	rows, more, err := s.Dependents(ctx, byOrgOf(members), wanted)
 	if err != nil {
-		return err
+		return false, err
 	}
 	names := map[uuid.UUID]string{}
 	for _, m := range members {
@@ -644,5 +650,5 @@ func (s *Service) lockedVersions(ctx context.Context, members []MapMember, list 
 			}
 		}
 	}
-	return nil
+	return more, nil
 }

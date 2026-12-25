@@ -69,8 +69,10 @@ func (s *Service) IndexContent(ctx context.Context, p store.Project, path string
 	var syms []Symbol
 	var words []string
 	if skip == "" && lang != "" {
-		syms = Extract(lang, data)
-		words = WordsIn(lang, data)
+		var err error
+		if syms, words, err = analyze(lang, data); err != nil {
+			return err // sin mirarlo no se da por vacío: queda pendiente
+		}
 		if len(syms) > maxSymbolsPerFile {
 			syms, skip = syms[:maxSymbolsPerFile], SkipCut
 		}
@@ -111,18 +113,37 @@ func (s *Service) IndexFile(ctx context.Context, p store.Project, path string, t
 	}
 	data, _, err := s.JD.ReadFile(ctx, p.JigdProject, tx, path, MaxBytes)
 	if err != nil {
-		// lo que jig contesta mal por culpa del archivo (enlace simbólico, binario, borrado) se salta; un fallo de conexión se reintenta
-		// Que jig esté ocupado no es culpa del archivo: marcarlo lo dejaría fuera del índice para siempre.
-		if _, limited := jigd.Limited(err); limited {
-			return err
-		}
-		var je *jigd.Error
-		if ctx.Err() == nil && (errors.As(err, &je) || strings.Contains(err.Error(), "no es un archivo") || strings.Contains(err.Error(), "pesa más de")) {
+		if ctx.Err() == nil && fileFault(err) {
 			return s.markSkipped(ctx, p, path, tx, "ilegible")
 		}
 		return err
 	}
 	return s.IndexContent(ctx, p, path, tx, data)
+}
+
+// fileFault dice si jig no puede dar ese contenido por culpa del archivo (enlace simbólico, binario, borrado, tamaño), y se
+// puede apuntar como saltado. Que jig esté ocupado o sin responder no lo es: marcarlo lo dejaría fuera del índice para siempre.
+func fileFault(err error) bool {
+	if _, limited := jigd.Limited(err); limited || errors.Is(err, jigd.ErrUnavailable) {
+		return false
+	}
+	var je *jigd.Error
+	if errors.As(err, &je) {
+		return je.Code != "Unavailable"
+	}
+	var big *jigd.ContentTooLarge
+	var other *jigd.NotAFile
+	return errors.As(err, &big) || errors.As(err, &other)
+}
+
+// analyze es Extract y WordsIn sin callarse que el análisis no se pudo hacer (ajeno.ErrNoAnalizado).
+func analyze(lang string, data []byte) ([]Symbol, []string, error) {
+	syms, err := extractChecked(lang, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	words, err := wordsChecked(lang, data)
+	return syms, words, err
 }
 
 func (s *Service) markSkipped(ctx context.Context, p store.Project, path string, tx uint64, why string) error {
@@ -196,6 +217,9 @@ func (s *Service) IndexUpTo(ctx context.Context, p store.Project, tx uint64, max
 		indexed += done
 		if err != nil {
 			return indexed, 0, err
+		}
+		if done == 0 { // lo que queda no se puede apuntar ahora
+			break
 		}
 	}
 	remaining, err = s.MissingCount(ctx, p, tx)
@@ -372,14 +396,18 @@ func (s *Service) Occurrences(ctx context.Context, p store.Project, f RefFile, w
 	if err != nil {
 		return Uses{}, err
 	}
-	return OccurrencesIn(f.Lang, data, word), nil
+	return occurrencesChecked(f.Lang, data, word)
 }
 
 // OccurrencesIn es la parte pura de Occurrences: busca la palabra en un texto. Lo que devuelve y lo que usa de paso no crece
 // con el número de apariciones.
 func OccurrencesIn(lang string, data []byte, word string) Uses {
-	out, _ := ajeno.Analizar(context.Background(), "symbols.occurrences", len(data), ajeno.Tope, ajeno.Plazo, func() (Uses, error) { return occurrencesInHere(lang, data, word), nil })
+	out, _ := occurrencesChecked(lang, data, word)
 	return out
+}
+
+func occurrencesChecked(lang string, data []byte, word string) (Uses, error) {
+	return ajeno.Analizar(context.Background(), "symbols.occurrences", len(data), ajeno.Tope, ajeno.Plazo, func() (Uses, error) { return occurrencesInHere(lang, data, word), nil })
 }
 
 func occurrencesInHere(lang string, data []byte, word string) Uses {

@@ -69,6 +69,9 @@ func (s *Service) RedeliverFailed(ctx context.Context, hook uuid.UUID, since tim
 			mine = append(mine, r)
 		}
 	}
+	if off(limited) && len(mine) > 0 { // el simulacro dice lo mismo que la tanda real
+		return out, ErrOff
+	}
 	if dry {
 		for _, r := range mine[:min(len(mine), MaxManualPerMinute)] {
 			if err := s.withdraw(ctx, &r); err != nil {
@@ -78,9 +81,6 @@ func (s *Service) RedeliverFailed(ctx context.Context, hook uuid.UUID, since tim
 		}
 		out.Remaining = len(mine)
 		return out, nil
-	}
-	if off(limited) && len(mine) > 0 {
-		return out, ErrOff
 	}
 	var notice store.Webhook
 	defer func() {

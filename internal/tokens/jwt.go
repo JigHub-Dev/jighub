@@ -54,6 +54,9 @@ type Claims struct {
 	RunnerName string   `json:"runner_name,omitempty"` // cómo llama jighub a un runner; jig lo apunta en lo que prueba
 	Paths      []string `json:"paths,omitempty"`       // reservado: rutas o zonas permitidas
 	Cnf        *Cnf     `json:"cnf,omitempty"`         // ligadura DPoP (RFC 9449)
+	// Topes del agente, con los nombres que lee jig: los hace cumplir al entrar cambios. Los pone Exchanger.Caps.
+	MaxChangesPerHour int `json:"max_changes_per_hour,omitempty"`
+	MaxFilesPerChange int `json:"max_files_per_change,omitempty"`
 	// ActAs deja declarar al autor de un cambio ajeno (`act_as` de jig). Solo lo lleva el token de una petición concreta de quien
 	// entra ese cambio en un proyecto donde puede escribir, y nombra a un solo autor (internal/jigdauth).
 	ActAs string `json:"act_as,omitempty"`

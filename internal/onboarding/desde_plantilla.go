@@ -239,9 +239,6 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 			return out, err
 		}
 	}
-	if err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility); err != nil {
-		return out, err
-	}
 	ctx = rls.WithOrg(ctx, in.Org.ID)
 	src, err := s.templateSource(ctx, c.Actor, in.TemplateOrg, in.TemplateSlug)
 	if err != nil {
@@ -290,6 +287,16 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	if err := s.room(ctx, c, in.Org.ID, max(size, 1)); err != nil {
 		return out, err
 	}
+	unused, err := s.allowsVisibility(ctx, c, &in.Org, in.Visibility)
+	if err != nil {
+		return out, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			unused()
+		}
+	}()
 	res, err := s.take(ctx, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: preferred, By: c.Actor.ID})
 	if errors.Is(err, reservas.ErrCooling) {
 		return out, conflict("%s", err)
@@ -388,6 +395,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 		return fail(err)
 	}
 	s.registered(ctx, p)
+	published = p.Visibility == authz.VisPublic
 	notCopied = append(notCopied, s.copyOrgSettings(ctx, c, in.Org, src, p)...)
 	return FromTemplate{Project: p, Skipped: tpl.skipped, NotCopied: notCopied}, nil
 }
@@ -762,7 +770,7 @@ func copyTemplateSettings(ctx context.Context, q *store.Queries, by uuid.UUID, p
 		topics = []string{}
 	}
 	if err := q.SetProjectPresentation(ctx, store.SetProjectPresentationParams{ID: p.ID, Description: p.Description, Topics: topics,
-		Homepage: p.Homepage, Listed: p.Listed, DiscussionsOn: discussions}); err != nil {
+		Homepage: p.Homepage, DiscussionsOn: discussions}); err != nil {
 		return err
 	}
 	_, err := q.SetProjectSections(ctx, store.SetProjectSectionsParams{ID: p.ID, IssuesOff: src.IssuesOff || p.IssuesOff, WikiOff: src.WikiOff || p.WikiOff, DiscussionsOn: discussions})

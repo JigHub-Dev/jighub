@@ -341,6 +341,9 @@ func (b Bridge) Hook(ctx context.Context, o conv.Occurrence) {
 		ev.Data = map[string]any{"subject": map[string]any{"kind": o.Subject.Kind, "key": o.Subject.Key}, "comment_id": o.CommentID.String(), "url": surl}
 		feedActor = nil
 	case o.Kind == "comment":
+		if o.Subject.Kind == "discussion" && !b.discussionShown(ctx, p, o.Subject.Key) {
+			return
+		}
 		ev.Type = CommentCreated
 		d := map[string]any{"subject": map[string]any{"kind": o.Subject.Kind, "key": o.Subject.Key, "title": title}, "body": md.Excerpt(o.Body, 500), "url": surl}
 		if o.CommentID != nil {

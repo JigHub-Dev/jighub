@@ -60,6 +60,10 @@ func (s *Server) orgMembersAddMany(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	var res accounts.BulkResult
+	done := "Añadidos"
+	if s.invitesAccepted() {
+		done = "Invitados"
+	}
 	for i, handle := range handles {
 		target, _ := s.q.GetUserByHandle(ctx, handle)
 		_, err := s.addOrgMember(r, u, c, org, target.ID, handle, role)
@@ -69,7 +73,7 @@ func (s *Server) orgMembersAddMany(w http.ResponseWriter, r *http.Request, u sto
 			res.Done = append(res.Done, target.ID)
 			continue
 		case !errors.As(err, &ae):
-			s.finish(w, r, back, err, "")
+			s.bulkFailed(w, r, back, done, res, err)
 			return
 		}
 		res.Skipped = append(res.Skipped, accounts.BulkSkip{Handle: handle, Why: ae.Msg})
@@ -81,10 +85,7 @@ func (s *Server) orgMembersAddMany(w http.ResponseWriter, r *http.Request, u sto
 			break
 		}
 	}
-	done, kind := "Añadidos", "ok"
-	if s.invitesAccepted() {
-		done = "Invitados"
-	}
+	kind := "ok"
 	if len(res.Skipped) > 0 {
 		kind = "aviso"
 	}

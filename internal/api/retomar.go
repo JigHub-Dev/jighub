@@ -28,6 +28,7 @@ import (
 	"jighub/internal/presupuesto"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 const (
@@ -828,7 +829,7 @@ func (r *resumeRun) held(ctx context.Context, p resumeProject) {
 		if !mine {
 			continue
 		}
-		r.out.Held = append(r.out.Held, resumeHeldJSON{Project: p.name, ID: x.ID, Trunk: h.Trunk, State: x.State, Motive: resumeLine(x.Motive),
+		r.out.Held = append(r.out.Held, resumeHeldJSON{Project: p.name, ID: x.ID, Trunk: h.Trunk, State: x.State, Motive: resumeLine(tapado.Texto(x.Motive)),
 			Zones: x.Zones(), Why: resumeLine(why), Since: time.UnixMilli(x.CreatedMs).UTC(), URL: p.url + "/aprobaciones"})
 	}
 }

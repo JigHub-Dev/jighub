@@ -45,10 +45,8 @@ func (s *session) importAnswer(ctx context.Context, method, path string, in any)
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.open()
-	t.line("%s", t.path(strings.TrimSpace(string(out))))
-	t.close()
-	return t.b.String(), nil
+	t.foreign(func() { t.line("%s", t.path(strings.TrimSpace(string(out)))) })
+	return t.finish(), nil
 }
 
 func (s *session) importIssues(ctx context.Context, in issueImportInput) (string, error) {

@@ -17,6 +17,7 @@ import (
 type queueRetryInput struct {
 	Project string `json:"project" jsonschema:"org/proyecto"`
 	Numbers []int  `json:"numbers,omitempty" jsonschema:"los issues a devolver (hasta 100); sin ellos solo enseña los agotados y lo que se intentó"`
+	Cursor  string `json:"cursor,omitempty" jsonschema:"sin numbers: el de la respuesta anterior, para seguir"`
 }
 
 func registerQueueRetry(srv *mcp.Server, s *session) {
@@ -29,7 +30,7 @@ func (s *session) queueRetry(ctx context.Context, in queueRetryInput) (string, e
 		return "", err
 	}
 	if len(in.Numbers) == 0 {
-		return s.queueExhausted(ctx, base)
+		return s.queueExhausted(ctx, base, in.Cursor)
 	}
 	var out struct {
 		Done    []int `json:"done"`
@@ -61,8 +62,8 @@ func (s *session) queueRetry(ctx context.Context, in queueRetryInput) (string, e
 	return strings.Join(lines, "\n"), nil
 }
 
-// queueExhausted enseña la primera página. Lo escrito por otros va en una línea cada cosa y se anuncia como dato.
-func (s *session) queueExhausted(ctx context.Context, base string) (string, error) {
+// queueExhausted enseña una página. Lo escrito por otros va en una línea cada cosa y se anuncia como dato.
+func (s *session) queueExhausted(ctx context.Context, base, cursor string) (string, error) {
 	var out struct {
 		Data []struct {
 			Number  int    `json:"number"`
@@ -76,7 +77,7 @@ func (s *session) queueExhausted(ctx context.Context, base string) (string, erro
 		} `json:"data"`
 		NextCursor *string `json:"next_cursor"`
 	}
-	if err := s.get(ctx, base+"/queue/exhausted", &out); err != nil {
+	if err := s.get(ctx, withCursor(base+"/queue/exhausted", cursor), &out); err != nil {
 		return "", err
 	}
 	if len(out.Data) == 0 {
@@ -105,7 +106,7 @@ func (s *session) queueExhausted(ctx context.Context, base string) (string, erro
 		}
 	}
 	if out.NextCursor != nil && *out.NextCursor != "" {
-		b.WriteString("\nHay más: devuelve o saca estos y vuelve a mirar.\n")
+		fmt.Fprintf(&b, "\nHay más: repite sin numbers con cursor=%q.\n", *out.NextCursor)
 	}
 	return b.String(), nil
 }

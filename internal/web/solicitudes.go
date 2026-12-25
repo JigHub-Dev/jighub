@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -94,11 +95,16 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 	}
 	vm.NoOne = len(vm.People) == 0 && excluded
 	reviewed := map[string]bool{}
+	var former []string
 	for _, name := range reviewers {
-		// Una revisión firmada en jig con el nombre de antes es de la misma cuenta.
-		if _, ok := known[strings.ToLower(name)]; !ok {
-			name = s.currentOwner(ctx, ref.Org, name)
+		if _, ok := known[strings.ToLower(name)]; ok {
+			reviewed[strings.ToLower(name)] = true
+		} else {
+			former = append(former, name)
 		}
+	}
+	// Una revisión firmada en jig con el nombre de antes es de la misma cuenta.
+	for _, name := range s.currentNames(ctx, ref.Org, former) {
 		reviewed[strings.ToLower(name)] = true
 	}
 
@@ -176,27 +182,53 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 	return vm, nil
 }
 
-// currentOwner es cómo se llama hoy un responsable (`persona` u `org/equipo`) escrito con un nombre de antes. Lo que no se
-// reconoce se queda como está escrito: sale como «sin cuenta» y no pasa a ser de nadie más.
-func (s *Server) currentOwner(ctx context.Context, org store.Organization, name string) string {
-	if o, team, ok := strings.Cut(name, "/"); ok {
-		if mine, err := antes.OrgSlugs(ctx, s.q, org.ID, org.Slug); err == nil && slices.Contains(mine, strings.ToLower(o)) {
-			return org.Slug + "/" + team
+// currentNames dice cómo se llaman hoy unos responsables (`persona` u `org/equipo`) escritos quizá con un nombre de antes,
+// en el mismo orden y leyendo una sola vez. Lo que no se reconoce se queda como está escrito: sale como «sin cuenta» y no
+// pasa a ser de nadie más.
+func (s *Server) currentNames(ctx context.Context, org store.Organization, names []string) []string {
+	out := slices.Clone(names)
+	var people []string
+	teams := false
+	for _, name := range names {
+		if strings.Contains(name, "/") {
+			teams = true
+		} else {
+			people = append(people, strings.ToLower(name))
 		}
-		return name
 	}
-	if u, err := antes.User(ctx, s.q, name); err == nil && !strings.EqualFold(u.Handle, name) {
-		return u.Handle
+	users, err := antes.Users(ctx, s.q, people)
+	if err != nil {
+		slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de las cuentas", "error", err)
 	}
-	return name
+	var mine []string
+	if teams {
+		if mine, err = antes.OrgSlugs(ctx, s.q, org.ID, org.Slug); err != nil {
+			slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de la organización", "error", err)
+		}
+	}
+	for i, name := range names {
+		if o, team, ok := strings.Cut(name, "/"); ok {
+			if slices.Contains(mine, strings.ToLower(o)) {
+				out[i] = org.Slug + "/" + team
+			}
+		} else if u, ok := users[strings.ToLower(name)]; ok && !strings.EqualFold(u.Handle, name) {
+			out[i] = u.Handle
+		}
+	}
+	return out
 }
 
 // currentOwners pone a cada grupo de CODEOWNERS su nombre de hoy y junta los que resultan ser el mismo.
 func (s *Server) currentOwners(ctx context.Context, org store.Organization, groups []codeowners.Group) []codeowners.Group {
 	at := map[string]int{}
 	out := make([]codeowners.Group, 0, len(groups))
-	for _, g := range groups {
-		g.Owner = s.currentOwner(ctx, org, g.Owner)
+	names := make([]string, len(groups))
+	for i, g := range groups {
+		names[i] = g.Owner
+	}
+	names = s.currentNames(ctx, org, names)
+	for n, g := range groups {
+		g.Owner = names[n]
 		i, ok := at[strings.ToLower(g.Owner)]
 		if !ok {
 			at[strings.ToLower(g.Owner)] = len(out)

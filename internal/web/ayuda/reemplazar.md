@@ -48,7 +48,7 @@ Hace falta poder proponer en el proyecto. Al escribir se comprueba lo mismo que 
 
 - Si puedes entrar al tronco, entra; si no, o si eliges «Proponer para revisión», queda como [propuesta](/ayuda/revision).
 - Una zona protegida lo retiene hasta que lo aprueben ([Revisión y aprobaciones](/ayuda/revision)).
-- Un archivo que parece guardar un secreto hay que confirmarlo por su ruta.
+- Si el proyecto tiene reglas `[scan]`, un archivo que parece guardar un secreto puede tener que confirmarse por su ruta.
 - Si alguno de los archivos cambió en el tronco después del `@N` que viste, no se escribe nada: vuelve a mirar.
 
 ## Hasta dónde

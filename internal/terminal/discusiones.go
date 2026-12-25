@@ -6,7 +6,6 @@ package terminal
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -442,15 +441,8 @@ func (p *peticion) discusionEtiquetas() error {
 	if err != nil {
 		return err
 	}
-	for _, paso := range []struct {
-		metodo  string
-		nombres []string
-	}{{http.MethodDelete, quitar}, {http.MethodPut, poner}} {
-		for _, n := range paso.nombres {
-			if _, err := p.api(paso.metodo, ruta+"/labels/"+url.PathEscape(n), nil, nil); err != nil {
-				return err
-			}
-		}
+	if err := p.cambiarEtiquetas(ruta, poner, quitar); err != nil {
+		return err
 	}
 	return leer(p, ruta, nil, func(d struct {
 		Number int `json:"number"`

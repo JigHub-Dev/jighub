@@ -440,7 +440,7 @@ func (s *session) createBoard(ctx context.Context, in boardCreateInput) (string,
 	if err := s.post(ctx, path, body, &b); err != nil {
 		return "", err
 	}
-	return "Creado el tablero " + strconv.Itoa(b.Number) + " de " + in.Org + ": " + b.URL + undoHint("update_board con number="+strconv.Itoa(b.Number)+" y closed=true lo cierra"), nil
+	return "Creado el tablero " + strconv.Itoa(b.Number) + " de " + in.Org + ": " + b.URL + undoHint("update_board con org="+in.Org+", board="+strconv.Itoa(b.Number)+" y closed=true lo cierra"), nil
 }
 
 func (s *session) updateBoard(ctx context.Context, in boardUpdateInput) (string, error) {

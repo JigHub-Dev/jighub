@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"time"
 
-	"jighub/internal/authz"
 	"jighub/internal/rls"
 	hoja "jighub/internal/roadmap"
 	"jighub/internal/secciones"
@@ -48,33 +47,15 @@ func (s *Server) roadmapPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 }
 
 func (s *Server) orgRoadmapPage(w http.ResponseWriter, r *http.Request) {
-	org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
-	if err != nil {
-		s.notFound(w, r)
-		return
-	}
 	var up *store.User
 	if u, logged := s.currentUser(r); logged {
 		up = &u
 	}
-	actor := actorOf(up)
-	if s.strongAuthWall(w, r, org, actor) {
+	org, refs, ok := s.orgMilestoneScope(w, r, up) // el mismo alcance que los hitos de la organización
+	if !ok {
 		return
 	}
-	all, _ := s.visibleProjects(r.Context(), up)
 	ctx := rls.WithOrg(r.Context(), org.ID)
-	var refs []hoja.Ref
-	for _, p := range all {
-		if p.OrgID != org.ID || p.ArchivedAt.Valid || p.JigdDoubtMs != nil {
-			continue
-		}
-		refs = append(refs, hoja.Ref{Org: org.Slug, Project: p, Base: vbase.ProjectRef{Org: org, Project: p}.Base()})
-	}
-	// Sin nada que leer, a quien tampoco puede leer la organización le responde como lo que no existe.
-	if len(refs) == 0 && !s.authz.Can(ctx, actor, authz.OrgRead, authz.OrgRes(org.ID)) {
-		s.notFound(w, r)
-		return
-	}
 	road, err := hoja.Load(ctx, s.roadmapSource(), refs, false, time.Now())
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la hoja de ruta", err.Error())

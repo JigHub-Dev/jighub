@@ -8,6 +8,7 @@ package issueimport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -22,6 +23,15 @@ const boardPages = 50
 type boarder interface {
 	boardColumns(ctx context.Context) (map[int]boardItem, error)
 }
+
+// boardCut es «el tablero se leyó solo en parte»: read son los issues abiertos que se llegaron a mirar.
+type boardCut struct {
+	read int
+	err  error // nil: pasaban de boardPages
+}
+
+func (e *boardCut) Error() string { return "GitHub Projects se leyó solo en parte" }
+func (e *boardCut) Unwrap() error { return e.err }
 
 type boardItem struct {
 	Column, Due string
@@ -47,6 +57,7 @@ func (g *GitHub) boardColumns(ctx context.Context) (map[int]boardItem, error) {
 	}
 	out := map[int]boardItem{}
 	vars := map[string]any{"owner": g.repo.Owner, "name": g.repo.Name, "after": nil}
+	read := 0
 	for range boardPages {
 		var data struct {
 			Repository struct {
@@ -81,9 +92,13 @@ func (g *GitHub) boardColumns(ctx context.Context) (map[int]boardItem, error) {
 			} `json:"repository"`
 		}
 		if err := g.GraphQL(ctx, boardQuery, vars, &data); err != nil {
+			if read > 0 {
+				err = &boardCut{read, err}
+			}
 			return out, err
 		}
 		issues := data.Repository.Issues
+		read += len(issues.Nodes)
 		for _, n := range issues.Nodes {
 			var got boardItem
 			var fields []string
@@ -124,11 +139,11 @@ func (g *GitHub) boardColumns(ctx context.Context) (map[int]boardItem, error) {
 			}
 		}
 		if !issues.PageInfo.HasNextPage || issues.PageInfo.EndCursor == "" {
-			break
+			return out, nil
 		}
 		vars["after"] = issues.PageInfo.EndCursor
 	}
-	return out, nil
+	return out, &boardCut{read: read}
 }
 
 // statusColumn traduce el nombre de un estado («In Progress», «In review») a una columna; vacío es «por hacer».
@@ -144,7 +159,14 @@ func (x *run) readBoard(ctx context.Context, prov Provider) {
 	}
 	columns, err := src.boardColumns(ctx)
 	x.columns = columns
-	if errors.Is(err, ErrDenied) {
+	var cut *boardCut
+	switch {
+	case err == nil || ctx.Err() != nil:
+	case errors.As(err, &cut):
+		x.omit(fmt.Sprintf("GitHub Projects se leyó solo en parte (%d issues abiertos): los demás entran con la columna de sus etiquetas, sin fecha límite, estimación ni campos del tablero.", cut.read))
+	case errors.Is(err, ErrDenied):
 		x.omit("GitHub Projects no se leyó (el token necesita read:project): la columna sale de las etiquetas, sin fecha límite, estimación ni campos del tablero.")
+	case !errors.Is(err, ErrNotFound): // sin GraphQL no hay tablero que leer
+		x.omit("GitHub Projects no se pudo leer: la columna sale de las etiquetas, sin fecha límite, estimación ni campos del tablero.")
 	}
 }

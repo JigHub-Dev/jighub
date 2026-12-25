@@ -126,7 +126,15 @@ func (s *Service) CreateShared(ctx context.Context, sc Scope, title, body string
 	if err != nil {
 		return Shared{}, err
 	}
-	r, err := s.q.CreateSharedReply(ctx, store.CreateSharedReplyParams{OrgID: sc.Org, ProjectID: sc.Project, Title: title, Body: body, MaxTotal: MaxShared})
+	key := "plantillas:" + sc.Org.String()
+	if sc.Project != nil {
+		key += ":" + sc.Project.String()
+	}
+	var r store.SharedReply
+	err = s.enOrden(ctx, key, func(q store.Querier) (err error) {
+		r, err = q.CreateSharedReply(ctx, store.CreateSharedReplyParams{OrgID: sc.Org, ProjectID: sc.Project, Title: title, Body: body, MaxTotal: MaxShared})
+		return err
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Shared{}, ErrSharedLimit

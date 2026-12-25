@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
@@ -172,7 +173,8 @@ func (s *Runs) TakeSecrets(ctx context.Context, box Box, ip string) (map[string]
 		note("No se entregaron los secretos: la tarea no es la que se pidió.")
 		return nil, ErrDefinitionChanged
 	}
-	env, err := s.Secrets.For(ctx, Delivery{Project: p, Task: d, RunnerID: box.Runner.ID, RunID: run.ID, IP: ip})
+	del := Delivery{Project: p, Task: d, RunnerID: box.Runner.ID, RunID: run.ID, IP: ip}
+	env, err := s.Secrets.For(ctx, del)
 	if err != nil {
 		var missing *MissingSecretError
 		if errors.Is(err, ErrNotAccepted) || errors.Is(err, ErrRunnerNotAllowed) || errors.As(err, &missing) {
@@ -183,7 +185,7 @@ func (s *Runs) TakeSecrets(ctx context.Context, box Box, ip string) (map[string]
 		return nil, err
 	}
 	// Se guarda lo que sale antes de que salga, para taparlo aunque el secreto cambie a mitad.
-	if err := s.keepDelivered(ctx, run, env); err != nil {
+	if err := s.keepDelivered(ctx, run, env, del); err != nil {
 		note("No se entregaron los secretos.")
 		return nil, err
 	}
@@ -237,8 +239,9 @@ func (s *Runs) AppendLog(ctx context.Context, box Box, offset int64, data []byte
 	return false, err
 }
 
-// keepDelivered guarda cifrado lo que se entrega.
-func (s *Runs) keepDelivered(ctx context.Context, run store.TaskRun, env map[string]string) error {
+// keepDelivered guarda cifrado lo que se entrega y anota la entrega en la auditoría, las dos cosas o ninguna: sin línea de
+// auditoría no se entrega.
+func (s *Runs) keepDelivered(ctx context.Context, run store.TaskRun, env map[string]string, del Delivery) error {
 	plain, err := json.Marshal(env)
 	if err != nil {
 		return err
@@ -247,11 +250,16 @@ func (s *Runs) keepDelivered(ctx context.Context, run store.TaskRun, env map[str
 	if err != nil {
 		return err
 	}
-	n, err := s.q.SetTaskRunDelivered(ctx, store.SetTaskRunDeliveredParams{ID: run.ID, Delivered: sealed})
-	if err == nil && n != 1 {
-		return ErrOver
-	}
-	return err
+	return s.inTx(ctx, func(q *store.Queries) error {
+		n, err := q.SetTaskRunDelivered(ctx, store.SetTaskRunDeliveredParams{ID: run.ID, Delivered: sealed})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrOver
+		}
+		return audit.Write(ctx, q, deliveredEvent(del))
+	})
 }
 
 const omitted = "\n[… se omitió la parte del medio del registro …]\n"

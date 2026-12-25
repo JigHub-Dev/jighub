@@ -86,10 +86,7 @@ func wantKind(t *testing.T, err error, k accounts.Kind, what string) {
 
 func (e *env) auditActions(t *testing.T) []string {
 	t.Helper()
-	rows, err := e.q.ListAuditForOrg(context.Background(), store.ListAuditForOrgParams{OrgID: &e.org.ID, ID: 1 << 62, Limit: 200})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := dbtest.Auditoria(t, e.q, &e.org.ID, nil)
 	var out []string
 	for _, r := range rows {
 		out = append(out, r.Action+":"+r.Result)

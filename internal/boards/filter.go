@@ -2,6 +2,7 @@ package boards
 
 import (
 	"context"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -621,6 +622,8 @@ type Group struct {
 	Title string
 	Color string
 	Items []Item
+	// All son todos los ítems del grupo cuando Items es solo una tanda (GroupPage).
+	All []Item
 	// Load es la carga de la persona del grupo; solo se calcula al agrupar por asignado.
 	Load *Load
 }
@@ -796,7 +799,11 @@ func (d *Data) GroupBy(items []Item, key string) []Group {
 				}
 				add("", none, "", it)
 			}
-			return finishGroups(groups, order, d, key)
+			out := finishGroups(groups, order, d, key)
+			if fl.Kind == KindNumber {
+				sort.SliceStable(out, func(a, b int) bool { return numberRank(out[a].Key) < numberRank(out[b].Key) })
+			}
+			return out
 		}
 	}
 	for _, it := range items {
@@ -864,6 +871,35 @@ func (d *Data) GroupBy(items []Item, key string) []Group {
 		}
 	}
 	return out
+}
+
+// GroupPage agrupa todos los ítems y deja como filas (Items) solo las de los limit primeros. All y Load de cada grupo son de
+// todos sus ítems, se pinten o no: por eso un grupo puede salir todavía sin filas.
+func (d *Data) GroupPage(items []Item, key string, limit int) []Group {
+	groups := d.GroupBy(items, key)
+	shown := map[uuid.UUID]bool{}
+	for _, it := range items[:min(len(items), limit)] {
+		shown[it.ID] = true
+	}
+	for i := range groups {
+		all := groups[i].Items
+		groups[i].All, groups[i].Items = all, nil
+		for _, it := range all {
+			if shown[it.ID] {
+				groups[i].Items = append(groups[i].Items, it)
+			}
+		}
+	}
+	return groups
+}
+
+// numberRank ordena los grupos de un campo numérico por su valor y no por su texto; «Sin valor» va al final.
+func numberRank(key string) float64 {
+	n, err := strconv.ParseFloat(strings.TrimPrefix(key, "n:"), 64)
+	if err != nil {
+		return math.Inf(1)
+	}
+	return n
 }
 
 func statusTitle(s string) string {

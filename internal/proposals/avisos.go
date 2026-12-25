@@ -57,11 +57,15 @@ func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.P
 
 // publish publica el aviso de algo que hizo la cuenta by (nil: nadie con cuenta): a quien la bloqueó no le llega.
 func (s *Service) publish(ctx context.Context, by *uuid.UUID, ev notify.Event) {
+	var err error
 	if by == nil {
-		_, _ = s.hub.Publish(ctx, ev)
-		return
+		_, err = s.hub.Publish(ctx, ev)
+	} else {
+		_, err = s.hub.PublishFrom(ctx, *by, ev)
 	}
-	_, _ = s.hub.PublishFrom(ctx, *by, ev)
+	if err != nil {
+		slog.WarnContext(ctx, "propuestas: no se publicó el aviso", "proyecto", ev.Project.ID, "clave", ev.Key, "error", err)
+	}
 }
 
 // recipientOf es a quien se le avisa de lo que le pasa a la propuesta: su responsable si la subió un agente; si no, la autora.

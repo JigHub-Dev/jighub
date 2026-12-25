@@ -11,6 +11,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/dbtest"
 	"jighub/internal/sso"
 	"jighub/internal/store"
 	"jighub/internal/totp"
@@ -92,10 +93,7 @@ func (a *acct) ssoOfSession(t *testing.T, token string) uuid.UUID {
 
 func (a *acct) auditActions(t *testing.T, user uuid.UUID) map[string]int {
 	t.Helper()
-	rows, err := a.q.ListAuditForActor(context.Background(), store.ListAuditForActorParams{ActorID: &user, ID: 1 << 62, Limit: 100})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := dbtest.Auditoria(t, a.q, nil, &user)
 	out := map[string]int{}
 	for _, r := range rows {
 		out[r.Action]++

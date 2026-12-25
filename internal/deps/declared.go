@@ -47,9 +47,9 @@ func (s *Service) Manifests(ctx context.Context, read Reader, p store.Project) (
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT path, tx, size FROM path_current
 		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
-			AND path !~ '(^|/)(node_modules|vendor|bower_components|testdata|\.venv|venv|site-packages)/'
+			AND path !~ $5
 		ORDER BY length(path) - length(replace(path, '/', '')), path LIMIT $4`,
-		p.ID, lockfile.Manifests, lockfile.ManifestPatterns, maxDeclaredManifests+1)
+		p.ID, lockfile.Manifests, lockfile.ManifestPatterns, maxDeclaredManifests+1, lockfile.IgnoredPattern)
 	if err != nil {
 		return nil, false, err
 	}
@@ -74,7 +74,7 @@ func (s *Service) Manifests(ctx context.Context, read Reader, p store.Project) (
 		list, partial = list[:maxDeclaredManifests], true
 	}
 	for _, m := range list {
-		if lockfile.Ignored(m.path) || len(m.path) > maxPath {
+		if len(m.path) > maxPath {
 			continue
 		}
 		if m.size > maxDeclaredBytes {

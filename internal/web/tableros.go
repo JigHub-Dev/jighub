@@ -290,7 +290,7 @@ func isBoardErr(err error) bool {
 		boards.ErrArchiveDays, boards.ErrNotFound, boards.ErrTitle, boards.ErrVisibility, boards.ErrPrivateOrg, boards.ErrAboveCap, boards.ErrClosed, boards.ErrItem, boards.ErrIssue, boards.ErrAlready,
 		boards.ErrDraftTitle, boards.ErrLimit, boards.ErrNotDraft, boards.ErrDraftChanged, boards.ErrField, boards.ErrFieldName, boards.ErrFieldTaken, boards.ErrFieldKind,
 		boards.ErrOption, boards.ErrOptionName, boards.ErrOptionTaken, boards.ErrColor, boards.ErrIteration, boards.ErrIterDays,
-		boards.ErrDate, boards.ErrNumber, boards.ErrValue, boards.ErrView, boards.ErrViewName, boards.ErrLayout, boards.ErrRule,
+		boards.ErrDate, boards.ErrNumber, boards.ErrValue, boards.ErrView, boards.ErrLastView, boards.ErrViewName, boards.ErrLayout, boards.ErrRule,
 		boards.ErrTrigger, boards.ErrAnchor, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrCopyTooBig, boards.ErrNoNextIteration, boards.ErrSameIteration, boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue,
 		boards.ErrStatusValue, boards.ErrStatusBody, boards.ErrStatusDates, boards.ErrUpdate, boards.ErrMatchSearch, issues.ErrFilterTerms,
 		issues.ErrTitle, issues.ErrStatus, issues.ErrSectionOff, conv.ErrTooLong,
@@ -506,9 +506,12 @@ func (s *Server) boardCopy(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 
 // ---------- ítems ----------
 
-// readableProjects son los proyectos de la organización que quien mira puede leer.
-func (s *Server) readableProjects(ctx context.Context, c *boardCtx) []store.Project {
-	ps, _ := s.authz.VisibleProjects(ctx, c.Actor)
+// boardProjects son los proyectos de la organización que quien mira puede leer.
+func (s *Server) boardProjects(ctx context.Context, c *boardCtx) ([]store.Project, error) {
+	ps, err := s.authz.VisibleProjects(ctx, c.Actor)
+	if err != nil {
+		return nil, err
+	}
 	out := ps[:0:0]
 	for _, p := range ps {
 		if p.OrgID == c.Org.ID {
@@ -516,7 +519,7 @@ func (s *Server) readableProjects(ctx context.Context, c *boardCtx) []store.Proj
 		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Slug < out[b].Slug })
-	return out
+	return out, nil
 }
 
 func (s *Server) itemAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -528,7 +531,11 @@ func (s *Server) itemAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 		s.boardDone(w, r, c, err, "Borrador añadido.")
 		return
 	}
-	projects := s.readableProjects(ctx, c)
+	projects, err := s.boardProjects(ctx, c)
+	if err != nil {
+		s.boardFail(w, r, c, err, http.StatusInternalServerError)
+		return
+	}
 	var found []boards.Match
 	var problems []string
 	if slug, n := r.PostFormValue("proyecto"), r.PostFormValue("numero"); slug != "" && n != "" {
@@ -539,7 +546,6 @@ func (s *Server) itemAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 		}
 		found = ms
 	} else {
-		var err error
 		if found, problems, err = s.boards.svc.ResolveRefs(ctx, projects, r.PostFormValue("refs")); err != nil {
 			s.boardFail(w, r, c, err, http.StatusInternalServerError)
 			return
@@ -674,30 +680,21 @@ func optUUID(v string) (uuid.UUID, error) {
 }
 
 func (s *Server) itemConvert(w http.ResponseWriter, r *http.Request, c *boardCtx) {
-	ctx := r.Context()
 	id, ok := uuidParam(r, "id")
 	if !ok {
 		s.notFound(w, r)
 		return
 	}
 	_ = r.ParseForm()
-	var target *store.Project
-	for _, p := range s.readableProjects(ctx, c) {
-		if p.Slug == r.PostFormValue("proyecto") {
-			p := p
-			target = &p
-		}
-	}
-	if target == nil || !s.authz.Can(ctx, c.Actor, authz.ProjectComment, authz.ProjectRes(*target)) {
-		s.boardFail(w, r, c, errString("Elige un proyecto donde puedas abrir issues."), http.StatusUnprocessableEntity)
+	ref, r, ok := s.boardTarget(w, r, c, r.PostFormValue("proyecto"))
+	if !ok {
 		return
 	}
-	if target.ArchivedAt.Valid {
-		s.boardFail(w, r, c, errString("Ese proyecto está archivado: es de solo lectura."), http.StatusForbidden)
-		return
+	iss, err := s.boards.svc.ConvertDraft(r.Context(), c.Board, id, convProject(ref), c.conv())
+	if err == nil {
+		s.pulseWrite(r, ref)
 	}
-	iss, err := s.boards.svc.ConvertDraft(ctx, c.Board, id, conv.Project{ID: target.ID, OrgID: c.Org.ID, OrgSlug: c.Org.Slug, Slug: target.Slug}, c.conv())
-	s.boardDone(w, r, c, err, "Abrí "+target.Slug+"#"+strconv.Itoa(iss.Number)+" con el borrador.")
+	s.boardDone(w, r, c, err, "Abrí "+ref.Project.Slug+"#"+strconv.Itoa(iss.Number)+" con el borrador.")
 }
 
 func (s *Server) itemDraft(w http.ResponseWriter, r *http.Request, c *boardCtx) {
@@ -882,9 +879,6 @@ func cfgFromForm(r *http.Request) boards.ViewConfig {
 func (s *Server) viewAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	_ = r.ParseForm()
 	cfg := cfgFromForm(r)
-	if cfg.Filter == "" && r.FormValue("q") == "" {
-		cfg.Filter = ""
-	}
 	v, err := s.boards.svc.AddView(r.Context(), c.Board, r.PostFormValue("nombre"), r.PostFormValue("tipo"), cfg)
 	if err != nil {
 		s.boardFail(w, r, c, err, http.StatusUnprocessableEntity)

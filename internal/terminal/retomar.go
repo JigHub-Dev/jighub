@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,7 +123,8 @@ func (p *peticion) pintarRetomar(x retomarResp) {
 	for _, r := range x.Errands {
 		p.cuerpo(r.Notice)
 	}
-	if len(x.Queue)+len(x.Assigned)+len(x.Plans)+len(x.Lost)+len(x.Questions)+len(x.Reverted)+len(x.Feedback)+len(x.Folders)+len(x.Held)+len(x.Deployments)+len(x.Tasks)+len(x.Incidents) == 0 {
+	if len(x.Queue)+len(x.Assigned)+len(x.Plans)+len(x.Lost)+len(x.Questions)+len(x.Reverted)+len(x.Feedback)+len(x.Folders)+len(x.Held)+len(x.Deployments)+len(x.Tasks)+len(x.Incidents)+len(x.Stopped) == 0 &&
+		!slices.ContainsFunc(x.Budgets, func(f retomarFila) bool { return f.Stopped }) {
 		p.di("No tenías nada a medias. Para coger trabajo: %s cola siguiente.", terminalid.Nombre)
 	}
 	grupo := func(titulo string, filas []retomarFila, pintar func(retomarFila)) {

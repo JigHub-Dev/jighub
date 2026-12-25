@@ -272,7 +272,7 @@ func (s *Server) profileEditSave(w http.ResponseWriter, r *http.Request, u store
 		vm := s.presentationVM(r, t)
 		keepPresentation(&vm, r)
 		vm.Page = s.pageFor(w, r, u, "Presentación de "+t.Title, "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: "Presentación"})
-		vm.FlashKind, vm.Flash = "peligro", keptText(messageFor(r.Context(), err, formNotSaved))
+		vm.FlashKind, vm.Flash = "peligro", notSaved(r.Context(), err)
 		s.render(w, r, http.StatusUnprocessableEntity, vcomunidad.PresentationEditPage(vm))
 		return
 	}
@@ -363,24 +363,34 @@ func (s *Server) presentationParse(r *http.Request, t *presTarget) (func(context
 		}
 	}
 	return func(ctx context.Context) error {
-		if err := about(ctx); err != nil {
+		saved := false
+		step := func(err error) error {
+			if err != nil && saved {
+				return partSaved{err}
+			}
+			saved = saved || err == nil
 			return err
 		}
-		if !fromProject {
-			if err := t.Set(ctx, readme); err != nil {
+		if t.kind == "org" && t.home != nil {
+			if err := step(about(ctx)); err != nil {
 				return err
 			}
 		}
-		if err := s.com.SetPins(ctx, t.owner, ids); err != nil {
-			return comErr(err)
+		if !fromProject {
+			if err := step(t.Set(ctx, readme)); err != nil {
+				return err
+			}
+		}
+		if err := step(comErr(s.com.SetPins(ctx, t.owner, ids))); err != nil {
+			return err
 		}
 		if !account {
 			return nil
 		}
-		if err := s.com.SetStatus(ctx, *t.owner.User, status); err != nil {
+		if err := step(s.com.SetStatus(ctx, *t.owner.User, status)); err != nil {
 			return err
 		}
-		return s.com.SetLinks(ctx, *t.owner.User, links)
+		return step(s.com.SetLinks(ctx, *t.owner.User, links))
 	}, nil
 }
 

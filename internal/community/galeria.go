@@ -15,13 +15,15 @@ import (
 // GalleryQuery pide una página de la galería.
 type GalleryQuery struct {
 	// Only, si no es nil, limita a esos proyectos (lo que la persona puede ver en una instalación de empresa; vacío: nada).
-	// Con nil salen los públicos que piden aparecer.
+	// Con nil salen los públicos.
 	Only   []uuid.UUID
 	Text   string
 	Topic  string
 	Sort   string // SortMoving, SortNew o SortWeek; al buscar con filtros, también SortStars y SortSwarms
 	Limit  int
 	Offset int
+	// NoArchived deja fuera los archivados (el inicio).
+	NoArchived bool
 }
 
 // GalleryCard es un proyecto en la galería.
@@ -39,6 +41,7 @@ type GalleryCard struct {
 	Stars        int
 	Week         *Week // solo con SortWeek: por qué sale
 	HelpWanted   int   // tareas para empezar libres (busca_ayuda.go); lo pone quien pinta
+	Archived     bool
 }
 
 // Sentence es la frase de la tarjeta: la descripción, si no la primera del README, y si no nada.
@@ -50,7 +53,7 @@ func (c GalleryCard) Sentence() string {
 }
 
 // galleryScope filtra por quién ve qué; $1 es GalleryQuery.Only.
-const galleryScope = `($1::uuid[] IS NULL AND ` + listedProject + `
+const galleryScope = `($1::uuid[] IS NULL AND ` + publicProject + `
 	OR p.id = ANY($1::uuid[]))`
 
 // Gallery devuelve la página pedida y cuántos proyectos coinciden. Los vacíos o rotos van al final, sin marca.
@@ -79,11 +82,12 @@ func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, i
 			  AND ($2::text = '' OR $2::text = ANY(p.topics))
 			  AND ($3::text = '' OR p.name ILIKE '%' || $3 || '%' OR p.slug ILIKE '%' || $3 || '%' OR o.slug ILIKE '%' || $3 || '%'
 			       OR p.description ILIKE '%' || $3 || '%' OR g.summary ILIKE '%' || $3 || '%' OR $4::text = ANY(p.topics))
+			  AND (NOT $7::bool OR p.archived_at IS NULL)
 			ORDER BY puesto
 			LIMIT $5 OFFSET $6
 		)
 		SELECT p.id, o.slug, p.slug, p.name, p.description, coalesce(g.summary, ''), coalesce(g.image, ''), coalesce(c.version, ''),
-		       coalesce(f.languages[1], ''), p.topics, g.changed_at, (SELECT count(*) FROM stars s WHERE s.project_id = p.id), pagina.total
+		       coalesce(f.languages[1], ''), p.topics, g.changed_at, (SELECT count(*) FROM stars s WHERE s.project_id = p.id), p.archived_at IS NOT NULL, pagina.total
 		FROM pagina
 		JOIN projects p ON p.id = pagina.id
 		JOIN organizations o ON o.id = p.org_id
@@ -91,7 +95,7 @@ func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, i
 		LEFT JOIN project_facets f ON f.project_id = p.id
 		LEFT JOIN project_covers c ON c.project_id = p.id
 		ORDER BY pagina.puesto`,
-		q.Only, strings.ToLower(strings.TrimSpace(q.Topic)), likeEscape(text), text, q.Limit, q.Offset)
+		q.Only, strings.ToLower(strings.TrimSpace(q.Topic)), likeEscape(text), text, q.Limit, q.Offset, q.NoArchived)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -101,7 +105,7 @@ func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, i
 	for rows.Next() {
 		var c GalleryCard
 		if err := rows.Scan(&c.ID, &c.Org, &c.Slug, &c.Name, &c.Description, &c.Summary, &c.Image, &c.CoverVersion,
-			&c.Language, &c.Topics, &c.ChangedAt, &c.Stars, &total); err != nil {
+			&c.Language, &c.Topics, &c.ChangedAt, &c.Stars, &c.Archived, &total); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, c)
@@ -112,8 +116,9 @@ func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, i
 // galleryWeek es la galería de «Esta semana»: mismo alcance y mismas tarjetas, con el orden de la semana.
 func (s *Service) galleryWeek(ctx context.Context, q GalleryQuery) ([]GalleryCard, int, error) {
 	rows, err := s.pool.Query(ctx, `SELECT p.id FROM projects p WHERE `+galleryScope+`
-		AND ($2::text = '' OR $2::text = ANY(p.topics)) ORDER BY p.name COLLATE "C", p.id`,
-		q.Only, strings.ToLower(strings.TrimSpace(q.Topic)))
+		AND ($2::text = '' OR $2::text = ANY(p.topics))
+		AND (NOT $3::bool OR p.archived_at IS NULL) ORDER BY p.name COLLATE "C", p.id`,
+		q.Only, strings.ToLower(strings.TrimSpace(q.Topic)), q.NoArchived)
 	if err != nil {
 		return nil, 0, err
 	}

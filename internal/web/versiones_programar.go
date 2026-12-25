@@ -146,7 +146,10 @@ func (s *Server) publishDue(ctx context.Context, d releases.Due) error {
 	if err != nil || !done {
 		return err
 	}
-	_ = s.rels.StartBuild(p, rel, s.relMtime(ctx, p, rel.Tx))
+	if err := s.rels.StartBuild(p, rel, s.relMtime(ctx, p, rel.Tx)); err != nil {
+		s.tellScheduler(ctx, ref, u, rel.Tag, "Publicada "+rel.Tag+", pero sin sus archivos", "No se pudieron preparar los archivos. Pídelos desde la página de la versión.",
+			"version-programada-archivos:"+rel.ID.String())
+	}
 	detail := map[string]any{"tag": rel.Tag, "proyecto": p.Slug, "programada": true}
 	if rel.CloseMilestone {
 		title, err := s.closeReleaseMilestone(ctx, ref, u, rel.Tag)

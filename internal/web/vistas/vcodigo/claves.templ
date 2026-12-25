@@ -19,7 +19,12 @@ templ SecretsView(vm SecretsVM) {
 					<p>Claves y contraseñas que aparecieron en lo que entró al tronco o en su historia. Cámbialas donde se usan: borrarlas del código no basta, porque siguen en la historia. También salen aquí los cambios retenidos, que no llegaron a entrar.</p>
 				</div>
 			</header>
-			<p class="claves-revision">{ vm.Progress() }</p>
+			if !vm.Detect {
+				@secretsOff(vm)
+			}
+			if progress := vm.Progress(); progress != "" {
+				<p class="claves-revision">{ progress }</p>
+			}
 			if skipped := vm.Skipped(); skipped != "" {
 				<p class="claves-revision mut">{ skipped }</p>
 			}
@@ -32,8 +37,6 @@ templ SecretsView(vm SecretsVM) {
 			if len(vm.Rows) == 0 {
 				if vm.Detect {
 					@ui.EmptyState("No se encontró ninguna clave", "Se buscan tokens de proveedores conocidos, claves privadas, contraseñas en direcciones de base de datos y contraseñas largas entre comillas. No encontrar nada no garantiza que no haya.", nil)
-				} else {
-					@ui.EmptyState("La búsqueda de claves está apagada", "En este proyecto no se revisa lo que entra ni la historia.", nil)
 				}
 			} else {
 				<ul class="filas" role="list" aria-label="Hallazgos">
@@ -50,6 +53,22 @@ templ SecretsView(vm SecretsVM) {
 			}
 		</div>
 	}
+}
+
+// secretsOff dice que la revisión está apagada, qué hace al encenderla y, a quien puede, la enciende con un botón.
+templ secretsOff(vm SecretsVM) {
+	<section class="seccion" aria-labelledby="claves-apagada-t">
+		<h2 id="claves-apagada-t">La revisión de claves está apagada</h2>
+		<p>Viene apagada en todos los proyectos: jighub no busca claves en lo que entra ni en la historia, y no avisa. Al encenderla las busca en las dos, las anota aquí y avisa a quien mantiene el proyecto y a quien las escribió. Encenderla no detiene ningún cambio: para eso está además «Retener», en los ajustes de abajo.</p>
+		if vm.CanManage {
+			<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/claves/ajustes") }>
+				<input type="hidden" name="detectar" value="on"/>
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Encender la revisión de claves", Type: "submit"})
+			</form>
+		} else {
+			<p class="mut">La enciende quien mantiene el proyecto.</p>
+		}
+	</section>
 }
 
 templ secretRow(vm SecretsVM, row SecretRow) {

@@ -213,7 +213,11 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref vbas
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las discusiones", err.Error())
 			return
 		}
-		total, _ := s.q.CountDiscussions(ctx, store.CountDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), HideAgents: vm.AgentFilter.On, Label: vm.Label, Reason: reason, Answered: answered, Author: vm.Author})
+		total, err := s.q.CountDiscussions(ctx, store.CountDiscussionsParams{ProjectID: ref.Project.ID, Category: vm.Active, State: vm.State, ShowHidden: vm.CanModerate, Query: likeEscapeWeb(vm.Text), HideAgents: vm.AgentFilter.On, Label: vm.Label, Reason: reason, Answered: answered, Author: vm.Author})
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las discusiones", err.Error())
+			return
+		}
 		vm.Total = int(total)
 	} else {
 		rows, vm.Total, vm.Problem = s.filteredDiscussions(ctx, ref, u, filter, parseErr, codesearch.DiscussionParams{State: vm.State, Answered: answered,
@@ -229,7 +233,11 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref vbas
 	for i, d := range rows {
 		keys[i] = strconv.Itoa(int(d.Number))
 	}
-	counts, _ := s.conv.Counts(ctx, convProject(ref), "discussion", keys)
+	counts, err := s.conv.Counts(ctx, convProject(ref), "discussion", keys)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los comentarios", err.Error())
+		return
+	}
 	applied, err := s.labels.ForSubjects(ctx, convProject(ref), "discussion", keys)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())

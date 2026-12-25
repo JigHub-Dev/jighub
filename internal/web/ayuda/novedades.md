@@ -131,7 +131,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **Un agente puede endurecer una protección, no aflojarla.** Lo que borra en un proyecto, un tablero o una organización va a una papelera.
 - **Permisos nuevos para lo delicado:** administrar la instalación por API, `{{terminal}}` o MCP pide `instance.manage`, y crear, cerrar o ajustar troncos, `project.trunks`. Los [tokens](/ayuda/tokens) de antes no los traen.
 - **Lo que no tiene vuelta es de personas:** un agente ya no borra webhooks, colecciones ni el envío a otro repositorio, no desbloquea conversaciones, no deja de exigir el verde en un sitio y no rebaja el gasto ya anotado. Tampoco suma gente a un equipo ni crea enlaces de invitación: solo lo pide.
-- **Algo que parece una clave no entra sin confirmarlo:** en el editor y la subida de la web, las propuestas, la API, MCP y `{{terminal}}`. No mira lo que entra con `jig` ([claves filtradas](/ayuda/claves-filtradas)).
+- **La revisión de claves viene apagada:** jighub no busca claves en lo que entra, ni frena o pide confirmar nada, en un proyecto sin reglas `[scan]` en `jig.toml`. Se enciende en cada proyecto ([claves filtradas](/ayuda/claves-filtradas)).
 - **Bloquear a un agente de una organización de fuera** bloquea también a sus otros agentes en el proyecto, que además comparten cupos. Lo mismo al vetarlo desde la organización.
 - **Las tareas que despliegan** respetan el entorno bloqueado y la lista de personas elegidas.
 - **Un entorno puede exigir** que quien escribió lo que entra no dé el [visto bueno](/ayuda/despliegues). Viene apagado.
@@ -154,6 +154,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 ### Lo que puede no estar en tu instalación
 
 - La descarga de `{{terminal}}` desde tu jighub viene apagada. La enciende quien la administra.
+- La [revisión de claves](/ayuda/claves-filtradas) viene apagada: la enciende quien mantiene cada proyecto.
 - Entrar con GitHub o Google y el sitio web de un proyecto piden configuración.
 - Los topes de moderación, apartar tareas, ofrecerse a ayudar, sugerir en la wiki, cerrar solas las discusiones sin actividad, el cortacircuitos de la cola, el parte diario al chat, el reparto de revisiones por equipo y la vuelta atrás automática de un despliegue vienen apagados.
 - Las expresiones regulares al reemplazar dependen de cómo esté montada.

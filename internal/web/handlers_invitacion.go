@@ -244,7 +244,7 @@ func (s *Server) inviteBegin(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La petición no se entiende."})
 		return
 	}
-	id, creation, err := s.auth.BeginInvitedRegistration(r.Context(), r.PathValue("token"), req.Handle, req.DisplayName, inviteProof(r))
+	id, creation, err := s.auth.BeginInvitedRegistration(r.Context(), r.PathValue("token"), req.Handle, req.DisplayName, inviteProof(r), clientIP(r))
 	if err != nil {
 		s.ceremonyFail(w, r, inviteError(w, r, err), err, ceremonyNotStarted)
 		return

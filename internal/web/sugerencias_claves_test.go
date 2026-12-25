@@ -12,6 +12,7 @@ import (
 func TestElBotonDeSugerenciaDetieneUnaClave(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
+	lastJigd.conReglas()
 	w := e.postForm(t, "/equipo/jig/propuestas", url.Values{"titulo": {"Una guía"}, "modo": {"archivo"}, "ruta": {"docs/guia.md", "", ""}, "contenido": {"uno\n", "", ""}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("crear: %d", w.Code)

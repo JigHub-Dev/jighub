@@ -43,7 +43,12 @@ func (s *Server) orgPeriodPage(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusBadRequest, vbase.OrgPeriodView(vm))
 		return
 	}
-	all, _ := s.visibleProjects(ctx, up)
+	all, err := s.authz.VisibleProjects(ctx, actorOf(up))
+	if err != nil { // sin la lista, las cifras saldrían a cero como si fueran las de verdad
+		slog.ErrorContext(ctx, "resumen de la organización", "organizacion", org.ID, "error", err)
+		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos armar el resumen", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		return
+	}
 	var mine []store.Project
 	for _, p := range all {
 		if p.OrgID == org.ID {

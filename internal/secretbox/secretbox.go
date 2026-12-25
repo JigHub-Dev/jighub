@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -154,4 +155,13 @@ func newGCM(master []byte) (cipher.AEAD, error) {
 		return nil, err
 	}
 	return cipher.NewGCM(blk)
+}
+
+// CleanToken quita lo que rodea a un token pegado; false si no puede serlo: demasiado largo o con espacios o saltos en medio.
+func CleanToken(t string) (string, bool) {
+	t = strings.TrimSpace(t)
+	if len(t) > 4096 || strings.ContainsAny(t, "\r\n\x00 \t") {
+		return "", false
+	}
+	return t, true
 }

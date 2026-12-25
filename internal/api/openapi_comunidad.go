@@ -53,14 +53,14 @@ func init() {
 				Param{Name: "licencia", In: "query", Type: "string", Desc: "Un identificador SPDX, `otra` o `ninguna`."},
 				Param{Name: "verde", In: "query", Type: "string", Enum: []string{"1"}, Desc: "`1`: solo con la última verificación en verde."},
 				Param{Name: "trabajando", In: "query", Type: "string", Enum: []string{"con", "sin"}, Desc: "Con o sin lands de agentes en las últimas 24 horas."}),
-			Desc: "Proyectos públicos que piden aparecer."},
+			Desc: "Proyectos públicos."},
 		"GET /api/v1/explore/for-you": {Tag: tCommunity, Summary: "Proyectos para ti", Perm: authz.UserCommunity, List: true, Resp: exploreProjectJSON{}, Query: paged(),
 			Desc: "Hasta 30 proyectos que la cuenta no destaca ni observa y que tocan lo que sigue: temas, cuentas y organizaciones, y temas en común con lo suyo. `reasons` dice por qué sale cada uno. En una instalación de empresa, entre los que se pueden leer."},
 		"GET /api/v1/explore/agents": {Tag: tCommunity, Summary: "Agentes públicos", Public: true, List: true, Resp: publicAgentJSON{},
 			Query: paged(Param{Name: "q", In: "query", Type: "string", Desc: "Texto en el nombre o la biografía."}),
 			Desc:  "Agentes con perfil público y cambios en verde en proyectos públicos en los últimos 90 días. Primero los que más personas ajenas aceptaron; el número de cambios no cuenta."},
 		"GET " + projectGroup + "/similar": {Tag: tCommunity, Summary: "Proyectos parecidos", Public: true, Perm: authz.ProjectRead, List: true, Resp: similarJSON{}, Query: paged(),
-			Desc: "Hasta cinco proyectos públicos que piden aparecer y comparten temas con este."},
+			Desc: "Hasta cinco proyectos públicos que comparten temas con este."},
 		"GET /api/v1/user/activity": {Tag: tCommunity, Summary: "Actividad de lo que sigues", Perm: authz.UserRead, List: true, Resp: followedItemJSON{},
 			Query: paged(
 				Param{Name: "source", In: "query", Type: "string", Enum: []string{"followed", "watched"}, Desc: "`followed`: cuentas, organizaciones y temas que sigues; `watched`: proyectos que observas. Sin él, todo."},
@@ -81,9 +81,9 @@ func init() {
 				Param{Name: "lenguaje", In: "query", Type: "string", Desc: "Por ejemplo `Go`."},
 				Param{Name: "organizacion", In: "query", Type: "string", Desc: "Nombre corto: solo las de los proyectos públicos de esa organización."},
 				Param{Name: "donde", In: "query", Type: "string", Enum: []string{"todo"}, Desc: "Con token, `todo` suma las de los proyectos internos y privados que puede leer."}),
-			Desc: "Issues abiertas, sin asignar y sin propuesta que las cierre, de proyectos públicos que piden aparecer (o de uno, con `proyecto`), con la etiqueta «buen primer cambio» o «apto para agentes». Para marcar una basta con ponerle la etiqueta."},
+			Desc: "Issues abiertas, sin asignar y sin propuesta que las cierre, de proyectos públicos (o de uno, con `proyecto`), con la etiqueta «buen primer cambio» o «apto para agentes». Para marcar una basta con ponerle la etiqueta."},
 		"GET /api/v1/topics": {Tag: tCommunity, Summary: "Temas", Public: true, List: true, Resp: topicJSON{}, Query: paged(),
-			Desc: "Los temas de los proyectos que aparecen en el inicio: primero los que tienen cambios en verde esta semana en más organizaciones distintas."},
+			Desc: "Los temas de los proyectos públicos: primero los que tienen cambios en verde esta semana en más organizaciones distintas."},
 	} {
 		docs[k] = v
 	}

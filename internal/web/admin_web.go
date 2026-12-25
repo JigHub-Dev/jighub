@@ -187,12 +187,12 @@ func (s *Server) adminPublicReads(w http.ResponseWriter, r *http.Request, u stor
 	pending, err := s.accounts.SetPublicReads(r.Context(), c, on)
 	msg := "Apagado: jig ya no deja leer sin cuenta."
 	if on {
-		msg = "Encendido. Falta aplicarlo en el servidor: ejecuta «jighub-servidor.sh lecturas aplicar»."
+		msg = "Encendido. Falta aplicarlo en el servidor: ejecuta la orden «lecturas aplicar» de tu instalación."
 	}
 	if pending > 0 {
 		msg = fmt.Sprintf("Guardado. jig no confirmó %d proyecto(s); se reintenta solo en unos segundos.", pending)
 		if on {
-			msg += " Falta además «jighub-servidor.sh lecturas aplicar» en el servidor."
+			msg += " Falta además ejecutar en el servidor la orden «lecturas aplicar»."
 		}
 	}
 	s.finish(w, r, "/admin", err, msg)

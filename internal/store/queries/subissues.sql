@@ -43,6 +43,14 @@ ORDER BY d.number LIMIT 101;
 SELECT c.id, c.number, c.title, c.state, c.close_reason FROM issue_parents ip JOIN issues c ON c.id = ip.child_id
 WHERE ip.parent_id = $1 ORDER BY ip.position, c.number;
 
+-- Los hijos con lo que pide la ficha de un plan, sin una consulta por cada uno. blocked_by: los números que aún lo bloquean.
+-- name: ListPlanChildren :many
+SELECT c.number, c.title, c.state, c.close_reason, c.status, c.closed_by_tx, c.closed_by_project_id,
+    ARRAY(SELECT b.number FROM issue_blocks x JOIN issues b ON b.id = x.blocker_id
+        WHERE x.blocked_id = c.id AND b.state = 'open' ORDER BY b.number)::integer[] AS blocked_by
+FROM issue_parents ip JOIN issues c ON c.id = ip.child_id
+WHERE ip.parent_id = sqlc.arg(parent_id) ORDER BY ip.position, c.number LIMIT sqlc.arg(max_rows);
+
 -- name: ListBlockersOf :many
 SELECT b.id, b.number, b.title, b.state, b.close_reason FROM issue_blocks x JOIN issues b ON b.id = x.blocker_id
 WHERE x.blocked_id = $1 ORDER BY b.number;

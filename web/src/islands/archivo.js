@@ -15,7 +15,9 @@ const aviso = (texto) => {
 }
 const copiaRuta = async (boton) => {
   const etiqueta = boton.querySelector('span')
-  const original = etiqueta ? etiqueta.textContent : ''
+  // El texto de partida se guarda la primera vez: en otra pulsación seguida la etiqueta ya dice «Ruta copiada».
+  const original = etiqueta ? (etiqueta.dataset.original ??= etiqueta.textContent) : ''
+  clearTimeout(boton.vuelta)
   boton.dataset.hecho = '1' // en la barra compacta deja ver el texto mientras dura la confirmación
   try {
     await navigator.clipboard.writeText(boton.dataset.copiarRuta)
@@ -26,7 +28,7 @@ const copiaRuta = async (boton) => {
     if (etiqueta) etiqueta.textContent = 'No se pudo copiar'
   }
   if (etiqueta)
-    setTimeout(() => {
+    boton.vuelta = setTimeout(() => {
       etiqueta.textContent = original
       delete boton.dataset.hecho
     }, 1800)

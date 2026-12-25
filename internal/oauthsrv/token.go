@@ -240,7 +240,9 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 	}
 	if code.UsedAt.Valid { // un código se canjea una vez: usarlo otra vez es un robo o un error, y lo que salió de él se revoca
 		if code.GrantID != nil {
-			s.revokeFamily(ctx, q, *code.GrantID, "reutilización del código de autorización", ip, true)
+			if _, err := s.revokeFamily(ctx, q, *code.GrantID, "reutilización del código de autorización", ip, true); err != nil {
+				return zero, serverErr()
+			}
 		}
 		return commitAnd(invalidGrant("el código no es válido, venció o ya se usó"))
 	}
@@ -331,6 +333,13 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	if raw == "" || len(raw) > 200 || !strings.HasPrefix(raw, PrefixRefresh) {
 		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó")
 	}
+	var asked admission
+	if app.Builtin && s.Runners != nil { // a jigd se le pregunta sin filas tomadas
+		found, err := s.q.RunnerOfRefresh(ctx, store.RunnerOfRefreshParams{TokenHash: secret.Hash(raw), Jkt: jkt, AppID: app.ID})
+		if asked, err = s.askAdmission(ctx, found, err); err != nil {
+			return zero, serverErr()
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return zero, serverErr()
@@ -364,7 +373,10 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó")
 	}
 	if row.TokenUsedAt.Valid { // ya se canjeó: quien lo presenta ahora lo copió. Se revoca toda la familia, también al titular legítimo.
-		runner := s.revokeFamily(ctx, q, row.GrantID, "reutilización del token de refresco", ip, true)
+		runner, err := s.revokeFamily(ctx, q, row.GrantID, "reutilización del token de refresco", ip, true)
+		if err != nil {
+			return zero, serverErr()
+		}
 		resp, e := commitAnd(invalidGrant("el token de refresco no es válido, venció o se revocó"))
 		s.notifyRunner(ctx, runner, "reutilización del token de refresco")
 		return resp, e
@@ -377,7 +389,7 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 		return zero, invalidGrant("la cuenta ya no está activa")
 	}
 	if app.Builtin {
-		return s.refreshMachine(ctx, tx, app, row, jkt, ip)
+		return s.refreshMachine(ctx, tx, app, row, jkt, ip, asked)
 	}
 	// Lo que la aplicación ya no puede llevar, tampoco lo recupera al refrescar.
 	scopes := intersect(row.TokenScopes, s.appCap(app.Dynamic, row.Resource, app.Scopes))
@@ -407,19 +419,30 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 
 // revokeFamily anula una autorización y todos sus tokens. Con alert deja la alerta en la auditoría de la persona. Si la sesión era
 // de un runner, el runner queda revocado y se devuelve su id para avisar a jigd cuando la transacción esté hecha (notifyRunner).
-func (s *Service) revokeFamily(ctx context.Context, q *store.Queries, grantID uuid.UUID, reason, ip string, alert bool) uuid.UUID {
+func (s *Service) revokeFamily(ctx context.Context, q *store.Queries, grantID uuid.UUID, reason, ip string, alert bool) (uuid.UUID, error) {
 	g, err := q.GetOAuthGrant(ctx, grantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
 	if err != nil {
-		return uuid.Nil
+		return uuid.Nil, err
 	}
 	var runner uuid.UUID
 	if g.RunnerID != nil { // el runner antes que la autorización y sus tokens (oauth.sql)
-		if n, err := q.RevokeRunner(ctx, store.RevokeRunnerParams{ID: *g.RunnerID, RevokedReason: reason}); err == nil && n > 0 {
+		n, err := q.RevokeRunner(ctx, store.RevokeRunnerParams{ID: *g.RunnerID, RevokedReason: reason})
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if n > 0 {
 			runner = *g.RunnerID
 		}
 	}
-	_, _ = q.RevokeOAuthGrant(ctx, store.RevokeOAuthGrantParams{ID: grantID, RevokedReason: reason})
-	_ = q.RevokeOAuthTokensOfGrant(ctx, grantID)
+	if _, err := q.RevokeOAuthGrant(ctx, store.RevokeOAuthGrantParams{ID: grantID, RevokedReason: reason}); err != nil {
+		return uuid.Nil, err
+	}
+	if err := q.RevokeOAuthTokensOfGrant(ctx, grantID); err != nil {
+		return uuid.Nil, err
+	}
 	if g.Jkt != "" { // sesión de una máquina: se avisa a quien la aprobó (un agente no recibe avisos)
 		ev := audit.Event{ActorKind: "person", Action: audit.DeviceRevoked, ResourceKind: "device", ResourceID: g.ID.String(), IP: ip,
 			Detail: map[string]any{"máquina": g.Machine, "motivo": reason}}
@@ -429,19 +452,17 @@ func (s *Service) revokeFamily(ctx context.Context, q *store.Queries, grantID uu
 		if alert {
 			ev.Action = audit.DeviceReuse
 		}
-		_ = audit.Write(ctx, q, ev)
-		return runner
+		return runner, audit.Write(ctx, q, ev)
 	}
 	app, err := q.GetOAuthApp(ctx, g.AppID)
 	if err != nil {
-		return uuid.Nil
+		return uuid.Nil, err
 	}
 	action := audit.OAuthGrantRevoked
 	if alert {
 		action = audit.OAuthTokenReuse
 	}
-	_ = s.auditGrantDetail(ctx, q, action, g.UserID, app, g, ip, map[string]any{"motivo": reason})
-	return uuid.Nil
+	return uuid.Nil, s.auditGrantDetail(ctx, q, action, g.UserID, app, g, ip, map[string]any{"motivo": reason})
 }
 
 // notifyRunner avisa a jigd de un runner que se acaba de revocar; uuid.Nil no hace nada.

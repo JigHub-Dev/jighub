@@ -14,10 +14,11 @@ UPDATE proposal_trunks SET seen = $2 WHERE id = $1;
 UPDATE proposal_trunks SET closed_at = now(), close_reason = $2, updated_at = now() WHERE id = $1 AND closed_at IS NULL RETURNING *;
 
 -- name: ListRetiredProposalTrunks :many
--- Los que jighub da por cerrados: si jig conserva abierto alguno, se le vuelve a pedir el cierre.
+-- De los que jig tiene abiertos (names), los que jighub da por cerrados: se le vuelve a pedir el cierre. Los cerrados de la
+-- historia solo crecen, así que no se leen todos.
 SELECT t.name, t.close_reason
 FROM proposal_trunks t JOIN proposals p ON p.id = t.proposal_id
-WHERE p.project_id = $1 AND t.closed_at IS NOT NULL;
+WHERE p.project_id = sqlc.arg(project_id) AND t.closed_at IS NOT NULL AND t.name = ANY(sqlc.arg(names)::text[]);
 
 -- name: ListOpenProposalTrunks :many
 SELECT t.*, p.number AS proposal_number

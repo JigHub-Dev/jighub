@@ -386,7 +386,7 @@ Sale con 0 si pasó, 7 si falló, 6 si llega un recado para ti y 9 si se acaba e
 
 ## Seguridad, paquetes y visitas
 
-`claves-filtradas` lista las claves encontradas en el código (nunca su valor) y `clave-filtrada marcar` dice que ya se rotaron. `reporte-seguridad crear` avisa de un fallo en privado. `paquetes` y `paquete ver` enseñan lo publicado, y `trafico` las visitas a las páginas. Publicar un aviso de seguridad y retirar una versión de un paquete se hacen en la web.
+`claves-filtradas` lista las claves encontradas en el código (nunca su valor) y `clave-filtrada marcar` dice que ya se rotaron. La revisión de claves viene apagada: `clave-filtrada ajustes org/proyecto --buscar si` la enciende (una persona, o un agente con los ajustes del proyecto). `reporte-seguridad crear` avisa de un fallo en privado. `paquetes` y `paquete ver` enseñan lo publicado, y `trafico` las visitas a las páginas. Publicar un aviso de seguridad y retirar una versión de un paquete se hacen en la web.
 
 ## Para programas
 

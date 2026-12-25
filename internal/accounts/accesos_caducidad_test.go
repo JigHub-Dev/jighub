@@ -361,7 +361,7 @@ func TestNadieLeeLosAccesosVencidos(t *testing.T) {
 	entera := map[string]bool{
 		"ListDatedProjectRoles": true, "ListExpiredProjectRoles": true, "DeleteExpiredProjectRole": true, "GetProjectRoleChain": true,
 		"CountAccessLeft": true, "DeleteProjectRole": true, "DeleteDirectProjectRoles": true,
-		"BajaBloquearOrgs": true, "BajaPertenencias": true, "CortarRolesEnOrg": true, "MisDatosAccesos": true, "ScimDeleteProjectRolesOfUser": true,
+		"BajaBloquearOrgs": true, "BajaPertenencias": true, "CortarRolesEnOrg": true, "MisDatosAccesos": true,
 		"DeleteVetoedProjectRoles":     true,
 		"DropAgentProjectRolesOutside": true, "ListCustomRoles": true, "ListCustomRoleProjects": true,
 	}

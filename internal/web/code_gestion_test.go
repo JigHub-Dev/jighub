@@ -402,6 +402,7 @@ func TestGestionVerQueCambiaNoEscribe(t *testing.T) {
 
 func TestGestionDuplicaUnaCarpetaSinTocarElOriginal(t *testing.T) {
 	e, toy := newEdEnv(t)
+	toy.conReglas()
 	base := toy.poner(map[string]string{"doc/a.md": "uno\n", "doc/sub/b.md": "dos\n"})
 	h := gesAbrir(t, e, "/equipo/jig/duplicar/doc", "Duplicar la carpeta doc", `value="doc-copia"`)
 	f := gesForm(base, h, "doc", "guias", "una copia para la versión nueva")

@@ -770,6 +770,9 @@ func (s *Service) decorate(ctx context.Context, ps []conv.Project, rows []store.
 	return items, s.fillTypes(ctx, ps, refs)
 }
 
+// likeLiteral deja el texto libre como texto en ILIKE: % y _ no son comodines.
+var likeLiteral = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 // params traduce la búsqueda a parámetros de la consulta. empty = no puede haber resultados (no hay proyectos, la persona
 // que `menciona:` no existe o la búsqueda pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
 // proyecto que en varios.
@@ -779,7 +782,7 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 	q = CurrentNames(ctx, s.q, q)
 	pr := store.ListIssuesParams{
 		State: q.State, Reason: q.Reason, Kind: q.Kind, TypeName: q.TypeName, Status: q.Status, Author: q.Author, AuthorKind: q.AuthorKind,
-		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Text: q.Text, Sort: q.Sort,
+		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Text: likeLiteral.Replace(q.Text), Sort: q.Sort,
 		NotLabels: []string{}, Commenter: q.Commenter, Involves: q.Involves,
 		LabelNames: append([]string{}, q.Labels...), ProjectIds: make([]uuid.UUID, 0, len(ps)), MaxRows: PerPage,
 		Parent: int32(q.Parent), NoParent: q.NoParent, Children: q.Children, Blocked: q.Blocked, Blocks: q.Blocks, PinnedOnly: q.Pinned, AcceptedOnly: q.Accepted,

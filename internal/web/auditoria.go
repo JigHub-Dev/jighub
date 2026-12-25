@@ -375,11 +375,3 @@ func (s *Server) auditExport(format string, instance bool) acctFn {
 		}
 	}
 }
-
-// csvCell evita que una hoja de cálculo interprete como fórmula un texto que empieza por = + - @.
-func csvCell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}

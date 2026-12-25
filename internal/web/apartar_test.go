@@ -15,10 +15,6 @@ import (
 func TestApartarUnaTarea(t *testing.T) {
 	m := newModEnv(t)
 	ctx := context.Background()
-	// «Para empezar» solo enseña los proyectos que salen en la galería.
-	if _, err := m.pool(t).Exec(ctx, `UPDATE projects SET listed = true WHERE id = $1`, m.proj.ID); err != nil {
-		t.Fatal(err)
-	}
 	m.owner.get(t, "/equipo/jig/etiquetas") // la organización recibe su juego de etiquetas
 	label := func(name string) string {
 		var id string
@@ -26,10 +22,6 @@ func TestApartarUnaTarea(t *testing.T) {
 			t.Fatalf("la etiqueta %q: %v", name, err)
 		}
 		return id
-	}
-	// «Para empezar» solo ofrece proyectos listados: sin esto, lo de «no se ofrece» pasaría sin mirar nada.
-	if _, err := m.pool(t).Exec(ctx, `UPDATE projects SET listed = true WHERE id = $1`, m.proj.ID); err != nil {
-		t.Fatal(err)
 	}
 	humans, agents := label("buen primer cambio"), label("apto para agentes")
 	for _, i := range [][2]string{{"Corregir una tilde", humans}, {"Renombrar una funcion", agents}, {"Ordenar la lista", humans}} {

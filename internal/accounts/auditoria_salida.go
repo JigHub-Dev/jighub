@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"jighub/internal/hojacsv"
 	"jighub/internal/store"
 )
 
@@ -40,8 +41,8 @@ func (x *AuditExport) Write(ctx context.Context, w io.Writer, format string, flu
 			return 0, err
 		}
 		emit = func(a store.SearchAuditRow) error {
-			return cw.Write([]string{strconv.FormatInt(a.ID, 10), a.At.Time.UTC().Format(time.RFC3339), sheetCell(a.OrgSlug), sheetCell(a.ActorHandle), a.ActorKind, a.Action,
-				sheetCell(a.ResourceKind), sheetCell(a.ResourceID), a.Result, sheetCell(a.Ip), sheetCell(string(a.Detail))})
+			return cw.Write([]string{strconv.FormatInt(a.ID, 10), a.At.Time.UTC().Format(time.RFC3339), hojacsv.Celda(a.OrgSlug), hojacsv.Celda(a.ActorHandle), a.ActorKind, a.Action,
+				hojacsv.Celda(a.ResourceKind), hojacsv.Celda(a.ResourceID), a.Result, hojacsv.Celda(a.Ip), hojacsv.Celda(string(a.Detail))})
 		}
 		finish = func() error { cw.Flush(); return cw.Error() }
 	}

@@ -14,7 +14,6 @@ NOMBRE="${1:-$(nombre_por_defecto)}"
 nombre_valido "$NOMBRE"
 D="$(dir_de "$NOMBRE")"
 MUESTRA="$DEV_DIR/muestra"
-CAMBIOS_MINIMOS=13
 
 command -v jigd >/dev/null || { echo "no encuentro jigd en el PATH (~/.jig/bin)" >&2; exit 1; }
 command -v jig >/dev/null || { echo "no encuentro jig en el PATH (~/.jig/bin)" >&2; exit 1; }
@@ -35,7 +34,7 @@ informe() {
 	echo "  parar:  $DEV_DIR/parar-prueba.sh $NOMBRE"
 }
 
-if vivo "$D/jigd.pid" && [[ -S "$D/home/jigd.sock" ]] && (( $(contar_cambios) >= CAMBIOS_MINIMOS )); then
+if vivo "$D/jigd.pid" && [[ -S "$D/home/jigd.sock" && -f "$D/historia-completa" ]]; then
 	informe
 	exit 0
 fi
@@ -366,5 +365,7 @@ cambio agente-docs "Notebook: siguiente paso" paso_notebook "Anotar en el cuader
 
 # Una revisión de otra persona sobre un cambio, para que haya notas en la ficha.
 JIG_AGENT=luis jig note @2 "Se prueba con el caso 1,5 + 2,5" --kind review-ok --project muestra >/dev/null
+# Solo se escribe si todo lo anterior salió: sin esta marca, la próxima vez se rehace.
+: >"$D/historia-completa"
 
 informe

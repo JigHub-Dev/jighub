@@ -171,14 +171,20 @@ func (a *API) relView(base string, rel releases.Release) releaseJSON {
 	return j
 }
 
-// relDetail añade a la vista las notas, el resumen y los archivos.
+// relDetail es relRead para quien acaba de escribir: lo escrito ya está, así que un fallo al leer los archivos solo se anota.
 func (a *API) relDetail(ctx context.Context, base string, p store.Project, rel releases.Release) releaseJSON {
+	j, _ := a.relRead(ctx, base, p, rel)
+	return j
+}
+
+// relRead añade a la vista las notas, el resumen y los archivos. Con error, la lista de archivos está incompleta.
+func (a *API) relRead(ctx context.Context, base string, p store.Project, rel releases.Release) (releaseJSON, error) {
 	j := a.relView(base, rel)
 	notes, sum := rel.NotesMD, rel.Summary
 	j.Notes, j.Summary = &notes, &sum
 	j.TextVersion = textVersion(rel.Title, notes)
 	j.HiddenText = j.HiddenText || hiddenDocument(ctx, notes)
-	assets, _ := a.rel.Rels.Assets(ctx, rel.ID)
+	assets, errAssets := a.rel.Rels.Assets(ctx, rel.ID)
 	if !rel.Draft {
 		a.rel.Rels.Resume(p, rel, assets, a.rel.Mtime(ctx, p, rel.Tx))
 		j.Building = a.rel.Rels.Building(rel.ID)
@@ -187,14 +193,18 @@ func (a *API) relDetail(ctx context.Context, base string, p store.Project, rel r
 		d := base + "/versiones/" + url.PathEscape(rel.Tag) + "/descargar/" + url.PathEscape(as.Name)
 		j.Assets = append(j.Assets, assetJSON{Name: as.Name, Format: as.Format, State: as.State, Size: as.Size, SHA256: as.SHA256, DownloadURL: d, SHA256URL: d + ".sha256", BuiltAt: as.BuiltAt, Error: as.Error, Downloads: as.Downloads, Tx: rel.Tx, Trunk: rel.Trunk})
 	}
-	atts, _ := a.rel.Rels.Attachments(ctx, rel.ID)
+	atts, errAtts := a.rel.Rels.Attachments(ctx, rel.ID)
 	for _, at := range atts {
 		j.Assets = append(j.Assets, attachmentView(base, rel, at))
 	}
 	if slices.ContainsFunc(j.Assets, func(x assetJSON) bool { return x.State == "ready" }) {
 		j.SHA256SumsURL = base + "/versiones/" + url.PathEscape(rel.Tag) + "/descargar/SHA256SUMS"
 	}
-	return j
+	err := errors.Join(errAssets, errAtts)
+	if err != nil {
+		slog.WarnContext(ctx, "versiones: no se pudieron leer los archivos", "version", rel.Tag, "error", err)
+	}
+	return j, err
 }
 
 func (a *API) failRel(w http.ResponseWriter, err error) {
@@ -282,7 +292,11 @@ func (a *API) relLatest(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	base := a.base(org, p)
-	j := a.relDetail(r.Context(), base, p, *rel)
+	j, err := a.relRead(r.Context(), base, p, *rel)
+	if err != nil {
+		a.failRel(w, err)
+		return
+	}
 	a.relSocial(r.Context(), c, p, cp, base, *rel, &j)
 	ok(w, j)
 }
@@ -297,7 +311,11 @@ func (a *API) relGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	base := a.base(org, p)
-	j := a.relDetail(r.Context(), base, p, rel)
+	j, err := a.relRead(r.Context(), base, p, rel)
+	if err != nil {
+		a.failRel(w, err)
+		return
+	}
 	a.relSocial(r.Context(), c, p, cp, base, rel, &j)
 	ok(w, j)
 }
@@ -635,7 +653,11 @@ func (a *API) relPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		ctx = releases.WithSeen(ctx, cur.Title, cur.NotesMD) // y otra vez al escribir
 	}
 	var out releases.Release
-	if in.Latest == nil || in.Title != nil || in.Notes != nil || in.Prerelease != nil {
+	edits := in.Title != nil || in.Notes != nil || in.Prerelease != nil
+	if edits && in.Latest != nil { // si la marca no va a entrar, tampoco se guarda lo demás
+		err = a.rel.Rels.CheckLatest(ctx, p, r.PathValue("tag"), *in.Latest, in.Prerelease)
+	}
+	if err == nil && (in.Latest == nil || edits) {
 		out, err = a.rel.Rels.Update(ctx, p, who, r.PathValue("tag"), in.Title, in.Notes, in.Prerelease)
 	}
 	if err == nil && in.Latest != nil {

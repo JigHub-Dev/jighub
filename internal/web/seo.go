@@ -22,8 +22,7 @@ import (
 
 // SEO y tarjetas sociales de lo público (COMUNIDAD.md §5). La regla de fondo: una página solo lleva metadatos de buscador si la ve
 // cualquiera y ahora la pide alguien sin sesión. Sin Meta el shell pone `noindex` y nada más, así que lo privado, lo que lleva
-// sesión y las páginas nuevas que nadie marcó nunca filtran nada. Un proyecto público que no pidió aparecer en Explorar
-// (`listed`) lleva sus tarjetas, para compartir el enlace, pero también `noindex`.
+// sesión y las páginas nuevas que nadie marcó nunca filtran nada.
 
 // abs convierte una ruta en la URL pública (JIGHUB_BASE_URL).
 func (s *Server) abs(path string) string { return strings.TrimRight(s.cfg.BaseURL, "/") + path }
@@ -54,7 +53,6 @@ func (s *Server) metaProject(ref vbase.ProjectRef, u *store.User, typ, title, de
 	return &ui.Meta{
 		Title: title, Description: clip(desc, 200), URL: s.abs(pathq), Type: typ,
 		Image: s.abs(ref.Base() + "/tarjeta.png"), ImageAlt: "Tarjeta de " + full,
-		NoIndex: !p.Listed,
 	}
 }
 

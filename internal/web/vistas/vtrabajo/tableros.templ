@@ -584,9 +584,6 @@ if vm.Mine || vm.Q != "" {
 @ui.EmptyState(title, text, nil)
 }
 	} else {
-		if vm.Capped {
-			<p class="mut">Se muestran los primeros 500 ítems; filtra para ver el resto.</p>
-		}
 		<div class="tbl-scroll" tabindex="0" role="region" aria-label="Tabla de ítems">
 			<table
 				class={ "tbl", templ.KV("tbl-marcable", vm.Bulk != nil) }
@@ -618,7 +615,7 @@ if vm.Mine || vm.Q != "" {
 if g.Load != nil {
 <span class="mut num">{ tbLoadText(g.Load) }</span>
 }
-@tbProgressText(g.Items)
+@tbProgressText(g.All)
 									</span>
 								</th>
 							</tr>
@@ -630,6 +627,9 @@ if g.Load != nil {
 				}
 			</table>
 		</div>
+		if vm.Rest > 0 {
+			@tbRest(len(vm.Items), vm.Rest, vm.More)
+		}
 	}
 }
 
@@ -1196,11 +1196,7 @@ func tbDateValue(it boards.Item, f boards.Field) string {
 templ tbRest(shown, rest int, more string) {
 	<p class="mut">
 		{ "Se muestran " + strconv.Itoa(shown) + " de " + strconv.Itoa(shown+rest) + "." }
-		if more != "" {
-			<a href={ templ.SafeURL(more) }>Mostrar más</a>
-		} else {
-			Filtra para ver el resto.
-		}
+		<a href={ templ.SafeURL(more) }>Mostrar más</a>
 	</p>
 }
 
@@ -1440,7 +1436,7 @@ templ BoardSettingsView(vm BoardSettingsVM) {
 			<section class="caja" id="archivar-solo">
 				<header class="caja-cab"><h2>Archivar solo lo cerrado</h2></header>
 				<div class="caja-cuerpo">
-					<p class="mut" id="aa-ayuda">Un issue cerrado sale de las vistas pasado el plazo, sin perder sus valores. Lo archivado no cuenta en el avance ni en las gráficas; vuelve si se reabre o si lo devuelves en «Archivados».</p>
+					<p class="mut" id="aa-ayuda">Un issue cerrado sale de las vistas pasado el plazo, sin perder sus valores. En las gráficas, lo archivado sigue contando en el avance por iteración y en el día a día si no hay filtro, pero no en el reparto. Vuelve si se reabre o si lo devuelves en «Archivados».</p>
 					if vm.Board.Closed() {
 						<p class="mut">El tablero está cerrado: reábrelo para cambiarlo.</p>
 					} else {

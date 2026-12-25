@@ -63,7 +63,7 @@ func (s *Server) projHook(f func(*hookCtx)) http.HandlerFunc {
 		p := ref.Project
 		hc := &hookCtx{w: w, r: r, u: *u, c: c, Org: ref.Org, proj: &p, ref: &ref, base: ref.Base() + "/ajustes/webhooks",
 			scope: webhooks.Scope{OrgID: ref.Org.ID, ProjectID: &p.ID}}
-		hc.vm = vcuentas.WebhooksVM{Page: ps.Page, PS: ps, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Chat: webhooks.ExceptionTypes(), Max: webhooks.MaxPerScope}
+		hc.vm = vcuentas.WebhooksVM{Page: ps.Page, PS: ps, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Max: webhooks.MaxPerScope}
 		f(hc)
 	})
 }
@@ -80,7 +80,7 @@ func (s *Server) orgHook(f func(*hookCtx)) http.HandlerFunc {
 		}
 		ov := s.orgBase(w, r, u, c, org, role, "webhooks", "Webhooks")
 		hc := &hookCtx{w: w, r: r, u: u, c: c, Org: org, base: "/orgs/" + org.Slug + "/webhooks", scope: webhooks.Scope{OrgID: org.ID}}
-		hc.vm = vcuentas.WebhooksVM{Page: ov.Page, Org: true, OV: ov, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Chat: webhooks.ExceptionTypes(), Max: webhooks.MaxPerScope}
+		hc.vm = vcuentas.WebhooksVM{Page: ov.Page, Org: true, OV: ov, Base: hc.base, Private: s.privateHooks(), Types: webhooks.Types, Max: webhooks.MaxPerScope}
 		f(hc)
 	})
 }
@@ -273,6 +273,12 @@ func (s *Server) hookDetailRender(h *hookCtx) {
 			cur = webhooks.Cursor{At: at, ID: id}
 		}
 	}
+	days, err := s.hooks.HistoryDays(h.r.Context())
+	if err != nil {
+		slog.WarnContext(h.r.Context(), "webhooks: plazo del historial", "error", err)
+		days = 0
+	}
+	h.vm.HistoryDays = days
 	rows, next, err := s.hooks.Deliveries(h.r.Context(), h.vm.Hook.ID, cur, 20)
 	if err != nil {
 		s.fail(h.w, h.r, http.StatusInternalServerError, "No pudimos leer el historial", err.Error())

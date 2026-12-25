@@ -175,7 +175,7 @@ templ SignupAccountPage(vm SignupAccountVM) {
 				<p data-nombre-estado role="status" aria-live="polite"></p>
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "", Type: "button", Small: true, Attrs: templ.Attributes{"data-usar": true, "hidden": true}})
 			</div>
-			@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Autocomplete: "name", Optional: true})
+			@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Autocomplete: "name", Optional: true, MaxLength: 80})
 			<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
 			@TermsNote(vm.Terms)
 			<div class="form-acciones">

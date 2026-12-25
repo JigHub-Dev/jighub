@@ -29,8 +29,8 @@ func (s *Server) liveOfIssue(ctx context.Context, ref vbase.ProjectRef, u *store
 	if err != nil {
 		return vm
 	}
-	raw := s.loadSwarmRaw(ctx, ref.Project)
-	vm.Live = issues.LiveOf(jigd.Folders{Folders: st.Folders}, raw.Board.Concerns, st.Green, st.VerifyOn, ref.Project.Slug, i, lands)
+	board := s.loadSwarmRaw(ctx, ref.Project)
+	vm.Live = issues.LiveOf(jigd.Folders{Folders: st.Folders}, board.Concerns, st.Green, st.VerifyOn, ref.Project.Slug, i, lands)
 	vm.Briefs = s.agentBriefs(ctx, ref, i, vm.Live, st.Prueba)
 	return vm
 }

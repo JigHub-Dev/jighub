@@ -32,17 +32,17 @@ func cutBeyond(c jigd.Cut, project string, byNetwork bool) bool {
 }
 
 // canResolveCut dice si la persona mantiene todos los proyectos en los que se da el tropiezo: resolverlo vale para todos.
-func (s *Server) canResolveCut(ctx context.Context, ref vbase.ProjectRef, u *store.User, c jigd.Cut) bool {
-	return u != nil && s.can(ctx, u, authz.ProjectSettings, ref) && s.authz.MaintainsAll(ctx, actorOf(u), c.Projects)
+func (s *Server) canResolveCut(ctx context.Context, ref vbase.ProjectRef, u *store.User, c jigd.Cut, maintains func(context.Context, map[string]int) bool) bool {
+	return u != nil && s.can(ctx, u, authz.ProjectSettings, ref) && maintains(ctx, c.Projects)
 }
 
-func (s *Server) tropiezoView(ctx context.Context, ref vbase.ProjectRef, u *store.User, c jigd.Cut) vbase.Tropiezo {
+func (s *Server) tropiezoView(ctx context.Context, ref vbase.ProjectRef, u *store.User, c jigd.Cut, maintains func(context.Context, map[string]int) bool) vbase.Tropiezo {
 	name := ref.Project.JigdProject
 	t := vbase.Tropiezo{ID: c.ID, Op: c.Op, Code: c.Code, Message: c.Message, Here: c.Projects[name], Total: c.Count, Last: time.UnixMilli(c.LastMs), Reopened: c.State == "reabierto"}
 	if c.State == "resuelto" {
 		t.Resolved = c.Resolved
 	} else {
-		may, beyond := s.canResolveCut(ctx, ref, u, c), cutBeyond(c, name, s.jd.ByNetwork())
+		may, beyond := s.canResolveCut(ctx, ref, u, c, maintains), cutBeyond(c, name, s.jd.ByNetwork())
 		t.CanResolve, t.AdminOnly = may && !beyond, may && beyond
 	}
 	seen := map[string]bool{}
@@ -90,8 +90,9 @@ func (s *Server) cutsPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			return
 		}
 		vm.Total = total
+		maintains := s.authz.Maintains(actorOf(u))
 		for _, c := range cuts {
-			t := s.tropiezoView(ctx, ref, u, c)
+			t := s.tropiezoView(ctx, ref, u, c, maintains)
 			if t.Resolved != nil {
 				vm.Resueltos = append(vm.Resueltos, t)
 			} else {
@@ -128,7 +129,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.fail(w, r, http.StatusNotFound, "No existe ese tropiezo", "Puede que jig ya lo haya descartado por antiguo.")
 		return
 	}
-	if !s.canResolveCut(ctx, ref, u, cuts[0]) {
+	if !s.canResolveCut(ctx, ref, u, cuts[0], s.authz.Maintains(actorOf(u))) {
 		deny()
 		return
 	}

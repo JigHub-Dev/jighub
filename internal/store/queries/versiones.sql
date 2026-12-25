@@ -115,6 +115,12 @@ SELECT count(*)::int FROM releases WHERE project_id = $1;
 SELECT id, tag, tx, trunk, base_tx, prev_tag, prev_tx, prev_trunk, title, state, prerelease, created_by, created_at, published_at, withdrawn_at, withdrawn_reason
 FROM releases WHERE project_id = $1 AND ($2::boolean OR state = 'published') ORDER BY COALESCE(published_at, created_at) DESC, tx DESC;
 
+-- name: ListReleasesPublishedSince :many
+-- Lo publicado desde `since`, para las tareas «al publicar»; lo cubre releases_pub_idx.
+SELECT tx, trunk, published_at FROM releases
+WHERE project_id = sqlc.arg(project_id)::uuid AND state = 'published' AND published_at >= sqlc.arg(since)::timestamptz
+ORDER BY published_at DESC, tx DESC;
+
 -- name: ListReleaseHeadsAfter :many
 -- ListReleaseHeads por páginas, para la API: las n que siguen a la de (after_at, after_tx, after_id); con after_id a ceros, las primeras.
 SELECT id, tag, tx, trunk, base_tx, prev_tag, prev_tx, prev_trunk, title, state, prerelease, created_by, created_at, published_at, withdrawn_at, withdrawn_reason

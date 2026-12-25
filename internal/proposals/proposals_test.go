@@ -39,7 +39,8 @@ type fakeJig struct {
 	reads    atomic.Int64 // lecturas de archivos pedidas (las pruebas piden a la vez)
 	diffs    map[string]jigd.Diff
 	landErr  error
-	readErr  error // jig caído al leer un archivo
+	readErr  error            // jig caído al leer un archivo
+	readErrs map[string]error // lo mismo, solo en esas rutas
 	lastLand jigd.LandInput
 	lands    []jigd.LandInput
 	// beforeLand entra algo en principal justo antes del siguiente land (una carrera).
@@ -51,6 +52,11 @@ type fakeJig struct {
 	approvals map[string]jigd.Approval
 	// checkSkipped es lo que `land` contesta como motivo de no haber corrido el `check` (jig @234).
 	checkSkipped string
+}
+
+// El jig de juguete tiene un `[scan]` que no se pudo leer: hay reglas y jighub frena (reglaclaves).
+func (*fakeJig) ProjectInfo(context.Context, string) (jigd.Info, error) {
+	return jigd.Info{Scan: []byte(`{"error":"jig.toml: [scan] no se entiende"}`)}, nil
 }
 
 func newFake(t *testing.T) *fakeJig {
@@ -77,6 +83,9 @@ func (f *fakeJig) ReadFile(ctx context.Context, project string, tx uint64, path 
 	}
 	if f.readErr != nil {
 		return nil, jigd.CatInfo{}, f.readErr
+	}
+	if err := f.readErrs[path]; err != nil {
+		return nil, jigd.CatInfo{}, err
 	}
 	if t := jigd.TrunkOf(ctx); t != "" {
 		project = tproj(t) // los troncos viven en el fake como proyectos aparte (troncos_test.go)

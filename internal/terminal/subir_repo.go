@@ -93,12 +93,21 @@ type hallazgos struct {
 // esGenerado: jig no deja entrar lo que se regenera.
 func esGenerado(ruta string) bool {
 	partes := strings.Split(ruta, "/")
-	return slices.ContainsFunc(partes[:len(partes)-1], func(d string) bool { return d == "node_modules" || d == "target" || d == ".venv" })
+	return slices.ContainsFunc(partes[:len(partes)-1], carpetaRegenerada)
+}
+
+func carpetaRegenerada(nombre string) bool {
+	return nombre == "node_modules" || nombre == "target" || nombre == ".venv"
+}
+
+// carpetaQueSeSalta es la que no se recorre al mirar una carpeta: la de git, la de jig y las que se regeneran.
+func carpetaQueSeSalta(nombre string) bool {
+	return nombre == ".git" || nombre == ".jig" || carpetaRegenerada(nombre)
 }
 
 // nombreBloqueado dice si es de los que jig no deja entrar por llevar claves. jh mira antes de que haya proyecto al que
-// preguntar su regla: vale la de `today`, y solo por el nombre.
-func nombreBloqueado(ruta string) bool { return reglaclaves.Today().Blocks(path.Base(ruta)) }
+// preguntar su regla: vale la lista entera, y solo por el nombre.
+func nombreBloqueado(ruta string) bool { return reglaclaves.Full().Blocks(path.Base(ruta)) }
 
 // recorrerHistoria mira lo que cambia cada confirmación respecto de su primer padre, que es lo que entra en jig. Los tamaños
 // los dice un «git cat-file» al que se le pasan los contenidos según salen. Con base, los nombres parten de los que ya tenía.
@@ -396,7 +405,7 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 	msg := r.Error.Message
 	var sale *exec.ExitError
 	if msg == "" && errors.As(errJig, &sale) { // sin sesión, jig lo dice por los errores aunque se pida --json
-		msg = string(sale.Stderr)
+		msg = taparJig(string(sale.Stderr))
 	}
 	if msg == "" {
 		msg = "no contestó nada que se entienda"
@@ -754,7 +763,8 @@ func (p *peticion) subirRepo() error {
 		}
 		return p.diEstado(repo, ya, s, avisos, impide)
 	}
-	// Sin decir cuál, solo se sube la rama de la última vez (o la principal): otra acabaría en el tronco sin querer.
+	// Sin decir cuál, solo se sube la rama de la última vez (o la principal): otra acabaría en el tronco sin querer. Si no
+	// hay ni una ni otra y el repositorio tiene varias, se pregunta.
 	esperada, porQue := repo.principal, "la principal es"
 	if rec.Rama != "" && !vacio {
 		esperada, porQue = rec.Rama, "lo que subiste salió de"
@@ -763,6 +773,10 @@ func (p *peticion) subirRepo() error {
 		x := citar(repo.raiz)
 		return fallo(salidaChoque, fmt.Sprintf("Estás en la rama %s y %s %s: di cuál subir al tronco.\n  jh subir %s --rama %s%s\n  jh subir %s --rama %s%s",
 			linea(repo.rama), porQue, linea(esperada), x, citar(esperada), repo.repetir, x, citar(repo.rama), repo.repetir))
+	}
+	if p.valores["rama"] == "" && esperada == "" && len(repo.ramas) > 1 {
+		return fallo(salidaChoque, fmt.Sprintf("No se sabe cuál es la rama principal (las que hay: %s): di cuál subir al tronco.\n  jh subir %s --rama %s%s",
+			linea(algunas(repo.ramas, 10)), citar(repo.raiz), citar(repo.rama), repo.repetir))
 	}
 	if !vacio {
 		switch s.Estado {

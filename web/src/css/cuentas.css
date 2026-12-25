@@ -48,7 +48,7 @@ select.entrada.entrada-corta { width: auto; min-width: 9.5rem }
 /* Casillas de permisos y proyectos. */
 .opciones { display: grid; gap: var(--e1); border: 1px solid var(--borde); border-radius: var(--r-control); padding: var(--e2) var(--e3); background: var(--sup-panel) }
 .opciones legend { padding: 0 var(--e1); font-weight: 500; font-size: 13.5px }
-.opcion { display: flex; align-items: flex-start; gap: var(--e3); padding: var(--e1) 0; cursor: pointer }
+.opcion { display: flex; align-items: flex-start; gap: var(--e3); padding: var(--e1) 0; cursor: pointer; overflow-wrap: anywhere }
 .opcion input { margin-top: 3px; accent-color: var(--accion) }
 .opcion small { display: block; color: var(--texto-3); font-size: var(--t-pequeno) }
 .opciones-lista { max-height: 14rem; overflow: auto }

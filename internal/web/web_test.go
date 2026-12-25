@@ -56,6 +56,13 @@ type fakeState struct {
 	usageHold    chan struct{}     // `usage` espera a que se cierre; nil: contesta
 	usageEntered chan struct{}     // avisa de que un `usage` está esperando
 	blame        []any             // los tramos que da `blame` de a.go; nil: jig no lo contesta
+	reglas       bool              // el `[scan]` de `jig` no se entiende: hay reglas y jighub frena (conReglas)
+}
+
+func (st *fakeState) conReglas() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.reglas = true
 }
 
 // errDropped hace que el jigd de juguete cierre la conexión sin contestar.
@@ -246,6 +253,9 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 			return map[string]any{"project": as, "origin": origin, "tip": cut}, nil
 		case "project_info":
 			name, _ := args["project"].(string)
+			if st.reglas && name == "jig" {
+				return map[string]any{"project": name, "scan": scanRoto, "tip": 3}, nil
+			}
 			if ms := st.created[name]; ms != 0 {
 				return map[string]any{"project": name, "created_unix_ms": ms, "tip": 3}, nil
 			}

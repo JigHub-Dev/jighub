@@ -37,6 +37,9 @@ templ ExposedPage(vm ExposedVM) {
 						}
 					</ul>
 				}
+				if vm.Truncated {
+					<p class="mut sesiones-nota">Hay más de los que se ven aquí: al anular estos salen los demás.</p>
+				}
 			</section>
 		</div>
 	}

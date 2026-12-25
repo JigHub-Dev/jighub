@@ -49,7 +49,7 @@ func TestUmbralResultadosNuevos(t *testing.T) {
 	if n, _ := newAtLevel(r, nil, findingRank["warning"]); n != 3 {
 		t.Errorf("warning: %d", n)
 	}
-	full := ProposalReport{Findings: []Result{{Rank: 1, Fingerprint: "viejo"}}, Results: MaxProposalFindings}
+	full := ProposalReport{Findings: []Result{{Rank: 1, Fingerprint: "viejo"}}, Results: MaxProposalFindings, Omitted: 1}
 	if n, cut := newAtLevel(full, map[string]bool{"viejo": true}, 1); n != 0 || !cut {
 		t.Errorf("informe lleno: %d, %v", n, cut)
 	}

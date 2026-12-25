@@ -37,6 +37,9 @@ func (s *Server) sentForeign(ctx context.Context, u store.User) (map[uuid.UUID]v
 	refs := map[uuid.UUID]vbase.ProjectRef{}
 	var ids []uuid.UUID
 	for _, id := range candidates {
+		if len(ids) == community.SentMaxProjects {
+			break
+		}
 		p, err := s.q.GetProjectByID(ctx, id)
 		if err != nil {
 			return nil, nil, err

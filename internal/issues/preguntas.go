@@ -356,11 +356,11 @@ func (s *Service) noticeQuestion(ctx context.Context, q *store.Queries, p conv.P
 	return nil
 }
 
-func (s *Service) listQuestions(ctx context.Context, p conv.Project, id *uuid.UUID, agent string) ([]Question, error) {
+func (s *Service) listQuestions(ctx context.Context, p conv.Project, id *uuid.UUID, agent string, onIssue int) ([]Question, error) {
 	if err := s.expireQuestions(ctx, p); err != nil {
 		return nil, err
 	}
-	rows, err := s.q.QuestionList(ctx, store.QuestionListParams{ProjectID: p.ID, ID: id, Agent: agent, MaxRows: questionsListed})
+	rows, err := s.q.QuestionList(ctx, store.QuestionListParams{ProjectID: p.ID, ID: id, Agent: agent, OnIssue: int32(onIssue), MaxRows: questionsListed})
 	if err != nil {
 		return nil, err
 	}
@@ -380,17 +380,11 @@ const answersShown = 5
 // AnswersOn son las preguntas sobre un issue que una persona contestó (también las corregidas tras vencer), las más recientes.
 // Los permisos los decide quien llama.
 func (s *Service) AnswersOn(ctx context.Context, p conv.Project, number int) ([]Question, error) {
-	list, err := s.listQuestions(ctx, p, nil, "")
+	list, err := s.listQuestions(ctx, p, nil, "", number)
 	if err != nil {
 		return nil, err
 	}
-	var out []Question
-	for _, x := range list {
-		if x.Issue == number && x.Answer != "" && len(out) < answersShown {
-			out = append(out, x)
-		}
-	}
-	return out, nil
+	return list[:min(len(list), answersShown)], nil
 }
 
 // AnswersText es lo que se añade al encargo de quien toma un issue sobre el que ya se preguntó; "" si nadie contestó nada.
@@ -407,12 +401,12 @@ func AnswersText(list []Question) string {
 
 // Questions lista las preguntas de un proyecto, lo que espera primero; con agent, solo las suyas.
 func (s *Service) Questions(ctx context.Context, p conv.Project, agent string) ([]Question, error) {
-	return s.listQuestions(ctx, p, nil, agent)
+	return s.listQuestions(ctx, p, nil, agent, 0)
 }
 
 // Question es una pregunta del proyecto.
 func (s *Service) Question(ctx context.Context, p conv.Project, id uuid.UUID) (Question, error) {
-	list, err := s.listQuestions(ctx, p, &id, "")
+	list, err := s.listQuestions(ctx, p, &id, "", 0)
 	if err != nil {
 		return Question{}, err
 	}

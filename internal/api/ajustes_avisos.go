@@ -163,25 +163,34 @@ func (a *API) notifySettingsPatch(w http.ResponseWriter, r *http.Request, c call
 			return
 		}
 	}
-	if in.Immediate != nil || in.Digest != nil || len(in.Emails) > 0 || in.Affects != nil {
-		err = a.d.Q.SaveNotifySettings(ctx, store.SaveNotifySettingsParams{UserID: u.ID, EmailImmediate: immediate, Digest: digest, EmailOffKinds: off})
-	}
-	if err == nil && in.QueueNew != nil {
-		err = a.d.Q.SetQueueNewNotice(ctx, store.SetQueueNewNoticeParams{UserID: u.ID, Enabled: *in.QueueNew})
-	}
-	if err == nil && in.Affects != nil {
-		err = a.d.Q.SetAffectedNotice(ctx, store.SetAffectedNoticeParams{UserID: u.ID, Enabled: *in.Affects})
-	}
-	for _, name := range in.MuteAgents {
-		if err == nil {
-			err = a.d.Q.MuteAgent(ctx, store.MuteAgentParams{UserID: u.ID, Agent: strings.TrimSpace(name)})
+	err = a.allOrNothing(ctx, func(q store.Querier) error {
+		if in.Immediate != nil || in.Digest != nil || len(in.Emails) > 0 || in.Affects != nil {
+			if err := q.SaveNotifySettings(ctx, store.SaveNotifySettingsParams{UserID: u.ID, EmailImmediate: immediate, Digest: digest, EmailOffKinds: off}); err != nil {
+				return err
+			}
 		}
-	}
-	for _, name := range in.UnmuteAgents {
-		if err == nil {
-			err = a.d.Q.UnmuteAgent(ctx, store.UnmuteAgentParams{UserID: u.ID, Agent: strings.TrimSpace(name)})
+		if in.QueueNew != nil {
+			if err := q.SetQueueNewNotice(ctx, store.SetQueueNewNoticeParams{UserID: u.ID, Enabled: *in.QueueNew}); err != nil {
+				return err
+			}
 		}
-	}
+		if in.Affects != nil {
+			if err := q.SetAffectedNotice(ctx, store.SetAffectedNoticeParams{UserID: u.ID, Enabled: *in.Affects}); err != nil {
+				return err
+			}
+		}
+		for _, name := range in.MuteAgents {
+			if err := q.MuteAgent(ctx, store.MuteAgentParams{UserID: u.ID, Agent: strings.TrimSpace(name)}); err != nil {
+				return err
+			}
+		}
+		for _, name := range in.UnmuteAgents {
+			if err := q.UnmuteAgent(ctx, store.UnmuteAgentParams{UserID: u.ID, Agent: strings.TrimSpace(name)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo guardar.")
 		return

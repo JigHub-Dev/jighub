@@ -32,27 +32,10 @@ func (s *Server) registerOrgDiscusiones(g *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/presentacion/discusiones", s.acct(s.orgDiscussionsSave))
 }
 
-// orgWalled es strongAuthWall sin responder: la política de la organización no deja pasar a esta persona.
+// orgWalled es needsLogin cerrando ante un fallo: la política de la organización no deja pasar a esta persona.
 func (s *Server) orgWalled(ctx context.Context, org store.Organization, actor authz.Actor) bool {
-	if actor.IsAnonymous() {
-		return false
-	}
-	if org.RequireSso {
-		if blocked, err := s.authz.SSOBlocked(ctx, actor, org.ID); err != nil || blocked {
-			return true
-		}
-	}
-	if org.SessionMaxHours > 0 {
-		if blocked, err := s.authz.SessionTooOld(ctx, actor, org.ID); err != nil || blocked {
-			return true
-		}
-	}
-	if org.RequireStrongAuth {
-		if blocked, err := s.authz.StrongAuthBlocked(ctx, actor, org.ID); err != nil || blocked {
-			return true
-		}
-	}
-	return false
+	blocked, err := s.needsLogin(ctx, org, actor)
+	return err != nil || blocked
 }
 
 // orgDiscussions es nil cuando quien mira no tiene nada que ver aquí.

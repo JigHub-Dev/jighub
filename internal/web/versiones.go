@@ -22,11 +22,12 @@ import (
 
 func init() {
 	for k, v := range map[string][2]string{
-		"version-creada":    {"ok", "Versión guardada."},
-		"version-publicada": {"ok", "Versión publicada: su marcador fijo ya apunta a ese cambio y los archivos se están preparando."},
-		"version-editada":   {"ok", "Versión actualizada."},
-		"version-borrada":   {"ok", "Borrador borrado."},
-		"version-archivos":  {"ok", "Preparando los archivos de la versión."},
+		"version-creada":       {"ok", "Versión guardada."},
+		"version-publicada":    {"ok", "Versión publicada: su marcador fijo ya apunta a ese cambio y los archivos se están preparando."},
+		"version-editada":      {"ok", "Versión actualizada."},
+		"version-sin-archivos": {"aviso", "Versión publicada y con su marcador fijo, pero no pudimos preparar los archivos. Pídelos desde esta página, en «Descargas»."},
+		"version-borrada":      {"ok", "Borrador borrado."},
+		"version-archivos":     {"ok", "Preparando los archivos de la versión."},
 	} {
 		flashTexts[k] = v
 	}
@@ -52,10 +53,15 @@ func (s *Server) registerVersiones(p *http.ServeMux) {
 
 // relMtime es la fecha fija de los archivos de una versión: cuando entró su @N (así el empaquetado es reproducible).
 func (s *Server) relMtime(ctx context.Context, p store.Project, tx uint64) time.Time {
-	if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil && rec.LandedAt.Valid {
-		return rec.LandedAt.Time.UTC().Truncate(time.Second)
+	return s.rels.Mtime(ctx, p.ID, tx)
+}
+
+// relBuildPublished pide los archivos de la versión recién publicada y da el aviso que toca; el fallo lo anota StartBuild.
+func (s *Server) relBuildPublished(ctx context.Context, p store.Project, rel releases.Release) string {
+	if err := s.rels.StartBuild(p, rel, s.relMtime(ctx, p, rel.Tx)); err != nil {
+		return "version-sin-archivos"
 	}
-	return time.Unix(0, 0).UTC()
+	return "version-publicada"
 }
 
 // ---------- lista ----------
@@ -314,8 +320,7 @@ func (s *Server) relCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	code := "version-creada"
 	if publish {
-		code = "version-publicada"
-		_ = s.rels.StartBuild(ref.Project, rel, s.relMtime(ctx, ref.Project, rel.Tx))
+		code = s.relBuildPublished(ctx, ref.Project, rel)
 		s.announceOnPublish(w, r, ref, u, rel)
 	}
 	s.setFlash(w, code)
@@ -488,9 +493,24 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			s.relRender(w, r, ref, &u, keptText(why), http.StatusConflict, &typed)
 			return
 		}
-		_, err = s.rels.Update(r.Context(), ref.Project, trunkActor(u), tag, title, notes, pre)
-		if err == nil && typed.SeenLatest != "" && typed.Latest != (typed.SeenLatest == "1") {
+		mark := typed.SeenLatest != "" && typed.Latest != (typed.SeenLatest == "1")
+		if mark { // si la marca no va a entrar, tampoco se guarda lo demás
+			err = s.rels.CheckLatest(r.Context(), ref.Project, tag, typed.Latest, pre)
+		}
+		if err == nil {
+			_, err = s.rels.Update(r.Context(), ref.Project, trunkActor(u), tag, title, notes, pre)
+		}
+		if err == nil && mark {
 			_, err = s.rels.SetLatest(r.Context(), ref.Project, trunkActor(u), tag, typed.Latest)
+			if err != nil && (title != nil || notes != nil || pre != nil) { // lo demás ya está escrito: no se dice que no se guardó
+				why := err.Error()
+				if !releases.IsUserError(err) {
+					why = ownFault(r.Context(), "Es un fallo nuestro.", err)
+				}
+				s.avisoSet(w, "aviso", "Se guardaron los otros cambios, pero no la marca de «la última»: "+why)
+				http.Redirect(w, r, ref.Base()+"/versiones/"+tag, http.StatusSeeOther)
+				return
+			}
 		}
 	}
 	if err != nil {
@@ -526,6 +546,20 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	http.Redirect(w, r, ref.Base()+"/versiones/"+tag, http.StatusSeeOther)
 }
 
+// relActionFail contesta a una acción sobre una versión que no salió: el motivo si es para quien pide, «no encontrado» solo si
+// la versión no existe y, si no, que el fallo es nuestro.
+func (s *Server) relActionFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, head string, err error) {
+	switch {
+	case releases.IsUserError(err):
+		s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, releases.ErrNotFound):
+		s.notFound(w, r)
+	default:
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, head, err.Error())
+	}
+}
+
 func (s *Server) relPublish(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	tag := r.PathValue("tag")
@@ -534,27 +568,19 @@ func (s *Server) relPublish(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	rel, err := s.rels.Publish(ctx, ref.Project, convProject(ref), trunkActor(u), tag)
 	if err != nil {
-		if releases.IsUserError(err) {
-			s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-		s.notFound(w, r)
+		s.relActionFail(w, r, ref, u, "No pudimos publicar la versión", err)
 		return
 	}
-	_ = s.rels.StartBuild(ref.Project, rel, s.relMtime(ctx, ref.Project, rel.Tx))
+	code := s.relBuildPublished(ctx, ref.Project, rel)
 	s.announceOnPublish(w, r, ref, u, rel)
 	s.closeMilestoneOnPublish(w, r, ref, u, rel)
-	s.setFlash(w, "version-publicada")
+	s.setFlash(w, code)
 	http.Redirect(w, r, ref.Base()+"/versiones/"+tag, http.StatusSeeOther)
 }
 
 func (s *Server) relDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if err := s.rels.DeleteDraft(r.Context(), ref.Project, trunkActor(u), r.PathValue("tag")); err != nil {
-		if releases.IsUserError(err) {
-			s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-		s.notFound(w, r)
+		s.relActionFail(w, r, ref, u, "No pudimos borrar el borrador", err)
 		return
 	}
 	s.setFlash(w, "version-borrada")

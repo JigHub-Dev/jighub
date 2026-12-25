@@ -47,4 +47,11 @@ func TestListaDePropuestasPasaDeCien(t *testing.T) {
 	if len(seen) != total {
 		t.Fatalf("salieron %d de %d", len(seen), total)
 	}
+	// El cursor que cae más allá de la primera tanda sigue justo donde quedó.
+	url = "/api/v1/projects/acme/abierto/proposals?limit=100"
+	_, obj, _, _ := f.get(url, "")
+	_, obj, arr, _ := f.get(url+"&cursor="+obj["next_cursor"].(string), "")
+	if len(arr) != 1 || arr[0].(map[string]any)["number"].(float64) != 1 || obj["next_cursor"] != nil {
+		t.Fatalf("segunda página: %v %v", arr, obj)
+	}
 }

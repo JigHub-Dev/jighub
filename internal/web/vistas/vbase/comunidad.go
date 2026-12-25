@@ -86,7 +86,6 @@ type SocialVM struct {
 type PresentationVM struct {
 	ProjectSettingsVM
 	Topics string
-	Public bool
 	// La portada que se ve en el inicio: CoverSrc vacío es la generada.
 	CoverSrc, CoverFrom string
 	CoverUploaded       bool

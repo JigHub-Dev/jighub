@@ -25,6 +25,14 @@ type apiJig struct {
 	landErr error
 }
 
+// conReglas es un `[scan]` que jig no pudo leer: hay reglas y jighub frena todo (reglaclaves).
+var conReglas = map[string]any{"error": "jig.toml: [scan] no se entiende"}
+
+func (apiJig) ProjectInfo(context.Context, string) (jigd.Info, error) {
+	raw, err := json.Marshal(conReglas)
+	return jigd.Info{Scan: raw}, err
+}
+
 func (apiJig) ReadFile(context.Context, string, uint64, string, int64) ([]byte, jigd.CatInfo, error) {
 	return nil, jigd.CatInfo{}, &jigd.Error{Op: "cat", Code: "NotFound", Message: "no existe"}
 }

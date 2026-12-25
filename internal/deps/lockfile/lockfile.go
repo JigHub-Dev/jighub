@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"jighub/internal/ajeno"
@@ -131,6 +133,17 @@ var ignoredDirs = map[string]bool{
 	".venv": true, "venv": true, "site-packages": true, "__pycache__": true,
 	".gradle": true, ".m2": true, "testdata": true,
 }
+
+// IgnoredPattern casa las rutas que Ignored rechaza. Vale para PostgreSQL (`~`) y para regexp: con él una consulta las quita
+// antes de su LIMIT.
+var IgnoredPattern = func() string {
+	names := make([]string, 0, len(ignoredDirs))
+	for dir := range ignoredDirs {
+		names = append(names, regexp.QuoteMeta(dir))
+	}
+	slices.Sort(names)
+	return `(^|/)(` + strings.Join(names, "|") + `)/`
+}()
 
 // Ignored dice si la ruta está en una carpeta que no es del proyecto (copias de terceros, datos de prueba).
 func Ignored(path string) bool {

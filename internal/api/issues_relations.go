@@ -158,6 +158,58 @@ func (in issueIn) touchesRelations() bool {
 	return in.SubIssuesOrder != nil || in.Parent != nil || in.SubIssues != nil || in.BlockedBy != nil || in.Blocking != nil || in.AddBlockedBy != nil || in.RemoveBlockedBy != nil
 }
 
+// checkRelations mira, antes de que el PATCH escriba nada, que las relaciones que pide entren.
+func (a *API) checkRelations(w http.ResponseWriter, ctx context.Context, cp conv.Project, n int, in issueIn) bool {
+	svc := a.iss.Issues
+	rel, err := svc.Relations(ctx, cp, n)
+	check := func(e error) {
+		if err == nil {
+			err = e
+		}
+	}
+	numbers := func(refs []issues.Ref) map[int]bool {
+		m := map[int]bool{}
+		for _, r := range refs {
+			m[r.Number] = true
+		}
+		return m
+	}
+	list := func(p *[]int) []int {
+		if p == nil {
+			return nil
+		}
+		return *p
+	}
+	if err == nil && in.Parent != nil && *in.Parent > 0 && (rel.Parent == nil || rel.Parent.Number != *in.Parent) {
+		check(svc.CheckParent(ctx, cp, n, *in.Parent))
+	}
+	kids, blockers, blocked := numbers(rel.Children), numbers(rel.BlockedBy), numbers(rel.Blocking)
+	for _, x := range list(in.SubIssues) {
+		if err == nil && !kids[x] {
+			check(svc.CheckParent(ctx, cp, x, n))
+		}
+	}
+	by := toSet(append(append([]int{}, list(in.BlockedBy)...), list(in.AddBlockedBy)...))
+	for x := range by {
+		if err == nil && !blockers[x] {
+			check(svc.CheckBlock(ctx, cp, n, x))
+		}
+	}
+	for _, x := range list(in.Blocking) {
+		if by[x] {
+			check(issues.ErrBlockCycle)
+		}
+		if err == nil && !blocked[x] {
+			check(svc.CheckBlock(ctx, cp, x, n))
+		}
+	}
+	if err != nil {
+		a.failIssue(w, err)
+		return false
+	}
+	return true
+}
+
 // patchRelations aplica los campos de relaciones de un PATCH; false si ya respondió con un error.
 func (a *API) patchRelations(w http.ResponseWriter, ctx context.Context, cp conv.Project, n int, actor conv.Actor, in issueIn) bool {
 	svc := a.iss.Issues

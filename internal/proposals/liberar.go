@@ -81,7 +81,7 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 			return err
 		}
 		if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto, o ninguno
-			return nil
+			return fail("La propuesta #%d sigue abierta y el enlace de su proyecto con jig está sin resolver: no se borró nada.", row.Number)
 		}
 		pctx := rls.WithOrg(ctx, p.OrgID)
 		cur, err := s.Get(pctx, p, int(row.Number))

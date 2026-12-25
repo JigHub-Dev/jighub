@@ -27,12 +27,12 @@ func init() {
 
 func (s *Server) exposedView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	vm := vbase.ExposedVM{Page: s.pageFor(w, r, u, "Secretos a la vista", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Secretos a la vista"})}
-	found, err := s.tokens.Exposed(r.Context(), c.Actor)
+	found, truncated, err := s.tokens.Exposed(r.Context(), c.Actor)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus secretos a la vista", err.Error())
 		return
 	}
-	vm.Items = found
+	vm.Items, vm.Truncated = found, truncated
 	noStore(w)
 	s.render(w, r, http.StatusOK, vbase.ExposedPage(vm))
 }

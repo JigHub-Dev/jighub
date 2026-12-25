@@ -305,6 +305,18 @@ func (s *Service) Resolve(ctx context.Context, id uuid.UUID, by store.User, reso
 	default:
 		return store.Report{}, ErrBadInput
 	}
+	var rep store.Report
+	closed := false
+	closeReport := func(ctx context.Context, q store.Querier) error {
+		r, err := q.ResolveReport(ctx, store.ResolveReportParams{ID: id, State: state, Resolution: resolution, ResolutionNote: clip(strings.TrimSpace(note), 1000), ResolvedBy: &by.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return userError("ese reporte ya estaba resuelto")
+		}
+		if err == nil {
+			rep, closed = r, true
+		}
+		return err
+	}
 	if step := map[string]string{ResWarned: StepWarn, ResLimit: StepLimit, ResBlock: StepBlock}[resolution]; step != "" {
 		// Primero la sanción: si no se puede aplicar (por ejemplo, el proyecto no usa ese paso), el reporte sigue abierto.
 		open, err := s.q.GetReport(ctx, id)
@@ -322,18 +334,17 @@ func (s *Service) Resolve(ctx context.Context, id uuid.UUID, by store.User, reso
 				if strings.TrimSpace(note) == "" {
 					note = "Motivo del reporte: " + ReasonLabel(open.Reason) + "."
 				}
-				if _, err := s.Sanction(ctx, SanctionInput{ProjectID: *open.ProjectID, By: by, Target: target, Level: step, Duration: d, Note: note, ReportID: &open.ID}); err != nil {
+				// El reporte se cierra en la misma transacción: si otra persona lo cerró antes, no queda una segunda sanción.
+				if _, err := s.Sanction(ctx, SanctionInput{ProjectID: *open.ProjectID, By: by, Target: target, Level: step, Duration: d, Note: note, ReportID: &open.ID, inTx: closeReport}); err != nil {
 					return store.Report{}, err
 				}
 			}
 		}
 	}
-	rep, err := s.q.ResolveReport(ctx, store.ResolveReportParams{ID: id, State: state, Resolution: resolution, ResolutionNote: clip(strings.TrimSpace(note), 1000), ResolvedBy: &by.ID})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return store.Report{}, userError("ese reporte ya estaba resuelto")
+	if !closed {
+		if err := closeReport(ctx, s.q); err != nil {
+			return store.Report{}, err
 		}
-		return store.Report{}, err
 	}
 	if s.events.ReportClosed != nil && rep.ProjectID != nil {
 		s.events.ReportClosed(ctx, rep)

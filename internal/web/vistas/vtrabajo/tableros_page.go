@@ -47,7 +47,7 @@ type BoardVM struct {
 	Items  []boards.Item // los que pasan el filtro, ya ordenados
 	Total  int
 	Closed int
-	Capped bool
+	Rest   int // filas de la tabla que aún no se pintan
 
 	Cols    []ColDef // visibles, en orden
 	AllCols []ColDef // todas las posibles, para el selector de columnas
@@ -60,7 +60,7 @@ type BoardVM struct {
 
 	// Cronograma: el avance por iteración, la línea de tiempo, los ítems por fecha y sin ella (topados) y los hitos.
 	Road       []RoadRow
-	More       string // «Mostrar más» del cronograma; vacío en el máximo
+	More       string // «Mostrar más» de la tabla y del cronograma
 	TL         boards.Timeline
 	Slots      []boards.Slot
 	Clashes    int // ítems cuyas fechas contradicen una dependencia

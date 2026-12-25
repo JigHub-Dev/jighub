@@ -197,12 +197,13 @@ func (s *Service) planAt(ctx context.Context, p store.Project, pr Proposal, at u
 			}
 			if c.Op == "rename" && it.action == actWrite {
 				_, _, there, err := s.readHolding(ctx, loaded+len(cur), p.JigdProject, tip, c.Path)
-				var busy *tope.MemoryError
-				if errors.As(err, &busy) { // lo demás se ignora; sin sitio no se sigue
-					return mergePlan{}, 0, err
-				}
-				if err == nil && there {
+				// Solo se escribe si consta que el destino está libre. Uno que pesa más de lo que se lee, existe.
+				var big *jigd.ContentTooLarge
+				switch {
+				case there || errors.As(err, &big):
 					it.action, it.why = actClash, "el destino del renombre ya existe en el tronco"
+				case err != nil && refused[c.Path] == "": // si la ruta ya está rechazada, abajo se dice por qué
+					return mergePlan{}, 0, err
 				}
 			}
 		}

@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
 )
@@ -62,10 +63,7 @@ func (m *mutFixture) project(t *testing.T, slug string) store.Project {
 
 func (m *mutFixture) audited(t *testing.T, action, resource string) bool {
 	t.Helper()
-	rows, err := m.q.ListAuditForOrg(context.Background(), store.ListAuditForOrgParams{OrgID: &m.org.ID, ID: 1 << 60, Limit: 200})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := dbtest.Auditoria(t, m.q, &m.org.ID, nil)
 	for _, r := range rows {
 		if r.Action == action && r.ResourceID == resource {
 			return true
@@ -354,4 +352,18 @@ func tokensIn(owner store.User, project uuid.UUID, perms ...authz.Action) tokens
 		in.ProjectIDs = []uuid.UUID{project}
 	}
 	return in
+}
+
+// Un nombre que no vale se rechaza antes de tocar las secciones que vienen en la misma petición.
+func TestCambiarProyectoNombreMaloNoTocaSecciones(t *testing.T) {
+	m := withAccounts(t)
+	const url = "/api/v1/projects/acme/cerrado"
+	tok := m.token(t, m.ana, m.ana, authz.ProjectSettings, authz.ProjectRead)
+	if code, obj, _ := m.send("PATCH", url, tok, `{"name":" ","sections":{"wiki":false}}`); code != 400 {
+		t.Fatalf("nombre vacío: %d %v", code, obj)
+	}
+	p, err := m.q.GetProjectByID(context.Background(), m.priv.ID)
+	if err != nil || p.WikiOff {
+		t.Fatalf("las secciones no cambian: %v %v", p.WikiOff, err)
+	}
 }

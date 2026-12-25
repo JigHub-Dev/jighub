@@ -222,6 +222,12 @@ func (p *peticion) entrar() error {
 	sinPerfil := ""
 	if err != nil {
 		if !p.marcas["con-token"] || !faltaLeerPerfil(err) {
+			if s.Clase == claseDispositivo { // no se va a guardar: que no quede abierta
+				p.ocultos.anota(s.Token, s.Refresco)
+				if p.revocar(s) != nil {
+					p.di("La sesión recién aprobada no se pudo cerrar en %s: ciérrala en Ajustes, Máquinas.", s.Servidor)
+				}
+			}
 			return err
 		}
 		sinPerfil = err.Error()

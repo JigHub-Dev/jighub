@@ -30,15 +30,18 @@ func slugsDe(t *testing.T, e *env, q community.ExploreQuery) []string {
 
 func TestExploreFiltersByFacetsGreenAndAgents(t *testing.T) {
 	e := newEnv(t)
-	mk := func(slug string, listed bool, topics ...string) store.Project {
-		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: "public"})
+	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET visibility = 'private' WHERE id = $1`, e.proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(slug, vis string, topics ...string) store.Project {
+		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: vis})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if topics == nil {
 			topics = []string{}
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d " + slug, Topics: topics, Listed: listed, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d " + slug, Topics: topics, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -48,11 +51,11 @@ func TestExploreFiltersByFacetsGreenAndAgents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	vivo := mk("vivo", true, "cli")    // Go + TypeScript, MIT, en verde, con un agente hoy
-	oxido := mk("oxido", true, "cli")  // Rust, licencia cambiada, en rojo, sin lands de hoy
-	liso := mk("liso", true)           // Go, sin licencia, sin corridas ni lands
-	pendiente := mk("pendiente", true) // sin facetas calculadas
-	privado := mk("reservado", false)  // Go + MIT pero no pidió aparecer
+	vivo := mk("vivo", "public", "cli")    // Go + TypeScript, MIT, en verde, con un agente hoy
+	oxido := mk("oxido", "public", "cli")  // Rust, licencia cambiada, en rojo, sin lands de hoy
+	liso := mk("liso", "public")           // Go, sin licencia, sin corridas ni lands
+	pendiente := mk("pendiente", "public") // sin facetas calculadas
+	privado := mk("reservado", "private")  // Go + MIT pero privado
 	facets(vivo, "MIT", "Go", "TypeScript")
 	facets(oxido, community.LicenseOther, "Rust")
 	facets(liso, "", "Go")
@@ -71,7 +74,7 @@ func TestExploreFiltersByFacetsGreenAndAgents(t *testing.T) {
 		q    community.ExploreQuery
 		want []string
 	}{
-		{"sin filtros: solo los listados", community.ExploreQuery{}, []string{"liso", "oxido", "pendiente", "vivo"}},
+		{"sin filtros: solo los públicos", community.ExploreQuery{}, []string{"liso", "oxido", "pendiente", "vivo"}},
 		{"lenguaje Go", community.ExploreQuery{Language: "Go"}, []string{"liso", "vivo"}},
 		{"lenguaje secundario", community.ExploreQuery{Language: "TypeScript"}, []string{"vivo"}},
 		{"lenguaje que nadie usa", community.ExploreQuery{Language: "Zig"}, []string{}},
@@ -100,24 +103,24 @@ func TestExploreFiltersByFacetsGreenAndAgents(t *testing.T) {
 	}
 }
 
-func TestFacetOptionsCountListedProjects(t *testing.T) {
+func TestFacetOptionsCountPublicProjects(t *testing.T) {
 	e := newEnv(t)
-	mk := func(slug string, listed bool, topic string, license string, langs ...string) {
-		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: "public"})
+	mk := func(slug, vis, topic, license string, langs ...string) {
+		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: vis})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d", Topics: []string{topic}, Listed: listed, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d", Topics: []string{topic}, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.q.UpsertProjectFacets(e.ctx, store.UpsertProjectFacetsParams{ProjectID: p.ID, Tip: 1, Languages: langs, License: license}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mk("a", true, "uno", "MIT", "Go", "TypeScript")
-	mk("b", true, "uno", "MIT", "Go")
-	mk("c", true, "dos", "", "Rust")
-	mk("d", false, "uno", "Apache-2.0", "Go") // no listado: no cuenta
+	mk("a", "public", "uno", "MIT", "Go", "TypeScript")
+	mk("b", "public", "uno", "MIT", "Go")
+	mk("c", "public", "dos", "", "Rust")
+	mk("d", "private", "uno", "Apache-2.0", "Go") // privado: no cuenta
 
 	all, err := e.svc.FacetOptions(e.ctx, "")
 	if err != nil {

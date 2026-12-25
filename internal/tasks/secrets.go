@@ -244,13 +244,15 @@ func (s *Secrets) For(ctx context.Context, del Delivery) (map[string]string, err
 			return nil, &MissingSecretError{Name: name}
 		}
 	}
-	// Sin línea de auditoría no se entrega.
-	org := p.OrgID
-	if err := audit.Write(ctx, s.q, audit.Event{OrgID: &org, ActorKind: "system", Action: audit.TaskSecretsDelivered, ResourceKind: "task_run",
-		ResourceID: del.RunID.String(), IP: del.IP, Detail: map[string]any{"project": p.Slug, "task": d.Name, "runner": del.RunnerID.String(), "secrets": d.Secrets}}); err != nil {
-		return nil, err
-	}
 	return out, nil
+}
+
+// deliveredEvent es la línea de auditoría de una entrega; la escribe quien entrega (keepDelivered).
+func deliveredEvent(del Delivery) audit.Event {
+	org := del.Project.OrgID
+	return audit.Event{OrgID: &org, ActorKind: "system", Action: audit.TaskSecretsDelivered, ResourceKind: "task_run",
+		ResourceID: del.RunID.String(), IP: del.IP, Detail: map[string]any{"project": del.Project.Slug, "task": del.Task.Name,
+			"runner": del.RunnerID.String(), "secrets": del.Task.Secrets}}
 }
 
 // deliveredAAD ata lo entregado a su ejecución.

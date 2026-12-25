@@ -203,6 +203,13 @@ func (s *Service) scan(ctx context.Context, proj store.Project, p conv.Project, 
 	if idx <= from {
 		return nil
 	}
+	// El índice guarda antes los más nuevos y luego rellena lo que falta: indexed es hasta dónde no le queda nada.
+	var indexed int64
+	if state, err := s.q.GetIndexState(ctx, p.ID); err == nil {
+		indexed = state.IndexedTip
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	for from < idx {
 		rows, err := s.q.TrunkRange(ctx, store.TrunkRangeParams{ProjectID: p.ID, Tx: from, Tx_2: idx, Limit: 200})
 		if err != nil {
@@ -211,7 +218,12 @@ func (s *Service) scan(ctx context.Context, proj store.Project, p conv.Project, 
 		if len(rows) == 0 {
 			break
 		}
+		gap := false
 		for _, r := range rows {
+			// Un salto por encima de indexed es un hueco que todavía se está rellenando: no se pasa de largo.
+			if gap = r.Tx > max(from, indexed)+1; gap {
+				break
+			}
 			if err := s.scanLand(ctx, proj, p, r, when); errors.Is(err, errSinDecidir) {
 				return s.q.SetIssueScanState(ctx, store.SetIssueScanStateParams{ProjectID: p.ID, ScannedTx: from})
 			} else if err != nil {
@@ -222,8 +234,10 @@ func (s *Service) scan(ctx context.Context, proj store.Project, p conv.Project, 
 		if err := s.q.SetIssueScanState(ctx, store.SetIssueScanStateParams{ProjectID: p.ID, ScannedTx: from}); err != nil {
 			return err
 		}
+		if gap {
+			break
+		}
 	}
-	// El índice puede tener huecos (se rellena de a tandas): se avanza hasta lo que ya está contiguo.
 	return nil
 }
 
@@ -233,7 +247,12 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 	}
 	text := r.Motive
 	if r.HasNotes && s.Notes != nil {
-		text += "\n\n" + s.Notes(ctx, proj.JigdProject, uint64(r.Tx))
+		notes, err := s.Notes(ctx, proj.JigdProject, uint64(r.Tx))
+		if err != nil { // pueden traer un `fixes`: el escaneo se queda aquí, como con una aprobación sin decidir, y vuelve
+			slog.Warn("issues: no se pudieron leer las notas de un cambio", "proyecto", p.Slug, "tx", r.Tx, "error", err)
+			return errSinDecidir
+		}
+		text += "\n\n" + notes
 	}
 	confirmed, fromJighub, err := s.marked(ctx, proj, r)
 	if err != nil {
@@ -476,8 +495,14 @@ func (s *Service) closePending(ctx context.Context, p conv.Project, green uint64
 			}
 			switch {
 			case err == nil:
-			case errors.Is(err, ErrState), errors.Is(err, ErrNotFound): // ya estaba cerrado por otra razón, o el issue desapareció
+			case errors.Is(err, ErrState), errors.Is(err, ErrNotFound): // ya estaba cerrado, o el issue desapareció
 				state = "skipped"
+				// Cerrado por este mismo land: una pasada anterior lo cerró y falló después. El enlace cuenta, y revertirlo lo reabre.
+				if i, gerr := s.Get(ctx, target, number); gerr == nil && i.ClosedByLand(p.ID, uint64(l.Tx)) {
+					state = "closed"
+				} else if gerr != nil && !errors.Is(gerr, ErrNotFound) {
+					continue
+				}
 			default:
 				slog.Warn("issues: no se pudo cerrar por land", "issue", l.IssueNumber, "tx", l.Tx, "error", err)
 				continue

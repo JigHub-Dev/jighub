@@ -117,15 +117,8 @@ func parseRangeT(s string) (trunk string, a, b uint64, ok bool) {
 // descargas, edición): `?tronco=v1`, o `v1@12` / `v1@tip` en alguno de refs (el valor de `en=` o el primer tramo de la ruta).
 // "" si no pide ninguno o el tronco no existe.
 func (s *Server) otroTronco(r *http.Request, p store.Project, refs ...string) string {
-	names := []string{r.URL.Query().Get("tronco")}
-	for _, ref := range refs {
-		first, _, _ := strings.Cut(strings.TrimPrefix(ref, "/"), "/")
-		if t, _, _, ok := parseTxRef(first, ""); ok {
-			names = append(names, t)
-		}
-	}
-	for _, name := range names {
-		if name == "" || name == jigd.Principal || !trunkNameRE.MatchString(name) {
+	for _, name := range troncosPedidos(r, refs...) {
+		if !trunkNameRE.MatchString(name) {
 			continue
 		}
 		if _, found, err := s.trunkInfo(r.Context(), p, name); err == nil && found {
@@ -133,6 +126,18 @@ func (s *Server) otroTronco(r *http.Request, p store.Project, refs ...string) st
 		}
 	}
 	return ""
+}
+
+// troncosPedidos son los troncos distintos de principal que nombra una dirección, existan o no.
+func troncosPedidos(r *http.Request, refs ...string) []string {
+	names := []string{r.URL.Query().Get("tronco")}
+	for _, ref := range refs {
+		first, _, _ := strings.Cut(strings.TrimPrefix(ref, "/"), "/")
+		if t, _, _, ok := parseTxRef(first, ""); ok {
+			names = append(names, t)
+		}
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return name == "" || name == jigd.Principal })
 }
 
 // ---------- enlaces ----------
@@ -697,6 +702,10 @@ func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref vbase.Project
 			} else {
 				http.Redirect(w, r, l.File(rel), http.StatusSeeOther)
 			}
+			return
+		}
+		if !jigAbsent(err) {
+			s.jigdFail(w, r, err)
 			return
 		}
 		rel = vcodigo.ParentDir(rel) // si la ruta no existía en ese @N se sube hasta una carpeta que sí

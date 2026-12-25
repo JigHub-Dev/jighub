@@ -113,14 +113,19 @@ func (s *Service) MilestoneProposals(ctx context.Context, p conv.Project, id uui
 
 // moveOpenProposals pasa las propuestas abiertas de un hito que se cierra al mismo destino que sus issues.
 func (s *Service) moveOpenProposals(ctx context.Context, p conv.Project, actor conv.Actor, from uuid.UUID, to *uuid.UUID) error {
-	open, err := s.q.OpenMilestoneProposals(ctx, store.OpenMilestoneProposalsParams{ProjectID: p.ID, MilestoneID: from, MaxRows: MaxMilestoneOrder})
-	if err != nil {
-		return err
-	}
-	for _, n := range open {
-		if err := s.SetProposalMilestone(ctx, p, int(n), actor, to); err != nil {
+	// De a tandas hasta vaciarlo: cada una que pasa deja de salir en la siguiente (to nunca es from).
+	for {
+		open, err := s.q.OpenMilestoneProposals(ctx, store.OpenMilestoneProposalsParams{ProjectID: p.ID, MilestoneID: from, MaxRows: MaxMilestoneOrder})
+		if err != nil {
 			return err
 		}
+		for _, n := range open {
+			if err := s.SetProposalMilestone(ctx, p, int(n), actor, to); err != nil {
+				return err
+			}
+		}
+		if len(open) < MaxMilestoneOrder {
+			return nil
+		}
 	}
-	return nil
 }

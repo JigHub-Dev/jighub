@@ -317,9 +317,6 @@ func (a Alert) State() string {
 	return Open
 }
 
-// Grave dice si es crítico o alto.
-func (a Alert) Grave() bool { return severityRank(a.Severity) >= severityRank("high") }
-
 func severityRank(s string) int {
 	switch s {
 	case "critical":

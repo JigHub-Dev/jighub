@@ -26,7 +26,7 @@ func adminResetTwoFactor(ctx context.Context, cfg config.Config, pool *pgxpool.P
 	if err != nil {
 		return fmt.Errorf("no existe la cuenta @%s", handle)
 	}
-	master, err := secretbox.LoadMasterKey(cfg.SecretKey, cfg.DataDir)
+	master, err := secretbox.LoadExistingMasterKey(cfg.SecretKey, cfg.DataDir)
 	if err != nil {
 		return err
 	}

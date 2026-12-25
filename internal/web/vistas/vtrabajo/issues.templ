@@ -2,6 +2,7 @@ package vtrabajo
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -671,12 +672,12 @@ templ IssueNewView(vm IssueNewVM) {
 						<div class="en-linea">
 							<div class="campo">
 								<label for="iss-asignado">Asignar a</label>
-								<select class="entrada" id="iss-asignado" name="asignado">
-									<option value="">Sin asignar</option>
+								<select class="entrada" id="iss-asignado" name="asignado" multiple size="5" aria-describedby="iss-asignado-ayuda">
 									for _, p := range vm.People {
-										<option value={ p.Name } selected?={ p.Name == vm.Assignee }>{ assigneeOption(p) }</option>
+										<option value={ p.Name } selected?={ slices.Contains(vm.Assignees, p.Name) }>{ assigneeOption(p) }</option>
 									}
 								</select>
+								<p class="campo-ayuda" id="iss-asignado-ayuda">Se pueden marcar varios (⌘ o Ctrl al pulsar). Sin ninguno marcado, queda sin asignar.</p>
 							</div>
 							if len(vm.Types) > 0 {
 								<div class="campo">

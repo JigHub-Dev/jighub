@@ -10,6 +10,7 @@ package boards
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,7 @@ var (
 	ErrNumber       = errors.New("escribe un número, por ejemplo 3 o 2,5")
 	ErrValue        = errors.New("ese valor no sirve para este campo")
 	ErrView         = errors.New("esa vista no existe")
+	ErrLastView     = errors.New("el tablero necesita al menos una vista")
 	ErrViewName     = errors.New("el nombre de la vista debe tener entre 1 y 40 caracteres")
 	ErrMyViewLimit  = errors.New("llegaste al máximo de vistas propias (" + strconv.Itoa(MaxMyViews) + " por tablero y " + strconv.Itoa(MaxMyViewsOrg) + " en la organización): borra alguna")
 	ErrViewTooBig   = errors.New("la vista guarda demasiado: acorta el filtro o elige menos columnas")
@@ -95,10 +97,14 @@ func New(pool *pgxpool.Pool, q store.Querier, iss *issues.Service, lab *labels.S
 // @verde) o se asigna, sus ítems aplican las reglas de su tablero.
 func (s *Service) Hook() {
 	s.issues.OnState = func(ctx context.Context, projectID uuid.UUID, number int, state string) {
-		_ = s.OnIssueState(ctx, projectID, number, state)
+		if err := s.OnIssueState(ctx, projectID, number, state); err != nil {
+			slog.WarnContext(ctx, "tableros: no se aplicó la regla de estado", "proyecto", projectID, "issue", number, "error", err)
+		}
 	}
 	s.issues.OnAssigned = func(ctx context.Context, projectID uuid.UUID, number int) {
-		_ = s.OnIssueAssigned(ctx, projectID, number)
+		if err := s.OnIssueAssigned(ctx, projectID, number); err != nil {
+			slog.WarnContext(ctx, "tableros: no se aplicó la regla de asignar", "proyecto", projectID, "issue", number, "error", err)
+		}
 	}
 }
 
@@ -304,6 +310,56 @@ func WithSeen(ctx context.Context, title, description string) context.Context {
 
 // Update cambia título, descripción y visibilidad.
 func (s *Service) Update(ctx context.Context, b Board, in BoardInput) (Board, error) {
+	return s.Apply(ctx, b, Patch{Input: &in})
+}
+
+// Patch es lo que cambia de un tablero de una vez; lo que va a nil se queda como está.
+type Patch struct {
+	Closed      *bool
+	Input       *BoardInput // título, descripción y visibilidad
+	ArchiveDays *int
+}
+
+// Apply escribe el cambio en una sola transacción: entra entero o no entra nada. Reabrir va antes que lo demás y cerrar,
+// después, porque un tablero cerrado no se edita.
+func (s *Service) Apply(ctx context.Context, b Board, p Patch) (Board, error) {
+	out := b
+	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		setClosed := func(closed bool) error {
+			r, err := q.SetBoardClosed(ctx, store.SetBoardClosedParams{ID: b.ID, Closed: closed})
+			if err == nil {
+				out = boardOf(r)
+			}
+			return err
+		}
+		if p.Closed != nil && !*p.Closed && out.Closed() {
+			if err := setClosed(false); err != nil {
+				return err
+			}
+		}
+		var err error
+		if p.Input != nil {
+			if out, err = s.update(ctx, q, out, *p.Input); err != nil {
+				return err
+			}
+		}
+		if p.ArchiveDays != nil && *p.ArchiveDays != out.ArchiveAfterDays {
+			if out, err = s.SetArchiveAfter(ctx, out, *p.ArchiveDays); err != nil {
+				return err
+			}
+		}
+		if p.Closed != nil && *p.Closed && !out.Closed() {
+			return setClosed(true)
+		}
+		return nil
+	})
+	if err != nil {
+		return b, err
+	}
+	return out, nil
+}
+
+func (s *Service) update(ctx context.Context, q *store.Queries, b Board, in BoardInput) (Board, error) {
 	if b.Closed() {
 		return b, ErrClosed
 	}
@@ -311,36 +367,31 @@ func (s *Service) Update(ctx context.Context, b Board, in BoardInput) (Board, er
 	if err != nil {
 		return b, err
 	}
-	if err := checkPublic(ctx, s.q, b.OrgID, in.Visibility); err != nil {
+	if err := checkPublic(ctx, q, b.OrgID, in.Visibility); err != nil {
 		return b, err
 	}
-	up := store.UpdateBoardParams{ID: b.ID, Title: in.Title, Description: in.Description, Visibility: in.Visibility}
-	seen, ok := ctx.Value(seenKey{}).([2]string)
-	if !ok {
-		r, err := s.q.UpdateBoard(ctx, up)
-		return boardOf(r), err
-	}
-	var r store.Board
-	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	if seen, ok := ctx.Value(seenKey{}).([2]string); ok {
 		// Con la fila bloqueada: otra edición no se cuela entre mirar y escribir.
 		if _, err := q.LockBoardRow(ctx, b.ID); err != nil {
-			return err
+			return b, err
 		}
 		now, err := q.GetBoard(ctx, store.GetBoardParams{OrgID: b.OrgID, Number: int32(b.Number)})
 		if err != nil {
-			return err
+			return b, err
 		}
 		// Un formulario devuelve los saltos como CRLF, se hayan guardado como se hayan guardado.
 		lf := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
 		// Mandar lo que ya hay (un doble clic) no es un choque.
 		changed := lf(seen[0]) != lf(now.Title) || lf(seen[1]) != lf(now.Description)
 		if changed && (lf(in.Title) != lf(now.Title) || lf(in.Description) != lf(now.Description)) {
-			return conv.ErrStale
+			return b, conv.ErrStale
 		}
-		r, err = q.UpdateBoard(ctx, up)
-		return err
-	})
-	return boardOf(r), err
+	}
+	r, err := q.UpdateBoard(ctx, store.UpdateBoardParams{ID: b.ID, Title: in.Title, Description: in.Description, Visibility: in.Visibility})
+	if err != nil {
+		return b, err
+	}
+	return boardOf(r), nil
 }
 
 // SetClosed cierra o reabre un tablero. Un tablero cerrado se conserva y se puede leer, pero no cambia.

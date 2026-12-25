@@ -893,7 +893,8 @@ func (s *Service) NotifyReviewRequest(ctx context.Context, sub Subject, userID *
 }
 
 // SyncSourceRefs registra las referencias de un texto que no es un comentario de jighub, como el motivo y las notas
-// de un land que escribió el agente. Es idempotente: reemplaza lo anterior de esa fuente.
+// de un land que escribió el agente. Es idempotente: las citas que siguen en el texto se quedan como estaban (ni se vuelven
+// a avisar ni vuelven a contar en los topes) y las que ya no están se quitan.
 func (s *Service) SyncSourceRefs(ctx context.Context, sub Subject, text string) error {
 	if err := s.subjectOK(sub); err != nil {
 		return err
@@ -903,18 +904,28 @@ func (s *Service) SyncSourceRefs(ctx context.Context, sub Subject, text string) 
 		return err
 	}
 	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
-		if err := q.DeleteRefsOfSource(ctx, store.DeleteRefsOfSourceParams{ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key}); err != nil {
-			return err
-		}
-		had, err := foreignRefsOfSource(ctx, sub)
+		had, err := q.ListRefTargetsOfSource(ctx, store.ListRefTargetsOfSourceParams{ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key})
 		if err != nil {
 			return err
 		}
+		kept, seen := map[refTarget]bool{}, map[refTarget]bool{}
+		for _, h := range had {
+			kept[refTarget{h.TargetProjectID, h.TargetKind, h.TargetKey}] = true
+		}
 		var news []foreignRef
-		if err := s.storeRefs(ctx, q, sub, nil, nil, toks, nil, &news); err != nil {
+		if err := s.storeRefs(ctx, q, sub, nil, nil, toks, kept, seen, &news); err != nil {
 			return err
 		}
-		s.cited(ctx, sub, Actor{}, nil, slices.DeleteFunc(news, func(r foreignRef) bool { return had[r.refTarget] }))
+		for t := range kept {
+			if seen[t] {
+				continue
+			}
+			if err := q.DeleteRefOfSource(ctx, store.DeleteRefOfSourceParams{ProjectID: sub.Project.ID, SourceKind: sub.Kind, SourceKey: sub.Key,
+				TargetProjectID: t.project, TargetKind: t.kind, TargetKey: t.key}); err != nil {
+				return err
+			}
+		}
+		s.cited(ctx, sub, Actor{}, nil, news)
 		return nil
 	})
 }
@@ -970,7 +981,7 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 		return err
 	}
 	var news []foreignRef
-	if err := s.storeRefs(ctx, q, sub, &c.ID, actor.UserID, toks, kept, &news); err != nil {
+	if err := s.storeRefs(ctx, q, sub, &c.ID, actor.UserID, toks, kept, nil, &news); err != nil {
 		return err
 	}
 	s.cited(ctx, sub, actor, &c.ID, news)
@@ -1036,7 +1047,7 @@ func (s *Service) afterWrite(ctx context.Context, q *store.Queries, sub Subject,
 	if len(rest) == 0 {
 		return nil
 	}
-	agents, err := q.KnownAgents(ctx, store.KnownAgentsParams{ProjectID: sub.Project.ID, Column2: rest})
+	agents, err := q.KnownAgentsOfSubject(ctx, store.KnownAgentsOfSubjectParams{ProjectID: sub.Project.ID, Names: rest, SubjectKind: sub.Kind, SubjectKey: sub.Key})
 	if err != nil {
 		return err
 	}
@@ -1112,9 +1123,9 @@ func (s *Service) mayCite(ctx context.Context, q *store.Queries, sub Subject, co
 	return n.Subject < maxForeignRefsSubjectHour && n.Total < maxForeignRefsProjectHour, nil
 }
 
-// storeRefs guarda como referencias cruzadas los `@N`, `#N` y `proyecto@N` que apuntan a algo que existe. kept son las citas a
-// otros proyectos que ese comentario ya tenía, y author, quien lo escribe.
-func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, commentID, author *uuid.UUID, toks []md.Token, kept map[refTarget]bool, news *[]foreignRef) error {
+// storeRefs guarda como referencias cruzadas los `@N`, `#N` y `proyecto@N` que apuntan a algo que existe. kept son las citas
+// que ese texto ya tenía, y author, quien lo escribe. En seen, si no es nil, quedan anotados los destinos que nombra el texto.
+func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, commentID, author *uuid.UUID, toks []md.Token, kept, seen map[refTarget]bool, news *[]foreignRef) error {
 	orgSlug := sub.Project.OrgSlug
 	for _, t := range toks {
 		var kind string
@@ -1173,6 +1184,9 @@ func (s *Service) storeRefs(ctx context.Context, q *store.Queries, sub Subject, 
 				return nil // no existe, o se referencia a sí mismo
 			}
 			to := refTarget{target, k.Name, key}
+			if seen != nil {
+				seen[to] = true
+			}
 			fresh := target != sub.Project.ID && !kept[to]
 			var toOrg uuid.UUID
 			if fresh {

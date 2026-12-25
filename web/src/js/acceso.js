@@ -7,9 +7,17 @@ export const CADA_OCULTA_MS = 30000 // con la pestaña oculta no hay flujo: se p
 
 // Borradores, ediciones a medias y «Recientes» de ese proyecto: llevan sus nombres y su contenido.
 export function olvida(base, almacenes) {
+  // Las claves que no empiezan por la ruta: «Varios archivos» (islands/varios.js) y lo escrito en el diff, que va por cuenta
+  // (islands/comentarios.jsx).
+  const suya = (k) => {
+    if (k.startsWith(`jighub:conserva:${base}/`) || k.startsWith(`jighub:borrador:${base}/`)) return true
+    if (k.startsWith(`jighub:conserva:varios:${base}:`)) return true
+    const resto = k.replace(/^jighub:borrador:diff:[^:]*:[nr]:/, '')
+    return resto !== k && (resto.startsWith(`${base}:`) || resto.startsWith(`${base}/`))
+  }
   for (const a of almacenes) {
     for (const k of Array.from({ length: a.length }, (_, i) => a.key(i))) {
-      if (k.startsWith(`jighub:conserva:${base}/`) || k.startsWith(`jighub:borrador:${base}/`)) a.removeItem(k)
+      if (suya(k)) a.removeItem(k)
       else if (k.startsWith('jighub:recientes:'))
         a.setItem(k, JSON.stringify(JSON.parse(a.getItem(k) || '[]').filter((x) => x.b !== base)))
     }

@@ -353,15 +353,12 @@ func (s *Runs) scheduled(ctx context.Context, p store.Project, d Definition, tip
 // releases lanza las tareas de las versiones publicadas hace poco en el tronco principal, con la definición de su @N, que tiene
 // que ser la de la punta (tip): publicar una versión sobre un @N viejo no resucita una definición anterior.
 func (s *Runs) releases(ctx context.Context, p store.Project, now time.Time, tip Defs) error {
-	rows, err := s.q.ListReleaseHeads(ctx, store.ListReleaseHeadsParams{ProjectID: p.ID, Column2: false}) // sin las notas: no hacen falta
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
+	rows, err := s.q.ListReleasesPublishedSince(ctx, store.ListReleasesPublishedSinceParams{ProjectID: p.ID, Since: stamp(now.Add(-releaseWindow))})
 	if err != nil {
 		return err
 	}
 	for _, rel := range rows {
-		if !rel.PublishedAt.Valid || now.Sub(rel.PublishedAt.Time) > releaseWindow || rel.Tx <= 0 || rel.Trunk != "" && rel.Trunk != "principal" {
+		if rel.Tx <= 0 || rel.Trunk != "" && rel.Trunk != "principal" {
 			continue
 		}
 		defs, err := Load(ctx, s.Jig, p.JigdProject, uint64(rel.Tx))

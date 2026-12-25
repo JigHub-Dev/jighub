@@ -14,7 +14,7 @@ import (
 // Lo que caduca de una conexión SSO: el secreto del cliente OIDC, los certificados del proveedor SAML y el del SP. Se ve en
 // Seguridad y por la API; el aviso a las dueñas lo manda internal/caducidad.
 
-// SSOExpiryNotice es con cuánta antelación se avisa. La consulta de internal/caducidad usa el mismo plazo.
+// SSOExpiryNotice es con cuánta antelación se avisa: en Seguridad y, por internal/caducidad, en el aviso.
 const SSOExpiryNotice = 30 * 24 * time.Hour
 
 const (

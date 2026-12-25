@@ -35,14 +35,17 @@ type pendingNotes struct {
 	Tx      int64
 }
 
-// RefreshNotes guarda las notas de los cambios que las tienen y aún no están, los más nuevos primero. Dice cuántos miró.
+// RefreshNotes guarda las notas de los cambios que las tienen y aún no están. La pasada se reparte entre los proyectos, de cada
+// uno los más nuevos primero: lo que a uno le falte no deja sin sitio a los demás. Dice cuántos miró.
 func RefreshNotes(ctx context.Context, pool *pgxpool.Pool, jd Shower) (int, error) {
 	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	// Un proyecto en duda o desenlazado no se mira: su nombre de jig puede ser hoy otro.
-	rows, err := pool.Query(ctx, `SELECT i.project_id, p.jigd_project, i.tx FROM trunk_index i JOIN projects p ON p.id = i.project_id
+	rows, err := pool.Query(ctx, `SELECT project_id, jigd_project, tx FROM (
+		SELECT i.project_id, p.jigd_project, i.tx, row_number() OVER (PARTITION BY i.project_id ORDER BY i.tx DESC) AS turno
+		FROM trunk_index i JOIN projects p ON p.id = i.project_id
 		WHERE i.has_notes AND p.jigd_doubt_ms IS NULL AND p.jigd_unlinked_name IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM trunk_notes n WHERE n.project_id = i.project_id AND n.tx = i.tx)
-		ORDER BY i.tx DESC LIMIT $1`, notesBatch)
+		) pendientes ORDER BY turno, tx DESC LIMIT $1`, notesBatch)
 	if err != nil {
 		return 0, err
 	}

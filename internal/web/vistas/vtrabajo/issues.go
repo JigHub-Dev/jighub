@@ -76,10 +76,10 @@ type IssueNewVM struct {
 	Picked        map[uuid.UUID]bool
 	Milestones    []issues.Milestone
 	People        []issues.Candidate
-	From          string // comentario del que parte: viaja por el selector de plantillas en lugar de su cita
-	CopyOf        int    // issue que se copia (`?copia=`): también viaja en lugar de su texto
-	Assignee      string // asignado preseleccionado
-	Milestone     string // hito preseleccionado
+	From          string   // comentario del que parte: viaja por el selector de plantillas en lugar de su cita
+	CopyOf        int      // issue que se copia (`?copia=`): también viaja en lugar de su texto
+	Assignees     []string // asignados preseleccionados
+	Milestone     string   // hito preseleccionado
 	Types         []issues.Type
 	TypeName      string // tipo preseleccionado
 	Base          string

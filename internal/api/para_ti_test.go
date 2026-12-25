@@ -37,7 +37,7 @@ func TestAPIProyectosParaTi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(`UPDATE projects SET topics = ARRAY['agentes'], listed = true WHERE id = ANY($1)`, []uuid.UUID{f.pub.ID, away.ID})
+	exec(`UPDATE projects SET topics = ARRAY['agentes'] WHERE id = ANY($1)`, []uuid.UUID{f.pub.ID, away.ID})
 	exec(`INSERT INTO topic_follows (user_id, topic) VALUES ($1, 'agentes')`, f.beto.ID)
 	code, obj, rows, _ := f.get("/api/v1/explore/for-you", beto)
 	if code != http.StatusOK || len(rows) != 1 {

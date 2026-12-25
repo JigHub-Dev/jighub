@@ -1171,6 +1171,9 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 		case crear < 0 && len(d.inf.Orgs) > 0 && len(d.inf.Orgs) < maxOrgsMiradas:
 			d.aviso("carpeta", s.base, "Se crearía "+donde+", pero no estás en la organización "+linea(org)+" (o tu token no la ve).",
 				terminalid.Nombre+" subir "+x+" --dueno OTRA-ORGANIZACION")
+		case crear < 0 || d.inf.Orgs[crear].Crear == nil:
+			d.aviso("carpeta", s.base, "Todavía no está en jighub: se crearía "+donde+" con la rama "+linea(repo.rama)+
+				" y cabe, pero no se comprobó que puedas crear proyectos en "+linea(org)+".", subir)
 		default:
 			d.bien("carpeta", s.base, "Todavía no está en jighub: se crearía "+donde+" con la rama "+linea(repo.rama)+" y todo cabe.", subir)
 		}

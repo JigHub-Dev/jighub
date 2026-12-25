@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"jighub/internal/conv"
+	"jighub/internal/dbtest"
 	"jighub/internal/issues"
 	"jighub/internal/store"
 )
@@ -239,7 +240,7 @@ func TestDependenciesBlockedFilterAndUnblockNotice(t *testing.T) {
 	if err := e.svc.Close(ctx, e.cp, 3, ana, issues.Resolved, 0); err != nil {
 		t.Fatal(err)
 	}
-	notes, _ := e.q.ListAgentNotices(ctx, store.ListAgentNoticesParams{ProjectID: e.proj.ID, RecipientAgent: strp("robot"), Limit: 10})
+	notes := dbtest.AvisosDeAgente(t, e.pool, e.proj.ID, "robot")
 	found := false
 	for _, n := range notes {
 		found = found || (n.Kind == "unblocked" && n.SubjectKey == "4")

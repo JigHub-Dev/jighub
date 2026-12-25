@@ -182,9 +182,6 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("%q: error %v, se esperaba que dijera %q", bad, err, want)
 		}
 	}
-	if got := onboarding.Suggest("  Mi Proyecto Ñandú!! "); got != "mi-proyecto-nandu" {
-		t.Errorf("Suggest = %q", got)
-	}
 	if got := onboarding.JigdName(true, "acme", "web"); got != "acme.web" {
 		t.Errorf("nombre en la nube = %q", got)
 	}

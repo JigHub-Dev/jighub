@@ -21,7 +21,7 @@ type Suggestion struct {
 	Reasons []string
 }
 
-// ForYou sugiere proyectos a `user`. Con `only` nil salen los públicos que piden aparecer; si no, los de esa lista. No
+// ForYou sugiere proyectos a `user`. Con `only` nil salen los públicos; si no, los de esa lista. No
 // salen los archivados, los que ya destaca u observa ni los de sus organizaciones.
 func (s *Service) ForYou(ctx context.Context, user uuid.UUID, only []uuid.UUID, limit int) ([]Suggestion, error) {
 	if limit <= 0 || limit > ForYouMax {

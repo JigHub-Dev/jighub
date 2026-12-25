@@ -128,7 +128,7 @@ func TestAlta(t *testing.T) {
 		t.Fatalf("segunda alta: %v", err)
 	}
 	// El alta queda en la auditoría.
-	rows, _ := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 50})
+	rows := dbtest.Auditoria(t, e.q, nil, &e.user.ID)
 	var enabled bool
 	for _, r := range rows {
 		enabled = enabled || r.Action == audit.TOTPEnabled
@@ -188,7 +188,7 @@ func TestCodigosDeRecuperacion(t *testing.T) {
 	if st, _ := e.svc.Status(ctx, e.user.ID); st.RecoveryLeft != 9 {
 		t.Fatalf("quedan %d", st.RecoveryLeft)
 	}
-	rows, _ := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 50})
+	rows := dbtest.Auditoria(t, e.q, nil, &e.user.ID)
 	var used bool
 	for _, r := range rows {
 		used = used || r.Action == audit.RecoveryCodeUsed
@@ -231,7 +231,7 @@ func TestBloqueoPorIntentos(t *testing.T) {
 	if m, err := e.svc.Verify(ctx, e.user, codes[0], "ip"); err != nil || m != twofactor.MethodRecovery {
 		t.Fatalf("el de recuperación sí pasa: %v %v", m, err)
 	}
-	rows, _ := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 50})
+	rows := dbtest.Auditoria(t, e.q, nil, &e.user.ID)
 	var lockedAudit bool
 	for _, r := range rows {
 		lockedAudit = lockedAudit || r.Action == audit.TOTPLocked
@@ -277,7 +277,7 @@ func TestEscalaYTopeDiario(t *testing.T) {
 	if m, err := e.svc.Verify(ctx, e.user, codes[0], "ip"); err != nil || m != twofactor.MethodRecovery {
 		t.Fatalf("la salida sigue abierta: %v %v", m, err)
 	}
-	rows, _ := e.q.ListAuditForActor(ctx, store.ListAuditForActorParams{ActorID: &e.user.ID, ID: 1 << 62, Limit: 100})
+	rows := dbtest.Auditoria(t, e.q, nil, &e.user.ID)
 	n := map[string]int{}
 	for _, r := range rows {
 		n[r.Action]++

@@ -276,6 +276,9 @@ func (c *Client) diffAll(ctx context.Context, project string, tx any, path strin
 		if page.Next == nil {
 			break
 		}
+		if *page.Next <= next {
+			return total, fmt.Errorf("jig: el diff de %v no avanza de página (%d)", tx, *page.Next)
+		}
 		next = *page.Next
 	}
 	total.Shown = len(total.Files)

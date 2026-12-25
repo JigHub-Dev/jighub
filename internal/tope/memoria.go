@@ -113,10 +113,10 @@ func (m *Memory) Max() int64 {
 	return total - total/4
 }
 
-// BudgetFor es el total que se reparte en un servicio con ese límite de memoria y esos procesos hijos: lo que arma el arranque
-// cuando no se fija a mano.
-func BudgetFor(limit, children int64) int64 {
-	m := NewMemory(limit / 100 * 45)
+// BudgetFor es el total que se reparte, si no se fija a mano, en un servicio con ese GOMEMLIMIT (0: sin él), ese límite de
+// memoria y esos procesos hijos. Es la cuenta del arranque: autoBudget y luego SetAside.
+func BudgetFor(goLimit, limit, children int64) int64 {
+	m := NewMemory(budget(goLimit, limit))
 	m.setAside(children, limit)
 	return m.Total()
 }
@@ -584,13 +584,16 @@ func (m *Memory) WriteMetrics(w io.Writer) {
 	fmt.Fprintf(w, "# HELP jighub_heavy_rejected_total Trabajos pesados rechazados por memoria.\n# TYPE jighub_heavy_rejected_total counter\njighub_heavy_rejected_total{reason=\"busy\"} %d\njighub_heavy_rejected_total{reason=\"too_big\"} %d\n", m.busy.Load(), m.tooBig.Load())
 }
 
-// autoBudget calcula el total a partir del límite del proceso: GOMEMLIMIT (ya es un margen bajo el del sistema) o, sin él, el
-// `memory.max` de su cgroup (el MemoryMax de systemd).
-func autoBudget() int64 {
-	if limit := debug.SetMemoryLimit(-1); limit > 0 && limit < math.MaxInt64 {
-		return limit / 10 * 7
-	}
-	if limit := cgroupLimit("/proc/self/cgroup", "/sys/fs/cgroup"); limit > 0 {
+// autoBudget calcula el total a partir de los límites de este proceso.
+func autoBudget() int64 { return budget(debug.SetMemoryLimit(-1), Limit()) }
+
+// budget es el total que sale de GOMEMLIMIT (ya es un margen bajo el del sistema) o, sin él, del `memory.max` del cgroup (el
+// MemoryMax de systemd).
+func budget(goLimit, limit int64) int64 {
+	switch {
+	case goLimit > 0 && goLimit < math.MaxInt64:
+		return goLimit / 10 * 7
+	case limit > 0:
 		return limit / 100 * 45
 	}
 	return defaultBudget

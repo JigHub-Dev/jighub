@@ -55,7 +55,7 @@ Lo que aún no guardaste se queda en ese navegador hasta 7 días, aunque cierres
 
 ## Aplicar un parche
 
-En **Código**, el botón **Aplicar parche** recibe un diff unificado (el de `git diff`, o el que se descarga de un cambio), pegado o como archivo de hasta 4 MiB. **Ver qué cambia** enseña cada archivo como quedaría, y las zonas protegidas que toca, sin escribir nada. Después entra al tronco como un solo cambio o queda como propuesta, con las mismas reglas que cualquier otra escritura: permisos, revisión obligatoria, horarios, zonas protegidas, claves (solo se pregunta por las que el parche trae de nuevo) y, si alguien cambió esos archivos mientras mirabas la vista previa, no se escribe nada.
+En **Código**, el botón **Aplicar parche** recibe un diff unificado (el de `git diff`, o el que se descarga de un cambio), pegado o como archivo de hasta 4 MiB. **Ver qué cambia** enseña cada archivo como quedaría, y las zonas protegidas que toca, sin escribir nada. Después entra al tronco como un solo cambio o queda como propuesta, con las mismas reglas que cualquier otra escritura: permisos, revisión obligatoria, horarios, zonas protegidas, reglas `[scan]` de claves si el proyecto las tiene (solo por las que el parche trae de nuevo) y, si alguien cambió esos archivos mientras mirabas la vista previa, no se escribe nada.
 
 Cada tramo se busca cerca del sitio que dice. Si no encaja, o el parche lleva archivos binarios o una ruta que se sale del proyecto, no se aplica ninguna parte.
 

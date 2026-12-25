@@ -15,6 +15,9 @@ func TestPublicTLS(t *testing.T) {
 		{"https://app.localhost", false, false},
 		{"https://127.0.0.1:8443", false, false},
 		{"https://[::1]:8443", false, false},
+		{"https://LOCALHOST", false, false},
+		{"https://localhost.", false, false},
+		{"https://0.0.0.0:8443", false, false},
 	} {
 		if got := (Config{BaseURL: tc.url, Dev: tc.dev}).PublicTLS(); got != tc.want {
 			t.Errorf("%s (dev %v): %v, se esperaba %v", tc.url, tc.dev, got, tc.want)

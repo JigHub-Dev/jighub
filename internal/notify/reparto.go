@@ -124,6 +124,11 @@ func (h *Hub) fanout(ctx context.Context, ev Event, row store.Event) error {
 	if err := h.deliver(ctx, ev, row); err != nil {
 		failed = append(failed, err)
 	}
+	if ev.Kind == KindRevert {
+		if err := h.countReverted(ctx, ev); err != nil {
+			failed = append(failed, fmt.Errorf("resúmenes: %w", err))
+		}
+	}
 	if err := h.toSink(ctx, row); err != nil {
 		failed = append(failed, fmt.Errorf("webhooks: %w", err))
 	}

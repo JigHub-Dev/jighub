@@ -74,6 +74,11 @@ func TestProyectosASuNombre(t *testing.T) {
 		if n := e.cuenta(t, `SELECT count(*) FROM organizations WHERE slug = $1 AND private`, u.Handle); n != 1 {
 			t.Errorf("%s: crear en privado no abre el espacio", u.Handle)
 		}
+		// Si lo público no llega a crearse, el espacio sigue como estaba.
+		e.cpost(t, "/nuevo", url.Values{"org": {u.Handle}, "nombre": {"reservado-" + u.Handle}, "visibilidad": {"public"}})
+		if n := e.cuenta(t, `SELECT count(*) FROM organizations WHERE slug = $1 AND private`, u.Handle); n != 1 {
+			t.Errorf("%s: un nombre repetido no abre el espacio", u.Handle)
+		}
 		crear("abierto-"+u.Handle, "public")
 		e.cookie = nil
 		if w := e.get(t, "/"+u.Handle+"/abierto-"+u.Handle+"/"); w.Code != http.StatusOK {

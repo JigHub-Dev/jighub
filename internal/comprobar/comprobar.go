@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -56,15 +55,7 @@ const (
 // EsLocal dice si la dirección solo vale desde la propia máquina.
 func EsLocal(base string) bool {
 	u, err := url.Parse(base)
-	if err != nil {
-		return false
-	}
-	h := u.Hostname()
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
+	return err == nil && config.HostLocal(u.Hostname())
 }
 
 // Ajustes mira lo que se contradice o falta en la configuración ya leída.

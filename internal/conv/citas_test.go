@@ -166,3 +166,41 @@ func TestCitaEntreOrganizaciones(t *testing.T) {
 		t.Fatalf("citas: %d %v", len(list), err)
 	}
 }
+
+// Volver a leer el motivo de un cambio no repite el aviso de una cita ni la renueva en los topes; la que ya no está se quita.
+func TestMotivoReleidoNoRepiteLasCitas(t *testing.T) {
+	e := setup(t)
+	all := conv.WithReadable(context.Background(), readsAll)
+	var cited []string
+	e.svc.SetHook(func(_ context.Context, o conv.Occurrence) {
+		if o.Kind == "cited" {
+			cited = append(cited, o.Data["target_key"].(string))
+		}
+	})
+	sub := conv.Subject{Project: e.proj, Kind: "land", Key: "3"}
+	sync := func(text string) {
+		t.Helper()
+		if err := e.svc.SyncSourceRefs(all, sub, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync("como en acuario@1")
+	old := time.Now().Add(-2 * time.Hour)
+	if _, err := e.pool.Exec(all, "UPDATE conv_refs SET created_at = $1", old); err != nil {
+		t.Fatal(err)
+	}
+	sync("como en acuario@1")
+	var at time.Time
+	if err := e.pool.QueryRow(all, "SELECT created_at FROM conv_refs").Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if len(cited) != 1 || at.Sub(old).Abs() > time.Second {
+		t.Fatalf("releer: avisos %v, cita de %v", cited, at)
+	}
+	sync("como en acuario@2")
+	before, _ := e.backs(t, all, e.acuario(t, "1"))
+	now, _ := e.backs(t, all, e.acuario(t, "2"))
+	if before != 0 || now != 1 || len(cited) != 2 || cited[1] != "2" {
+		t.Fatalf("cambiar: quedan %d y %d, avisos %v", before, now, cited)
+	}
+}

@@ -73,7 +73,7 @@ func TestCommentsMentionsRefs(t *testing.T) {
 	if len(notes) != 1 || notes[0].Kind != "mention" || notes[0].FromName != "ana" {
 		t.Fatalf("avisos de beto = %+v", notes)
 	}
-	agentNotes, _ := e.q.ListAgentNotices(ctx, store.ListAgentNoticesParams{ProjectID: e.proj.ID, RecipientAgent: ptr("robot"), Limit: 10})
+	agentNotes := dbtest.AvisosDeAgente(t, e.pool, e.proj.ID, "robot")
 	if len(agentNotes) != 1 {
 		t.Fatalf("avisos del agente = %d", len(agentNotes))
 	}
@@ -193,11 +193,11 @@ func TestDescriptionAndLineAnchor(t *testing.T) {
 	}
 
 	diff := "--- a/x.go\n+++ b/x.go\n@@ -10,4 +10,5 @@ func f()\n a\n-b\n+B\n+B2\n c\n"
-	ctxLines, ok := conv.ContextFromDiff(diff, "new", 12, 3)
-	if !ok || len(ctxLines) != 4 || !ctxLines[3].Sel || ctxLines[3].Text != "B2" || ctxLines[1].Op != "-" {
-		t.Fatalf("contexto = %+v %v", ctxLines, ok)
+	ctxLines, err := conv.RangeFromDiff(diff, "new", 0, 12, 3)
+	if err != nil || len(ctxLines) != 4 || !ctxLines[3].Sel || ctxLines[3].Text != "B2" || ctxLines[1].Op != "-" {
+		t.Fatalf("contexto = %+v %v", ctxLines, err)
 	}
-	if _, ok := conv.ContextFromDiff(diff, "old", 99, 3); ok {
+	if _, err := conv.RangeFromDiff(diff, "old", 0, 99, 3); err == nil {
 		t.Fatal("línea inexistente")
 	}
 	c, err := e.svc.AddComment(ctx, sub, ana, conv.CommentInput{Body: "¿y si es nil?", Anchor: &conv.Anchor{Tx: 1, Path: "x.go", Side: "new", Line: 12, Ctx: ctxLines}})

@@ -210,6 +210,10 @@ func (s *Server) limitsSet(w http.ResponseWriter, r *http.Request, u store.User,
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
+	if !s.billing.Enabled() { // sin planes no hay pantalla de límites (limitsView)
+		s.notFound(w, r)
+		return
+	}
 	back := s.billingBack(org) + "/limites"
 	var value *int
 	if r.PostFormValue("ilimitado") == "" {
@@ -227,6 +231,10 @@ func (s *Server) limitsSet(w http.ResponseWriter, r *http.Request, u store.User,
 func (s *Server) limitsClear(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, _, ok := s.loadOrg(w, r, c)
 	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	if !s.billing.Enabled() { // sin planes no hay pantalla de límites (limitsView)
+		s.notFound(w, r)
 		return
 	}
 	err := s.billing.ClearOverride(r.Context(), c, org, quota.Resource(formVal(r, "recurso")))

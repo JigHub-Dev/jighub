@@ -718,7 +718,7 @@ func (s *Server) routes() {
 	p.HandleFunc("POST /{org}/{proj}/comentarios/{id}/tarea", s.project(s.writer(authz.ProjectComment, s.toggleTask)))
 	p.HandleFunc("GET /{org}/{proj}/comentarios/{id}/historial", s.project(s.commentHistory))
 	p.HandleFunc("GET /{org}/{proj}/comentarios/{id}/cita", s.project(s.commentCite))
-	p.HandleFunc("POST /{org}/{proj}/vista-previa", s.project(s.writer(authz.ProjectComment, s.mdPreview)))
+	p.HandleFunc("POST /{org}/{proj}/vista-previa", s.project(s.previewer(s.mdPreview)))
 	p.HandleFunc("GET /{org}/{proj}/autocompletar", s.project(s.autocomplete))
 	p.HandleFunc("GET /{org}/{proj}/etiquetas", s.project(s.labelsPage))
 	p.HandleFunc("POST /{org}/{proj}/etiquetas", s.project(s.labelWriter(s.labelCreate)))

@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
@@ -206,16 +205,11 @@ func IsFactory(name string) bool {
 
 // SeedOrg crea el juego por defecto de la organización la primera vez (una sola vez: si alguien borra todas, no vuelven).
 func (s *Service) SeedOrg(ctx context.Context, orgID uuid.UUID) error {
-	n, err := s.q.MarkLabelsSeeded(ctx, orgID)
-	if err != nil || n == 0 {
-		return err
-	}
+	in := store.SeedOrgLabelsParams{OrgID: orgID}
 	for _, d := range Default {
-		if _, err := s.q.CreateLabel(ctx, store.CreateLabelParams{OrgID: orgID, Name: d.Name, Color: d.Color, Description: d.Desc}); err != nil && !isUnique(err) {
-			return err
-		}
+		in.Names, in.Colors, in.Descriptions = append(in.Names, d.Name), append(in.Colors, d.Color), append(in.Descriptions, d.Desc)
 	}
-	return nil
+	return s.q.SeedOrgLabels(ctx, in)
 }
 
 // Effective devuelve las etiquetas de un proyecto: las suyas y las de la organización que no redefine, por nombre.
@@ -256,7 +250,11 @@ func (s *Service) Effective(ctx context.Context, p conv.Project) ([]Label, error
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
-	former, err := s.former(ctx, p.ID)
+	ids := make([]uuid.UUID, len(out))
+	for i, l := range out {
+		ids[i] = l.ID
+	}
+	former, err := s.former(ctx, p.ID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -446,11 +444,13 @@ func (s *Service) ForSubjects(ctx context.Context, p conv.Project, kind string, 
 	if err != nil {
 		return nil, err
 	}
-	var former map[uuid.UUID][]string
-	if len(rows) > 0 {
-		if former, err = s.former(ctx, p.ID); err != nil {
-			return nil, err
-		}
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	former, err := s.former(ctx, p.ID, ids)
+	if err != nil {
+		return nil, err
 	}
 	for _, r := range rows {
 		out[r.SubjectKey] = append(out[r.SubjectKey], Label{ID: r.ID, Name: r.Name, Color: r.Color, Description: r.Description, Inherited: r.ProjectID == nil, Formerly: former[r.ID]})
@@ -493,10 +493,7 @@ func fromRow(l store.Label) Label {
 	return Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Inherited: l.ProjectID == nil}
 }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
+func isUnique(err error) bool { return store.IsUnique(err) }
 
 // Query es una búsqueda con filtros: `etiqueta:bug etiqueta:"buen primer cambio" agente:robot texto libre`.
 type Query struct {

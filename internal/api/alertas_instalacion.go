@@ -51,8 +51,8 @@ type instanceAlertIn struct {
 	MuteHours  *int      `json:"mute_hours,omitempty"`
 }
 
-// alertsReady pasa a quien administra la instalación; para escribir, además con un token que no sea solo de lectura.
-func (a *API) alertsReady(w http.ResponseWriter, r *http.Request, c caller, write bool) (alertSettings, bool) {
+// alertsReady pasa a quien administra la instalación.
+func (a *API) alertsReady(w http.ResponseWriter, r *http.Request, c caller) (alertSettings, bool) {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "alerts")
 		return nil, false
@@ -81,13 +81,13 @@ func (a *API) writeInstanceAlerts(w http.ResponseWriter, r *http.Request, s aler
 }
 
 func (a *API) instanceAlerts(w http.ResponseWriter, r *http.Request, c caller) {
-	if s, ready := a.alertsReady(w, r, c, false); ready {
+	if s, ready := a.alertsReady(w, r, c); ready {
 		a.writeInstanceAlerts(w, r, s)
 	}
 }
 
 func (a *API) instanceAlertPut(w http.ResponseWriter, r *http.Request, c caller) {
-	s, ready := a.alertsReady(w, r, c, true)
+	s, ready := a.alertsReady(w, r, c)
 	if !ready {
 		return
 	}
@@ -109,7 +109,7 @@ func (a *API) instanceAlertPut(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (a *API) instanceAlertDelete(w http.ResponseWriter, r *http.Request, c caller) {
-	s, ready := a.alertsReady(w, r, c, true)
+	s, ready := a.alertsReady(w, r, c)
 	if !ready || failAlert(w, s.QuitarAviso(r.Context(), r.PathValue("key"))) {
 		return
 	}

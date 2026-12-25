@@ -132,7 +132,7 @@ var DefaultLimits = Limits{
 }
 
 const (
-	// maxNested acota las listas dentro de un elemento (etiquetas y asignados de un issue).
+	// maxNested acota las listas dentro de un elemento (etiquetas, asignados y adjuntos de un issue).
 	maxNested = 50
 	// maxErrorBody es lo que se lee de una respuesta que no es 200, y maxHeaders de las cabeceras de cualquiera.
 	maxErrorBody = 64 << 10
@@ -157,7 +157,8 @@ func Clip(s string, n int) string {
 	return strings.Clone(s[:n])
 }
 
-// Bounded es una lista de dentro de un elemento: se leen las primeras y el resto se descarta sin construirlo.
+// Bounded es una lista de dentro de un elemento: se leen las primeras y una más, que solo dice que había más (capped la
+// quita), y el resto se descarta sin construirlo.
 type Bounded[T any] []T
 
 // UnmarshalJSON implementa json.Unmarshaler.
@@ -171,7 +172,7 @@ func (b *Bounded[T]) UnmarshalJSON(data []byte) error {
 	if t != json.Delim('[') {
 		return errors.New("se esperaba una lista")
 	}
-	for len(*b) < maxNested && dec.More() {
+	for len(*b) <= maxNested && dec.More() {
 		var v T
 		if err := dec.Decode(&v); err != nil {
 			return err
@@ -179,6 +180,14 @@ func (b *Bounded[T]) UnmarshalJSON(data []byte) error {
 		*b = append(*b, v)
 	}
 	return nil
+}
+
+// capped deja en maxNested una lista de dentro de un elemento y dice si había más.
+func capped[T any](l Bounded[T]) (Bounded[T], bool) {
+	if len(l) > maxNested {
+		return l[:maxNested], true
+	}
+	return l, false
 }
 
 // thread junta los comentarios de un issue hasta sus topes.

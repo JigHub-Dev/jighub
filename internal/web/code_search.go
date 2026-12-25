@@ -217,18 +217,22 @@ func (s *Server) search(ctx context.Context, ref vbase.ProjectRef, st vbase.Stat
 	}
 	// agentes y tareas por nombre (para saltar)
 	if len(terms) > 0 && !q.Filtered() {
-		if ags, err := s.q.ListAgentsByUse(ctx, store.ListAgentsByUseParams{ProjectID: p.ID, Limit: 200}); err == nil {
-			for _, a := range ags {
-				if containsAll(a.Agent, terms) {
-					res.Agents = append(res.Agents, a.Agent)
-				}
+		ags, err := s.q.ListAgentsByUse(ctx, store.ListAgentsByUseParams{ProjectID: p.ID, Limit: 200})
+		if err != nil {
+			res.Failed(ctx, err)
+		}
+		for _, a := range ags {
+			if containsAll(a.Agent, terms) {
+				res.Agents = append(res.Agents, a.Agent)
 			}
 		}
-		if ts, err := s.q.ListTasksByUse(ctx, store.ListTasksByUseParams{ProjectID: p.ID, Limit: 300}); err == nil {
-			for _, t := range ts {
-				if containsAll(t.Task, terms) {
-					res.Tasks = append(res.Tasks, t.Task)
-				}
+		ts, err := s.q.ListTasksByUse(ctx, store.ListTasksByUseParams{ProjectID: p.ID, Limit: 300})
+		if err != nil {
+			res.Failed(ctx, err)
+		}
+		for _, t := range ts {
+			if containsAll(t.Task, terms) {
+				res.Tasks = append(res.Tasks, t.Task)
 			}
 		}
 	}

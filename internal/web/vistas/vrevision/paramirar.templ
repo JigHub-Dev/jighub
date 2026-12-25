@@ -20,7 +20,7 @@ templ InboxPage(vm InboxVM) {
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ajustes de avisos", Href: "/ajustes/avisos", Icon: "bell", Small: true})
-					if len(vm.Items) > 0 && vm.Tipo != "guardados" {
+					if len(vm.Items) > 0 && vm.Tipo != InboxSaved {
 						<form method="post" action="/para-mirar/todo-hecho">
 							@inboxHidden(vm)
 							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: inboxDoneAllLabel(vm), Icon: "check", Type: "submit", Small: true})

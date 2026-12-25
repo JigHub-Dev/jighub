@@ -26,9 +26,6 @@ const (
 	RunnerWait = "runner_wait"
 )
 
-// Kinds son las clases, en el orden en que se enseñan.
-var Kinds = []string{NoLand, Red, Reverts, File, Issue, RunnerWait}
-
 const (
 	// MinMinutes y MaxMinutes acotan las dos esperas; MinRepeat y MaxRepeat, las repeticiones. 0 apaga.
 	MinMinutes = 15

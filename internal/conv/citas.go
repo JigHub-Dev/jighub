@@ -17,30 +17,6 @@ type foreignRef struct {
 	org uuid.UUID
 }
 
-// foreignRefsOfSource son las citas a otros proyectos que ya tenía un texto que no es un comentario.
-func foreignRefsOfSource(ctx context.Context, sub Subject) (map[refTarget]bool, error) {
-	had := map[refTarget]bool{}
-	tx, ok := db.TxFrom(ctx)
-	if !ok {
-		return had, nil
-	}
-	rows, err := tx.Query(ctx, `SELECT target_project_id, target_kind, target_key FROM conv_refs
-		WHERE project_id = $1 AND source_kind = $2 AND source_key = $3 AND comment_id IS NULL AND target_project_id <> project_id`,
-		sub.Project.ID, sub.Kind, sub.Key)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var r refTarget
-		if err := rows.Scan(&r.project, &r.kind, &r.key); err != nil {
-			return nil, err
-		}
-		had[r] = true
-	}
-	return had, rows.Err()
-}
-
 // cited va dentro de la transacción del texto, cada aviso en su punto de salvaguarda: si falla, el texto entra igual.
 func (s *Service) cited(ctx context.Context, sub Subject, actor Actor, commentID *uuid.UUID, news []foreignRef) {
 	if s.hook == nil {

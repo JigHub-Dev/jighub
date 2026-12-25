@@ -211,7 +211,7 @@ func (s *Service) RankFrom(ctx context.Context, p store.Project, tx uint64, defs
 		imports := fromImports(from, data)
 		if s.JD != nil {
 			var failed error // sin el tsconfig queda el orden de las relativas
-			t := s.tree(ctx, p, tx, &failed)
+			t := s.tree(ctx, p, tx, newTreeSeen(), &failed)
 			imports = append(imports, aliasImports(from, data, t.Stat, t.Read)...)
 		}
 		if len(imports) > 0 {

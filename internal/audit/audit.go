@@ -24,8 +24,6 @@ import (
 // Acciones registradas. Los nombres son estables: los consumen la API y los webhooks.
 const (
 	LoginPasskey   = "auth.login.passkey"
-	LoginGitHub    = "auth.login.github"
-	LoginGoogle    = "auth.login.google"
 	LoginRecovery  = "auth.login.recovery"
 	LoginFailed    = "auth.login.failed"
 	LoginNewDevice = "auth.login.new_device"

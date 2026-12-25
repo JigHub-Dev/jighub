@@ -44,6 +44,7 @@ func (s *session) exposedTokens(ctx context.Context, _ noExposedInput) (string, 
 		Exposed []struct {
 			ID, Kind, Name, Account, Where string
 		} `json:"exposed"`
+		Truncated bool `json:"truncated"`
 	}
 	if err := s.get(ctx, "/api/v1/user/leaked-tokens", &out); err != nil {
 		return "", err
@@ -54,6 +55,9 @@ func (s *session) exposedTokens(ctx context.Context, _ noExposedInput) (string, 
 	}
 	for _, x := range out.Exposed {
 		t.line("- id %s: %s «%s» %s, en %s", t.inline(x.ID, 40), t.inline(x.Kind, 30), t.inline(x.Name, 80), t.inline(x.Account, 40), t.inline(x.Where, 200))
+	}
+	if out.Truncated {
+		t.line("Hay más: al anular estos salen los demás.")
 	}
 	return t.finish(), nil
 }

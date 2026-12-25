@@ -33,21 +33,18 @@ func TestDireccionesDeColeccion(t *testing.T) {
 	}
 }
 
-func TestColeccionesSoloPublicosListados(t *testing.T) {
+func TestColeccionesSoloPublicos(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET listed = true WHERE id = $1`, e.proj.ID); err != nil {
-		t.Fatal(err)
-	}
 	c, err := e.svc.SaveCollection(e.ctx, community.Collection{Title: "Herramientas", OrgID: &e.org.ID}, []string{"acme/herramientas"}, e.ana.ID)
 	if err != nil || c.Slug != "herramientas" {
 		t.Fatalf("crear: %+v %v", c, err)
 	}
-	// Un proyecto no listado no entra, y un rechazo no toca lo guardado.
-	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET listed = false WHERE id = $1`, e.proj.ID); err != nil {
+	// Un proyecto privado no entra, y un rechazo no toca lo guardado.
+	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET visibility = 'private' WHERE id = $1`, e.proj.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.SaveCollection(e.ctx, c, []string{"acme/herramientas"}, e.ana.ID); !community.IsUser(err) {
-		t.Fatalf("un proyecto no listado no entra: %v", err)
+		t.Fatalf("un proyecto privado no entra: %v", err)
 	}
 	// Ya guardado, al leer se vuelve a filtrar.
 	got, _ := e.svc.CollectionBySlug(e.ctx, "herramientas")
@@ -58,7 +55,7 @@ func TestColeccionesSoloPublicosListados(t *testing.T) {
 		t.Errorf("no se muestra: %v", ids)
 	}
 	// La dirección no cambia al editar; el título sí.
-	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET listed = true WHERE id = $1`, e.proj.ID); err != nil {
+	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET visibility = 'public' WHERE id = $1`, e.proj.ID); err != nil {
 		t.Fatal(err)
 	}
 	c.Title, c.Slug = "Otras herramientas", "cambiada"

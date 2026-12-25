@@ -142,11 +142,7 @@ func labelRoute(project, label string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	label = strings.TrimSpace(label)
-	if label == "" || label == "." || label == ".." {
-		return "", errors.New("falta «label»: el nombre de la etiqueta")
-	}
-	return base + "/labels/" + url.PathEscape(label), nil
+	return labelPath(base, label)
 }
 
 func (s *session) deleteLabel(ctx context.Context, in labelDeleteInput) (string, error) {
@@ -190,20 +186,34 @@ func doubledNote(project string, n int, query string, partial bool) string {
 	return s
 }
 
-// allPages lee todas las páginas de una lista de la API.
-func allPages[T any](ctx context.Context, s *session, path string) ([]T, error) {
-	var out []T
-	for cursor := ""; ; {
+// maxPages es cuántas páginas de 100 se siguen dentro de una llamada de herramienta.
+const maxPages = 50
+
+// eachPage da a visit las páginas de una lista de la API hasta que diga que basta. more: se llegó a maxPages y quedaba lista.
+func eachPage[T any](ctx context.Context, s *session, path string, visit func([]T) (enough bool)) (more bool, err error) {
+	for n, cursor := 0, ""; n < maxPages; n++ {
 		var p page[T]
-		if err := s.get(ctx, path+"?limit=100"+cursor, &p); err != nil {
-			return nil, err
+		if err := s.get(ctx, withCursor(path+"?limit=100", cursor), &p); err != nil {
+			return false, err
 		}
-		out = append(out, p.Data...)
-		if p.Next == "" || len(p.Data) == 0 {
-			return out, nil
+		if visit(p.Data) || p.Next == "" || len(p.Data) == 0 {
+			return false, nil
 		}
-		cursor = "&cursor=" + url.QueryEscape(p.Next)
+		cursor = p.Next
 	}
+	return true, nil
+}
+
+// allPages junta las páginas de una lista de la API, hasta el tope de eachPage.
+func allPages[T any](ctx context.Context, s *session, path string) (out []T, more bool, err error) {
+	more, err = eachPage(ctx, s, path, func(data []T) bool {
+		out = append(out, data...)
+		return false
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, more, nil
 }
 
 // milestonePath es la ruta del hito que se nombra por su id o por su título.
@@ -219,14 +229,24 @@ func (s *session) milestonePath(ctx context.Context, project, milestone string) 
 	if id, err := uuid.Parse(milestone); err == nil {
 		return base + "/milestones/" + id.String(), nil
 	}
-	ms, err := allPages[milestoneSheet](ctx, s, base+"/milestones")
-	if err != nil {
-		return "", err
-	}
-	for _, m := range ms {
-		if strings.EqualFold(m.Title, milestone) {
-			return base + "/milestones/" + url.PathEscape(m.ID), nil
+	// Los títulos no se repiten en un proyecto: en cuanto aparece, no se piden más páginas.
+	found := ""
+	more, err := eachPage(ctx, s, base+"/milestones", func(ms []milestoneSheet) bool {
+		for _, m := range ms {
+			if strings.EqualFold(m.Title, milestone) {
+				found = m.ID
+				return true
+			}
 		}
+		return false
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case found != "":
+		return base + "/milestones/" + url.PathEscape(found), nil
+	case more:
+		return "", errors.New("ese título no está entre los primeros hitos del proyecto: nómbralo por su id")
 	}
 	return "", errors.New("no hay un hito con ese título: míralos con list_milestones")
 }
@@ -252,7 +272,7 @@ func (s *session) listMilestones(ctx context.Context, in milestonesInput) (strin
 	if err != nil {
 		return "", err
 	}
-	ms, err := allPages[milestoneSheet](ctx, s, base+"/milestones")
+	ms, more, err := allPages[milestoneSheet](ctx, s, base+"/milestones")
 	if err != nil {
 		return "", err
 	}
@@ -266,6 +286,9 @@ func (s *session) listMilestones(ctx context.Context, in milestonesInput) (strin
 		t.milestone(m)
 	}
 	t.close()
+	if more {
+		t.line("Hay más de %d hitos: aquí van los primeros.", len(ms))
+	}
 	return t.finish(), nil
 }
 
@@ -416,7 +439,7 @@ func (s *session) listLabels(ctx context.Context, in milestonesInput) (string, e
 	if err != nil {
 		return "", err
 	}
-	list, err := allPages[labelSheet](ctx, s, base+"/labels")
+	list, more, err := allPages[labelSheet](ctx, s, base+"/labels")
 	if err != nil {
 		return "", err
 	}
@@ -430,13 +453,16 @@ func (s *session) listLabels(ctx context.Context, in milestonesInput) (string, e
 		t.label(l)
 	}
 	t.close()
+	if more {
+		t.line("Hay más de %d etiquetas: aquí van las primeras.", len(list))
+	}
 	return t.finish(), nil
 }
 
 // labelPath es la ruta de una etiqueta por su nombre.
 func labelPath(base, name string) (string, error) {
 	if name = strings.TrimSpace(name); name == "" || name == "." || name == ".." {
-		return "", errors.New("falta el nombre de la etiqueta")
+		return "", errors.New("falta «label»: el nombre de la etiqueta")
 	}
 	return base + "/labels/" + url.PathEscape(name), nil
 }

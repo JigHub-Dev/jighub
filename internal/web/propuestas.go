@@ -432,6 +432,18 @@ func (s *Server) propForm(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 	vm.NoSpace, vm.Terms = s.lacksSpace(ctx, *u), s.terms()
 	// Se propone desde un derivado propio: uno donde la persona puede entrar cambios, esté en la organización que esté.
 	forks, _ := s.com.ForksAcross(ctx, ref.Project.ID, u.ID)
+	if len(forks) >= community.MaxForksListed { // el propio puede no caber entre los más nuevos
+		mine, _ := s.com.ForksOfMember(ctx, ref.Project.ID, u.ID)
+		listed := map[uuid.UUID]bool{}
+		for _, f := range forks {
+			listed[f.ID] = true
+		}
+		for _, f := range mine {
+			if !listed[f.ID] {
+				forks = append(forks, f)
+			}
+		}
+	}
 	for _, f := range forks {
 		fp := store.Project{ID: f.ID, OrgID: f.OrgID, Slug: f.Slug, Name: f.Name, JigdProject: f.JigdProject, Visibility: f.Visibility, JigdDoubtMs: f.JigdDoubtMs}
 		if f.JigdDoubtMs != nil || f.JigdUnlinkedName != nil || !s.canWriteThere(ctx, fp, u) {
@@ -1824,6 +1836,18 @@ func (s *Server) propUpdate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	in.Expect(seen)
+	// El título tocado y cambiado por otra persona entretanto se avisa antes de subir nada; el servicio lo vuelve a mirar con la
+	// fila tomada.
+	const titleClash = "No se subió nada: alguien cambió el título mientras editabas. Míralo en la propuesta; si aun así quieres reemplazarlo por el tuyo, vuelve a pulsar «Subir la versión»."
+	upload := ctx
+	if in.Title != "" && vm.TitleSeen != "" {
+		if vm.TitleSeen != pr.Title && in.Title != pr.Title {
+			vm.TitleSeen = pr.Title
+			s.formFail(w, r, vm, &proposals.Error{Msg: titleClash})
+			return
+		}
+		upload = proposals.WithSeenTitle(ctx, pr.Title)
+	}
 	// La descripción, como el título: sin tocar no se escribe; tocada y cambiada por otra persona entretanto, se avisa antes de
 	// subir nada.
 	sub := propSubject(s, ctx, ref, pr.Number)
@@ -1850,7 +1874,10 @@ func (s *Server) propUpdate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			return
 		}
 	}
-	if _, err := s.props.AddRevision(ctx, ref.Project, u, pr.Number, in); err != nil {
+	if _, err := s.props.AddRevision(upload, ref.Project, u, pr.Number, in); err != nil {
+		if errors.Is(err, conv.ErrStale) {
+			err = &proposals.Error{Msg: titleClash}
+		}
 		s.formFail(w, r, vm, err)
 		return
 	}

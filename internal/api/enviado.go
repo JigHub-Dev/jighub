@@ -59,6 +59,9 @@ func (a *API) sentProjects(ctx context.Context, c caller, com *community.Service
 	refs := map[uuid.UUID]sentProject{}
 	var ids []uuid.UUID
 	for _, id := range candidates {
+		if len(ids) == community.SentMaxProjects {
+			break
+		}
 		p, err := a.d.Q.GetProjectByID(ctx, id)
 		if err != nil {
 			return nil, nil, err

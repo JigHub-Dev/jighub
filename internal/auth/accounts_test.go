@@ -226,12 +226,12 @@ func TestAltaConInvitacionYPasskeys(t *testing.T) {
 	}
 	// Nombre inválido, repetido o invitación inventada.
 	for _, tc := range []struct{ tok, handle string }{{tok, "A"}, {tok, "carmen"}, {tok, "static"}, {"jh_inv_" + "x", "ana"}} {
-		if _, _, err := a.s.BeginInvitedRegistration(ctx, tc.tok, tc.handle, "X", uuid.Nil); err == nil {
+		if _, _, err := a.s.BeginInvitedRegistration(ctx, tc.tok, tc.handle, "X", uuid.Nil, ""); err == nil {
 			t.Errorf("%q/%q debería fallar", tc.tok[:min(8, len(tc.tok))], tc.handle)
 		}
 	}
 	dev := newAuthenticator(t)
-	cer, creation, err = a.s.BeginInvitedRegistration(ctx, tok, "ana", "Ana", uuid.Nil)
+	cer, creation, err = a.s.BeginInvitedRegistration(ctx, tok, "ana", "Ana", uuid.Nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestAltaConInvitacionYPasskeys(t *testing.T) {
 	if role, _ := a.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: a.org.ID, UserID: ana.ID}); role != "maintainer" {
 		t.Fatalf("rol %q", role)
 	}
-	if _, _, err := a.s.BeginInvitedRegistration(ctx, tok, "otra", "Otra", uuid.Nil); err == nil {
+	if _, _, err := a.s.BeginInvitedRegistration(ctx, tok, "otra", "Otra", uuid.Nil, ""); err == nil {
 		t.Fatal("la invitación ya se usó")
 	}
 	// Ana entra con su passkey.

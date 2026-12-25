@@ -412,8 +412,12 @@ type gtIssue struct {
 }
 
 func (g *Gitea) neutral(i gtIssue) Issue {
+	labels, moreLabels := capped(i.Labels)
+	assignees, moreAssignees := capped(i.Assignees)
+	assets, moreAssets := capped(i.Assets)
 	out := Issue{
-		Number: i.Number, Title: i.Title, Body: g.project.attached(g.project.Links(i.Body), i.Assets), Open: i.State != "closed", URL: g.project.URL() + "/issues/" + strconv.Itoa(i.Number),
+		over:   moreLabels || moreAssignees || moreAssets,
+		Number: i.Number, Title: i.Title, Body: g.project.attached(g.project.Links(i.Body), assets), Open: i.State != "closed", URL: g.project.URL() + "/issues/" + strconv.Itoa(i.Number),
 		Author: gtLogin(i.User), Comments: i.Comments, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, ClosedAt: i.ClosedAt, Skipped: i.PullReq != nil,
 		Locked: i.Locked,
 	}
@@ -423,13 +427,13 @@ func (g *Gitea) neutral(i gtIssue) Issue {
 	if i.DueDate != nil {
 		out.Due = i.DueDate.UTC().Format(time.DateOnly)
 	}
-	for _, l := range i.Labels {
+	for _, l := range labels {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: glColor(l.Color), Description: l.Description})
 	}
 	if m := i.Milestone; m != nil && m.Title != "" {
 		out.Milestone = &issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.DueOn, Closed: m.State == "closed"}
 	}
-	for _, a := range i.Assignees {
+	for _, a := range assignees {
 		out.Assignees = append(out.Assignees, a.Login)
 	}
 	return out
@@ -604,7 +608,8 @@ func (g *Gitea) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 			return g.unreadable(err)
 		}
 		link := g.project.URL() + "/issues/" + strconv.Itoa(i.Number) + "#issuecomment-" + strconv.FormatInt(c.ID, 10)
-		return t.add(Comment{ID: c.ID, Body: g.project.attached(g.project.Links(c.Body), c.Assets), URL: link, Author: gtLogin(c.User), CreatedAt: c.CreatedAt})
+		assets, over := capped(c.Assets)
+		return t.add(Comment{ID: c.ID, Body: g.project.attached(g.project.Links(c.Body), assets), URL: link, Author: gtLogin(c.User), CreatedAt: c.CreatedAt, over: over})
 	})
 	return t.all, err
 }

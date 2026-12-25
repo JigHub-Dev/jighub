@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/authz"
 	"jighub/internal/replies"
@@ -54,6 +55,15 @@ func (a *API) repliesGate(w http.ResponseWriter, r *http.Request, c caller) bool
 	return true
 }
 
+// replySvc son las respuestas y plantillas; las altas usan la base de las conversaciones.
+func (a *API) replySvc() *replies.Service {
+	var pool *pgxpool.Pool
+	if a.iss.Conv != nil {
+		pool = a.iss.Conv.Pool()
+	}
+	return replies.New(a.d.Q, pool)
+}
+
 func failReply(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, replies.ErrNotFound):
@@ -71,7 +81,7 @@ func (a *API) savedReplyList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !a.repliesGate(w, r, c) {
 		return
 	}
-	list, err := replies.New(a.d.Q).List(r.Context(), c.actor.ID)
+	list, err := a.replySvc().List(r.Context(), c.actor.ID)
 	if err != nil {
 		failReply(w, err)
 		return
@@ -93,7 +103,7 @@ func (a *API) savedReplyCreate(w http.ResponseWriter, r *http.Request, c caller)
 	if !readStrict(w, r, &in) {
 		return
 	}
-	x, err := replies.New(a.d.Q).Create(r.Context(), c.actor.ID, deref(in.Title), deref(in.Body))
+	x, err := a.replySvc().Create(r.Context(), c.actor.ID, deref(in.Title), deref(in.Body))
 	if err != nil {
 		failReply(w, err)
 		return
@@ -117,20 +127,7 @@ func (a *API) savedReplyPatch(w http.ResponseWriter, r *http.Request, c caller) 
 	if !readStrict(w, r, &in) {
 		return
 	}
-	svc := replies.New(a.d.Q)
-	cur, err := svc.Get(r.Context(), c.actor.ID, id)
-	if err != nil {
-		failReply(w, err)
-		return
-	}
-	title, body := cur.Title, cur.Body
-	if in.Title != nil {
-		title = *in.Title
-	}
-	if in.Body != nil {
-		body = *in.Body
-	}
-	x, err := svc.Update(r.Context(), c.actor.ID, id, title, body)
+	x, err := a.replySvc().Patch(r.Context(), c.actor.ID, id, in.Title, in.Body)
 	if err != nil {
 		failReply(w, err)
 		return
@@ -147,7 +144,7 @@ func (a *API) savedReplyDelete(w http.ResponseWriter, r *http.Request, c caller)
 		fail(w, http.StatusNotFound, "not_found", replies.ErrNotFound.Error())
 		return
 	}
-	if err := replies.New(a.d.Q).Delete(r.Context(), c.actor.ID, id); err != nil {
+	if err := a.replySvc().Delete(r.Context(), c.actor.ID, id); err != nil {
 		failReply(w, err)
 		return
 	}

@@ -44,7 +44,7 @@ func (s *session) instanceAnnouncement(ctx context.Context, _ instanceAnnounceme
 	default:
 		t.line("No está a la vista (de %s a %s):", t.inline(out.Starts, 40), t.inline(out.Ends, 40))
 	}
-	t.markdown(out.Text, 400)
+	t.foreign(func() { t.markdown(out.Text, 400) })
 	return t.finish(), nil
 }
 

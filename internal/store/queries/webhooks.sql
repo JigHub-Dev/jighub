@@ -12,6 +12,10 @@ SELECT * FROM webhooks WHERE project_id = $1 ORDER BY created_at, id;
 -- name: ListOrgWebhooks :many
 SELECT * FROM webhooks WHERE org_id = $1 AND project_id IS NULL ORDER BY created_at, id;
 
+-- name: LockWebhookScope :exec
+-- Hasta el fin de la transacción: las altas de webhooks de un proyecto o de una organización van de una en una.
+SELECT pg_advisory_xact_lock(hashtextextended('jighub:webhooks:' || current_schema() || ':' || sqlc.arg(scope)::uuid::text, 0));
+
 -- Los webhooks que reciben un evento de un proyecto: los del proyecto y los de toda su organización.
 -- name: ListWebhooksForEvent :many
 SELECT * FROM webhooks

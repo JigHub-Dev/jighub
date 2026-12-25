@@ -106,7 +106,8 @@ type IncidentPageVM struct {
 	NotesHidden bool // no es miembro: ve el incidente, no las notas
 	CanWrite    bool
 	Notes       []NoteVM
-	NotePage    int // página de notas que se ve, desde 1
+	NotesFailed bool // no se pudieron leer: no es que no haya
+	NotePage    int  // página de notas que se ve, desde 1
 	NotePages   int
 	Draft       string
 	DraftErr    string

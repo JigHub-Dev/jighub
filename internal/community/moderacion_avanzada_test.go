@@ -466,3 +466,22 @@ func TestCupoDeReportesDiceCuandoVuelve(t *testing.T) {
 		t.Fatalf("cupo de reportes: %v", err)
 	}
 }
+
+// sinProyecto falla al leer un proyecto por su id.
+type sinProyecto struct{ store.Querier }
+
+func (sinProyecto) GetProjectByID(context.Context, uuid.UUID) (store.Project, error) {
+	return store.Project{}, errors.New("base caída")
+}
+
+// La sanción necesita leer el proyecto antes de guardarse.
+func TestSancionNecesitaElProyecto(t *testing.T) {
+	e := newEnv(t)
+	svc := community.New(e.pool, sinProyecto{e.q})
+	if _, err := svc.Sanction(e.ctx, community.SanctionInput{ProjectID: e.proj.ID, By: e.ana, Target: e.beto, Level: community.StepWarn, Note: "Cuidado."}); err == nil {
+		t.Fatal("sin leer el proyecto no se sanciona")
+	}
+	if rows, err := e.svc.SanctionsOf(e.ctx, e.proj.ID, e.beto); err != nil || len(rows) != 0 {
+		t.Fatalf("no debía quedar nada: %v %v", rows, err)
+	}
+}

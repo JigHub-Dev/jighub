@@ -21,7 +21,12 @@ func (s *Server) orgHealthPage(w http.ResponseWriter, r *http.Request, u store.U
 		s.notFound(w, r)
 		return
 	}
-	all, _ := s.visibleProjects(ctx, &u)
+	all, err := s.authz.VisibleProjects(ctx, actorOf(&u))
+	if err != nil {
+		slog.ErrorContext(ctx, "comunidad de la organización", "organizacion", org.ID, "error", err)
+		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer los proyectos", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		return
+	}
 	all = slices.DeleteFunc(all, func(p store.Project) bool { return p.OrgID != org.ID || p.ArchivedAt.Valid || p.JigdDoubtMs != nil })
 	slices.SortFunc(all, func(a, b store.Project) int { return strings.Compare(a.Slug, b.Slug) })
 	var list []community.ProjectHealth

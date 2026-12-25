@@ -28,10 +28,6 @@ DELETE FROM project_reservations WHERE id = $1;
 -- name: AbandonReservation :exec
 UPDATE project_reservations SET expires_at = now() WHERE id = $1;
 
--- name: ReservationLive :one
-SELECT EXISTS (SELECT 1 FROM project_reservations
-    WHERE expires_at > now() AND ((org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text)) OR jigd_project = sqlc.arg(jigd_project)))::boolean AS live;
-
 -- La reserva viva de esta misma copia (persona, origen y nombre): la dejó un intento cortado a medias y la cola espera a que venza.
 -- El nombre en jig no cuenta: pudo ser otro que el preferido.
 -- name: OwnCopyReservationLive :one

@@ -146,9 +146,10 @@ func (s *Service) Published(ctx context.Context, read Reader, p store.Project) (
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT path, tx, size FROM path_current
 		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
+			AND path !~ $4
 		ORDER BY length(path), path LIMIT 500`,
 		p.ID, []string{"go.mod", "package.json", "composer.json", "cargo.toml", "pyproject.toml", "pom.xml"},
-		[]string{"%.csproj", "%.fsproj", "%.vbproj", "%.gemspec"})
+		[]string{"%.csproj", "%.fsproj", "%.vbproj", "%.gemspec"}, lockfile.IgnoredPattern)
 	if err != nil {
 		return nil, false, err
 	}
@@ -163,9 +164,7 @@ func (s *Service) Published(ctx context.Context, read Reader, p store.Project) (
 		if err := rows.Scan(&m.path, &m.tx, &m.size); err != nil {
 			return nil, false, err
 		}
-		if !lockfile.Ignored(m.path) {
-			list = append(list, m)
-		}
+		list = append(list, m)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, err

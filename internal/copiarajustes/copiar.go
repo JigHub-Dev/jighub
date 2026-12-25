@@ -637,7 +637,6 @@ func (s *Service) copySections(ctx context.Context, c accounts.Caller, from, p s
 		}
 	}
 	// La solo lectura también se copia: se compara aparte, porque no enciende ni apaga nada.
-	locks := p.WikiReadOnly != from.WikiReadOnly || p.DiscussionsReadOnly != from.DiscussionsReadOnly
 	for _, l := range []struct {
 		name      string
 		was, want bool
@@ -654,11 +653,8 @@ func (s *Service) copySections(ctx context.Context, c accounts.Caller, from, p s
 		return
 	}
 	if apply {
-		out, err := s.Accounts.SetProjectSections(ctx, c, p, !off[secciones.Issues], !off[secciones.Wiki], !off[secciones.Discussions])
-		if err == nil && locks {
-			_, err = s.Accounts.SetProjectReadOnly(ctx, c, out, from.WikiReadOnly, from.DiscussionsReadOnly)
-		}
-		if err != nil {
+		if _, err := s.Accounts.SaveProjectSections(ctx, c, p, !off[secciones.Issues], !off[secciones.Wiki], !off[secciones.Discussions],
+			from.WikiReadOnly, from.DiscussionsReadOnly); err != nil {
 			res.Failed = append(res.Failed, "Secciones: "+reason(ctx, "cambiar las secciones", err))
 			return
 		}

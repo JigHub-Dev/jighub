@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -235,7 +236,7 @@ func isBoardInvalid(err error) bool {
 		boards.ErrOption, boards.ErrOptionName, boards.ErrColor, boards.ErrIteration, boards.ErrIterDays, boards.ErrDate, boards.ErrNumber,
 		boards.ErrValue, boards.ErrLayout, boards.ErrRule, boards.ErrTrigger, boards.ErrAnchor, boards.ErrCopyTooBig, conv.ErrTooLong,
 		boards.ErrBulkNone, boards.ErrBulkMax, boards.ErrBulkAction, boards.ErrBulkValue, issues.ErrStatus,
-		boards.ErrViewName, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrNoNextIteration, boards.ErrSameIteration,
+		boards.ErrViewName, boards.ErrLastView, boards.ErrScale, boards.ErrMyViewLimit, boards.ErrViewTooBig, boards.ErrNoNextIteration, boards.ErrSameIteration,
 		boards.ErrStatusValue, boards.ErrStatusBody, boards.ErrStatusDates, boards.ErrMatchSearch, issues.ErrFilterTerms, boards.ErrArchiveDays,
 	} {
 		if errors.Is(err, e) {
@@ -440,13 +441,7 @@ func (a *boardAPI) boardPatch(w http.ResponseWriter, r *http.Request, c caller) 
 		}
 		ctx = boards.WithSeen(ctx, b.Title, b.Description) // y otra vez al escribir
 	}
-	var err error
-	if in.Closed != nil && *in.Closed != b.Closed() {
-		if b, err = a.Boards.SetClosed(ctx, b, *in.Closed); err != nil {
-			a.failBoard(w, err)
-			return
-		}
-	}
+	patch := boards.Patch{Closed: in.Closed, ArchiveDays: in.ArchiveDays}
 	if in.Title != nil || in.Description != nil || in.Visibility != nil {
 		bi := boards.BoardInput{Title: b.Title, Description: b.Description, Visibility: b.Visibility}
 		if in.Title != nil {
@@ -458,19 +453,15 @@ func (a *boardAPI) boardPatch(w http.ResponseWriter, r *http.Request, c caller) 
 		if in.Visibility != nil {
 			bi.Visibility = *in.Visibility
 		}
-		if b, err = a.Boards.Update(ctx, b, bi); errors.Is(err, conv.ErrStale) {
-			failTextChanged(w)
-			return
-		} else if err != nil {
-			a.failBoard(w, err)
-			return
-		}
+		patch.Input = &bi
 	}
-	if in.ArchiveDays != nil && *in.ArchiveDays != b.ArchiveAfterDays {
-		if b, err = a.Boards.SetArchiveAfter(ctx, b, *in.ArchiveDays); err != nil {
-			a.failBoard(w, err)
-			return
-		}
+	b, err := a.Boards.Apply(ctx, b, patch)
+	if errors.Is(err, conv.ErrStale) {
+		failTextChanged(w)
+		return
+	} else if err != nil {
+		a.failBoard(w, err)
+		return
 	}
 	if publishing {
 		a.published(r, c, org, b)
@@ -709,11 +700,15 @@ func (a *boardAPI) boardItemAdd(w http.ResponseWriter, r *http.Request, c caller
 	}
 	ctx := r.Context()
 	actor := a.boardActor(c)
+	nv := make([]boards.NewValue, len(values))
+	for i, v := range values {
+		nv[i] = boards.NewValue{Field: v.field.ID, Raw: v.raw}
+	}
 	var id uuid.UUID
 	var err error
 	switch {
 	case in.Draft != nil:
-		id, err = a.Boards.AddDraft(ctx, b, in.Draft.Title, in.Draft.Body, actor)
+		id, err = a.Boards.AddDraft(ctx, b, in.Draft.Title, in.Draft.Body, actor, nv...)
 	case in.Issue != "":
 		ps, perr := a.d.Authz.VisibleProjects(ctx, c.actor)
 		if perr != nil {
@@ -735,7 +730,7 @@ func (a *boardAPI) boardItemAdd(w http.ResponseWriter, r *http.Request, c caller
 			failField(w, http.StatusUnprocessableEntity, "invalid", "Indica el issue como proyecto#12; "+boards.ErrIssue.Error()+" o no puedes leerlo.", boards.ErrIssue)
 			return
 		}
-		id, err = a.Boards.AddIssue(ctx, b, ms[0].ProjectID, ms[0].Number, actor)
+		id, err = a.Boards.AddIssue(ctx, b, ms[0].ProjectID, ms[0].Number, actor, nv...)
 	default:
 		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Pasa «issue» (proyecto#12) o «draft» ({title, body}).",
 			campoerr.Dato{Field: "issue", Expected: "proyecto#12, o draft con {title, body}"})
@@ -745,10 +740,14 @@ func (a *boardAPI) boardItemAdd(w http.ResponseWriter, r *http.Request, c caller
 		a.failBoard(w, err)
 		return
 	}
+	// El ítem y sus valores ya están guardados: si cerrar el issue falla, se responde con el ítem, que dice que sigue abierto.
 	for _, v := range values {
-		if err := a.putValue(ctx, c, b, id, v.field, v.raw); err != nil {
-			a.failBoard(w, err)
-			return
+		arrival, closes, err := a.Boards.Arrived(ctx, b, a.Access.Readable(ctx, c.actor), id, v.field.ID, v.raw)
+		if err == nil && closes {
+			err = a.closeArrived(ctx, c, b, arrival)
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "tableros: cerrar el issue del ítem añadido", "item", id, "error", err)
 		}
 	}
 	d, err := a.Boards.Load(ctx, b, nil)

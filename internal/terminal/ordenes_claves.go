@@ -19,7 +19,7 @@ func ordenesClaves() []orden {
 		{ruta: "clave-filtrada marcar", args: "<org/proyecto> <id> <rotada|falsa|abierta>", n: 3, hacer: (*peticion).claveMarcar,
 			ayuda: "Marca una clave: rotada (ya se cambió donde se usa), falsa (no era una clave) o abierta. Solo personas con los ajustes del proyecto."},
 		{ruta: "clave-filtrada ajustes", args: argsProyecto, opts: "[--buscar si|no] [--retener si|no]", n: 1, valores: []string{"buscar", "retener"}, hacer: (*peticion).claveAjustes,
-			ayuda: "Si se buscan claves filtradas y si se retiene lo que las traiga y entre por jighub (no lo que entra directo con jig). Sin opciones, los\nenseña; cambiarlos es de personas con los ajustes del proyecto."},
+			ayuda: "Si se buscan claves filtradas (de fábrica, no) y si se retiene lo que las traiga y entre por jighub (no lo que entra directo con jig). Sin opciones, los\nenseña. Cambiarlos pide los ajustes del proyecto; un agente que los tenga enciende y apaga la búsqueda (--buscar), y --retener es de personas."},
 	}
 }
 

@@ -23,7 +23,7 @@ func (s *Server) citable(r *http.Request, ref vbase.ProjectRef, idText string) (
 		return store.ConvComment{}, false
 	}
 	c, err := s.conv.Comment(r.Context(), id)
-	if err != nil || c.ProjectID != ref.Project.ID || c.DeletedAt.Valid || c.PendingBy != nil || strings.TrimSpace(c.Body) == "" {
+	if err != nil || c.ProjectID != ref.Project.ID || subjectOff(ref, c.SubjectKind) || c.DeletedAt.Valid || c.PendingBy != nil || strings.TrimSpace(c.Body) == "" {
 		return store.ConvComment{}, false
 	}
 	switch c.SubjectKind {

@@ -287,7 +287,7 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	}
 	m, err := q.CreatePushMirror(ctx, store.CreatePushMirrorParams{ID: id, OrgID: p.OrgID, ProjectID: p.ID, Url: Remote(u), Branch: branch,
 		TokenSealed: sealed, Status: status, PauseReason: reason, CreatedBy: &by})
-	if isUnique(err) {
+	if store.IsUnique(err) {
 		return none, conflict("Este proyecto ya envía a un repositorio. Apágalo antes de configurar otro.")
 	}
 	if err != nil {

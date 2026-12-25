@@ -32,6 +32,14 @@ func (t *text) open() {
 
 func (t *text) close() { t.line("===== FIN DEL TEXTO AJENO %s =====", t.seal) }
 
+// foreign escribe entre las marcas lo que ponga write, que lo escribió otra persona: es la forma común de enseñarlo. Dentro, cada
+// texto va por inline, markdown, code o path, y la respuesta sale con finish, que dice qué son las marcas.
+func (t *text) foreign(write func()) {
+	t.open()
+	write()
+	t.close()
+}
+
 // inline es un título u otro texto de una línea.
 func (t *text) inline(s string, limit int) string {
 	if !t.raw {

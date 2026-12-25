@@ -1,5 +1,5 @@
 // Copiado de jig 311, crates/jig-server/src/net/anonymous.rs (Apache-2.0).
-// Cambios: sin el freno de las pruebas de jig (`hold`).
+// Cambios: sin el freno de las pruebas de jig (`hold`); una copia rechazada no gasta de ningún cubo.
 
 //! Reading without a token (P11, option A of the petition): what a stranger may ask of a project that
 //! an administrator declared public.
@@ -24,12 +24,11 @@ use jig_net::serve::Conn;
 use serde_json::{Value, json};
 
 use super::auth::Principal;
-use super::config::PublicLimits;
 use super::http::{
     Audit, Body, RETRY_REQUEST_S, Shared, body_of, json_reply, person_of, read_request, refuse,
     too_busy, unauthenticated,
 };
-use super::limit::{Refused, ip_key};
+use super::limit::{Refused, ip_key, reads_budget};
 use super::policy::{self, Refusal};
 
 /// `POST /v1/<op>` with no credentials.
@@ -109,19 +108,14 @@ pub(super) async fn serve(
     let bulk = prepared
         .op
         .starts_with("trunk_")
-        .then(|| (format!("anonymous\n{}", ip_key(ip)), copy_budget(&sh)));
+        .then(|| [format!("anonymous\n{}", ip_key(ip))]);
+    let budget = reads_budget(sh.cfg.limits.read_units_per_min);
+    let copies = bulk.as_ref().map(|keys| (&budget, keys.as_slice()));
     let spent = sh
         .limiter
-        .take(&sh.cfg.public, ip, cost, sh.now_ms())
-        .map_err(|wait_s| (wait_s, "rate_limit"))
-        .and_then(|()| match &bulk {
-            Some((key, budget)) => sh
-                .limiter
-                .take_person(budget, key, cost, sh.now_ms())
-                .map_err(|wait_s| (wait_s, "read_budget")),
-            None => Ok(()),
-        });
-    if let Err((wait_s, why)) = spent {
+        .take_copying(&sh.cfg.public, ip, copies, cost, sh.now_ms());
+    if let Err((wait_s, of_copies)) = spent {
+        let why = if of_copies { "read_budget" } else { "rate_limit" };
         let record = Audit {
             who: None,
             anonymous: true,
@@ -148,21 +142,11 @@ pub(super) async fn serve(
     }
     let reply = answer(&sh, &parts, prepared, None, id).await;
     // And by what came back, 1 per 64 KiB, as a member's reads do.
-    if let Some((key, _)) = &bulk {
-        sh.limiter.charge_person(key, weight_of(&reply));
+    for key in bulk.iter().flatten() {
+        sh.limiter
+            .charge_person(&budget, key, weight_of(&reply), sh.now_ms());
     }
     reply
-}
-
-/// The budget of heavy reads, for who is not a member.
-fn copy_budget(sh: &Shared) -> PublicLimits {
-    let units = sh.cfg.limits.read_units_per_min;
-    PublicLimits {
-        rate_per_min: units,
-        burst: units,
-        subnet_factor: 1,
-        max_response_bytes: 0,
-    }
 }
 
 /// What an answer weighs in units: 1 per 64 KiB.
@@ -231,21 +215,15 @@ pub(super) async fn serve_outsider(
     } else {
         Vec::new()
     };
-    let spent = sh
-        .limiter
-        .take_outsider(
-            &sh.cfg.public,
-            &person_of(who),
-            address.map(|ip| (ip, sh.cfg.limits.per_ip_outsider_units)),
-            cost,
-            sh.now_ms(),
-        )
-        .and_then(|()| {
-            bulk.iter().try_for_each(|key| {
-                sh.limiter
-                    .take_person(&copy_budget(sh), key, cost, sh.now_ms())
-            })
-        });
+    let budget = reads_budget(sh.cfg.limits.read_units_per_min);
+    let spent = sh.limiter.take_outsider(
+        &sh.cfg.public,
+        &person_of(who),
+        address.map(|ip| (ip, sh.cfg.limits.per_ip_outsider_units)),
+        Some((&budget, bulk.as_slice())),
+        cost,
+        sh.now_ms(),
+    );
     if let Err(wait_s) = spent {
         sh.audit(Audit {
             who: Some(who),
@@ -300,7 +278,8 @@ pub(super) async fn serve_outsider(
     };
     let reply = answer(sh, parts, prepared, Some(who), id).await;
     for key in &bulk {
-        sh.limiter.charge_person(key, weight_of(&reply));
+        sh.limiter
+            .charge_person(&budget, key, weight_of(&reply), sh.now_ms());
     }
     Some(reply)
 }

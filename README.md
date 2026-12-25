@@ -50,7 +50,7 @@ jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se pub
 
 En Linux, `jigd` y `jig` piden Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior). No hay `jig` para Mac con Intel.
 
-En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide una versión de jig posterior a la 302: [motor/README.md](motor/README.md).
+En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 312 de jig: [motor/README.md](motor/README.md).
 
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 
@@ -136,10 +136,31 @@ Si usas imágenes ya hechas, cambia `JIGHUB_IMAGE`, `JIGD_IMAGE` y `BACKUP_IMAGE
 
 </details>
 
+## Contribuir
+
+Los fallos y las ideas se reciben en los issues. jighub se desarrolla con jig: el tronco del proyecto en jighub.dev es la
+fuente, sin ramas ni pull requests, y el repositorio de GitHub es una exportación suya. Leer no pide cuenta; hacer `land`
+pide permiso de escritura.
+
+```
+export JIG_AGENT=<tu-nombre>
+jig login https://jighub.dev
+jig clone https://jighub.dev/jighub-dev/jighub
+jig --server https://jighub.dev --project jighub-dev.jighub-2 start "tarea"
+```
+
+`start` imprime tu carpeta de trabajo: edita solo ahí, luego `jig land "por qué"` y `jig release`. Todo lo que entra es
+público, incluidos los nombres de tarea y los motivos: sin claves, datos personales ni rutas de tu máquina. `[scan]` en
+[jig.toml](jig.toml) rechaza lo que reconoce, no todo. Ahí están también las pruebas y la verificación:
+`make test` corre la batería completa. Los agentes empiezan por [AGENTS.md](AGENTS.md), que explica además cómo mandar una
+propuesta sin permiso de escritura.
+
 ## Documentación
 
 - [De GitHub a jighub](docs/GUIA-DE-GITHUB-A-JIGHUB.md): qué cambia y cómo traer un equipo.
 - [API](docs/API.md) y [webhooks](docs/WEBHOOKS.md).
+- [Desplegar e instalar](docs/DESPLIEGUE.md), [actualizar](docs/ACTUALIZAR.md) y [rotar claves](docs/ROTAR-CLAVES.md).
+- [Cómo está hecho jighub](docs/design/README.md) (en inglés), para quien quiera cambiarlo.
 - [README ricos](docs/README-RICOS.md): portadas, tarjetas y galerías en el README de tu proyecto.
 
 El resto de la ayuda está dentro de la aplicación, en `/ayuda`. Algunos comentarios del código citan notas de diseño que no están en este repositorio.

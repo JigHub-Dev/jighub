@@ -47,10 +47,13 @@ func (s *Server) accessPageError(w http.ResponseWriter, r *http.Request, err err
 	return "", false
 }
 
-// accessFile baja el informe en CSV o JSON.
+// accessFormat dice si el informe se entrega en ese formato. Se mira antes de anotar la descarga.
+func accessFormat(f string) bool { return f == "csv" || f == "json" }
+
+// accessFile baja el informe en CSV o JSON (accessFormat).
 func (s *Server) accessFile(w http.ResponseWriter, r *http.Request, rep accounts.AccessReport, name string) {
 	format := r.PathValue("formato")
-	if format != "csv" && format != "json" {
+	if !accessFormat(format) {
 		s.notFound(w, r)
 		return
 	}
@@ -101,7 +104,7 @@ func (s *Server) orgAccessFile(w http.ResponseWriter, r *http.Request, _ store.U
 	if !ok {
 		return
 	}
-	if msg != "" {
+	if msg != "" || !accessFormat(r.PathValue("formato")) {
 		s.notFound(w, r)
 		return
 	}
@@ -125,7 +128,11 @@ func (s *Server) projectAccessReportPage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	noStore(w)
-	if r.PathValue("formato") != "" {
+	if f := r.PathValue("formato"); f != "" {
+		if !accessFormat(f) {
+			s.notFound(w, r)
+			return
+		}
 		if err := s.accounts.LogAccessExport(r.Context(), c, ref.Org.ID, "project", ref.Project.Slug, r.PathValue("formato"), len(rep.Rows)); err != nil {
 			s.accessPageError(w, r, err)
 			return

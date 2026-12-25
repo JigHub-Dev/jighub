@@ -56,10 +56,13 @@ SELECT * FROM leaked_secrets WHERE project_id = sqlc.arg(project_id) AND fingerp
 SELECT * FROM leaked_secrets WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);
 
 -- name: ListLeakedSecrets :many
--- Primero lo abierto; dentro, lo más reciente.
+-- Primero lo abierto; dentro, lo más reciente. state y path vacíos y tx 0: sin filtrar; con tx, solo lo del tronco principal.
 SELECT l.*, COALESCE(u.handle, '')::text AS state_by_handle
 FROM leaked_secrets l LEFT JOIN users u ON u.id = l.state_by
 WHERE l.project_id = sqlc.arg(project_id)
+    AND (sqlc.arg(state)::text = '' OR l.state = sqlc.arg(state)::text)
+    AND (sqlc.arg(path)::text = '' OR l.path = sqlc.arg(path)::text)
+    AND (sqlc.arg(tx)::bigint = 0 OR (l.trunk = '' AND l.tx = sqlc.arg(tx)::bigint))
 ORDER BY (l.state = 'open') DESC, l.found_at DESC, l.id
 LIMIT sqlc.arg(max_rows);
 

@@ -28,7 +28,7 @@ type collectionNewIn struct {
 	Slug        string   `json:"slug,omitempty"` // sin ella sale del título
 	Title       string   `json:"title"`
 	Description string   `json:"description,omitempty"`
-	Projects    []string `json:"projects,omitempty"` // organización/proyecto, públicos y listados, en orden
+	Projects    []string `json:"projects,omitempty"` // organización/proyecto, públicos, en orden
 }
 
 type collectionEditIn struct {
@@ -207,7 +207,7 @@ func (a *API) collectionDelete(w http.ResponseWriter, r *http.Request, c caller)
 
 func init() {
 	docs["POST /api/v1/collections"] = opDoc{Tag: tCommunity, Summary: "Crear una colección", Perm: authz.OrgCollections, Body: collectionNewIn{}, Resp: collectionJSON{}, Status: 201,
-		Desc: "De una organización pública, por un dueño. Los proyectos son `organización/proyecto`, públicos y listados. Las de la instalación se curan en la web (403 `web_only`)."}
+		Desc: "De una organización pública, por un dueño. Los proyectos son `organización/proyecto`, públicos. Las de la instalación se curan en la web (403 `web_only`)."}
 	docs["PATCH /api/v1/collections/{slug}"] = opDoc{Tag: tCommunity, Summary: "Cambiar una colección", Perm: authz.OrgCollections, Body: collectionEditIn{}, Resp: collectionJSON{},
 		Desc: "Lo que no se manda se queda. `projects` reemplaza la lista; `add_projects` y `remove_projects` ponen y quitan. La dirección y el dueño no cambian."}
 	docs["DELETE /api/v1/collections/{slug}"] = opDoc{Tag: tCommunity, Summary: "Borrar una colección", Perm: authz.OrgCollections, NoContent: true,

@@ -593,12 +593,17 @@ func (v *Vigia) Revisar(ctx context.Context) error {
 		}
 	}
 	if v.Mail != nil && (len(found) > 1) { // con la base en pie
-		if admins, err := v.Q.ListInstanceAdminMails(ctx); err == nil {
+		// Si una lectura falla se conserva la lista anterior, que es la que se usará con la base caída.
+		if admins, err := v.Q.ListInstanceAdminMails(ctx); err != nil {
+			failed = append(failed, fmt.Errorf("leer quién administra: %w", err))
+		} else {
 			v.admins = admins
 		}
 		if ids := v.prefs[Base].Para; len(ids) == 0 {
 			v.baseTo = nil
-		} else if mails, err := correosDe(ctx, v.Pool, ids); err == nil {
+		} else if mails, err := correosDe(ctx, v.Pool, ids); err != nil {
+			failed = append(failed, fmt.Errorf("leer a quién avisar de la base: %w", err))
+		} else {
 			v.baseTo = mails
 		}
 	}

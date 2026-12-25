@@ -59,7 +59,7 @@ func (s *Server) repliesVM(w http.ResponseWriter, r *http.Request, u store.User)
 		Page: s.pageFor(w, r, u, "Respuestas guardadas", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Respuestas"}),
 		Max:  replies.MaxPerUser, MaxTitle: replies.MaxTitle, MaxBody: replies.MaxBody,
 	}
-	list, err := replies.New(s.q).List(r.Context(), u.ID)
+	list, err := replies.New(s.q, s.pool).List(r.Context(), u.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus respuestas guardadas", err.Error())
 		return vm, false
@@ -94,7 +94,7 @@ func (s *Server) replyCreate(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
-	_, err := replies.New(s.q).Create(r.Context(), u.ID, title, body)
+	_, err := replies.New(s.q, s.pool).Create(r.Context(), u.ID, title, body)
 	if err == nil {
 		s.avisoSet(w, "ok", "Respuesta guardada.")
 		http.Redirect(w, r, "/ajustes/respuestas", http.StatusSeeOther)
@@ -129,7 +129,7 @@ func (s *Server) replyEdit(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
-	_, err = replies.New(s.q).Update(r.Context(), u.ID, id, title, body)
+	_, err = replies.New(s.q, s.pool).Update(r.Context(), u.ID, id, title, body)
 	switch {
 	case err == nil:
 		s.avisoSet(w, "ok", "Respuesta guardada.")
@@ -165,7 +165,7 @@ func (s *Server) replyDelete(w http.ResponseWriter, r *http.Request, u store.Use
 		s.notFound(w, r)
 		return
 	}
-	switch err = replies.New(s.q).Delete(r.Context(), u.ID, id); {
+	switch err = replies.New(s.q, s.pool).Delete(r.Context(), u.ID, id); {
 	case err == nil:
 		s.avisoSet(w, "ok", "Respuesta borrada.")
 	case errors.Is(err, replies.ErrNotFound):
@@ -185,7 +185,7 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 		s.notFound(w, r)
 		return
 	}
-	list, err := replies.New(s.q).List(r.Context(), u.ID)
+	list, err := replies.New(s.q, s.pool).List(r.Context(), u.ID)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus respuestas guardadas", err.Error())
 		return
@@ -242,7 +242,7 @@ func (s *Server) pickerShared(r *http.Request, u store.User, en string, vars *re
 		return nil, nil
 	}
 	vars.Project = org.Slug + "/" + p.Slug
-	list, err := replies.New(s.q).Visible(ctx, s.authz, actor, p)
+	list, err := replies.New(s.q, s.pool).Visible(ctx, s.authz, actor, p)
 	if err != nil {
 		return nil, err
 	}

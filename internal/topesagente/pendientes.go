@@ -52,7 +52,7 @@ type pendingLand struct {
 
 // unindexed son los cambios del agente posteriores a `since` que hay que sumar al índice. Puede repetir alguno que el índice
 // ya tenga (se indexó mientras tanto): quien cuenta los junta por proyecto y @N, y por eso se pide antes que el índice.
-func (s *Service) unindexed(ctx context.Context, handle string, since, ahora time.Time) ([]pendingLand, error) {
+func (s *Service) unindexed(ctx context.Context, handle string, since, ahora time.Time, fresh bool) ([]pendingLand, error) {
 	aside, err := s.Q.AgentUnindexedLands(ctx, store.AgentUnindexedLandsParams{Agent: handle, Since: stamp(since), MaxRows: MaxPerHour + 1})
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func (s *Service) unindexed(ctx context.Context, handle string, since, ahora tim
 	}
 	ctx = tapado.ComoSistema(jigd.WithTrunk(ctx, jigd.Principal))
 	for _, p := range projects {
-		head, err := s.Jig.Log(ctx, p.JigdProject, 0, 0, 1)
+		tip, err := s.tip(ctx, p.JigdProject, ahora, fresh)
 		if jigd.IsNotFound(err) { // el proyecto ya no está en jig: allí no entra nada
 			s.forgetScope(ctx, handle, p)
 			continue
@@ -79,13 +79,13 @@ func (s *Service) unindexed(ctx context.Context, handle string, since, ahora tim
 			return nil, fmt.Errorf("%s: %w", p.JigdProject, err)
 		}
 		indexed := uint64(p.IndexedTip)
-		if head.Tip <= indexed {
+		if tip <= indexed {
 			if ahora.Sub(p.SeenAt.Time) > tokens.AccessTTL+scopeGrace {
 				s.forgetScope(ctx, handle, p)
 			}
 			continue
 		}
-		res, err := s.Jig.Log(ctx, p.JigdProject, indexed+1, head.Tip, pendingMax)
+		res, err := s.Jig.Log(ctx, p.JigdProject, indexed+1, tip, pendingMax)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p.JigdProject, err)
 		}
@@ -101,6 +101,27 @@ func (s *Service) unindexed(ctx context.Context, handle string, since, ahora tim
 		}
 	}
 	return out, nil
+}
+
+// tip es la punta de un proyecto en jig. Sin fresh vale la que se pidió hace menos de cacheFor, también para otro agente.
+func (s *Service) tip(ctx context.Context, project string, ahora time.Time, fresh bool) (uint64, error) {
+	s.mu.Lock()
+	h, ok := s.heads[project]
+	s.mu.Unlock()
+	if age := ahora.Sub(h.at); !fresh && ok && age >= 0 && age < cacheFor {
+		return h.tip, nil
+	}
+	res, err := s.Jig.Log(ctx, project, 0, 0, 1)
+	if err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	if s.heads == nil || len(s.heads) >= cacheMax {
+		s.heads = map[string]head{}
+	}
+	s.heads[project] = head{ahora, res.Tip}
+	s.mu.Unlock()
+	return res.Tip, nil
 }
 
 // forgetScope deja de mirar un proyecto, salvo que se haya vuelto a apuntar mientras tanto. Si falla, se mirará otra vez.
@@ -159,7 +180,7 @@ func (s *Service) Hold(ctx context.Context, agent uuid.UUID, handle, jigdProject
 	if err := seen(ctx); err != nil {
 		return nil, "", err
 	}
-	st, err := s.read(ctx, agent, handle, s.Clock()) // sin lo guardado en memoria: aquí se decide
+	st, err := s.read(ctx, agent, handle, s.Clock(), true) // sin lo guardado en memoria: aquí se decide
 	if errors.Is(err, ErrCount) {
 		slog.WarnContext(ctx, "topes: no se pudo contar", "agente", handle, "error", err)
 		return nil, MsgNoCount, nil

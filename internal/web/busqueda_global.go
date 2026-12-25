@@ -23,7 +23,8 @@ import (
 // quien mira puede leer, sin las ocultas ni las de cuentas que bloqueó: lo que no puede ver no aparece ni cuenta.
 func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User, vm *vcomunidad.GlobalSearchVM) {
 	ctx := r.Context()
-	ps, _ := s.visibleProjects(ctx, viewer)
+	ps, _, err := s.readableProjects(ctx, viewer)
+	searchFailed(ctx, vm, "discusiones", err)
 	ids := make([]uuid.UUID, 0, len(ps))
 	for _, p := range ps {
 		if p.Visibility == "public" {
@@ -46,7 +47,8 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 		s.searchFilteredDiscussions(r, viewer, vm, ids, filter, limit)
 		return
 	}
-	hits, total, _ := s.com.SearchDiscussions(ctx, ids, root, vm.Text, limit)
+	hits, total, err := s.com.SearchDiscussions(ctx, ids, root, vm.Text, limit)
+	searchFailed(ctx, vm, "discusiones", err)
 	vm.DiscTotal = total
 	for _, h := range hits {
 		base := "/" + h.OrgSlug + "/" + h.ProjectSlug
@@ -55,7 +57,8 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 			Category: h.Category, Author: h.Author, AuthorAgent: s.esAgente(ctx, h.Author), Snippet: h.Snippet, At: h.At,
 		})
 	}
-	vm.Topics, _ = s.com.SearchTopics(ctx, vm.Text, vcomunidad.SearchTopicsLimit)
+	vm.Topics, err = s.com.SearchTopics(ctx, vm.Text, vcomunidad.SearchTopicsLimit)
+	searchFailed(ctx, vm, "temas", err)
 }
 
 // searchFilteredDiscussions es la búsqueda con filtros (codesearch.ParseDiscussionQuery) sobre los proyectos públicos ids.
@@ -86,7 +89,8 @@ func (s *Server) searchFilteredDiscussions(r *http.Request, viewer *store.User, 
 	vm.DiscTotal = total
 	orgs := map[uuid.UUID]store.Organization{}
 	projects := map[uuid.UUID]store.Project{}
-	ps, _ := s.visibleProjects(ctx, viewer)
+	ps, _, err := s.readableProjects(ctx, viewer)
+	searchFailed(ctx, vm, "discusiones", err)
 	for _, p := range ps {
 		projects[p.ID] = p
 	}
@@ -113,7 +117,8 @@ func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *vcomunidad.
 		return
 	}
 	ctx := r.Context()
-	_, ids := s.visibleProjects(ctx, viewer)
+	_, ids, err := s.readableProjects(ctx, viewer)
+	searchFailed(ctx, vm, "wiki", err)
 	limit := vcomunidad.SearchWikiAll
 	if vm.Kind == "todo" {
 		limit = vcomunidad.SearchWikiTodo
@@ -129,7 +134,7 @@ func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *vcomunidad.
 	}
 	rows, err := s.q.SearchWikiAcross(ctx, in)
 	if err != nil {
-		slog.Warn("búsqueda global: wiki", "error", err)
+		searchFailed(ctx, vm, "wiki", err)
 		return
 	}
 	for _, h := range rows {

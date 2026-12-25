@@ -8,7 +8,7 @@ import (
 
 func TestCompartirIssueYVersion(t *testing.T) {
 	e, jig, _ := seoEnv(t)
-	setVis(t, e, jig, "public", true)
+	setVis(t, e, jig, "public")
 	e.login(t)
 	if w := e.post(t, "/equipo/jig/issues", url.Values{"titulo": {`Falla "al" <arrancar>`}, "body": {"<!-- borra esto -->\nNo arranca en frío."}}, nil); w.Code != 303 {
 		t.Fatalf("abrir issue: %d", w.Code)

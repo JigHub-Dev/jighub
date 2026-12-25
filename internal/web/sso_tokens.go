@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -267,17 +268,26 @@ func (s *Server) ssoTokenAuthorize(w http.ResponseWriter, r *http.Request, u sto
 	} else {
 		params.TokenID = &row.ID
 	}
+	needSSO := errString("Para autorizar, entra antes con el inicio de sesión único de la organización.")
 	active, err := s.authz.HasSSOSession(ctx, c.Actor, org.ID)
-	if err == nil && active {
-		// Una autorización anterior que ya no valga (otra conexión) se sustituye.
-		_, err = s.q.WithdrawSSOTokenAuthorization(ctx, store.WithdrawSSOTokenAuthorizationParams{OrgID: org.ID, UserID: u.ID, CredentialID: row.ID})
-	}
-	var n int64
-	if err == nil && active {
-		n, err = s.q.AuthorizeSSOToken(ctx, params)
-	}
-	if err == nil && n == 0 {
-		err = errString("Para autorizar, entra antes con el inicio de sesión único de la organización.")
+	switch {
+	case err != nil:
+	case !active:
+		err = needSSO
+	default:
+		// Una autorización anterior que ya no valga (otra conexión) se sustituye. Las dos cosas van juntas: si la nueva no
+		// entra, la anterior se queda como estaba.
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			q := store.New(tx)
+			if _, err := q.WithdrawSSOTokenAuthorization(ctx, store.WithdrawSSOTokenAuthorizationParams{OrgID: org.ID, UserID: u.ID, CredentialID: row.ID}); err != nil {
+				return err
+			}
+			n, err := q.AuthorizeSSOToken(ctx, params)
+			if err == nil && n == 0 {
+				return needSSO
+			}
+			return err
+		})
 	}
 	if err == nil {
 		s.ssoTokenAudit(ctx, c, org, audit.SSOTokenAuthorized, row)

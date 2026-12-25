@@ -32,7 +32,7 @@ const (
 	maxFailures = 10
 	maxWait     = time.Hour
 	perPass     = 200 // dispositivos por pasada
-	perDevice   = 100 // avisos de cada tipo que se miran de una vez
+	perDevice   = 100 // avisos de jighub, y otros tantos de la conversación, que se miran de una vez: solo de las clases que quiere
 	inbox       = "/avisos"
 )
 
@@ -55,35 +55,40 @@ var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobació
 	"Un agente te pregunta", "Un agente está atascado", "El enjambre se atasca", "Tope o presupuesto",
 	"Un agente parece parado", "La cola quedó sin tareas"}
 
-func classOf(kind string) (int, bool) {
-	switch kind {
-	case "incidente", "reversion", "reparacion", "atascado", "analisis-grave": // de análisis, la consulta solo trae el inmediato
-		return classBroken, true
-	case "aprobacion", "propuesta", "review_request":
-		return classReview, true
-	case "mencion", "mention":
-		return classMention, true
-	case "pregunta":
-		return classQuestion, true
-	case "agente-atascado":
-		return classStuck, true
-	case "enjambre-atascado":
-		return classStall, true
-	case "tope-agente", "presupuesto":
-		return classLimit, true
-	case "parado":
-		return classIdle, true
-	case "cola-agentes": // de la cola, la consulta solo trae el de «quedó sin tareas»
-		return classDrained, true
+// noticeClass y convClass son los tipos de aviso que van al teléfono, de jighub y de la conversación, con su clase. De
+// analisis-grave y de cola-agentes la consulta solo trae el inmediato y el de «quedó sin tareas».
+var (
+	noticeClass = map[string]int{
+		"incidente": classBroken, "reversion": classBroken, "reparacion": classBroken, "atascado": classBroken, "analisis-grave": classBroken,
+		"aprobacion": classReview, "propuesta": classReview,
+		"mencion":           classMention,
+		"pregunta":          classQuestion,
+		"agente-atascado":   classStuck,
+		"enjambre-atascado": classStall,
+		"tope-agente":       classLimit, "presupuesto": classLimit,
+		"parado":       classIdle,
+		"cola-agentes": classDrained,
 	}
-	if _, ok := notify.FollowVerb(kind); ok {
-		return classFollow, true
+	convClass = map[string]int{
+		"mention": classMention, "review_request": classReview,
+		"follow_comment": classFollow, "follow_version": classFollow, "follow_merged": classFollow, "follow_closed": classFollow,
+		"follow_approved": classFollow, "follow_changes": classFollow,
 	}
-	return 0, false
-}
+)
 
 func wants(d store.PushDevice, class int) bool {
 	return [...]bool{d.Broken, d.Review, d.Mentions, d.Review, d.Questions, d.AgentStuck, d.SwarmStall, d.Limits, d.AgentIdle, d.QueueDrained}[class]
+}
+
+// wanted son los tipos de aviso de classes que el dispositivo quiere.
+func wanted(d store.PushDevice, classes map[string]int) []string {
+	kinds := []string{}
+	for kind, class := range classes {
+		if wants(d, class) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 type item struct {
@@ -166,14 +171,17 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 	m.U = avisoref.Marked(m.U) // sin sesión, al tocarlo se va a entrar y de vuelta (internal/web/aviso_sin_sesion.go)
 	payload, err := encode(m)
 	if err != nil {
+		s.returnSlot(ctx, d)
 		return false, err
 	}
 	// Otra vez justo antes de enviar. Si algo cambió, se arma de nuevo en la pasada siguiente.
 	if latest, ok, err := s.current(ctx, d); !ok || !unchanged(d, latest) {
+		s.returnSlot(ctx, d)
 		return false, err
 	}
 	sendErr := s.Sender.Send(ctx, Subscription{Endpoint: d.Endpoint, P256dh: d.P256dh, Auth: d.Auth}, payload)
 	if sendErr != nil && ctx.Err() != nil {
+		s.returnSlot(ctx, d)
 		return false, nil // se acabó la tanda: no es un fallo del dispositivo
 	}
 	return sendErr == nil, s.record(context.WithoutCancel(ctx), d, cutoff, sendErr)
@@ -182,7 +190,7 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 // hourSlot dice si a este dispositivo aún le cabe un envío en la hora, para que muchos agentes no lo hagan sonar sin parar. Lo
 // que no cabe no se da por avisado: se junta y sale cuando pase la hora, o antes si algo se rompe.
 func (s *Service) hourSlot(ctx context.Context, d store.PushDevice, items []item) (bool, error) {
-	row, err := s.q.HitThrottle(ctx, store.HitThrottleParams{Key: "push:hora:" + d.ID.String(), WindowSeconds: time.Hour.Seconds()})
+	row, err := s.q.HitThrottle(ctx, store.HitThrottleParams{Key: slotKey(d), WindowSeconds: time.Hour.Seconds()})
 	if err != nil {
 		return false, err
 	}
@@ -190,6 +198,17 @@ func (s *Service) hourSlot(ctx context.Context, d store.PushDevice, items []item
 		return true, nil
 	}
 	return false, s.q.PushPostpone(ctx, store.PushPostponeParams{ID: d.ID, NextAt: pgtype.Timestamptz{Time: s.Now().Add(between), Valid: true}})
+}
+
+func slotKey(d store.PushDevice) string { return "push:hora:" + d.ID.String() }
+
+// returnSlot devuelve el envío que apartó hourSlot: al final no salió. Si no se puede, esa hora le cabe uno menos.
+func (s *Service) returnSlot(ctx context.Context, d store.PushDevice) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.q.ReturnThrottle(ctx, slotKey(d)); err != nil {
+		slog.Warn("push: no se pudo devolver un envío que no salió", "dispositivo", d.ID, "error", err)
+	}
 }
 
 func (s *Service) record(ctx context.Context, d store.PushDevice, cutoff pgtype.Timestamptz, sendErr error) error {
@@ -260,12 +279,17 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 		it.title, it.body = tapado.Texto(it.title), tapado.Texto(it.body) // antes de recortar (compose)
 		items = append(items, it)
 	}
-	notices, err := s.q.ListPushNotices(ctx, store.ListPushNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff, MaxRows: perDevice})
+	var org *uuid.UUID // las listas se cortan a perDevice, así que lo que no es suyo se descarta ya en la consulta
+	if onlyOrg != uuid.Nil {
+		org = &onlyOrg
+	}
+	notices, err := s.q.ListPushNotices(ctx, store.ListPushNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff,
+		Kinds: wanted(d, noticeClass), OnlyOrg: org, MaxRows: perDevice})
 	if err != nil {
 		return nil, false, err
 	}
 	for _, n := range notices {
-		class, ok := classOf(n.Kind)
+		class, ok := noticeClass[n.Kind]
 		if !ok || !wants(d, class) {
 			continue
 		}
@@ -299,12 +323,13 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 		}
 		add(item{class: class, title: title, body: body, path: safePath(n.Href), tag: fmt.Sprintf("n%d", n.ID)})
 	}
-	conv, err := s.q.ListPushConvNotices(ctx, store.ListPushConvNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff, MaxRows: perDevice})
+	conv, err := s.q.ListPushConvNotices(ctx, store.ListPushConvNoticesParams{UserID: d.UserID, Since: d.SeenUntil, Upto: cutoff,
+		Kinds: wanted(d, convClass), OnlyOrg: org, MaxRows: perDevice})
 	if err != nil {
 		return nil, false, err
 	}
 	for _, n := range conv {
-		class, ok := classOf(n.Kind)
+		class, ok := convClass[n.Kind]
 		if !ok || !wants(d, class) {
 			continue
 		}

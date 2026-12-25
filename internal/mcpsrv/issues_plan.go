@@ -13,8 +13,6 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"jighub/internal/issues"
 )
 
 type planTaskInput struct {
@@ -143,58 +141,56 @@ func (s *session) planProgress(ctx context.Context, in planProgressInput) (strin
 		return "#" + strconv.Itoa(in.Number) + " no tiene sub-issues.", nil
 	}
 	n := strconv.Itoa
-	lines := []string{"Tareas: " + n(out.Total) + ". Hechas " + n(out.Done) + ", en curso " + n(out.InProgress) + ", bloqueadas " + n(out.Blocked) +
-		", falladas " + n(out.Failed) + ", sin empezar " + n(out.Pending) + ", descartadas " + n(out.Discarded) + "."}
-	if w := out.Paused; w != nil {
-		reason, _ := issues.VisibleLine(w.Reason)
-		l := "En pausa (plan #" + n(w.Number) + ", por " + w.By + "): no se reparte nada suyo hasta que una persona lo reanude."
-		if reason != "" {
-			l += " Motivo: " + reason
-		}
-		lines = append(lines, l)
-	}
-	for _, t := range out.Tasks {
-		l := "#" + n(t.Number) + " " + planStateNames[t.State]
-		if t.Agent != "" {
-			l += " (" + t.Agent + ")"
-		}
-		if len(t.BlockedBy) > 0 {
-			waits := make([]string, len(t.BlockedBy))
-			for k, b := range t.BlockedBy {
-				waits[k] = "#" + n(b)
+	t := newText(ctx, textInput{})
+	t.line("Tareas: %d. Hechas %d, en curso %d, bloqueadas %d, falladas %d, sin empezar %d, descartadas %d.",
+		out.Total, out.Done, out.InProgress, out.Blocked, out.Failed, out.Pending, out.Discarded)
+	// Títulos, agentes, motivos y lo que lleva hecho cada uno son texto ajeno.
+	t.foreign(func() {
+		if w := out.Paused; w != nil {
+			l := "En pausa (plan #" + n(w.Number) + ", por " + t.inline(w.By, 80) + "): no se reparte nada suyo hasta que una persona lo reanude."
+			if reason := t.inline(w.Reason, 500); reason != "" {
+				l += " Motivo: " + reason
 			}
-			l += ", espera a " + strings.Join(waits, " ")
+			t.line("%s", l)
 		}
-		if t.Tries > 0 {
-			l += ", intentos sin éxito: " + n(t.Tries)
+		for _, x := range out.Tasks {
+			l := "#" + n(x.Number) + " " + planStateNames[x.State]
+			if x.Agent != "" {
+				l += " (" + t.inline(x.Agent, 80) + ")"
+			}
+			if len(x.BlockedBy) > 0 {
+				waits := make([]string, len(x.BlockedBy))
+				for k, b := range x.BlockedBy {
+					waits[k] = "#" + n(b)
+				}
+				l += ", espera a " + strings.Join(waits, " ")
+			}
+			if x.Tries > 0 {
+				l += ", intentos sin éxito: " + n(x.Tries)
+			}
+			if x.Waiting != "" && x.State != "blocked" {
+				l += ", " + t.inline(x.Waiting, 300)
+			}
+			if x.ClosedByTx > 0 {
+				l += ", con @" + strconv.FormatUint(x.ClosedByTx, 10)
+			}
+			t.line("%s: %s", l, t.inline(x.Title, 200))
 		}
-		if t.Waiting != "" && t.State != "blocked" {
-			l += ", " + t.Waiting
+		saved := false
+		for _, x := range out.Tasks {
+			if x.Saved == nil {
+				continue
+			}
+			if !saved {
+				t.line("Lo que llevan hecho:")
+				saved = true
+			}
+			t.line("#%d", x.Number)
+			t.queueSaved(x.Saved)
 		}
-		if t.ClosedByTx > 0 {
-			l += ", con @" + strconv.FormatUint(t.ClosedByTx, 10)
-		}
-		lines = append(lines, l+": "+oneLine(t.Title, 200))
-	}
+	})
 	if out.Truncated {
-		lines = append(lines, "Hay más: las cuentas se quedan cortas.")
+		t.line("Hay más: las cuentas se quedan cortas.")
 	}
-	// Lo que lleva hecho cada uno lo escribió quien lo tiene: va aparte y marcado como texto ajeno.
-	saved := newText(ctx, textInput{})
-	for _, t := range out.Tasks {
-		if t.Saved == nil {
-			continue
-		}
-		if saved.seal == "" {
-			saved.line("Lo que llevan hecho:")
-			saved.open()
-		}
-		saved.line("#%d", t.Number)
-		saved.queueSaved(t.Saved)
-	}
-	if saved.seal != "" {
-		saved.close()
-		lines = append(lines, saved.finish())
-	}
-	return strings.Join(lines, "\n"), nil
+	return t.finish(), nil
 }

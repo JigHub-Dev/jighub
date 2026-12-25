@@ -50,7 +50,7 @@ func (s *Server) unseenIn(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 	if u == nil {
 		return nil
 	}
-	got, err := visitas.New(s.q).Unread(ctx, ref.Project.ID, u.ID)
+	got, err := visitas.New(s.q).Unread(ctx, ref.Project.ID, u.ID, kind == "discussion" && s.canModerate(ctx, u, ref))
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudo leer lo nuevo de la lista", "error", err)
 		return nil

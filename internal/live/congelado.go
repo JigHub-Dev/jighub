@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -92,13 +91,8 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 		if in := open[trunk]; in != nil && in.ID == id {
 			continue
 		}
-		if _, err := w.Hub.Publish(ctx, notify.Event{
-			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncidentClosed, Subject: trunkSubject(trunk, id), Resolves: notify.KindIncident,
-			Title: "Incidente cerrado en " + w.fullName(p) + " (tronco " + trunk + ")", Href: trunkIncidentHref(w.base(p), trunk, id),
-			Key:  fmt.Sprintf("incidente-cerrado:%s:%s:%d", p.ID, trunk, id),
-			Data: map[string]any{"trunk": trunk},
-		}); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("incidente %d de %s cerrado sin publicar: %w", id, trunk, err))
+		if err := w.closeIncident(ctx, p, trunk, id); err != nil {
+			failed = errors.Join(failed, err)
 		} else {
 			delete(st.trunkIncident, trunk)
 		}
@@ -131,7 +125,7 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 	if !st.incSet { // el verificador lo esperaba para cerrar lo que terminó antes de este arranque
 		st.owe |= readVerify
 	}
-	w.versionRuns(ctx, p, st, read)
+	failed = errors.Join(failed, w.versionRuns(ctx, p, st, read))
 	// Después de los avisos, como OnVerify.
 	if w.OnTrunkVerify != nil {
 		for trunk, v := range read {
@@ -146,19 +140,27 @@ func frozenTitle(where string) string {
 }
 
 // versionRuns avisa de las corridas nuevas del verificador en los troncos de versión que se conservan.
-func (w *Watcher) versionRuns(ctx context.Context, p store.Project, st *projState, read map[string]jigd.VerifyFull) {
-	if w.OnVersionRun == nil {
-		return
+func (w *Watcher) versionRuns(ctx context.Context, p store.Project, st *projState, read map[string]jigd.VerifyFull) error {
+	if w.OnVersionRun == nil || len(read) == 0 {
+		return nil
 	}
-	if st.trunkRuns == nil {
-		st.trunkRuns, st.runsSince = map[string]int64{}, time.Now().UnixMilli()
+	s, err := w.seenOf(ctx, p, st)
+	if err != nil {
+		return err
 	}
 	for trunk, v := range read {
 		run := v.LastRun
-		if run == nil || run.TimeMs <= max(st.runsSince, st.trunkRuns[trunk]) {
+		mark := s.Trunks[trunk]
+		after := mark.RunMs
+		if after == 0 {
+			after = s.AtMs
+		}
+		if run == nil || run.TimeMs <= after {
 			continue
 		}
-		st.trunkRuns[trunk] = run.TimeMs
+		mark.RunMs = run.TimeMs
+		s.mark(trunk, mark)
 		w.OnVersionRun(ctx, p, trunk, run.OK, run.Scope, run.Tip, run.DurationMs)
 	}
+	return nil
 }

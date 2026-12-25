@@ -1,6 +1,7 @@
 package web
 
 import (
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -60,18 +61,19 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		byID[p.ID] = p
 	}
 	orgs := map[uuid.UUID]store.Organization{}
-	orgOf := func(id uuid.UUID) store.Organization {
-		o, ok := orgs[id]
-		if !ok {
-			o, _ = s.q.GetOrg(ctx, id)
-			orgs[id] = o
-		}
-		return o
-	}
-	ref := func(id uuid.UUID) (title, path string) {
+	// Sin la organización no hay título ni dirección: esa entrada se omite.
+	ref := func(id uuid.UUID) (title, path string, ok bool) {
 		p := byID[id]
-		o := orgOf(p.OrgID)
-		return o.Slug + "/" + p.Slug, "/" + o.Slug + "/" + p.Slug
+		o, ok := orgs[p.OrgID]
+		if !ok {
+			var err error
+			if o, err = s.q.GetOrg(ctx, p.OrgID); err != nil {
+				slog.WarnContext(ctx, "no se pudo leer la organización para el feed del perfil", "proyecto", p.Slug, "error", err)
+				return "", "", false
+			}
+			orgs[p.OrgID] = o
+		}
+		return o.Slug + "/" + p.Slug, "/" + o.Slug + "/" + p.Slug, true
 	}
 
 	fam := []store.User{who} // un agente responde solo por sí mismo; una persona, también por sus agentes
@@ -95,7 +97,10 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		if wk.Kept == 0 {
 			continue // todo revertido: no sigue en el tronco
 		}
-		title, path := ref(wk.ProjectID)
+		title, path, ok := ref(wk.ProjectID)
+		if !ok {
+			continue
+		}
 		what := strings.TrimSpace(wk.Task)
 		if what == "" {
 			what = strings.TrimSpace(wk.Motive)
@@ -109,13 +114,19 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 	}
 	stars, _ := s.com.StarsOf(ctx, who.ID, ids, profileFeedEntries)
 	for _, st := range stars {
-		title, path := ref(st.ProjectID)
+		title, path, ok := ref(st.ProjectID)
+		if !ok {
+			continue
+		}
 		items = append(items, feedItem{At: st.At, Id: site + "#estrella-" + title, kind: "estrella", Title: "Destacó " + title, Href: s.abs(path),
 			summary: who.DisplayName + " destacó el proyecto público " + title + "."})
 	}
 	made, _ := s.com.CreatedBy(ctx, who.ID, ids, profileFeedEntries)
 	for _, mk := range made {
-		title, path := ref(mk.ProjectID)
+		title, path, ok := ref(mk.ProjectID)
+		if !ok {
+			continue
+		}
 		items = append(items, feedItem{At: mk.At, Id: site + "#proyecto-" + title, kind: "proyecto", Title: "Creó " + title, Href: s.abs(path),
 			summary: who.DisplayName + " creó el proyecto público " + title + "."})
 	}
@@ -125,7 +136,10 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		return
 	}
 	for _, d := range talks {
-		title, path := ref(d.ProjectID)
+		title, path, ok := ref(d.ProjectID)
+		if !ok {
+			continue
+		}
 		href := s.abs(path + "/discusiones/" + strconv.Itoa(d.Number))
 		items = append(items, feedItem{At: d.At, Id: href, kind: "discusion", Title: "Abrió una discusión en " + title + ": " + d.Title, Href: href,
 			summary: who.DisplayName + " abrió la discusión «" + d.Title + "» en " + title + "."})
@@ -136,7 +150,10 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		return
 	}
 	for _, v := range releases {
-		title, path := ref(v.ProjectID)
+		title, path, ok := ref(v.ProjectID)
+		if !ok {
+			continue
+		}
 		href := s.abs(path + "/versiones/" + v.Tag)
 		items = append(items, feedItem{At: v.At, Id: href, kind: "version", Title: "Versión " + v.Tag + " de " + title, Href: href,
 			summary: "Se publicó la versión " + v.Tag + " de " + title + ": " + v.Title + "."})

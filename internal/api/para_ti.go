@@ -23,7 +23,7 @@ func (a *API) forYou(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	// El mismo alcance que la galería: en la nube, los públicos que piden aparecer; en una instalación de empresa, lo que se
+	// El mismo alcance que la galería: en la nube, los públicos; en una instalación de empresa, lo que se
 	// puede leer (con un token, sus límites).
 	var only []uuid.UUID
 	if !a.com.Cloud {

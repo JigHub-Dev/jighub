@@ -53,12 +53,13 @@ WHERE pr.jigd_unlinked_name IS NULL AND pr.jigd_doubt_ms IS NULL
 
 -- name: ListProposalAutoMergesRequestedBy :many
 -- Las que me esperan en «Para mirar»: las que pedí yo o un agente del que respondo, todavía abiertas y en la versión pedida. Cruza
--- proyectos: quien llama enseña solo las de los proyectos que la persona puede ver.
+-- proyectos: quien llama enseña solo las de los proyectos que la persona puede ver, y con projects las pide antes del corte.
 SELECT a.project_id, p.number, p.title, a.rev, a.requested_by, u.handle AS requested_handle
 FROM proposal_auto_merges a
 JOIN proposals p ON p.id = a.proposal_id
 JOIN users u ON u.id = a.requested_by
 WHERE (a.requested_by = sqlc.arg(me)::uuid OR (u.kind = 'agent' AND u.responsible_user_id = sqlc.arg(me)::uuid))
   AND p.state = 'open' AND p.rev = a.rev
+  AND (sqlc.narg(projects)::uuid[] IS NULL OR a.project_id = ANY(sqlc.narg(projects)::uuid[]))
 ORDER BY a.created_at, p.number
 LIMIT 100;

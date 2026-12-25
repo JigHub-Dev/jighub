@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 // una vez, sin el nacimiento; el de una propuesta no.
 func TestLoQueEntraEnUnTroncoDeVersionSeAvisaUnaVez(t *testing.T) {
 	now := time.Now().Add(time.Hour).UnixMilli()
+	var tip atomic.Int64
+	tip.Store(3)
 	record := func(tx int) any {
 		return map[string]any{"tx": tx, "agent": "ana", "motive": "arreglo", "time_unix_ms": now, "kind": map[string]any{"type": "land"}}
 	}
@@ -48,11 +51,17 @@ func TestLoQueEntraEnUnTroncoDeVersionSeAvisaUnaVez(t *testing.T) {
 				case "trunks":
 					res = map[string]any{"project": "jig", "trunks": []any{
 						map[string]any{"name": "principal", "state": "abierto", "tip": 60},
-						map[string]any{"name": "v1", "state": "abierto", "tip": 3, "origin": origin, "pending_graft": map[string]any{"to": "principal", "count": 0}},
+						map[string]any{"name": "v1", "state": "abierto", "tip": tip.Load(), "origin": origin, "pending_graft": map[string]any{"to": "principal", "count": 0}},
 						map[string]any{"name": "propuesta/7", "state": "abierto", "tip": 3, "origin": origin, "pending_graft": map[string]any{"to": "principal", "count": 0}},
 					}}
 				case "log":
-					res = map[string]any{"project": "jig", "tip": 3, "records": []any{record(3), record(2), record(1)}}
+					records := []any{record(3), record(2), record(1)}
+					if tip.Load() == 4 { // entró con jighub parado
+						old := map[string]any{"tx": 4, "agent": "ana", "motive": "arreglo", "kind": map[string]any{"type": "land"},
+							"time_unix_ms": time.Now().Add(-time.Hour).UnixMilli()}
+						records = append([]any{old}, records...)
+					}
+					res = map[string]any{"project": "jig", "tip": tip.Load(), "records": records}
 				}
 				b, _ := json.Marshal(map[string]any{"id": req.ID, "ok": true, "result": res})
 				c.Write(append(b, '\n'))
@@ -81,5 +90,14 @@ func TestLoQueEntraEnUnTroncoDeVersionSeAvisaUnaVez(t *testing.T) {
 	}
 	if !slices.Equal(seen, []string{"v1@2", "v1@3"}) {
 		t.Fatalf("avisados: %v", seen)
+	}
+	// Otro proceso sigue desde lo guardado: solo lo que entró después, aunque sea de antes de arrancar.
+	tip.Store(4)
+	seen = nil
+	if err := w.trunkReads(ctx, p, &projState{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(seen, []string{"v1@4"}) {
+		t.Fatalf("tras reiniciar: %v", seen)
 	}
 }

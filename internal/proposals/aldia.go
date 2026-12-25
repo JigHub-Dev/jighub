@@ -110,14 +110,21 @@ func (s *Service) Synced(ctx context.Context, derived, origin store.Project) (Pu
 
 // syncedAt es hasta qué @N del original estaba al día el derivado en su @upto.
 func (s *Service) syncedAt(ctx context.Context, derived, origin store.Project, upto uint64) (uint64, error) {
-	n, err := s.q.UpstreamSyncedTo(ctx, store.UpstreamSyncedToParams{ProjectID: derived.ID, OriginID: origin.ID, Upto: int64(min(upto, math.MaxInt64))})
+	spans, err := s.q.UpstreamSyncedTo(ctx, store.UpstreamSyncedToParams{ProjectID: derived.ID, OriginID: origin.ID, Upto: int64(min(upto, math.MaxInt64))})
 	if err != nil {
 		return 0, err
 	}
+	var n int64
 	if tx := derived.OriginTx; tx != nil {
 		n = max(n, *tx)
 	}
-	return uint64(max(n, 0)), nil
+	// Un tramo que empieza más adelante deja un hueco: lo de en medio sigue sin estar.
+	for _, t := range spans {
+		if t.FromTx <= n {
+			n = max(n, t.ToTx)
+		}
+	}
+	return uint64(n), nil
 }
 
 // broughtInRange dice, si src es un derivado de p, hasta qué @N de p estaba al día en el @From y en el @To del rango. Iguales
@@ -147,11 +154,9 @@ func (s *Service) broughtInRange(ctx context.Context, p store.Project, src Sourc
 	return had, got, nil
 }
 
-// ownPaths quita las rutas que en el derivado quedan igual que en el original en el @got que ya trajo: ahí no hay nada suyo. Lo
-// traído pueden ser miles de archivos, así que se comparan por el hash de su carpeta y solo se leen si jig no lo da.
-func (s *Service) ownPaths(ctx context.Context, p store.Project, src SourceInput, got uint64, paths []string) ([]string, error) {
-	theirs := &listing{s: s, project: src.Project.JigdProject, tx: src.To}
-	up := &listing{s: s, project: p.JigdProject, tx: got}
+// differing deja las rutas que no están igual en los dos árboles. Pueden ser miles de archivos, así que se comparan por el hash de
+// su carpeta y solo se leen si jig no lo da.
+func (s *Service) differing(ctx context.Context, theirs, up *listing, paths []string) ([]string, error) {
 	var out []string
 	for _, path := range paths {
 		if err := udiff.ValidPath(path); err != nil {

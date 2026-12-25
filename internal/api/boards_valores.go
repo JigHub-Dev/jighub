@@ -77,6 +77,11 @@ func (a *boardAPI) putValue(ctx context.Context, c caller, b boards.Board, item 
 	if !closes {
 		return nil
 	}
+	return a.closeArrived(ctx, c, b, arrival)
+}
+
+// closeArrived cierra el issue de un ítem que llegó a una columna que cierra, si quien llama puede.
+func (a *boardAPI) closeArrived(ctx context.Context, c caller, b boards.Board, arrival boards.Arrival) error {
 	// Cerrar pide además que el token llegue a project.land en ese proyecto; si no, la tarjeta se mueve y el issue sigue.
 	p, err := a.d.Q.GetProjectByID(ctx, arrival.Project)
 	if err != nil || !a.can(ctx, c, authz.ProjectLand, p) {

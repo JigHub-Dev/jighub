@@ -11,6 +11,7 @@ import (
 	"jighub/internal/config"
 	"jighub/internal/dbtest"
 	"jighub/internal/politica"
+	"jighub/internal/secretbox"
 	"jighub/internal/store"
 )
 
@@ -64,8 +65,12 @@ func TestJigdDeOrdenPorRedFirma(t *testing.T) {
 		http.Error(w, "nada", http.StatusBadRequest)
 	}))
 	defer srv.Close()
+	dir := t.TempDir()
+	if _, err := secretbox.LoadMasterKey("", dir); err != nil { // la que ya creó el servidor
+		t.Fatal(err)
+	}
 	jd, err := jigdDeOrden(config.Config{BaseURL: "https://jighub.test", JigdURL: srv.URL, JigdAudiences: []string{srv.URL},
-		DataDir: t.TempDir()}, pool)
+		DataDir: dir}, pool)
 	if err != nil {
 		t.Fatal(err)
 	}

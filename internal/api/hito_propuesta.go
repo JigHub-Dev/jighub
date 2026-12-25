@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -105,5 +106,16 @@ func (a *API) propSetMilestone(w http.ResponseWriter, r *http.Request, c caller)
 		a.failIssue(w, err)
 		return
 	}
-	ok(w, propMilestoneOut{Milestone: a.propMilestoneOf(r.Context(), p, cp, pr.Number)})
+	// Tras escribir, «sin hito» y «no se pudo leer» no son lo mismo.
+	m, err := a.iss.Issues.ProposalMilestone(r.Context(), cp, pr.Number)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "api: hito de propuesta guardado sin poder leerlo", "propuesta", pr.ID, "error", err)
+		fail(w, http.StatusInternalServerError, "server_error", "El hito se guardó, pero no se pudo leer de vuelta: pide la propuesta para verlo.")
+		return
+	}
+	out := propMilestoneOut{}
+	if m != nil {
+		out.Milestone = &propMilestoneJSON{ID: m.ID.String(), Title: m.Title, State: m.State}
+	}
+	ok(w, out)
 }

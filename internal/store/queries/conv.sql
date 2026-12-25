@@ -70,8 +70,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT p.org_id FROM projects p WHERE p.id 
 -- name: DeleteRefsOfComment :exec
 DELETE FROM conv_refs WHERE comment_id = $1;
 
--- name: DeleteRefsOfSource :exec
-DELETE FROM conv_refs WHERE project_id = $1 AND source_kind = $2 AND source_key = $3 AND comment_id IS NULL;
+-- name: ListRefTargetsOfSource :many
+-- A qué apuntaba ya un texto que no es un comentario (el motivo y las notas de un cambio).
+SELECT target_project_id, target_kind, target_key FROM conv_refs WHERE project_id = $1 AND source_kind = $2 AND source_key = $3 AND comment_id IS NULL;
+
+-- name: DeleteRefOfSource :exec
+DELETE FROM conv_refs WHERE project_id = $1 AND source_kind = $2 AND source_key = $3 AND comment_id IS NULL
+    AND target_project_id = $4 AND target_kind = $5 AND target_key = $6;
 
 -- name: ListRefsTo :many
 SELECT r.id, r.project_id, r.source_kind, r.source_key, r.comment_id, r.created_at, p.slug AS source_slug, p.name AS source_name,
@@ -123,16 +128,9 @@ FROM conv_notices n JOIN projects p ON p.id = n.project_id JOIN organizations o 
 WHERE n.recipient_user_id = $1 AND jighub_asunto_abierto(n.project_id, n.subject_kind)
 ORDER BY (n.read_at IS NULL) DESC, n.created_at DESC LIMIT $2;
 
--- name: CountUnreadNotices :one
-SELECT count(*) FROM conv_notices WHERE recipient_user_id = $1 AND read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= now())
-  AND jighub_asunto_abierto(project_id, subject_kind);
-
 -- name: MarkNoticesRead :exec
 UPDATE conv_notices SET read_at = now() WHERE recipient_user_id = $1 AND read_at IS NULL AND saved_at IS NULL
   AND (snoozed_until IS NULL OR snoozed_until <= now());
-
--- name: ListAgentNotices :many
-SELECT * FROM conv_notices WHERE project_id = $1 AND recipient_agent = $2 AND jighub_asunto_abierto(project_id, subject_kind) ORDER BY created_at DESC LIMIT $3;
 
 -- name: CountCommentsBySubject :many
 SELECT subject_key, count(*)::bigint AS n FROM conv_comments
@@ -144,6 +142,15 @@ SELECT * FROM users WHERE handle = ANY($1::text[]);
 
 -- name: KnownAgents :many
 SELECT DISTINCT agent FROM trunk_index WHERE project_id = $1 AND agent = ANY($2::text[]);
+
+-- name: KnownAgentsOfSubject :many
+-- Los nombres sin cuenta a los que avisa una mención: quienes ya entraron algo en el tronco y, en un issue, los agentes que
+-- lo tienen asignado.
+SELECT t.agent AS name FROM trunk_index t WHERE t.project_id = sqlc.arg(project_id) AND t.agent = ANY(sqlc.arg(names)::text[])
+UNION
+SELECT a.name FROM issue_assignees a JOIN issues i ON i.id = a.issue_id
+WHERE sqlc.arg(subject_kind)::text = 'issue' AND i.project_id = sqlc.arg(project_id) AND i.number::text = sqlc.arg(subject_key)::text
+    AND a.kind = 'agent' AND a.name = ANY(sqlc.arg(names)::text[]);
 
 -- name: ProjectBySlug :one
 SELECT * FROM projects WHERE org_id = sqlc.arg(org_id) AND jighub_clave(slug) = jighub_clave(sqlc.arg(slug)::text);

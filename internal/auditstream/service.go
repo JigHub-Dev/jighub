@@ -136,7 +136,6 @@ type Service struct {
 	q            store.Querier
 	retention    Retention
 	master       []byte
-	baseURL      string
 	host         string
 	allowPrivate bool
 	client       *http.Client
@@ -150,7 +149,7 @@ type Service struct {
 
 // New crea el servicio.
 func New(q store.Querier, retention Retention, cfg Config) *Service {
-	s := &Service{q: q, retention: retention, master: cfg.MasterKey, baseURL: strings.TrimRight(cfg.BaseURL, "/"), allowPrivate: cfg.AllowPrivate, Now: time.Now, QueueCap: MaxQueued, Budget: sendBudget,
+	s := &Service{q: q, retention: retention, master: cfg.MasterKey, allowPrivate: cfg.AllowPrivate, Now: time.Now, QueueCap: MaxQueued, Budget: sendBudget,
 		client: netguard.NewClient(netguard.Options{AllowPrivate: cfg.AllowPrivate, Timeout: webhooks.RequestTimeout}), host: "jighub"}
 	if u, err := url.Parse(cfg.BaseURL); err == nil && u.Host != "" {
 		s.host = u.Host

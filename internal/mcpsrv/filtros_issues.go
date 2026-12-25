@@ -100,7 +100,7 @@ func (s *session) issueFilters(ctx context.Context, in issueFiltersInput) (strin
 	path := base + "/" + url.PathEscape(id)
 	switch in.Action {
 	case "run":
-		all, err := allPages[savedIssueFilter](ctx, s, base)
+		all, _, err := allPages[savedIssueFilter](ctx, s, base)
 		if err != nil {
 			return "", err
 		}

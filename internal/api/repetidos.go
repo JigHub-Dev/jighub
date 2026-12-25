@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -295,21 +296,37 @@ func (b *automationAPI) recurringPatch(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	ctx := automations.WithIP(r.Context(), c.ip)
-	if in.edits() {
-		if _, err := b.Automations.EditRecurring(ctx, c.actor, cp, id, in.apply); err != nil {
+	if in.edits() { // todo en una escritura, encender o pausar incluido
+		var on []bool
+		if in.Enabled != nil {
+			on = []bool{*in.Enabled}
+		}
+		if _, err := b.Automations.EditRecurring(ctx, c.actor, cp, id, in.apply, on...); err != nil {
 			b.failRecurring(w, err)
 			return
 		}
-	} else if in.SkipIfOpen != nil {
-		if _, err := b.Automations.SetRecurringSkipIfOpen(ctx, c.actor, cp, id, *in.SkipIfOpen); err != nil {
-			b.failRecurring(w, err)
-			return
+	} else {
+		var steps []func() error
+		if in.SkipIfOpen != nil {
+			steps = append(steps, func() error {
+				_, err := b.Automations.SetRecurringSkipIfOpen(ctx, c.actor, cp, id, *in.SkipIfOpen)
+				return err
+			})
 		}
-	}
-	if in.Enabled != nil {
-		if _, err := b.Automations.SetRecurringEnabled(ctx, c.actor, cp, id, *in.Enabled); err != nil {
-			b.failRecurring(w, err)
-			return
+		if in.Enabled != nil {
+			steps = append(steps, func() error {
+				_, err := b.Automations.SetRecurringEnabled(ctx, c.actor, cp, id, *in.Enabled)
+				return err
+			})
+			if *in.Enabled { // encender es lo que más puede negarse: va primero
+				slices.Reverse(steps)
+			}
+		}
+		for _, step := range steps {
+			if err := step(); err != nil {
+				b.failRecurring(w, err)
+				return
+			}
 		}
 	}
 	list, err := b.Automations.ListRecurring(r.Context(), c.actor, cp)

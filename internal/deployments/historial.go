@@ -8,12 +8,11 @@ import (
 	"encoding/csv"
 	"io"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/hojacsv"
 	"jighub/internal/store"
 )
 
@@ -78,23 +77,6 @@ func DecisionName(kind string) string {
 	return kind
 }
 
-// cell deja un texto en una línea, sin lo que no se ve y sin que una hoja de cálculo lo tome por fórmula.
-func cell(s string) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t' || r == '\r' || r == '\n' || r == 0x2028 || r == 0x2029:
-			return ' '
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			return -1
-		}
-		return r
-	}, s))
-	if s != "" && strings.ContainsRune("=+-@", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 // WriteDecisionsCSV escribe el historial en una tabla. Las horas van en UTC.
 func WriteDecisionsCSV(w io.Writer, list []Decision) error {
 	cw := csv.NewWriter(w)
@@ -109,7 +91,7 @@ func WriteDecisionsCSV(w io.Writer, list []Decision) error {
 		line := []string{d.At.UTC().Format(time.RFC3339), d.Environment, strconv.FormatUint(d.Tx, 10), DecisionName(d.Kind), d.By, d.Token, d.Note,
 			d.RequestedBy, agent, d.RequestedAt.UTC().Format(time.RFC3339), d.Deployment.String()}
 		for i := range line {
-			line[i] = cell(line[i])
+			line[i] = hojacsv.Celda(line[i])
 		}
 		if err := cw.Write(line); err != nil {
 			return err

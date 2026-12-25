@@ -58,7 +58,7 @@ func TestLaClaveQueYaEstabaNoSeVuelveAPreguntar(t *testing.T) {
 	// Inventada y partida para que no la confunda ningún detector: no vale para nada.
 	key := func(c string) string { return "AKIA" + c + "Q7R2M9X4" }
 	old := []byte("k = \"" + key("JHGFDSAQ") + "\"\n")
-	rule := reglaclaves.Today().Since(func(string) []byte { return old })
+	rule := reglaclaves.Full().Since(func(string) []byte { return old })
 	if where := KeyIn(rule, "a.go", append(old, "// otra línea\n"...)); where != "" {
 		t.Errorf("la de antes: %q", where)
 	}

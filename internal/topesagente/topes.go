@@ -1,7 +1,8 @@
 // Package topesagente son los topes que quien responde por un agente le pone: cambios por hora y archivos por cambio
 // (docs/diseno/TOPES-DE-AGENTES.md). Al pasarse, el agente queda parado: es un tokens.Freno (sus tokens hacia jigd salen sin
 // `land`) y se avisa a quien responde por él. Cuenta lo indexado del tronco y, además, lo que el índice aún no tiene
-// (pendientes.go). Con `jig` directo jighub no decide cada cambio, solo si el siguiente token lleva `land`.
+// (pendientes.go). Con `jig` directo jighub no decide cada cambio: los topes van en el token (TokenCaps) y jig los hace cumplir,
+// y además el siguiente token de un agente parado sale sin `land`.
 //
 // Quién puede poner, quitar o reanudar (authz.AgentManage, una persona) lo comprueba quien llama.
 package topesagente
@@ -96,6 +97,7 @@ type Service struct {
 
 	mu    sync.Mutex
 	cache map[uuid.UUID]cached
+	heads map[string]head // la punta en jig de cada proyecto, para no pedirla por cada agente
 	// turns y flying: los cambios que están entrando ahora, por agente (Hold).
 	turns  map[uuid.UUID]*sync.Mutex
 	flying map[uuid.UUID]int
@@ -122,6 +124,11 @@ func (s *Service) flyingAdd(agent uuid.UUID, n int) int {
 	}
 	s.flying[agent] += n
 	return s.flying[agent]
+}
+
+type head struct {
+	at  time.Time
+	tip uint64
 }
 
 type cached struct {
@@ -151,7 +158,7 @@ func (s *Service) State(ctx context.Context, agent uuid.UUID, handle string, aho
 	if age := ahora.Sub(c.at); ok && age >= 0 && age < cacheFor {
 		return c.st, nil
 	}
-	st, err := s.read(s.maintenance(ctx), agent, handle, ahora)
+	st, err := s.read(s.maintenance(ctx), agent, handle, ahora, false)
 	if err != nil {
 		return State{}, err
 	}
@@ -164,14 +171,16 @@ func (s *Service) State(ctx context.Context, agent uuid.UUID, handle string, aho
 	return st, nil
 }
 
-// Forget olvida el estado guardado: la siguiente lectura va a la base.
+// Forget olvida lo guardado de un agente y las puntas: la siguiente lectura va a la base y a jig.
 func (s *Service) Forget(agent uuid.UUID) {
 	s.mu.Lock()
 	delete(s.cache, agent)
+	clear(s.heads)
 	s.mu.Unlock()
 }
 
-func (s *Service) read(ctx context.Context, agent uuid.UUID, handle string, ahora time.Time) (State, error) {
+// read lee el estado. fresh: con la punta de jig de ahora mismo, sin la guardada.
+func (s *Service) read(ctx context.Context, agent uuid.UUID, handle string, ahora time.Time, fresh bool) (State, error) {
 	var st State
 	row, err := s.Q.AgentLimitsGet(ctx, agent)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -194,7 +203,7 @@ func (s *Service) read(ctx context.Context, agent uuid.UUID, handle string, ahor
 		from = sinceBig
 	}
 	// Antes que el índice: lo que se indexe entre las dos lecturas sale en las dos, no en ninguna.
-	pending, err := s.unindexed(ctx, handle, from, ahora)
+	pending, err := s.unindexed(ctx, handle, from, ahora, fresh)
 	if err != nil {
 		return State{}, fmt.Errorf("%w: %w", ErrCount, err)
 	}
@@ -273,6 +282,26 @@ func opt(n int) *int32 {
 func (s *Service) Resume(ctx context.Context, agent uuid.UUID) error {
 	defer s.Forget(agent)
 	return s.Q.AgentLimitsResume(ctx, store.AgentLimitsResumeParams{AgentID: agent, Now: stamp(s.Clock())})
+}
+
+// TokenCaps son los topes que lleva el token del agente para que jig los mire antes de que entre un cambio (tokens.Exchanger.Caps);
+// 0 es «sin tope». jig cuenta la hora por proyecto y por su cuenta, sin saber de reanudaciones: durante la hora que sigue a una,
+// el tope por hora no va en el token y lo mira solo jighub.
+func (s *Service) TokenCaps(ctx context.Context, agent uuid.UUID) (perHour, maxFiles int, err error) {
+	row, err := s.Q.AgentLimitsGet(s.maintenance(ctx), agent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	if row.PerHour != nil && (!row.ResumedAt.Valid || s.Clock().Sub(row.ResumedAt.Time) >= time.Hour) {
+		perHour = int(*row.PerHour)
+	}
+	if row.MaxFiles != nil {
+		maxFiles = int(*row.MaxFiles)
+	}
+	return perHour, maxFiles, nil
 }
 
 // Freno es la regla de la puerta de entrada (tokens.Exchanger.Frenos). El tope es del agente, no del proyecto.

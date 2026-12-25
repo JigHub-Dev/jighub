@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
+	"math"
 	"slices"
 
 	"jighub/internal/jigd"
@@ -106,6 +108,22 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 	if d.Next != nil {
 		return nil, fail("Ese rango toca demasiados archivos: hazlo por partes, con un @N más cercano.")
 	}
+	// `fork` es el derivado, sea la fuente (se propone de vuelta) o el destino (se trae de su original).
+	back := derivedFrom(src.Project, p)
+	fork, forkCtx := p, ctx
+	var done map[string]joined
+	switch {
+	case back:
+		fork, forkCtx = src.Project, theirCtx
+		if done, err = s.joinedPaths(ctx, p, fork, src.Trunk, src.From, src.To, base); err != nil {
+			return nil, err
+		}
+	case src.Trunk == "":
+		if done, err = s.joinedPaths(ctx, src.Project, p, "", 0, math.MaxInt64, src.To); err != nil {
+			return nil, err
+		}
+		maps.DeleteFunc(done, func(_ string, j joined) bool { return j.merged <= src.From }) // ya está en el punto de partida
+	}
 	var paths []string
 	for _, f := range d.Files {
 		paths = append(paths, f.Path)
@@ -116,9 +134,17 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
 	if got > had { // lo que está igual que en el original al que se puso al día no cuenta ni para el tope de archivos
-		if paths, err = s.ownPaths(ctx, p, src, got, paths); err != nil {
+		if paths, err = s.differing(ctx, &listing{s: s, project: from, tx: src.To}, &listing{s: s, project: p.JigdProject, tx: got}, paths); err != nil {
 			return nil, err
 		}
+	}
+	if back {
+		more, err := s.changedAfterJoin(theirCtx, from, src.To, done, paths)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, more...)
+		slices.Sort(paths)
 	}
 	// El tope de la propuesta cuenta lo que de verdad cambia (al final del bucle); este solo acota cuánto se lee para saberlo.
 	most := CurrentLimits().Files
@@ -156,6 +182,37 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		mine, err := s.fileAt(ctx, read.held+len(was.content)+len(theirs.content), p.JigdProject, base, path)
 		if err != nil {
 			return nil, err
+		}
+		// Lo ya unido de esta ruta es el punto común, salvo que lo traído después ya lo incluya (withBrought, arriba).
+		if j, ok := done[path]; ok && (got < j.merged || slices.Contains(left, path)) {
+			original := mine
+			if !back {
+				original = theirs
+			}
+			if !original.same(was) { // si el original volvió a como estaba, lo unido ya no está en él
+				loaded := read.held + len(was.content) + len(theirs.content) + len(mine.content)
+				point, err := s.fileAt(forkCtx, loaded, fork.JigdProject, j.tx, path)
+				if err != nil {
+					return nil, err
+				}
+				if got > 0 && !slices.Contains(left, path) {
+					at, err := s.syncedAt(rls.WithOrg(ctx, fork.OrgID), fork, p, j.tx)
+					if err != nil {
+						return nil, err
+					}
+					if got > at {
+						if point, ok, err = s.withBrought(ctx, loaded+len(point.content), p, at, got, path, point); err != nil {
+							return nil, err
+						}
+					}
+				}
+				if !ok {
+					count++
+					clashes = append(clashes, path)
+					continue
+				}
+				was = point
+			}
 		}
 		if theirs.same(mine) || theirs.same(was) {
 			continue

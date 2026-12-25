@@ -102,6 +102,12 @@ type refreshTrunkWorker struct {
 	secrets bool
 }
 
+// refreshTimeout cubre un repaso con mucho atraso (una importación recién hecha); River cortaría al minuto.
+const refreshTimeout = 10 * time.Minute
+
+// Timeout implementa river.Worker.
+func (*refreshTrunkWorker) Timeout(*river.Job[RefreshTrunkArgs]) time.Duration { return refreshTimeout }
+
 func (w *refreshTrunkWorker) Work(ctx context.Context, job *river.Job[RefreshTrunkArgs]) error {
 	p, err := w.q.GetProjectByID(ctx, job.Args.ProjectID)
 	if err != nil {

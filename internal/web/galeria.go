@@ -24,8 +24,7 @@ const (
 	gallerySearch   = 5 // personas y organizaciones que acompañan a los proyectos al buscar
 )
 
-// galleryScope dice qué proyectos entran en la galería de quien mira: nil, los públicos que piden aparecer (la nube, o
-// cualquiera sin cuenta); en una instalación de empresa, lo que la persona puede ver.
+// galleryScope dice qué proyectos entran en la galería de quien mira: nil, los públicos (la nube, o cualquiera sin cuenta); en una instalación de empresa, lo que la persona puede ver.
 func (s *Server) galleryScope(r *http.Request, u *store.User) []uuid.UUID {
 	if u == nil || s.cfg.Mode == config.ModeCloud {
 		return nil
@@ -95,6 +94,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 			gq.Sort = ""
 		}
 	}
+	gq.NoArchived = vm.Text == "" && vm.Topic == "" // el inicio; buscar y los temas sí los enseñan
 	if vm.Cards, vm.Total, err = s.com.Gallery(ctx, gq); err != nil {
 		fail(err)
 		return

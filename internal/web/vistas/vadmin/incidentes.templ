@@ -472,7 +472,9 @@ templ incNotes(vm IncidentPageVM) {
 				if !vm.Row.Open && vm.CanWrite {
 					<p class="mut panel-nota">El incidente está cerrado: la primera nota queda también, recortada, en las notas para agentes del proyecto.</p>
 				}
-				if len(vm.Notes) == 0 {
+				if vm.NotesFailed {
+					<p class="mut" role="alert">No pudimos leer las notas. Recarga la página.</p>
+				} else if len(vm.Notes) == 0 {
 					<p class="mut">Nadie escribió el postmortem todavía. Lo útil: qué pasó, por qué la batería no lo vio antes y qué cambia para que no se repita.</p>
 				} else {
 					<ol class="notas" aria-label="Notas, de la más antigua a la más reciente">

@@ -36,12 +36,6 @@ func RangeStart(start, line int) (int, error) {
 	return start, nil
 }
 
-// ContextFromDiff es RangeFromDiff para una sola línea.
-func ContextFromDiff(diff, side string, line, before int) ([]CtxLine, bool) {
-	out, err := RangeFromDiff(diff, side, 0, line, before)
-	return out, err == nil
-}
-
 // RangeFromDiff busca en el diff unificado de un archivo (el texto que da jigd) las líneas `start`..`line` del lado `side`
 // (start 0: solo `line`) y devuelve hasta `before` filas anteriores más las del rango, que van marcadas. Sirve para que un
 // comentario por línea guarde lo que se veía cuando se escribió, y para comprobar que las líneas existen en el diff, seguidas

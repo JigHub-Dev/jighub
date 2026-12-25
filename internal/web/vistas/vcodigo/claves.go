@@ -57,8 +57,10 @@ func (vm SecretsVM) Unread() string {
 // Progress dice hasta dónde se revisó.
 func (vm SecretsVM) Progress() string {
 	switch {
+	case !vm.Detect && len(vm.Rows) == 0:
+		return ""
 	case !vm.Detect:
-		return "La búsqueda está apagada: lo que se vea aquí es de cuando estaba encendida."
+		return "Lo que se ve abajo se anotó antes y sigue anotado."
 	case !vm.Scanned:
 		return "Todavía no se revisó este proyecto. Empieza solo en unos minutos."
 	}

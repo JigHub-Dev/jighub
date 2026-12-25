@@ -450,6 +450,16 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in Cre
 	if err != nil {
 		return err
 	}
+	// Un intento anterior pudo crear el tronco en jig y fallar al anotar su dueño: quien lo repite igual se queda con él.
+	if t, ok := res.Find(in.Name); ok && !t.IsClosed() && t.CreatedBy == who.Name && t.Purpose == in.Purpose {
+		owners, err := s.owners(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if _, owned := owners[in.Name]; !owned {
+			return s.ownTrunk(ctx, p, who, in.Name)
+		}
+	}
 	if res.Max > 0 && res.Open >= res.Max {
 		return &Error{Msg: trunkLimitText(res.Open, res.Max, ""), Code: "TrunkLimit", Resource: "open_trunks", Limit: res.Max, Used: res.Open}
 	}
@@ -483,9 +493,19 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in Cre
 		return taken(trunkError(err, res.Open, res.Max), badNameTaken)
 	}
 	s.changed(ctx, p, who, Change{Type: TrunkCreated, Name: in.Name, Origin: in.Origin})
-	return s.q.UpsertTrunkOwner(ctx, store.UpsertTrunkOwnerParams{
-		ProjectID: p.ID, Name: in.Name, OwnerKind: orDefault(who.Kind, "user"), OwnerID: who.ID, OwnerName: who.Name, ResponsibleID: who.ResponsibleID,
-	})
+	return s.ownTrunk(ctx, p, who, in.Name)
+}
+
+// ownTrunk anota de quién es un tronco que ya está en jig; un corte de un instante de la base no lo deja sin dueño.
+func (s *Service) ownTrunk(ctx context.Context, p store.Project, who Actor, name string) error {
+	owner := store.UpsertTrunkOwnerParams{
+		ProjectID: p.ID, Name: name, OwnerKind: orDefault(who.Kind, "user"), OwnerID: who.ID, OwnerName: who.Name, ResponsibleID: who.ResponsibleID,
+	}
+	err := s.q.UpsertTrunkOwner(ctx, owner)
+	if err != nil {
+		err = s.q.UpsertTrunkOwner(ctx, owner)
+	}
+	return err
 }
 
 // Close cierra un tronco en jig (`trunk_close`): queda como historia, de solo lectura, y no se reabre. graftedTo es el tronco donde

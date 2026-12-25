@@ -195,6 +195,12 @@ func (a *API) projectPatch(w http.ResponseWriter, r *http.Request, c caller) {
 	if !readStrict(w, r, &in) {
 		return
 	}
+	if in.Sections != nil && in.Name != nil { // antes de cambiar nada
+		if err := a.d.Accounts.CheckProjectName(r.Context(), p, *in.Name); err != nil {
+			a.failAccounts(w, err)
+			return
+		}
+	}
 	if in.Sections != nil { // primero: es lo único que puede negarse a un agente
 		issuesOn, wikiOn, discussionsOn := !p.IssuesOff, !p.WikiOff, p.DiscussionsOn
 		if v := in.Sections.Issues; v != nil {
@@ -206,12 +212,6 @@ func (a *API) projectPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		if v := in.Sections.Discussions; v != nil {
 			discussionsOn = *v
 		}
-		out, err := a.d.Accounts.SetProjectSections(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, p, issuesOn, wikiOn, discussionsOn)
-		if err != nil {
-			a.failAccounts(w, err)
-			return
-		}
-		p = out
 		wikiRO, discussionsRO := p.WikiReadOnly, p.DiscussionsReadOnly
 		if v := in.Sections.WikiReadOnly; v != nil {
 			wikiRO = *v
@@ -219,10 +219,12 @@ func (a *API) projectPatch(w http.ResponseWriter, r *http.Request, c caller) {
 		if v := in.Sections.DiscussionsReadOnly; v != nil {
 			discussionsRO = *v
 		}
-		if p, err = a.d.Accounts.SetProjectReadOnly(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, p, wikiRO, discussionsRO); err != nil {
+		out, err := a.d.Accounts.SaveProjectSections(r.Context(), accounts.Caller{Actor: c.actor, IP: c.ip}, p, issuesOn, wikiOn, discussionsOn, wikiRO, discussionsRO)
+		if err != nil {
 			a.failAccounts(w, err)
 			return
 		}
+		p = out
 		if in.Name == nil && in.Description == nil {
 			ok(w, a.projectView(r.Context(), c, org, p, true))
 			return

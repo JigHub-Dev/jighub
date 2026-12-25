@@ -12,9 +12,6 @@ func TestAPIPidenAyuda(t *testing.T) {
 	f.withIssues()
 	f.withCommunity()
 	ctx := context.Background()
-	if _, err := f.pool.Exec(ctx, `UPDATE projects SET listed = true WHERE id = $1`, f.pub.ID); err != nil {
-		t.Fatal(err)
-	}
 	list := func(path, token string) []any {
 		t.Helper()
 		code, obj, _ := f.send("GET", path, token, "")

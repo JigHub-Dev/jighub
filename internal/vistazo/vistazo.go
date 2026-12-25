@@ -28,6 +28,7 @@ import (
 	"jighub/internal/presupuesto"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/tasks"
 	"jighub/internal/topesagente"
 )
@@ -102,8 +103,11 @@ type View struct {
 	// se leyeron.
 	Verify *jigd.VerifyFull `json:"-"`
 	Queue  *jigd.Queue      `json:"-"`
-	// QueueFailed dice que la cola se pidió y no llegó: quien la quiera entera no la vuelve a pedir en la misma petición.
-	QueueFailed bool `json:"-"`
+	// VerifyFailed y QueueFailed dicen que se pidió y no llegó: quien lo quiera entero no lo vuelve a pedir en la misma petición.
+	VerifyFailed bool `json:"-"`
+	QueueFailed  bool `json:"-"`
+	// Signs es cómo va cada carpeta ocupada, con el tablero que ya se leyó.
+	Signs map[string]Sign `json:"-"`
 }
 
 // Degraded dice que falta algo, para que quien guarde la vista no se quede con una a medias.
@@ -251,6 +255,7 @@ func (g *gather) verification() {
 	v, err := g.JD.VerifyFull(g.ctx, g.p.JigdProject)
 	if err != nil {
 		g.missing("la verificación", err)
+		g.view.VerifyFailed = true
 		return
 	}
 	g.view.Verify = &v
@@ -292,6 +297,7 @@ func (g *gather) folderSigns() {
 		board = jigd.Board{}
 	}
 	signs := Signs(g.folders, board, g.now)
+	g.view.Signs = signs
 	for _, f := range g.folders {
 		s, ok := signs[f.Folder]
 		if !ok {
@@ -391,7 +397,7 @@ func (g *gather) approvals() {
 	}
 	for _, h := range append(held, others...) {
 		a := h.Approval
-		i := Item{ID: approvals.Subject(h.Trunk, a.ID), Agent: a.Agent, Title: a.Motive, Since: at(a.CreatedMs), Path: g.base + "/aprobaciones"}
+		i := Item{ID: approvals.Subject(h.Trunk, a.ID), Agent: a.Agent, Title: tapado.Texto(a.Motive), Since: at(a.CreatedMs), Path: g.base + "/aprobaciones"}
 		if zones := a.Zones(); len(zones) > 0 {
 			i.Title += " (zona " + strings.Join(zones, ", ") + ")"
 		}

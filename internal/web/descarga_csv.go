@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"jighub/internal/hojacsv"
 	"jighub/internal/issues"
 	"jighub/internal/obs"
 	"jighub/internal/store"
@@ -21,7 +22,7 @@ import (
 // El orden importa: un carácter invisible delante de un «=» se quita antes de mirar por dónde empieza.
 func csvText(s string) string {
 	clean, _ := issues.VisibleLine(s)
-	return csvCell(clean)
+	return hojacsv.Celda(clean)
 }
 
 // csvThrottled responde 429 si esa persona ya pidió demasiadas descargas.

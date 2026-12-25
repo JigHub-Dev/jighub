@@ -27,6 +27,21 @@ templ DiscussionImportView(vm DiscussionImportVM) {
 				if vm.Result.Hidden > 0 {
 					<p class="mut">{ fmt.Sprintf("Comentarios ocultos o borrados en el origen, que no vienen: %d.", vm.Result.Hidden) }</p>
 				}
+				if len(vm.Result.Cut) > 0 {
+					<section class="caja">
+						<header class="caja-cab"><h2>Discusiones que no entraron enteras</h2></header>
+						<div class="caja-cuerpo">
+							<ul>
+								for _, x := range vm.Result.Cut {
+									<li>{ x.Title }: { x.Why }</li>
+								}
+							</ul>
+							if vm.Result.MoreCut > 0 {
+								<p class="mut">{ fmt.Sprintf("Y %d más.", vm.Result.MoreCut) }</p>
+							}
+						</div>
+					</section>
+				}
 				if len(vm.Result.Skipped) > 0 {
 					<section class="caja">
 						<header class="caja-cab"><h2>Discusiones que no entraron</h2></header>

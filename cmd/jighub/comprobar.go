@@ -152,7 +152,7 @@ func comprobarBase(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) [
 	}
 	if cfg.Mode == config.ModeCloud && len(p.Goose)+len(p.River) == 0 {
 		if err := db.VerifyCloud(ctx, pool); err != nil {
-			return append(rs, mal("Aislamiento entre organizaciones", err, "jighub no arranca así en la nube: docs/CUENTAS-Y-PERMISOS.md"))
+			return append(rs, mal("Aislamiento entre organizaciones", err, "jighub no arranca así en la nube"))
 		}
 		if r, hay := comprobarDescuadres(ctx, pool); hay {
 			rs = append(rs, r)
@@ -183,7 +183,7 @@ func comprobarBase(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) [
 
 // comprobarDescuadres avisa de las filas que quedaron con una organización distinta de la de su fila padre o su proyecto.
 func comprobarDescuadres(ctx context.Context, pool *pgxpool.Pool) (comprobar.Resultado, bool) {
-	r := comprobar.Resultado{Estado: comprobar.Aviso, Nombre: "Organización de las filas", Remedio: "revísalas a mano: docs/CUENTAS-Y-PERMISOS.md"}
+	r := comprobar.Resultado{Estado: comprobar.Aviso, Nombre: "Organización de las filas", Remedio: "revísalas a mano en la base de datos"}
 	d, err := db.Descuadres(ctx, pool)
 	if err != nil {
 		r.Detalle = "no se pudo comprobar: " + err.Error()

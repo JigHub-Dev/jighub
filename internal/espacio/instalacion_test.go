@@ -360,3 +360,23 @@ func TestElPlanCuentaLasSubidasSinEntrar(t *testing.T) {
 		t.Fatalf("sin jig queda lo anotado, dio %d", got)
 	}
 }
+
+// Los fragmentos de una persona ocupan sitio de la instalación: a los demás les queda lo que quede.
+func TestLosFragmentosCuentanEnLaInstalacion(t *testing.T) {
+	e := newEnv(t, 100)
+	e.svc.Total = 10 * mb
+	ana, bea := e.person("ana"), e.person("bea")
+	org := e.org("bea", "gratis", bea)
+	rel := e.release(e.project(org, "app"))
+	var snippet uuid.UUID
+	if err := e.pool.QueryRow(context.Background(), `INSERT INTO snippets (key, owner_id, created_by_name, visibility)
+		VALUES (repeat('a', 22), $1, 'ana', 'privado') RETURNING id`, ana.ID).Scan(&snippet); err != nil {
+		t.Fatal(err)
+	}
+	e.exec("INSERT INTO snippet_versions (snippet_id, rev, files, bytes, by_name) VALUES ($1, 1, '[]', $2::int, 'ana')", snippet, 9*mb)
+	err := e.attach(org, rel, 5*mb)
+	var full *quota.Exceeded
+	if !errors.As(err, &full) || !full.Installation {
+		t.Fatalf("quería el rechazo de la instalación, dio %v", err)
+	}
+}

@@ -291,7 +291,12 @@ func (s *Service) copyReviews(ctx context.Context, c accounts.Caller, want revie
 	}
 	// La misma puerta que al cambiarlas a mano: quien está bloqueado no las toca.
 	if s.Community != nil {
-		if blocked, err := s.Community.BlockedInProject(ctx, p.ID, u); err == nil && blocked {
+		blocked, err := s.Community.BlockedInProject(ctx, p.ID, u)
+		if err != nil {
+			res.Skipped = append(res.Skipped, "Revisión: "+reason(ctx, "comprobar los bloqueos", err))
+			return
+		}
+		if blocked {
 			res.Skipped = append(res.Skipped, "Revisión: tu cuenta está bloqueada en este proyecto.")
 			return
 		}

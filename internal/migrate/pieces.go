@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -325,6 +327,7 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 	}
 	who := trunks.Actor{Kind: "user", ID: r.user, Name: r.by, ResponsibleID: r.user}
 	att := r.newFiles(who)
+	building := &sync.Mutex{} // los zip y tar.gz de lo traído se construyen de uno en uno
 	err = r.prov.Releases(ctx, func(rel Release) error {
 		pr.total++
 		tag := NormalizeTag(rel.Tag)
@@ -351,6 +354,9 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 			pr.existing++
 			// Una migración cortada a medias deja la versión creada y sin todos sus adjuntos.
 			if ours(have, rel) {
+				if err := r.pack(ctx, have, building); err != nil {
+					return err
+				}
 				if err := att.bring(ctx, have, rel); err != nil {
 					return err
 				}
@@ -393,6 +399,9 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		switch {
 		case err == nil:
 			pr.created++
+			if err := r.pack(ctx, made, building); err != nil {
+				return err
+			}
 			if err := att.bring(ctx, made, rel); err != nil {
 				return err
 			}
@@ -408,6 +417,21 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 	})
 	pr.detail = att.detail()
 	return err
+}
+
+// pack deja pedidos el zip y el tar.gz de una versión traída que no los tenga: crearla publicada no los construye.
+func (r *runner) pack(ctx context.Context, rel releases.Release, line *sync.Mutex) error {
+	if rel.Draft {
+		return nil
+	}
+	have, err := r.s.Releases.Assets(ctx, rel.ID)
+	if err != nil {
+		return err
+	}
+	if len(have) >= len(releases.Formats) && !slices.ContainsFunc(have, func(a releases.Asset) bool { return a.State != "ready" }) {
+		return nil
+	}
+	return r.s.Releases.StartBuildInLine(r.proj, rel, r.s.Releases.Mtime(ctx, r.proj.ID, rel.Tx), line)
 }
 
 // ---- pull requests ----

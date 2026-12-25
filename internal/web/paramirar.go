@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
@@ -636,6 +638,14 @@ func inboxBack(w http.ResponseWriter, r *http.Request, n string) {
 	http.Redirect(w, r, vrevision.InboxQuery(tipo, proyecto, n), http.StatusSeeOther)
 }
 
+// inboxFailed deja dicho que la acción no se aplicó: sin esto la lista vuelve igual y parece que sí.
+func (s *Server) inboxFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil {
+		s.logErr(r, err)
+		s.setFlash(w, "avisos-sin-cambio")
+	}
+}
+
 // key es el aviso para las acciones de internal/notify, las mismas de la API.
 func (k inboxKey) Key() notify.Key {
 	if k.notice {
@@ -646,7 +656,7 @@ func (k inboxKey) Key() notify.Key {
 
 func (s *Server) inboxDone(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		_ = notify.Done(r.Context(), s.q, u.ID, k.Key())
+		s.inboxFailed(w, r, notify.Done(r.Context(), s.q, u.ID, k.Key()))
 	}
 	inboxBack(w, r, "")
 }
@@ -655,7 +665,7 @@ func (s *Server) inboxDone(w http.ResponseWriter, r *http.Request, u store.User)
 func (s *Server) inboxSnooze(w http.ResponseWriter, r *http.Request, u store.User) {
 	k, ok := parseInboxKey(r.PathValue("id"))
 	if until, known := notify.SnoozeAt(r.PostFormValue("hasta"), ui.Ahora()); ok && known {
-		_ = notify.Snooze(r.Context(), s.q, u.ID, k.Key(), until)
+		s.inboxFailed(w, r, notify.Snooze(r.Context(), s.q, u.ID, k.Key(), until))
 	}
 	inboxBack(w, r, "")
 }
@@ -663,7 +673,7 @@ func (s *Server) inboxSnooze(w http.ResponseWriter, r *http.Request, u store.Use
 // inboxWake devuelve ahora un aviso pospuesto.
 func (s *Server) inboxWake(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		_ = notify.Wake(r.Context(), s.q, u.ID, k.Key())
+		s.inboxFailed(w, r, notify.Wake(r.Context(), s.q, u.ID, k.Key()))
 		inboxBack(w, r, r.PathValue("id"))
 		return
 	}
@@ -673,7 +683,7 @@ func (s *Server) inboxWake(w http.ResponseWriter, r *http.Request, u store.User)
 // inboxUnread vuelve a «nuevo» un aviso visto o cerrado. La lista queda sin selección para que no se vea de nuevo al instante.
 func (s *Server) inboxUnread(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		_ = notify.Unread(r.Context(), s.q, u.ID, k.Key())
+		s.inboxFailed(w, r, notify.Unread(r.Context(), s.q, u.ID, k.Key()))
 	}
 	inboxBack(w, r, "-")
 }
@@ -682,7 +692,7 @@ func (s *Server) inboxUnread(w http.ResponseWriter, r *http.Request, u store.Use
 func (s *Server) inboxSave(w http.ResponseWriter, r *http.Request, u store.User) {
 	saved := r.PostFormValue("guardar") == "1"
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		_ = notify.Save(r.Context(), s.q, u.ID, k.Key(), saved)
+		s.inboxFailed(w, r, notify.Save(r.Context(), s.q, u.ID, k.Key(), saved))
 		inboxBack(w, r, r.PathValue("id"))
 		return
 	}
@@ -693,7 +703,10 @@ func (s *Server) inboxSave(w http.ResponseWriter, r *http.Request, u store.User)
 // una conversación se queda como está.
 func (s *Server) inboxMute(w http.ResponseWriter, r *http.Request, u store.User) {
 	if k, ok := parseInboxKey(r.PathValue("id")); ok {
-		_ = s.conv.MuteNotice(r.Context(), u.ID, k.Key(), true)
+		// Un aviso que no es de una conversación, o que no es suyo, no tiene nada que silenciar.
+		if err := s.conv.MuteNotice(r.Context(), u.ID, k.Key(), true); !errors.Is(err, conv.ErrNoThread) && !errors.Is(err, pgx.ErrNoRows) {
+			s.inboxFailed(w, r, err)
+		}
 	}
 	inboxBack(w, r, "")
 }
@@ -715,7 +728,7 @@ func (s *Server) inboxAllDone(w http.ResponseWriter, r *http.Request, u store.Us
 			keys = append(keys, k.Key())
 		}
 	}
-	_ = notify.DoneAll(r.Context(), s.q, u.ID, keys)
+	s.inboxFailed(w, r, notify.DoneAll(r.Context(), s.q, u.ID, keys))
 	inboxBack(w, r, "")
 }
 

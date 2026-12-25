@@ -188,7 +188,9 @@ func (s *Service) labelByPath(ctx context.Context, p store.Project, number int) 
 			continue
 		}
 		if _, err := s.labels.ApplyMissing(ctx, Subject(cp, number), l.ID, systemActor); err != nil {
-			return err
+			// Sin etiqueta puesta no queda apuntada: la siguiente versión lo vuelve a intentar.
+			return errors.Join(err, s.q.DeleteProposalAutoLabel(context.WithoutCancel(ctx),
+				store.DeleteProposalAutoLabelParams{ProjectID: p.ID, Number: int32(number), LabelID: l.ID}))
 		}
 	}
 	return nil

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"jighub/internal/authz"
+	"jighub/internal/store"
 	"jighub/internal/tokens"
 )
 
@@ -52,5 +53,31 @@ func TestCIPoliticaAnteriorConPermisosSinEfecto(t *testing.T) {
 	}
 	if resp, oe := c.swap(c.tok(t, nil), func(r *tokens.ExchangeRequest) { r.Audience = c.ex.RegistryAudience() }); oe == nil {
 		t.Errorf("en el registro no deberían dar nada: %q", resp.Scope)
+	}
+}
+
+func TestCIReactivarPideAgentePropioYPlazoVigente(t *testing.T) {
+	c := newCIEnv(t)
+	ctx := context.Background()
+	ana := c.caller(c.person)
+	pol := c.policy(t, nil)
+	if err := c.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: c.org.ID, ProjectID: c.priv.ID, UserID: &c.other.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	// Pausar solo pide los ajustes del proyecto, que aquí los tiene.
+	if err := c.acc.SetCITrustEnabled(ctx, c.caller(c.other), c.target(), pol.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.acc.SetCITrustEnabled(ctx, c.caller(c.other), c.target(), pol.ID, true); err == nil {
+		t.Error("reactivar pide manejar al agente de la política")
+	}
+	if _, err := c.pool.Exec(ctx, "UPDATE trust_policies SET expires_at = now() - interval '1 second' WHERE id = $1", pol.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.acc.SetCITrustEnabled(ctx, ana, c.target(), pol.ID, true); err == nil {
+		t.Error("una caducada no se reactiva: se confirma")
+	}
+	if c.count(t, "SELECT count(*) FROM trust_policies WHERE id = $1 AND enabled", pol.ID) != 0 {
+		t.Error("la política debe seguir pausada")
 	}
 }

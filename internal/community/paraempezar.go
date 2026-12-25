@@ -11,7 +11,7 @@ import (
 	"jighub/internal/labels"
 )
 
-// «Para empezar» (docs/COMUNIDAD-WEB.md): issues abiertas de proyectos públicos y listados que llevan una de las dos
+// «Para empezar» (docs/COMUNIDAD-WEB.md): issues abiertas de proyectos públicos que llevan una de las dos
 // etiquetas del juego por defecto (labels.FirstChange para personas, labels.AgentReady para agentes).
 
 // starterScan acota cuántas issues candidatas se leen (las más recientes); es de sobra para una sola pantalla de entrada.
@@ -28,9 +28,9 @@ type StarterQuery struct {
 	Project *uuid.UUID
 	// AlsoLabel: otra etiqueta que también vale (busca_ayuda.go mira las dos a la vez). Vacía: solo Label.
 	AlsoLabel string
-	// Among, si no es nil, deja solo esos proyectos (siempre con la regla de Project: sin él, los públicos y listados).
+	// Among, si no es nil, deja solo esos proyectos (siempre con la regla de Project: sin él, los públicos).
 	Among []uuid.UUID
-	// Readable: además de los públicos y listados, estos proyectos, que quien llama ya comprobó que se pueden leer (lo interno
+	// Readable: además de los públicos, estos proyectos, que quien llama ya comprobó que se pueden leer (lo interno
 	// de la instalación). Solo cuando quien mira lo pide: de fábrica la lista es la pública.
 	Readable []uuid.UUID
 	Viewer   *uuid.UUID // raíz de quien mira (Root), para no mostrarle lo de cuentas que bloqueó; nil sin cuenta
@@ -88,7 +88,7 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		LEFT JOIN project_facets f ON f.project_id = p.id
 		LEFT JOIN users a ON a.id = i.author_id
 		WHERE i.state = 'open' AND NOT i.locked
-		  AND (p.id = $4 OR ($4::uuid IS NULL AND (p.visibility = 'public' AND p.listed OR p.id = ANY($7)))) AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
+		  AND (p.id = $4 OR ($4::uuid IS NULL AND (p.visibility = 'public' OR p.id = ANY($7)))) AND `+openProject+` AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
 		  AND ($6::uuid[] IS NULL OR p.id = ANY($6))
 		  AND EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
 		              WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND (lower(l.name) = lower($1) OR lower(l.name) = lower($5)) OFFSET 0)

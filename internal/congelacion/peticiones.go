@@ -22,7 +22,7 @@ import (
 	"jighub/internal/store"
 )
 
-// MaxPending son las peticiones de pase sin decidir que caben en un proyecto.
+// MaxPending son las peticiones de pase sin decidir que caben en un proyecto, contando solo las que lista Requests.
 const MaxPending = 20
 
 // PassRequest es un pase pedido y sin decidir.
@@ -87,8 +87,9 @@ func (s *Service) RequestPass(ctx context.Context, c accounts.Caller, p store.Pr
 			}
 		}
 		var mine, all int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE window_id = $2 AND user_id = $3), count(*)
-FROM freeze_passes WHERE project_id = $1 AND pending`, p.ID, window, c.Actor.ID).Scan(&mine, &all); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE f.window_id = $2 AND f.user_id = $3), count(*)
+FROM freeze_passes f JOIN freeze_windows w ON w.id = f.window_id
+WHERE f.project_id = $1 AND f.pending AND w.cancelled_at IS NULL AND w.ends_at > $4`, p.ID, window, c.Actor.ID, now).Scan(&mine, &all); err != nil {
 			return err
 		}
 		if mine > 0 {

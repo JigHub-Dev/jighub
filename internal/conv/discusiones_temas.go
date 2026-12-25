@@ -172,12 +172,12 @@ func (s *Service) whyTopics(ctx context.Context, project uuid.UUID, n int32, use
 	rows, err := s.pool.Query(ctx, `SELECT 'Sigues la categoría «' || c.name || '»: te avisamos de las discusiones que se abran en ella.'
 		FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 		JOIN discussion_follows f ON f.category_id = c.id AND f.user_id = $3
-		WHERE d.project_id = $1 AND d.number = $2
+		WHERE d.project_id = $1 AND d.number = $2 AND `+followerProjectAudible+`
 		UNION ALL SELECT 'Sigues la etiqueta «' || l.name || '»: te avisamos de las discusiones que la lleven.'
 		FROM discussions d JOIN label_applications a ON a.project_id = d.project_id AND a.subject_kind = 'discussion' AND a.subject_key = d.number::text
 		JOIN discussion_follows f ON f.project_id = d.project_id AND f.label_id = a.label_id AND f.user_id = $3
 		JOIN labels l ON l.id = a.label_id
-		WHERE d.project_id = $1 AND d.number = $2`, project, n, userID)
+		WHERE d.project_id = $1 AND d.number = $2 AND `+followerProjectAudible, project, n, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +193,10 @@ func (s *Service) whyTopics(ctx context.Context, project uuid.UUID, n int32, use
 	return out, rows.Err()
 }
 
+// followerProjectAudible: quien sigue (f) no tiene en silencio el proyecto de la discusión (d). Lo comparten el reparto de
+// avisos y la explicación de «por qué me avisan», para que no prometa lo que no llega.
+const followerProjectAudible = `NOT EXISTS (SELECT 1 FROM project_subscriptions m WHERE m.project_id = d.project_id AND m.user_id = f.user_id AND m.level = 'silencio')`
+
 // Quienes siguen algo que alcanza a la discusión y todavía no saben de ella. $4 vacío: se acaba de abrir (su categoría y sus
 // etiquetas); si no, es el nombre de la etiqueta que se le acaba de poner y solo cuenta quien la sigue.
 const topicRecipientsSQL = `
@@ -205,7 +209,7 @@ JOIN discussion_follows f ON f.project_id = d.project_id
             AND ($4::text = '' OR l.name = $4::text)))
 JOIN users u ON u.id = f.user_id AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
 WHERE d.project_id = $1 AND d.number = $2 AND NOT d.hidden
-  AND NOT EXISTS (SELECT 1 FROM project_subscriptions m WHERE m.project_id = d.project_id AND m.user_id = f.user_id AND m.level = 'silencio')
+  AND ` + followerProjectAudible + `
   AND NOT EXISTS (SELECT 1 FROM conv_subscriptions c WHERE c.project_id = d.project_id AND c.subject_kind = 'discussion'
       AND c.subject_key = d.number::text AND c.user_id = f.user_id AND c.state <> 'subscribed')
   AND NOT EXISTS (SELECT 1 FROM conv_notices x WHERE x.project_id = d.project_id AND x.subject_kind = 'discussion'

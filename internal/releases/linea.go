@@ -11,8 +11,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -32,6 +34,48 @@ const MaxTrunkChanges = 500
 type history interface {
 	Log(ctx context.Context, project string, from, to uint64, limit int) (jigd.LogResult, error)
 	Show(ctx context.Context, project string, tx uint64) (jigd.Show, error)
+}
+
+// maxGraftSources es cuántos orígenes de cambios de troncos de versión se recuerdan.
+const maxGraftSources = 20000
+
+type graftKey struct {
+	project uuid.UUID
+	trunk   string
+	tx      uint64
+	atMs    int64 // cuándo entró: un @K de un proyecto de jig rehecho es otro cambio
+}
+
+// graftSources recuerda entre peticiones de dónde entró cada @K de un tronco de versión (nil: no es un injerto). Queda escrito al
+// entrar y no cambia, y preguntarlo a jig es un `show` por cambio.
+type graftSources struct {
+	mu   sync.Mutex
+	from map[graftKey]*jigd.GraftFrom
+}
+
+// graftedFrom es el origen del @tx de un tronco. atMs en 0 (no se sabe cuándo entró) lo pregunta siempre.
+func (s *Service) graftedFrom(ctx context.Context, h history, p store.Project, trunk string, tx uint64, atMs int64) (*jigd.GraftFrom, error) {
+	k := graftKey{p.ID, trunk, tx, atMs}
+	s.sources.mu.Lock()
+	g, known := s.sources.from[k]
+	s.sources.mu.Unlock()
+	if known {
+		return g, nil
+	}
+	show, err := h.Show(ctx, p.JigdProject, tx)
+	if err != nil {
+		return nil, err
+	}
+	g = show.ServerSaw.GraftedFrom
+	if atMs > 0 {
+		s.sources.mu.Lock()
+		defer s.sources.mu.Unlock()
+		if s.sources.from == nil || len(s.sources.from) >= maxGraftSources {
+			s.sources.from = map[graftKey]*jigd.GraftFrom{}
+		}
+		s.sources.from[k] = g
+	}
+	return g, nil
 }
 
 // TrunkName es el tronco de una versión dicho siempre con nombre.
@@ -377,16 +421,15 @@ func (s *Service) trunkRows(ctx context.Context, p store.Project, seg segment, c
 	slices.SortFunc(recs, func(a, b jigd.Record) int { return int(int64(a.Tx) - int64(b.Tx)) })
 	// fromPrincipal son los registros de principal que trajo el @K del tronco; vacío si no es un injerto de principal (o el
 	// índice va atrasado: entonces se cuenta como un cambio del tronco).
-	fromPrincipal := func(tx uint64) ([]store.TrunkIndex, error) {
-		show, err := h.Show(tctx, p.JigdProject, tx)
+	fromPrincipal := func(tx uint64, atMs int64) ([]store.TrunkIndex, error) {
+		g, err := s.graftedFrom(tctx, h, p, seg.trunk, tx, atMs)
 		if err != nil {
 			return nil, err
 		}
-		g := show.ServerSaw.GraftedFrom
 		if g == nil || TrunkName(g.Trunk) != trunks.Principal {
 			return nil, nil
 		}
-		into, _ := trunks.GraftsOfShow(seg.trunk, tx, show)
+		into, _ := trunks.GraftsOfShow(seg.trunk, tx, jigd.Show{ServerSaw: jigd.ServerSaw{GraftedFrom: g}})
 		c.grafts = append(c.grafts, into...)
 		return s.q.ListTrunkRange(ctx, store.ListTrunkRangeParams{ProjectID: p.ID, Tx: int64(g.From), Tx_2: int64(max(g.From, g.To))})
 	}
@@ -400,7 +443,7 @@ func (s *Service) trunkRows(ctx context.Context, p store.Project, seg segment, c
 		}
 		kind := rec.IndexKind()
 		if kind == "land" || rec.Kind.Of != nil {
-			got, err := fromPrincipal(rec.Tx)
+			got, err := fromPrincipal(rec.Tx, rec.TimeUnixMs)
 			if err != nil {
 				return err
 			}
@@ -416,7 +459,7 @@ func (s *Service) trunkRows(ctx context.Context, p store.Project, seg segment, c
 		if of := rec.Kind.Of; of != nil {
 			got, known := carried[*of]
 			if !known && *of < from && *of > 1 {
-				if got, err = fromPrincipal(*of); err != nil {
+				if got, err = fromPrincipal(*of, 0); err != nil {
 					return err
 				}
 			}

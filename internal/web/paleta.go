@@ -61,6 +61,7 @@ const (
 	paletteMaxChanges    = 4
 	paletteMaxWiki       = 4
 	paletteMaxCandidates = 40
+	paletteUserRows      = 400 // de personas se leen más: quién se puede ver se decide después
 
 	// Lo que se mira de la historia de cambios con cada tecla. La historia entera la busca /buscar.
 	paletteRecentOwn      = 5000 // cambios del proyecto en el que se está
@@ -70,6 +71,9 @@ const (
 
 // paletteCutNote se enseña cuando algún cambio pudo quedar sin mirar: lo que no sale no es que no exista.
 const paletteCutNote = "Aquí solo se miran los cambios más recientes. Los anteriores salen al buscar dentro de cada proyecto."
+
+// paletteFailNote se enseña cuando algo no se pudo leer: lo que no sale no es que no exista.
+const paletteFailNote = "No pudimos buscar en todo. Vuelve a intentarlo en un momento."
 
 type palette struct {
 	s      *Server
@@ -86,6 +90,7 @@ type palette struct {
 	groups []PaletteGroup
 	note   string
 	cut    bool   // quedaron cambios sin mirar (paletteCutNote)
+	failed bool   // alguna lectura falló (paletteFailNote)
 	Only   bool   `json:"-"` // «Ir a un archivo»: solo archivos del proyecto en el que se está
 	trunk  string // con only, el tronco que se está mirando, si no es principal
 }
@@ -108,6 +113,9 @@ func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.find()
+	if p.failed {
+		p.note = paletteFailNote
+	}
 	sort.SliceStable(p.groups, func(i, j int) bool { return p.groups[i].P > p.groups[j].P })
 	s.writeJSON(w, http.StatusOK, map[string]any{"q": p.Raw, "g": p.groups, "vis": p.Seen, "nota": p.note})
 }
@@ -208,6 +216,15 @@ func (p *palette) find() {
 	default:
 		p.byText()
 	}
+}
+
+// lost apunta una lectura que falló.
+func (p *palette) lost(what string, err error) {
+	if err == nil {
+		return
+	}
+	slog.WarnContext(p.ctx, "paleta: "+what, "error", err)
+	p.failed = true
 }
 
 func (p *palette) Add(k, title string, items []PaletteItem) {
@@ -349,7 +366,9 @@ func (p *palette) numbers() {
 		ids, _ := refIDs(targets)
 		var issueRows []store.PaletteIssuesRow
 		if p.q.issue > 0 {
-			issueRows, _ = p.s.q.PaletteIssues(p.ctx, store.PaletteIssuesParams{ProjectIds: ids, Number: int32(p.q.issue), Patterns: []string{}, MaxRows: int32(len(ids))})
+			var err error
+			issueRows, err = p.s.q.PaletteIssues(p.ctx, store.PaletteIssuesParams{ProjectIds: ids, Number: int32(p.q.issue), Patterns: []string{}, MaxRows: int32(len(ids))})
+			p.lost("issues", err)
 		}
 		for _, r := range targets {
 			tip := p.tip(r)
@@ -432,6 +451,7 @@ func (p *palette) local(q vcodigo.Query) {
 		q.AfterTx = st.Tip - paletteRecentOwn
 	}
 	res := s.search(ctx, ref, st, q, paletteMaxFiles, 0, 6)
+	p.failed = p.failed || res.Err != ""
 	terms := q.Terms()
 	var files []PaletteItem
 	for _, f := range res.Files {
@@ -444,7 +464,8 @@ func (p *palette) local(q vcodigo.Query) {
 	if !q.Filtered() {
 		p.symbols(q.Text)
 		if text := p.q.text; p.q.tx == 0 && len([]rune(text)) >= 2 {
-			rows, _ := s.q.PaletteIssues(ctx, store.PaletteIssuesParams{ProjectIds: []uuid.UUID{ref.Project.ID}, Patterns: containsPatterns(text), MaxRows: paletteMaxCandidates})
+			rows, err := s.q.PaletteIssues(ctx, store.PaletteIssuesParams{ProjectIds: []uuid.UUID{ref.Project.ID}, Patterns: containsPatterns(text), MaxRows: paletteMaxCandidates})
+			p.lost("issues", err)
 			var items []PaletteItem
 			for _, i := range rows {
 				items = append(items, issueItem(ref, "", i, max(phraseScore(text, i.Title), matchInside-10)))
@@ -510,8 +531,9 @@ func (p *palette) people(limit int) {
 	if text != "" {
 		pattern, prefix = subsequencePattern(text), likeEscaper.Replace(text)+"%"
 	}
-	rows, err := p.s.q.PaletteUsers(p.ctx, store.PaletteUsersParams{Pattern: pattern, Exact: text, Prefix: prefix, MaxRows: paletteMaxCandidates})
+	rows, err := p.s.q.PaletteUsers(p.ctx, store.PaletteUsersParams{Pattern: pattern, Exact: text, Prefix: prefix, MaxRows: paletteUserRows})
 	if err != nil {
+		p.lost("personas", err)
 		return
 	}
 	var items []PaletteItem
@@ -528,6 +550,9 @@ func (p *palette) people(limit int) {
 			sub += " · agente"
 		}
 		items = append(items, PaletteItem{T: who.Handle, S: sub, H: "/u/" + who.Handle, I: "users", P: score})
+		if len(items) == paletteMaxCandidates {
+			break
+		}
 	}
 	p.Add("personas", "Personas", best(items, limit))
 }
@@ -558,6 +583,7 @@ func (p *palette) issues(refs []vbase.ProjectRef, number int32, patterns []strin
 	ids, by := refIDs(refs)
 	rows, err := p.s.q.PaletteIssues(p.ctx, store.PaletteIssuesParams{ProjectIds: ids, Number: number, Patterns: patterns, MaxRows: paletteMaxCandidates})
 	if err != nil {
+		p.lost("issues", err)
 		return
 	}
 	var items []PaletteItem
@@ -588,7 +614,7 @@ func (p *palette) wiki(refs []vbase.ProjectRef, text string, elsewhere bool) {
 	}
 	rows, err := p.s.q.PaletteWiki(p.ctx, in)
 	if err != nil {
-		slog.Warn("paleta: wiki", "error", err)
+		p.lost("wiki", err)
 		return
 	}
 	key, title := "wiki", "Wiki"
@@ -615,6 +641,7 @@ func (p *palette) Changes(refs []vbase.ProjectRef, tx int64, patterns []string) 
 	if tx > 0 {
 		var err error
 		if rows, err = p.s.q.PaletteChangesAt(p.ctx, store.PaletteChangesAtParams{ProjectIds: ids, Tx: tx, MaxRows: paletteMaxChanges}); err != nil {
+			p.lost("cambios", err)
 			return
 		}
 	} else {

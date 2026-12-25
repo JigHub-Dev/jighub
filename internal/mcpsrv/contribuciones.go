@@ -4,10 +4,8 @@ package mcpsrv
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -25,8 +23,9 @@ func registerOrgContributions(srv *mcp.Server, s *session) {
 }
 
 func (s *session) orgContributions(ctx context.Context, in orgContributionsInput) (string, error) {
-	if in.Org == "" || in.Org == "." || in.Org == ".." || strings.ContainsAny(in.Org, "/?#%") {
-		return "", errors.New("«org» es el nombre corto de la organización")
+	base, err := orgPath(in.Org)
+	if err != nil {
+		return "", err
 	}
 	q := url.Values{"format": {"csv"}}
 	if in.Days != 0 {
@@ -37,5 +36,5 @@ func (s *session) orgContributions(ctx context.Context, in orgContributionsInput
 			q.Set(name, v)
 		}
 	}
-	return s.cuttableFile(ctx, "/api/v1/orgs/"+url.PathEscape(in.Org)+"/contributions?"+q.Encode(), accessCSVMax, "el informe", "pide menos días o un proyecto")
+	return s.cuttableFile(ctx, base+"/contributions?"+q.Encode(), accessCSVMax, "el informe", "pide menos días o un proyecto")
 }

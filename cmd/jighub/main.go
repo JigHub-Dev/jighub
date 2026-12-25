@@ -580,7 +580,7 @@ func adminRotateKeys(ctx context.Context, cfg config.Config, pool *pgxpool.Pool,
 	if len(args) != 0 && !now {
 		return errors.New("uso: jighub admin rotar-claves [--ya]")
 	}
-	master, err := secretbox.LoadMasterKey(cfg.SecretKey, cfg.DataDir)
+	master, err := secretbox.LoadExistingMasterKey(cfg.SecretKey, cfg.DataDir)
 	if err != nil {
 		return err
 	}

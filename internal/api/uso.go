@@ -100,7 +100,7 @@ func usageRoutes(rows []apiusage.Route) []usageRouteJSON {
 // usageCaller exige el token con el que se pueden pedir cifras de una cuenta.
 func (a *API) usageCaller(w http.ResponseWriter, r *http.Request, c caller) bool {
 	t := c.actor.Token
-	bounded := t == nil || len(t.ProjectIDs) > 0 || len(t.OrgIDs) > 0 || t.Only != nil || t.PerProject != nil
+	bounded := t == nil || t.ListsProjects()
 	// La sesión de `jh` es de la propia persona; las demás aplicaciones no ven las cifras de su cuenta.
 	if c.token == nil || c.token.App != uuid.Nil && !a.ownToken(r, c) || bounded || !a.d.Authz.Can(r.Context(), c.actor, authz.UserRead, authz.UserRes(c.actor.ID)) {
 		a.deny(w, r, c, authz.UserRead, "api_usage", c.actor.Handle)

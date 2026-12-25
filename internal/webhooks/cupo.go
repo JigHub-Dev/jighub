@@ -47,7 +47,8 @@ func (s *Service) room(ctx context.Context, hook uuid.UUID) error {
 }
 
 // ErrTooMany dice que se gastó el cupo de pruebas y reenvíos del minuto.
-var ErrTooMany = errors.New("se llegó al cupo de pruebas y reenvíos (10 por minuto en cada webhook y 30 en la organización); espera un minuto y vuelve a intentarlo")
+var ErrTooMany = fmt.Errorf("se llegó al cupo de pruebas y reenvíos (%d por minuto en cada webhook y %d en la organización); espera un minuto y vuelve a intentarlo",
+	MaxManualPerMinute, MaxManualPerOrgMinute)
 
 // manualQuota recuerda cuándo se pidió cada prueba o reenvío del último minuto. El valor cero sirve.
 type manualQuota struct {

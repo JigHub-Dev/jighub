@@ -16,6 +16,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/hojacsv"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -129,8 +130,8 @@ func (s *Server) outsideCSV(w http.ResponseWriter, r *http.Request, _ store.User
 			if at := accounts.OutsideExpires(a); at != nil {
 				until = at.Format(time.RFC3339)
 			}
-			_ = cw.Write([]string{csvCell(o.Handle), csvCell(o.DisplayName), o.Kind, csvCell(o.Responsible), state, csvCell(a.Slug), a.Role,
-				accounts.OutsideSince(a).Format(time.RFC3339), csvCell(a.GrantedBy), until})
+			_ = cw.Write([]string{hojacsv.Celda(o.Handle), hojacsv.Celda(o.DisplayName), o.Kind, hojacsv.Celda(o.Responsible), state, hojacsv.Celda(a.Slug), a.Role,
+				accounts.OutsideSince(a).Format(time.RFC3339), hojacsv.Celda(a.GrantedBy), until})
 		}
 	}
 	cw.Flush()

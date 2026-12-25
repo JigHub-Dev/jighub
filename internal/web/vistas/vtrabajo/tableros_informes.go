@@ -12,6 +12,7 @@ type BoardStatusVM struct {
 	vbase.Page
 	Base, Title string
 	Updates     []boards.StatusUpdate
+	More        string // «Mostrar más», si quedan informes anteriores
 	// Write: quien mira puede publicar (mantiene y el tablero está abierto). Borrar, además, es de una persona.
 	Write  bool
 	Delete bool

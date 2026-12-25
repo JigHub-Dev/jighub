@@ -21,9 +21,10 @@ type Pending struct {
 // MaxUnread es cuántas conversaciones con novedades se leen de una vez (el LIMIT de ListUnseenConversations).
 const MaxUnread = 200
 
-// Unread son las conversaciones de un proyecto con novedades, la más reciente primero (hasta MaxUnread).
-func (s *Service) Unread(ctx context.Context, project, user uuid.UUID) ([]Pending, error) {
-	rows, err := s.q.ListUnseenConversations(ctx, store.ListUnseenConversationsParams{Viewer: user, ProjectID: project})
+// Unread son las conversaciones de un proyecto con novedades, la más reciente primero (hasta MaxUnread). hiddenToo: quien
+// mira modera, y también salen las discusiones ocultas.
+func (s *Service) Unread(ctx context.Context, project, user uuid.UUID, hiddenToo bool) ([]Pending, error) {
+	rows, err := s.q.ListUnseenConversations(ctx, store.ListUnseenConversationsParams{Viewer: user, ProjectID: project, HiddenToo: hiddenToo})
 	if err != nil {
 		return nil, err
 	}

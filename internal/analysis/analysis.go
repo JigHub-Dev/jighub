@@ -404,30 +404,34 @@ func (s *Service) save(ctx context.Context, p store.Project, list []pending, bef
 	return out, nil
 }
 
-// over dice si los informes de un proyecto pasan de algún tope.
-func over(all []Report) bool {
-	var bytes int64
-	found := 0
+// totals son los resultados y los bytes que suman unos informes.
+func totals(all []Report) (found int, bytes int64) {
 	for _, r := range all {
 		bytes += r.Bytes
 		if r.Kind == KindSARIF {
 			found += r.Results
 		}
 	}
+	return found, bytes
+}
+
+// over dice si los informes de un proyecto pasan de algún tope.
+func over(all []Report) bool {
+	found, bytes := totals(all)
 	return len(all) > MaxReports || found > MaxFindings || bytes > MaxBytes
+}
+
+// restoreLimitError es limitError para un informe que no cabe al restaurarlo.
+func restoreLimitError(all []Report) error {
+	found, bytes := totals(all)
+	return fmt.Errorf("%w: al restaurarlo quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+
+		"Borra antes alguno que ya no sirva. No se restauró nada", ErrLimit, len(all), MaxReports, found, MaxFindings, (bytes+1<<20-1)>>20, MaxBytes>>20)
 }
 
 // limitError dice qué quedaría guardado, los topes y qué hacer: a este punto solo quedan informes vigentes y los recién
 // enviados, que no se borran solos.
 func limitError(all []Report) error {
-	var bytes int64
-	found := 0
-	for _, r := range all {
-		bytes += r.Bytes
-		if r.Kind == KindSARIF {
-			found += r.Results
-		}
-	}
+	found, bytes := totals(all)
 	return fmt.Errorf("%w: con este envío quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+
 		"Los vigentes no se borran solos: borra alguno que ya no sirva («jh analisis borrar» o DELETE …/analysis/reports/{id}) o envía menos",
 		ErrLimit, len(all), MaxReports, found, MaxFindings, (bytes+1<<20-1)>>20, MaxBytes>>20)
@@ -711,9 +715,10 @@ func (s *Service) DeleteReport(ctx context.Context, p store.Project, id uuid.UUI
 	}, func(ctx context.Context, tx pgx.Tx) error { return keepRemoved(ctx, tx, p, id, by) }), was...)
 }
 
-// RestoreReport devuelve un informe de la papelera y vuelve a mirar su check. Quién puede lo comprueba quien llama.
+// RestoreReport devuelve un informe de la papelera, si cabe en los topes del proyecto, y vuelve a mirar su check. Quién puede
+// lo comprueba quien llama.
 func (s *Service) RestoreReport(ctx context.Context, p store.Project, entry uuid.UUID, by authz.Actor) error {
-	if _, err := papelera.Restore(ctx, s.Pool, papelera.Scope{Org: p.OrgID, Project: p.ID}, entry); err != nil {
+	if err := s.restoreWithinLimits(ctx, p, entry); err != nil {
 		return err
 	}
 	var was []uint64
@@ -724,8 +729,43 @@ func (s *Service) RestoreReport(ctx context.Context, p store.Project, entry uuid
 	return s.triaged(ctx, p, by, nil, was...)
 }
 
-// keepRemoved copia a la papelera el informe que borra un agente. Lo que hay allí sigue contando contra el tope del proyecto:
-// borrar y volver a enviar no es una forma de ocupar sin límite.
+// restoreWithinLimits restaura con el turno de los envíos tomado, para que la cuenta no cambie entre medias.
+func (s *Service) restoreWithinLimits(ctx context.Context, p store.Project, entry uuid.UUID) error {
+	tx, err := db.Begin(ctx, s.Pool)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := store.New(tx)
+	if err := q.LockAnalysisProject(ctx, p.ID); err != nil {
+		return err
+	}
+	var back Report
+	err = tx.QueryRow(ctx, `SELECT r.kind, r.results, r.bytes FROM trash_entries t,
+		jsonb_to_recordset(t.data->'rows'->'analysis_report') AS r(kind text, results int, bytes bigint)
+		WHERE t.project_id = $1 AND t.id = $2 AND t.kind = $3`, p.ID, entry, string(papelera.AnalysisReport)).
+		Scan(&back.Kind, &back.Results, &back.Bytes)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows): // Restore dice qué pasa
+	case err != nil:
+		return err
+	default:
+		all, err := reports(ctx, q, p.ID)
+		if err != nil {
+			return err
+		}
+		if all = append(all, back); over(all) {
+			return restoreLimitError(all)
+		}
+	}
+	if _, err := papelera.Restore(ctx, s.Pool, papelera.Scope{Org: p.OrgID, Project: p.ID}, entry); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// keepRemoved copia a la papelera el informe que borra un agente. La papelera tiene su propio tope, del mismo tamaño que el de
+// los informes: borrar y volver a enviar no es una forma de ocupar sin límite.
 func keepRemoved(ctx context.Context, tx pgx.Tx, p store.Project, id uuid.UUID, by authz.Actor) error {
 	if by.IsHuman() {
 		return nil

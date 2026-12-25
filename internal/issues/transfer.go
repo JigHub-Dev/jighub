@@ -147,12 +147,6 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return res, err
 	}
-	// Cada traslado crea otro issue y deja el anterior: cuenta como una escritura.
-	if !plan {
-		if err := s.conv.Charge(ctx, actor, to.ID, 0); err != nil {
-			return res, err
-		}
-	}
 	srcSub := Subject(from, number)
 	rows, err := s.q.ListComments(ctx, store.ListCommentsParams{ProjectID: from.ID, SubjectKind: srcSub.Kind, SubjectKey: srcSub.Key})
 	if err != nil {
@@ -253,6 +247,10 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 		}
 		n, err := NextNumber(ctx, q, to.ID)
 		if err != nil {
+			return err
+		}
+		// Cada traslado crea otro issue y deja el anterior: cuenta como una escritura, solo si llega a hacerse.
+		if err := s.conv.ChargeIn(ctx, q, actor, to.ID, conv.WriteComment, 0); err != nil {
 			return err
 		}
 		now := s.Now()
@@ -452,6 +450,7 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 		return res, err
 	}
 	res.Issue = fromRow(newRow)
+	ctx = context.WithoutCancel(ctx) // ya está transferido: el cierre del origen se completa aunque quien lo pidió se vaya
 	// Un fallo aquí no corta lo que sigue (relaciones, cierre del origen): un enlace que no se mudó aún sigue al issue al cerrar.
 	if err := s.moveFixes(ctx, from, number, to, res.Issue.Number); err != nil {
 		slog.Warn("issues: no se pudieron mudar los `fixes` pendientes", "proyecto", from.Slug, "issue", number, "destino", to.Slug, "nuevo", res.Issue.Number, "error", err)
@@ -461,7 +460,7 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 	dstSub := Subject(to, res.Issue.Number)
 	// Las relaciones van antes de cerrar el origen: un bloqueador que se muda no debe avisar de que sus bloqueados quedaron libres.
 	if res.Released, err = s.moveRelations(ctx, from, number, to, res.Issue.Number, actor); err != nil {
-		return res, err
+		slog.Warn("issues: no se pudieron mudar las relaciones", "proyecto", from.Slug, "issue", number, "destino", to.Slug, "nuevo", res.Issue.Number, "error", err)
 	}
 	in := map[string]any{"project": from.Slug, "n": number}
 	if len(res.Released) > 0 {

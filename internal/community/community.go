@@ -267,10 +267,20 @@ func (s *Service) followScope(ctx context.Context, follower, target store.User) 
 
 // FollowOrg sigue a una organización.
 func (s *Service) FollowOrg(ctx context.Context, follower store.User, orgID uuid.UUID) error {
+	return s.FollowOrgAnnouncing(ctx, follower, orgID, nil)
+}
+
+// FollowOrgAnnouncing es FollowOrg y, con announcements, además elige el aviso de anuncios: las dos cosas o ninguna.
+func (s *Service) FollowOrgAnnouncing(ctx context.Context, follower store.User, orgID uuid.UUID, announcements *bool) error {
 	if err := s.AgentReach(ctx, follower, orgID); err != nil {
 		return err
 	}
-	return s.q.FollowOrg(ctx, store.FollowOrgParams{FollowerID: follower.ID, FolloweeOrgID: &orgID})
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.FollowOrg(ctx, store.FollowOrgParams{FollowerID: follower.ID, FolloweeOrgID: &orgID}); err != nil || announcements == nil {
+			return err
+		}
+		return s.SetOrgAnnouncements(ctx, follower.ID, orgID, *announcements)
+	})
 }
 
 // UnfollowOrg deja de seguir.

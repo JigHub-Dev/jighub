@@ -713,7 +713,7 @@ func (s *Service) Withdraw(ctx context.Context, p store.Project, who Who, n int3
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE wiki_suggestions SET body = '', note = '',
+		if _, err := tx.Exec(ctx, `UPDATE wiki_suggestions SET title = '', body = '', note = '',
 				state = CASE WHEN state = 'abierta' THEN 'retirada' ELSE state END, decided_at = coalesce(decided_at, now())
 			WHERE project_id = $1 AND number = $2`, p.ID, n); err != nil {
 			return err

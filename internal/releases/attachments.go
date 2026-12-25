@@ -346,8 +346,11 @@ func (s *Service) OpenAttachment(ctx context.Context, rel Release, name string) 
 		return nil, Attachment{}, ErrNotFound
 	}
 	row, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: rel.ID, Lower: name})
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, Attachment{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, Attachment{}, err
 	}
 	att := s.attachmentFromRow(row.ID, row.Name, row.Mime, row.Size, row.Sha256, row.UploadedBy, row.UploadedAt.Time, row.Downloads)
 	f, err := os.Open(filepath.Join(s.dir, row.StorageKey))

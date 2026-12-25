@@ -66,7 +66,7 @@ func TestAddedSecretBloqueDeClavePrivada(t *testing.T) {
 // `.env.example` entra por su nombre, como en jig; su contenido se mira como el de cualquiera.
 func TestEnvExample(t *testing.T) {
 	for _, p := range []string{".env.example", "deploy/.ENV.Example"} {
-		if reglaclaves.Today().AsksName(p) {
+		if reglaclaves.Full().AsksName(p) {
 			t.Errorf("%s: se marcó por el nombre", p)
 		}
 		if no := ProposalSecrets(reglaclaves.Rule{}, []Change{{Path: p, Content: []byte("CLAVE=\n")}}, "", nil); no != nil {
@@ -77,7 +77,7 @@ func TestEnvExample(t *testing.T) {
 			t.Errorf("%s: una clave dentro entró sin confirmar", p)
 		}
 	}
-	if !reglaclaves.Today().AsksName(".env") || !reglaclaves.Today().AsksName(".env.local") || !reglaclaves.Today().AsksName("x/.env.example.local") {
+	if !reglaclaves.Full().AsksName(".env") || !reglaclaves.Full().AsksName(".env.local") || !reglaclaves.Full().AsksName("x/.env.example.local") {
 		t.Error("los demás .env se siguen marcando")
 	}
 }

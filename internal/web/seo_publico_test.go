@@ -28,7 +28,7 @@ func TestCompartirWikiTemaYOrganizacion(t *testing.T) {
 		t.Error("con sesión no hay metadatos")
 	}
 
-	w.sql(t, `UPDATE projects SET topics = '{agentes}', listed = true WHERE id = $1`, w.project.ID)
+	w.sql(t, `UPDATE projects SET topics = '{agentes}' WHERE id = $1`, w.project.ID)
 	expect(t, anon.get(t, "/?"+url.Values{"tema": {"agentes"}}.Encode()), 200, `og:title" content="Proyectos sobre agentes en jighub"`)
 	if b := body(anon.get(t, "/?tema=no-existe")); strings.Contains(b, "og:title") {
 		t.Error("un tema sin nada público no pone nada propio")
@@ -50,7 +50,6 @@ func TestCompartirWikiTemaYOrganizacion(t *testing.T) {
 func TestMapaDelSitioSinCopiasYApagado(t *testing.T) {
 	w := newWikiEnv(t)
 	w.as(w.ana).create(t, "Guia", "Texto.", "")
-	w.sql(t, `UPDATE projects SET listed = true WHERE id = $1`, w.project.ID)
 	anon := &env{h: w.h, q: w.q}
 	page := "<loc>http://localhost:8080/equipo/jig/wiki/guia</loc>"
 	expect(t, anon.get(t, "/sitemap.xml"), 200, page)

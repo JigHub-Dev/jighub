@@ -51,6 +51,9 @@ func (s *Service) Pin(ctx context.Context, p store.Project, who Who, slug string
 			return err
 		}
 		if pinned && !cur.PinnedAt.Valid {
+			if err := q.LockWikiPins(ctx, fresh.ID); err != nil {
+				return err
+			}
 			n, err := q.CountPinnedWikiPages(ctx, fresh.ID)
 			if err != nil {
 				return err

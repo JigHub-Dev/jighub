@@ -861,7 +861,7 @@ func (s *Server) designFiles(ctx context.Context, u store.User, org store.Organi
 		return "", "", missing
 	}
 	css, err := read("perfil.css")
-	if errors.Is(err, diseno.ErrTooBig) {
+	if err != nil && !jigAbsent(err) { // sin perfil.css se trae solo el HTML; si no se pudo leer, no se toca el borrador
 		return "", "", err
 	}
 	return h, css, nil

@@ -86,8 +86,12 @@ func eachIdent(lang, text string, yield func(name string, line, col int)) {
 
 // WordsIn son las palabras distintas de un archivo: lo mismo que Words(Idents(…)) sin la lista intermedia.
 func WordsIn(lang string, src []byte) []string {
-	out, _ := ajeno.Analizar(context.Background(), "symbols.words", len(src), ajeno.Tope, ajeno.Plazo, func() ([]string, error) { return wordsInHere(lang, src), nil })
+	out, _ := wordsChecked(lang, src)
 	return out
+}
+
+func wordsChecked(lang string, src []byte) ([]string, error) {
+	return ajeno.Analizar(context.Background(), "symbols.words", len(src), ajeno.Tope, ajeno.Plazo, func() ([]string, error) { return wordsInHere(lang, src), nil })
 }
 
 func wordsInHere(lang string, src []byte) []string {

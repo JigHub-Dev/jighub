@@ -93,6 +93,7 @@ func (s *Server) todayPage(w http.ResponseWriter, r *http.Request, u store.User)
 // todayChoices son los proyectos de los que u es miembro, con los ya elegidos marcados.
 func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) []vrevision.TodayChoice {
 	projects, _ := s.visibleProjects(ctx, &u)
+	projects = s.mayBeMember(ctx, u, projects)
 	orgs := map[uuid.UUID]string{}
 	var out []vrevision.TodayChoice
 	for _, p := range projects {
@@ -112,6 +113,24 @@ func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.U
 	}
 	slices.SortFunc(out, func(a, b vrevision.TodayChoice) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// mayBeMember deja, con una sola consulta, los proyectos en los que u puede ser miembro (su organización, o un rol directo o de
+// equipo), para no preguntar isMember por cada proyecto público. Quien administra la instalación lo es de todos.
+func (s *Server) mayBeMember(ctx context.Context, u store.User, projects []store.Project) []store.Project {
+	if u.IsInstanceAdmin || len(projects) == 0 {
+		return projects
+	}
+	ids := make([]uuid.UUID, len(projects))
+	for i, p := range projects {
+		ids[i] = p.ID
+	}
+	tied, err := s.q.ListProjectsTiedTo(ctx, store.ListProjectsTiedToParams{Ids: ids, Member: u.ID})
+	if err != nil { // sin la consulta se pregunta uno a uno, como si no existiera
+		slog.WarnContext(ctx, "resumen del día: proyectos propios", "error", err)
+		return projects
+	}
+	return slices.DeleteFunc(slices.Clone(projects), func(p store.Project) bool { return !slices.Contains(tied, p.ID) })
 }
 
 func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -211,7 +230,9 @@ func (s *Server) summaryDigests(ctx context.Context, now time.Time, weekly bool)
 			done++
 			told, err := s.prepareSummary(ctx, hub, row.ID, now, weekly, period)
 			if err != nil {
-				return sent, err
+				// El fallo de una persona no deja sin resumen a las demás: su periodo no se anota y se reintenta.
+				slog.Warn("resumen del día: no se pudo dejar el aviso", "usuario", row.ID, "error", err)
+				continue
 			}
 			if told {
 				sent++

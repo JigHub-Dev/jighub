@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -100,7 +101,7 @@ func histMatch(a jigd.Approval, q vrevision.AprobHistQuery) bool {
 	}
 	if q.Q != "" {
 		needle := strings.ToLower(q.Q)
-		hay := a.ID + "\n" + a.Motive + "\n" + a.Task
+		hay := a.ID + "\n" + tapado.Texto(a.Motive) + "\n" + tapado.Texto(a.Task) // se busca en lo que se enseña
 		if a.Decision != nil {
 			hay += "\n" + a.Decision.Reason
 		}
@@ -206,7 +207,7 @@ func (s *Server) approvalsHistory(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	s.touch(ref)
 	q := histQueryOf(r)
-	vm := vrevision.AprobHistoryVM{Page: pg, Q: q, Outsider: !s.isMember(ctx, ref.Project, u), States: vrevision.HistStates, Base: base + "/historial"}
+	vm := vrevision.AprobHistoryVM{Page: pg, Q: q, Outsider: !s.isMember(ctx, ref.Project, u), Base: base + "/historial"}
 	// Como la cola, el historial es de los miembros (COMUNIDAD §7).
 	if u != nil {
 		p := ref.Project

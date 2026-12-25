@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/analysis"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/papelera"
@@ -180,6 +181,8 @@ func (a *API) failProjectRemoved(w http.ResponseWriter, err error) {
 		fail(w, http.StatusForbidden, "people_only", err.Error())
 	case errors.Is(err, papelera.ErrTaken), errors.Is(err, papelera.ErrGone):
 		failConflict(w, "conflict", err)
+	case errors.Is(err, analysis.ErrLimit):
+		failConflict(w, "limit", err)
 	default:
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo completar la operación.")
 	}

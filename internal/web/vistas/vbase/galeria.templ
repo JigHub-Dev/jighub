@@ -7,6 +7,9 @@ import (
 
 templ GalleryData(c community.GalleryCard, withTopic bool) {
 	<p class="gal-datos">
+		if c.Archived {
+			@ui.Pill("neutro", "Archivado")
+		}
 		if c.Week != nil {
 			<b>{ weekWhy(*c.Week) }</b>
 		}

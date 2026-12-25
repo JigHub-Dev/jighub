@@ -29,6 +29,8 @@ type discussionImportJSON struct {
 	Hidden   int                           `json:"hidden"`   // ocultos o borrados en el origen: no vienen
 	Skipped  []discussionImportSkippedJSON `json:"skipped"`
 	More     int                           `json:"more,omitempty"`
+	Cut      []discussionImportSkippedJSON `json:"cut,omitempty"` // entraron, pero no enteras
+	MoreCut  int                           `json:"more_cut,omitempty"`
 }
 
 func (a *API) discussionImport(w http.ResponseWriter, r *http.Request, c caller) {
@@ -79,7 +81,10 @@ func (a *API) discussionImport(w http.ResponseWriter, r *http.Request, c caller)
 		a.failWiki(w, err) // sus errores son *wiki.Error, como los del zip de una wiki
 		return
 	}
-	out := discussionImportJSON{Created: res.Created, Existing: res.Existing, Comments: res.Comments, Hidden: res.Hidden, Skipped: []discussionImportSkippedJSON{}, More: res.More}
+	out := discussionImportJSON{Created: res.Created, Existing: res.Existing, Comments: res.Comments, Hidden: res.Hidden, Skipped: []discussionImportSkippedJSON{}, More: res.More, MoreCut: res.MoreCut}
+	for _, s := range res.Cut {
+		out.Cut = append(out.Cut, discussionImportSkippedJSON{Title: s.Title, Why: s.Why})
+	}
 	for _, s := range res.Skipped {
 		out.Skipped = append(out.Skipped, discussionImportSkippedJSON{Title: s.Title, Why: s.Why})
 	}

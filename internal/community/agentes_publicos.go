@@ -100,7 +100,7 @@ func (s *Service) PublicAgents(ctx context.Context, text string) ([]PublicAgent,
 	if len(handles) == 0 {
 		return nil, nil
 	}
-	rows, err = s.pool.Query(ctx, `SELECT p.id FROM projects p WHERE `+listedProject)
+	rows, err = s.pool.Query(ctx, `SELECT p.id FROM projects p WHERE `+publicProject)
 	if err != nil {
 		return nil, err
 	}

@@ -1,11 +1,13 @@
 // Package reglaclaves es el único sitio que dice qué frena un proyecto por nombres de archivo y claves. La regla la junta
 // jig (`[scan]` de jig.toml en la punta o, sin él, el defecto del proyecto) y la da `project_info` en `scan`: jighub no lee
-// jig.toml. Sin ese dato, con `{error}` o si no se puede preguntar vale `today`, lo que más protege.
+// jig.toml. jighub solo frena lo que se sabe que el proyecto tiene escrito: la revisión viene apagada.
 //
-// Con `today`, lo de siempre: no entran los archivos de claves por su nombre, lo que parece una clave pide confirmarse y
-// vale la retención de ajustes. Con `jig.toml` manda lo escrito (solo `block` frena aquí; de `warn` avisa jig), la
-// retención no se aplica y con `keys = "block"` una clave escrita dentro de un archivo no se puede confirmar. Con `none`
-// nada frena, salvo la retención que alguien haya encendido en ajustes.
+// Con `jig.toml` (el proyecto tiene `[scan]`) manda lo escrito: solo `block` frena aquí (de `warn` avisa jig), la retención
+// no se aplica y con `keys = "block"` una clave escrita dentro de un archivo no se puede confirmar. Con `{error}` (no se pudo
+// leer jig.toml) jighub frena entero: no entran los archivos de claves por su nombre, como en jig, lo que parece una clave
+// pide confirmarse y vale la retención. En lo demás (sin `[scan]`, sin ese dato o si no se puede preguntar) nada frena ni
+// pide confirmarse, salvo la retención que alguien haya encendido en ajustes. Las reglas escritas las aplica además jig al
+// entrar, así que un fallo pasajero al preguntar no las pierde.
 package reglaclaves
 
 import (
@@ -23,7 +25,7 @@ import (
 	"jighub/internal/udiff"
 )
 
-// Rule es la regla efectiva de un proyecto. El valor cero es `today`: quien no la pida queda protegido.
+// Rule es la regla efectiva de un proyecto. El valor cero es la que frena entero; la de un proyecto la da For.
 type Rule struct {
 	quietEnv, quietKeys, quietContent, noHold, strict bool
 	out                                               []string
@@ -39,22 +41,26 @@ type exception struct {
 	value       *regexp.Regexp
 }
 
-// Today es la regla de quien no tiene proyecto al que preguntar: la lista de jig y lo de siempre.
-func Today() Rule { return Rule{} }
+// Full es la lista entera de jig y todos sus frenos: para explicar lo que jig rechazó y para nombrar, antes de que haya
+// proyecto, los archivos de claves.
+func Full() Rule { return Rule{} }
+
+// none es no frenar nada por el contenido ni por el nombre: la de un proyecto sin reglas escritas.
+func none() Rule { return Rule{quietEnv: true, quietKeys: true, quietContent: true} }
 
 type projects interface {
 	ProjectInfo(ctx context.Context, project string) (jigd.Info, error)
 }
 
-// For es la regla efectiva del proyecto de jig. jd es el cliente de jigd; uno que no sepa dar la ficha deja `today`.
+// For es la regla efectiva del proyecto de jig. jd es el cliente de jigd; si no se puede preguntar, nada frena.
 func For(ctx context.Context, jd any, project string) Rule {
 	src, ok := jd.(projects)
 	if c, isClient := jd.(*jigd.Client); !ok || isClient && c == nil { // un cliente nulo dentro de `any` no es nil
-		return Today()
+		return none()
 	}
 	info, err := src.ProjectInfo(ctx, project)
 	if err != nil {
-		return Today()
+		return none()
 	}
 	return Parse(info.Scan)
 }
@@ -74,32 +80,32 @@ func Parse(raw json.RawMessage) Rule {
 			Value *string `json:"value"`
 		} `json:"allow"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil || s.Error != "" {
-		return Today()
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+		return none()
+	}
+	if s.Error != "" {
+		return Full()
+	}
+	if s.Source != "jig.toml" {
+		return none()
 	}
 	// Una acción que no se conoce frena.
 	quiet := func(action string) bool { return action == "off" || action == "warn" }
-	switch s.Source {
-	case "none":
-		return Rule{quietEnv: true, quietKeys: true, quietContent: true}
-	case "jig.toml":
-		r := Rule{quietEnv: quiet(s.Env), quietKeys: quiet(s.Keys), quietContent: quiet(s.KeysContent), noHold: true, out: s.Out}
-		r.strict = !r.quietContent
-		for i, a := range s.Allow {
-			e := exception{class: a.Class, path: a.Path}
-			if a.Value != nil {
-				re, err := regexp.Compile(*a.Value)
-				if err != nil { // la excepción no aplica, y se dice al rechazar
-					r.unread = append(r.unread, i+1)
-					continue
-				}
-				e.value = re
+	r := Rule{quietEnv: quiet(s.Env), quietKeys: quiet(s.Keys), quietContent: quiet(s.KeysContent), noHold: true, out: s.Out}
+	r.strict = !r.quietContent
+	for i, a := range s.Allow {
+		e := exception{class: a.Class, path: a.Path}
+		if a.Value != nil {
+			re, err := regexp.Compile(*a.Value)
+			if err != nil { // la excepción no aplica, y se dice al rechazar
+				r.unread = append(r.unread, i+1)
+				continue
 			}
-			r.allow = append(r.allow, e)
+			e.value = re
 		}
-		return r
+		r.allow = append(r.allow, e)
 	}
-	return Today()
+	return r
 }
 
 // Blocks dice si un archivo con esa ruta no entra: por su nombre de claves o por `[scan] out`.

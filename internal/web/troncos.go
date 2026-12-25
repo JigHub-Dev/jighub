@@ -378,8 +378,11 @@ func (s *Server) trunkSelectorFragment(w http.ResponseWriter, r *http.Request, r
 	if cur != trunks.Principal {
 		mctx, mps = jigd.WithTrunk(ctx, cur), trunks.PrincipalState{}
 	}
-	ms, _ := s.trunks.Markers(mctx, ref.Project, mps)
-	vm := vcodigo.SelectorVM{Base: ref.Base(), Rel: strings.TrimSpace(r.URL.Query().Get("ruta")), Trunks: ts, Ov: ov, Current: cur, Vista: vista}
+	ms, err := s.trunks.Markers(mctx, ref.Project, mps)
+	if err != nil {
+		s.logErr(r, err)
+	}
+	vm := vcodigo.SelectorVM{Base: ref.Base(), Rel: strings.TrimSpace(r.URL.Query().Get("ruta")), Trunks: ts, Ov: ov, Current: cur, Vista: vista, MarkersFailed: err != nil}
 	for _, m := range ms {
 		pref := "@" // `@N` es de principal; en otro tronco, `tronco@N` (el nombre con `~` por `/`)
 		if cur != trunks.Principal {

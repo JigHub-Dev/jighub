@@ -1,9 +1,5 @@
 package community
 
-import (
-	"strings"
-)
-
 // Archivo de comunidad que jighub busca en el tronco. Se leen con `jig cat`: un agente los recibe antes de proponer.
 type CommunityFile struct {
 	Key   string   // guia | conducta | seguridad | agentes | soporte | licencia | readme
@@ -45,48 +41,4 @@ func FindCommunityFiles(root map[string]string) []FoundFile {
 		out = append(out, f)
 	}
 	return out
-}
-
-// DetectLicense reconoce las licencias comunes por el texto de su archivo. Devuelve el identificador SPDX, o «Licencia propia»
-// si hay texto pero no coincide con ninguna conocida. Es una detección por frases (como la de GitHub), no jurídica.
-func DetectLicense(text string) string {
-	t := strings.ToLower(text)
-	if len(t) > 20000 {
-		t = t[:20000]
-	}
-	t = strings.Join(strings.Fields(t), " ")
-	has := func(s string) bool { return strings.Contains(t, s) }
-	switch {
-	case strings.TrimSpace(t) == "":
-		return ""
-	case has("apache license") && has("version 2.0"):
-		return "Apache-2.0"
-	case has("gnu affero general public license"):
-		return "AGPL-3.0"
-	case has("gnu lesser general public license"):
-		if has("version 2.1") {
-			return "LGPL-2.1"
-		}
-		return "LGPL-3.0"
-	case has("gnu general public license"):
-		if has("version 2, june 1991") {
-			return "GPL-2.0"
-		}
-		return "GPL-3.0"
-	case has("mozilla public license") && has("2.0"):
-		return "MPL-2.0"
-	case has("this is free and unencumbered software released into the public domain"):
-		return "Unlicense"
-	case has("permission to use, copy, modify, and/or distribute this software for any purpose with or without fee"):
-		return "ISC"
-	case has("permission is hereby granted, free of charge, to any person obtaining a copy"):
-		return "MIT"
-	case has("redistribution and use in source and binary forms") && has("neither the name"):
-		return "BSD-3-Clause"
-	case has("redistribution and use in source and binary forms"):
-		return "BSD-2-Clause"
-	case has("creative commons") && has("attribution"):
-		return "CC-BY-4.0"
-	}
-	return "Licencia propia"
 }

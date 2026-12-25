@@ -12,8 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -43,10 +44,33 @@ type Reply struct {
 }
 
 // Service administra las respuestas guardadas.
-type Service struct{ q store.Querier }
+type Service struct {
+	q    store.Querier
+	pool *pgxpool.Pool
+}
 
-// New arma el servicio.
-func New(q store.Querier) *Service { return &Service{q: q} }
+// New arma el servicio. Las altas van por una transacción de pool, que es donde se cuenta el tope.
+func New(q store.Querier, pool *pgxpool.Pool) *Service { return &Service{q: q, pool: pool} }
+
+// enOrden corre una alta después de las demás de la misma clave: el tope se cuenta dentro de la sentencia, y dos a la vez
+// contarían lo mismo.
+func (s *Service) enOrden(ctx context.Context, key string, alta func(store.Querier) error) error {
+	if s.pool == nil {
+		return alta(s.q)
+	}
+	tx, err := db.Begin(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
+		return err
+	}
+	if err := alta(store.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
 // Clean recorta y valida un título y un texto. El texto conserva sus saltos de línea y su sangría; solo se le quitan los
 // espacios y saltos del principio y del final.
@@ -96,7 +120,11 @@ func (s *Service) Create(ctx context.Context, user uuid.UUID, title, body string
 	if err != nil {
 		return Reply{}, err
 	}
-	r, err := s.q.CreateSavedReply(ctx, store.CreateSavedReplyParams{UserID: user, Title: title, Body: body, MaxTotal: MaxPerUser})
+	var r store.SavedReply
+	err = s.enOrden(ctx, "respuestas:"+user.String(), func(q store.Querier) (err error) {
+		r, err = q.CreateSavedReply(ctx, store.CreateSavedReplyParams{UserID: user, Title: title, Body: body, MaxTotal: MaxPerUser})
+		return err
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Reply{}, ErrLimit
@@ -126,6 +154,28 @@ func (s *Service) Update(ctx context.Context, user, id uuid.UUID, title, body st
 	return view(r), nil
 }
 
+// Patch cambia solo lo que llega (nil se queda): otra edición a la vez no repone lo que no mandó.
+func (s *Service) Patch(ctx context.Context, user, id uuid.UUID, title, body *string) (Reply, error) {
+	var out Reply
+	err := s.enOrden(ctx, "respuestas:"+user.String(), func(q store.Querier) (err error) {
+		locked := *s
+		locked.q = q
+		cur, err := locked.Get(ctx, user, id)
+		if err != nil {
+			return err
+		}
+		if title != nil {
+			cur.Title = *title
+		}
+		if body != nil {
+			cur.Body = *body
+		}
+		out, err = locked.Update(ctx, user, id, cur.Title, cur.Body)
+		return err
+	})
+	return out, err
+}
+
 // Delete borra una respuesta de la persona.
 func (s *Service) Delete(ctx context.Context, user, id uuid.UUID) error {
 	n, err := s.q.DeleteSavedReply(ctx, store.DeleteSavedReplyParams{ID: id, UserID: user})
@@ -138,7 +188,4 @@ func (s *Service) Delete(ctx context.Context, user, id uuid.UUID) error {
 	return nil
 }
 
-func isUnique(err error) bool {
-	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
-}
+func isUnique(err error) bool { return store.IsUnique(err) }

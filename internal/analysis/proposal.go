@@ -46,6 +46,13 @@ type ProposalReport struct {
 	// Added son las líneas cambiadas de los archivos de Files; Measured dice que se enviaron con el informe.
 	Added    map[string][]int32
 	Measured bool
+	// Whole dice que de los archivos de la versión no quedó fuera ningún resultado; Omitted cuenta también los de otros.
+	Whole bool
+}
+
+// cut dice que el informe llegó al tope de la propuesta y pudo dejar fuera algún resultado de la versión.
+func (r ProposalReport) cut() bool {
+	return !r.Whole && r.Omitted > 0 && r.Results >= MaxProposalFindings
 }
 
 type proposalData struct {
@@ -53,20 +60,23 @@ type proposalData struct {
 	Files    []FileCover        `json:"files,omitempty"`
 	Added    map[string][]int32 `json:"added,omitempty"`
 	Measured bool               `json:"measured,omitempty"`
+	Whole    bool               `json:"whole,omitempty"`
 }
 
-// ProposalResults se queda con lo de los archivos de la versión, lo más grave primero; dice cuánto quedó fuera.
-func ProposalResults(found []Result, touched map[string]bool) (kept []Result, out int) {
+// ProposalResults se queda con lo de los archivos de la versión, lo más grave primero; dice cuánto quedó fuera y si de lo de
+// esos archivos entró todo.
+func ProposalResults(found []Result, touched map[string]bool) (kept []Result, out int, whole bool) {
 	for _, f := range found {
 		if touched[f.Path] {
 			kept = append(kept, f)
 		}
 	}
 	slices.SortStableFunc(kept, func(a, b Result) int { return int(a.Rank) - int(b.Rank) })
-	if len(kept) > MaxProposalFindings {
+	whole = len(kept) <= MaxProposalFindings
+	if !whole {
 		kept = kept[:MaxProposalFindings]
 	}
-	return kept, len(found) - len(kept)
+	return kept, len(found) - len(kept), whole
 }
 
 // SaveProposalSARIF guarda lo leído de un SARIF sobre una versión: un informe por herramienta, que sustituye al anterior.
@@ -74,9 +84,9 @@ func ProposalResults(found []Result, touched map[string]bool) (kept []Result, ou
 func (s *Service) SaveProposalSARIF(ctx context.Context, p store.Project, to ProposalTarget, category string, by uuid.UUID, tools []Tool) ([]ProposalReport, error) {
 	list := make([]ProposalReport, 0, len(tools))
 	for _, t := range tools {
-		kept, out := ProposalResults(t.Results, to.Touched)
+		kept, out, whole := ProposalResults(t.Results, to.Touched)
 		list = append(list, ProposalReport{Kind: KindSARIF, Tool: t.Name, Category: Category(category), Findings: kept,
-			Results: len(kept), Omitted: t.Omitted + out})
+			Results: len(kept), Omitted: t.Omitted + out, Whole: whole && t.Omitted == 0})
 	}
 	return list, s.saveProposal(ctx, p, to, by, list)
 }
@@ -107,7 +117,7 @@ func (s *Service) saveProposal(ctx context.Context, p store.Project, to Proposal
 	rows := make([]store.UpsertProposalAnalysisParams, 0, len(list))
 	var add int64
 	for _, r := range list {
-		data, err := json.Marshal(proposalData{Results: r.Findings, Files: r.Files, Added: r.Added, Measured: r.Measured})
+		data, err := json.Marshal(proposalData{Results: r.Findings, Files: r.Files, Added: r.Added, Measured: r.Measured, Whole: r.Whole})
 		if err != nil {
 			return err
 		}
@@ -192,7 +202,7 @@ func (s *Service) ProposalReports(ctx context.Context, project, proposal uuid.UU
 		data.Results = slices.DeleteFunc(data.Results, func(f Result) bool { return dismissed[[3]string{x.Tool, x.Category, f.Fingerprint}] })
 		out = append(out, ProposalReport{Kind: x.Kind, Tool: x.Tool, Category: x.Category, By: x.UploadedHandle, CreatedAt: x.CreatedAt.Time,
 			Results: int(x.Results), Omitted: int(x.Omitted), LinesTotal: x.LinesTotal, LinesCovered: x.LinesCovered,
-			Findings: data.Results, Files: data.Files, Added: data.Added, Measured: data.Measured})
+			Findings: data.Results, Files: data.Files, Added: data.Added, Measured: data.Measured, Whole: data.Whole})
 	}
 	return out, nil
 }

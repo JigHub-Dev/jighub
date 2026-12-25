@@ -1,10 +1,13 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/mail"
 	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/notify"
@@ -56,9 +59,14 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 	ctx := r.Context()
 	vm := vcuentas.AvisosVM{Page: s.pageFor(w, r, u, "Avisos", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Avisos"}), Digest: "nunca", Affected: true} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
 	var off []string
-	if pr, err := s.q.GetPrefs(ctx, u.ID); err == nil {
+	// Sin poder leer lo guardado no se pinta el formulario: guardarlo pondría los valores por omisión en su lugar.
+	switch pr, err := s.q.GetPrefs(ctx, u.ID); {
+	case err == nil:
 		vm.Email, vm.Immediate, vm.Digest, off, vm.QueueNew = pr.Email, pr.EmailImmediate, pr.Digest, pr.EmailOffKinds, pr.QueueNew
 		vm.Affected = pr.AffectsOutside
+	case !errors.Is(err, pgx.ErrNoRows):
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
+		return
 	}
 	for _, k := range notify.MailKinds {
 		vm.MailKinds = append(vm.MailKinds, vcuentas.AvisosKind{Kind: string(k), Label: mailKindLabels[k], On: !slices.Contains(off, string(k))})
@@ -90,10 +98,13 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	levels := map[string]string{}
-	if subs, err := s.q.ListUserSubscriptions(ctx, u.ID); err == nil {
-		for _, sub := range subs {
-			levels[sub.ProjectID.String()] = sub.Level
-		}
+	subs, err := s.q.ListUserSubscriptions(ctx, u.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
+		return
+	}
+	for _, sub := range subs {
+		levels[sub.ProjectID.String()] = sub.Level
 	}
 	_, names := s.projectOpts(r, u)
 	for _, p := range projects {
@@ -160,19 +171,30 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	projects, err := s.authz.VisibleProjects(ctx, actorOf(&u))
-	if err == nil {
-		for _, p := range projects {
-			lv := r.PostForm.Get("nivel_" + p.ID.String())
-			if lv == "excepciones" || lv == "todo" || lv == "silencio" {
-				_ = s.q.SetSubscription(ctx, store.SetSubscriptionParams{UserID: u.ID, ProjectID: p.ID, Level: lv})
+	if err != nil {
+		s.finish(w, r, "/ajustes/avisos", err, "")
+		return
+	}
+	for _, p := range projects {
+		lv := r.PostForm.Get("nivel_" + p.ID.String())
+		if lv == "excepciones" || lv == "todo" || lv == "silencio" {
+			if err := s.q.SetSubscription(ctx, store.SetSubscriptionParams{UserID: u.ID, ProjectID: p.ID, Level: lv}); err != nil {
+				s.finish(w, r, "/ajustes/avisos", err, "")
+				return
 			}
 		}
 	}
 	for _, a := range r.PostForm["desilenciar"] {
-		_ = s.q.UnmuteAgent(ctx, store.UnmuteAgentParams{UserID: u.ID, Agent: a})
+		if err := s.q.UnmuteAgent(ctx, store.UnmuteAgentParams{UserID: u.ID, Agent: a}); err != nil {
+			s.finish(w, r, "/ajustes/avisos", err, "")
+			return
+		}
 	}
 	if a := strings.TrimSpace(r.PostForm.Get("silenciar")); a != "" && len(a) <= 80 {
-		_ = s.q.MuteAgent(ctx, store.MuteAgentParams{UserID: u.ID, Agent: a})
+		if err := s.q.MuteAgent(ctx, store.MuteAgentParams{UserID: u.ID, Agent: a}); err != nil {
+			s.finish(w, r, "/ajustes/avisos", err, "")
+			return
+		}
 	}
 	msg := "Guardado."
 	if !strings.EqualFold(email, current) {

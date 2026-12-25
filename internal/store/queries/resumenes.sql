@@ -54,4 +54,4 @@ JOIN projects p ON p.id = q.project_id
 JOIN organizations o ON o.id = p.org_id
 WHERE q.user_id = $1
 ORDER BY q.created_at, q.project_id, q.subject_kind, q.subject_key
-LIMIT 100;
+LIMIT 5000;

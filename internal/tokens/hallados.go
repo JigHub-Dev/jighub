@@ -208,7 +208,13 @@ vivas AS (
 SELECT s.id, v.clase, v.name, v.titular, v.cuenta, v.org, s.place_kind, s.place_key, s.project_id, s.found_at
 FROM token_sightings s JOIN vivas v ON v.token_hash = s.token_hash
 WHERE s.noticed_at IS NOT NULL
-ORDER BY s.found_at DESC, s.id LIMIT 200`
+ORDER BY s.found_at DESC, s.id LIMIT $2`
+
+// MaxExposed es cuántos hallazgos salen de una vez; al anular estos salen los demás. exposedScan es cuántos se miran para juntarlos.
+const (
+	MaxExposed  = 200
+	exposedScan = 10 * MaxExposed
+)
 
 // reaches dice si la credencial con la que se pide llega a algo cuya dueña o responsable ya es actor. La cuenta que actúa con
 // ella siempre puede con la suya, y lo personal no pide más. De un agente de organización vale lo que el token alcance de ella,
@@ -234,10 +240,10 @@ func (s *Service) reaches(ctx context.Context, actor authz.Actor, account, org *
 var errExposedOnWeb = &accounts.Error{Kind: accounts.KindForbidden, Msg: "Las credenciales de una organización se anulan desde la web, en /ajustes/hallados."}
 
 // Exposed lista las credenciales de actor (las suyas, las de sus agentes y las de las organizaciones que posee) cuyo secreto
-// se vio escrito y que todavía valen.
-func (s *Service) Exposed(ctx context.Context, actor authz.Actor) ([]Exposed, error) {
+// se vio escrito y que todavía valen. truncated: hay más de los que salen.
+func (s *Service) Exposed(ctx context.Context, actor authz.Actor) (out []Exposed, truncated bool, err error) {
 	if actor.IsAnonymous() || actor.Disabled {
-		return nil, nil
+		return nil, false, nil
 	}
 	inside := rls.Maintenance(ctx, "secretos a la vista de quien los pide: sus credenciales y las que responde")
 	type row struct {
@@ -248,26 +254,29 @@ func (s *Service) Exposed(ctx context.Context, actor authz.Actor) ([]Exposed, er
 		Project             *uuid.UUID
 		Found               time.Time
 	}
-	rows, err := s.pool.Query(inside, exposedQuery, actor.ID)
+	rows, err := s.pool.Query(inside, exposedQuery, actor.ID, exposedScan)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var out []Exposed
+	truncated = len(found) == exposedScan
 	for _, r := range found {
 		if !s.reaches(ctx, actor, r.Account, r.Org, authz.OrgSecurityRead) {
 			continue
 		}
+		if len(out) == MaxExposed {
+			return out, true, nil
+		}
 		where, _, err := placeName(inside, s.q, s.az, actor, r.PlaceKind, r.PlaceKey, r.Project)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, Exposed{ID: r.ID, Kind: r.Kind, Name: r.Name, Holder: r.Holder, Where: where, Found: r.Found})
 	}
-	return out, nil
+	return out, truncated, nil
 }
 
 // RevokeExposed anula la credencial de un hallazgo de Exposed. Vuelve a comprobar que sea de quien lo pide.

@@ -20,7 +20,11 @@ func (s *Service) Usage(ctx context.Context, u store.User) ([]tope.Consumo, erro
 	if err != nil {
 		return nil, err
 	}
-	opened, err := s.discussionTimes(ctx, u, uuid.Nil) // un agente de organización ve el cupo compartido
+	budget, err := s.discussionBudget(ctx, u, uuid.Nil) // un agente de organización ve el cupo compartido
+	if err != nil {
+		return nil, err
+	}
+	opened, err := budget.opened(ctx, s.q)
 	if err != nil {
 		return nil, err
 	}

@@ -258,7 +258,7 @@ En la página del agente, «Topes», su responsable (o quien mantiene la organiz
 
 Qué se frena: sus permisos nuevos para `jig` no dejan entrar cambios (leer sigue igual) y por la web, la API y MCP no entra nada. Por esas tres vías, además, un cambio con más archivos que el tope se rechaza antes de entrar.
 
-Qué solo se avisa: con `jig` directo el cambio ya entró cuando jighub lo ve y no se deshace; con `jig land` directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra; lo que entra desde la máquina donde corre `jig` no se frena; y si el agente usa el token de una persona, sus topes no le alcanzan.
+Qué solo se avisa: con `jig` directo el cambio ya entró cuando jighub lo ve y no se deshace; con `jig land` directo, los topes van en el permiso del agente y `jig` los hace cumplir (la hora la cuenta por proyecto, y un tope nuevo vale al renovarse el permiso, en 5 minutos como mucho); lo que entra desde la máquina donde corre `jig` no se frena; y si el agente usa el token de una persona, sus topes no le alcanzan.
 
 Por la hora vuelve solo. Por archivos queda parado hasta que alguien pulse «Reanudar». El agente lee sus topes en `GET /api/v1/user/limits`.
 

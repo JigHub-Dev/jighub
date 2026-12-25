@@ -152,13 +152,10 @@ func TestPermisos(t *testing.T) {
 	}
 }
 
-func auditActions(t *testing.T, e *env, action string) []store.ListAuditForOrgRow {
+func auditActions(t *testing.T, e *env, action string) []store.SearchAuditRow {
 	t.Helper()
-	rows, err := e.q.ListAuditForOrg(context.Background(), store.ListAuditForOrgParams{OrgID: &e.org.ID, ID: 1 << 62, Limit: 500})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []store.ListAuditForOrgRow
+	rows := dbtest.Auditoria(t, e.q, &e.org.ID, nil)
+	var out []store.SearchAuditRow
 	for _, r := range rows {
 		if r.Action == action {
 			out = append(out, r)

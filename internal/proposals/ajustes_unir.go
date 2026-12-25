@@ -75,12 +75,14 @@ func (s *Service) ChangeStaleSettings(ctx context.Context, p store.Project, u st
 	if err := s.mayChangeSettings(ctx, p, u); err != nil {
 		return err
 	}
-	if err := s.SaveStaleSettings(ctx, p, st); err != nil {
-		return err
-	}
 	rules := func(v StaleSettings) map[string]any {
 		return map[string]any{"sin_movimiento": v.Enabled, "aviso_dias": v.Days, "cierre_dias": v.CloseDays}
 	}
-	return audit.Write(ctx, s.q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: audit.IPFrom(ctx),
-		Detail: map[string]any{"antes": rules(before), "después": rules(st)}}.By(actor))
+	return s.inTx(ctx, func(tx context.Context, q store.Querier) error {
+		if err := saveStale(tx, q, p, st); err != nil {
+			return err
+		}
+		return audit.Write(tx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: audit.IPFrom(ctx),
+			Detail: map[string]any{"antes": rules(before), "después": rules(st)}}.By(actor))
+	})
 }

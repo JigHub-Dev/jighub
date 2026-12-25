@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -154,6 +155,8 @@ type SanctionInput struct {
 	Duration  string // clave de LimitDurations; solo para el límite
 	Note      string // lo que lee la persona sancionada
 	ReportID  *uuid.UUID
+	// inTx corre al final de la transacción que la guarda; si falla, no se guarda nada (Resolve cierra así su reporte).
+	inTx func(ctx context.Context, q store.Querier) error
 }
 
 // Sanction aplica un paso de la escala a la persona responsable de la cuenta: lo registra, lo hace efectivo (el límite y el bloqueo
@@ -180,10 +183,12 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 	if err != nil {
 		return store.Sanction{}, err
 	}
-	if p, err := s.q.GetProjectByID(ctx, in.ProjectID); err == nil {
-		if _, maintainer := s.accessOf(ctx, rootUser, p); maintainer {
-			return store.Sanction{}, userError("no se sanciona a quien mantiene el proyecto: eso lo decide quien lo administra")
-		}
+	p, err := s.q.GetProjectByID(ctx, in.ProjectID)
+	if err != nil {
+		return store.Sanction{}, err
+	}
+	if _, maintainer := s.accessOf(ctx, rootUser, p); maintainer {
+		return store.Sanction{}, userError("no se sanciona a quien mantiene el proyecto: eso lo decide quien lo administra")
 	}
 	note := clip(strings.TrimSpace(in.Note), 1000)
 	if note == "" {
@@ -234,7 +239,13 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 				return err
 			}
 		}
-		return q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: root, Kind: "reporte-confirmado", Weight: int32(w), ProjectID: &in.ProjectID, Ref: out.ID.String(), Note: "Sanción: " + strings.ToLower(StepLabel(in.Level)), CreatedBy: &in.By.ID})
+		if err := q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: root, Kind: "reporte-confirmado", Weight: int32(w), ProjectID: &in.ProjectID, Ref: out.ID.String(), Note: "Sanción: " + strings.ToLower(StepLabel(in.Level)), CreatedBy: &in.By.ID}); err != nil {
+			return err
+		}
+		if in.inTx != nil {
+			return in.inTx(ctx, q)
+		}
+		return nil
 	})
 	if err != nil || repeated {
 		return out, err
@@ -253,34 +264,40 @@ func (s *Service) LiftSanction(ctx context.Context, id uuid.UUID, by store.User,
 	var out store.Sanction
 	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		var err error
-		out, err = q.LiftSanction(ctx, store.LiftSanctionParams{ID: id, LiftedBy: &by.ID, LiftReason: clip(strings.TrimSpace(reason), 1000)})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return userError("esa sanción ya no estaba vigente")
-		}
-		if err != nil {
-			return err
-		}
-		if err := q.UnblockSanction(ctx, store.UnblockSanctionParams{ProjectID: out.ProjectID, UserID: out.UserID, SanctionID: &id}); err != nil {
-			return err
-		}
-		// Si la persona sigue con otra sanción que corta (el bloqueo es uno por persona), esa vuelve a mandar.
-		if rest, err := q.StrongestBlockingSanction(ctx, store.StrongestBlockingSanctionParams{ProjectID: out.ProjectID, UserID: out.UserID}); err == nil {
-			if err := q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: rest.ProjectID, UserID: rest.UserID, Reason: clip(rest.Note, 300), CreatedBy: rest.CreatedBy, ExpiresAt: rest.ExpiresAt, SanctionID: &rest.ID}); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if giveBack && out.Weight < 0 {
-			return q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: out.UserID, Kind: "ajuste", Weight: -out.Weight, ProjectID: &out.ProjectID, Ref: id.String(), Note: "Sanción levantada tras una apelación", CreatedBy: &by.ID})
-		}
-		return nil
+		out, err = liftSanction(ctx, q, id, by, reason, giveBack)
+		return err
 	})
 	if err != nil {
 		return out, err
 	}
 	_, err = s.RecomputeReputation(ctx, out.UserID)
 	return out, err
+}
+
+// liftSanction es LiftSanction dentro de una transacción ya abierta, sin recalcular la reputación.
+func liftSanction(ctx context.Context, q *store.Queries, id uuid.UUID, by store.User, reason string, giveBack bool) (store.Sanction, error) {
+	out, err := q.LiftSanction(ctx, store.LiftSanctionParams{ID: id, LiftedBy: &by.ID, LiftReason: clip(strings.TrimSpace(reason), 1000)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, userError("esa sanción ya no estaba vigente")
+	}
+	if err != nil {
+		return out, err
+	}
+	if err := q.UnblockSanction(ctx, store.UnblockSanctionParams{ProjectID: out.ProjectID, UserID: out.UserID, SanctionID: &id}); err != nil {
+		return out, err
+	}
+	// Si la persona sigue con otra sanción que corta (el bloqueo es uno por persona), esa vuelve a mandar.
+	if rest, err := q.StrongestBlockingSanction(ctx, store.StrongestBlockingSanctionParams{ProjectID: out.ProjectID, UserID: out.UserID}); err == nil {
+		if err := q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: rest.ProjectID, UserID: rest.UserID, Reason: clip(rest.Note, 300), CreatedBy: rest.CreatedBy, ExpiresAt: rest.ExpiresAt, SanctionID: &rest.ID}); err != nil {
+			return out, err
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return out, err
+	}
+	if giveBack && out.Weight < 0 {
+		return out, q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: out.UserID, Kind: "ajuste", Weight: -out.Weight, ProjectID: &out.ProjectID, Ref: id.String(), Note: "Sanción levantada tras una apelación", CreatedBy: &by.ID})
+	}
+	return out, nil
 }
 
 // SanctionRow es una sanción con lo que hace falta para pintarla.
@@ -485,16 +502,31 @@ func (s *Service) ResolveAppeal(ctx context.Context, id uuid.UUID, by store.User
 	if accept {
 		state = "aceptada"
 	}
-	ap, err = s.q.ResolveAppeal(ctx, store.ResolveAppealParams{ID: id, State: state, ResolutionNote: clip(note, 1000), ResolvedBy: &by.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ap, sn, userError("esa apelación ya estaba resuelta")
-	}
+	// La decisión y el levantamiento van juntos: si algo falla, la apelación sigue abierta y se puede reintentar.
+	var lifted store.Sanction
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		var err error
+		ap, err = q.ResolveAppeal(ctx, store.ResolveAppealParams{ID: id, State: state, ResolutionNote: clip(note, 1000), ResolvedBy: &by.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return userError("esa apelación ya estaba resuelta")
+		}
+		if err != nil || !accept {
+			return err
+		}
+		out, err := liftSanction(ctx, q, sn.ID, by, "Apelación aceptada: "+note, true)
+		if IsUser(err) { // ya no estaba vigente: la apelación queda decidida igual
+			return nil
+		}
+		lifted = out
+		return err
+	})
 	if err != nil {
 		return ap, sn, err
 	}
-	if accept {
-		if sn, err = s.LiftSanction(ctx, sn.ID, by, "Apelación aceptada: "+note, true); err != nil && !IsUser(err) {
-			return ap, sn, err
+	if lifted.ID != uuid.Nil {
+		sn = lifted
+		if _, err := s.RecomputeReputation(ctx, sn.UserID); err != nil {
+			slog.WarnContext(ctx, "apelación: no se pudo recalcular la reputación", "sanción", sn.ID, "error", err)
 		}
 	}
 	if s.events.AppealResolved != nil {

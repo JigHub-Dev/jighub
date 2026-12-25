@@ -37,6 +37,8 @@ func TestViaClaveRestaurarPorLaAPI(t *testing.T) {
 	var sent []map[string]any
 	f.a.SetTools(api.Tools{JD: fakeJigd(t, func(op string, args map[string]any) (any, string) {
 		switch op {
+		case "project_info":
+			return map[string]any{"scan": conReglas}, ""
 		case "ping":
 			return map[string]any{"capabilities": []string{jigd.CapLandFilesBase}}, ""
 		case "log":

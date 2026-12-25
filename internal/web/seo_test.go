@@ -15,7 +15,7 @@ import (
 	"jighub/internal/web"
 )
 
-// seoEnv prepara «equipo/jig» y «equipo/lado» como proyectos públicos (el primero pide aparecer en Explorar; el segundo no).
+// seoEnv prepara «equipo/jig», con descripción y temas, y «equipo/lado», los dos privados: cada prueba cambia la visibilidad.
 func seoEnv(t *testing.T) (e *env, jig, side store.Project) {
 	t.Helper()
 	e = newEnv(t)
@@ -35,9 +35,9 @@ func seoEnv(t *testing.T) (e *env, jig, side store.Project) {
 	return e, jig, side
 }
 
-func setVis(t *testing.T, e *env, p store.Project, vis string, listed bool) {
+func setVis(t *testing.T, e *env, p store.Project, vis string) {
 	t.Helper()
-	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET visibility=$2, listed=$3 WHERE id=$1`, p.ID, vis, listed); err != nil {
+	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET visibility=$2 WHERE id=$1`, p.ID, vis); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -61,8 +61,8 @@ func TestSEOMetadatosPublicosYNoindexPrivado(t *testing.T) {
 		t.Errorf("la tarjeta de un privado es un 404 también con sesión: %d", w.Code)
 	}
 
-	// Público y listado: metadatos completos sin sesión.
-	setVis(t, e, jig, "public", true)
+	// Público: metadatos completos sin sesión.
+	setVis(t, e, jig, "public")
 	b = expect(t, anon.get(t, "/equipo/jig/"), 200,
 		`<meta name="description" content="Control de versiones para agentes.`,
 		`<link rel="canonical" href="http://localhost:8080/equipo/jig/">`,
@@ -75,7 +75,7 @@ func TestSEOMetadatosPublicosYNoindexPrivado(t *testing.T) {
 		`<meta name="twitter:card" content="summary_large_image">`,
 		`<meta name="twitter:image" content="http://localhost:8080/equipo/jig/tarjeta.png">`)
 	if strings.Contains(b, "noindex") {
-		t.Errorf("un proyecto público y listado se indexa")
+		t.Errorf("un proyecto público se indexa")
 	}
 	// Con sesión, la misma página vuelve a noindex.
 	b = expect(t, e.get(t, "/equipo/jig/"), 200, `content="noindex"`)
@@ -101,15 +101,17 @@ func TestSEOMetadatosPublicosYNoindexPrivado(t *testing.T) {
 	expect(t, anon.get(t, "/?tema=agentes"), 200, `rel="canonical" href="http://localhost:8080/?tema=agentes"`)
 	expect(t, anon.get(t, "/no-existe/nada/"), 404, `content="noindex"`)
 
-	// Público pero sin pedir aparecer en Explorar: tarjeta para compartir, pero noindex.
-	setVis(t, e, jig, "public", false)
-	b = expect(t, anon.get(t, "/equipo/jig/"), 200, `content="noindex"`, `og:title" content="equipo/jig"`)
-	_ = b
+	// Deja de ser público: sin sesión no existe y sale del mapa en la petición siguiente.
+	setVis(t, e, jig, "private")
+	expect(t, anon.get(t, "/equipo/jig/"), 404, `content="noindex"`)
+	if m := body(anon.get(t, "/sitemap.xml")); strings.Contains(m, "/equipo/jig/") {
+		t.Errorf("lo que pasa a privado sale del mapa al momento: %s", m)
+	}
 }
 
 func TestSEOPerfilesYDiscusiones(t *testing.T) {
 	e, jig, _ := seoEnv(t)
-	setVis(t, e, jig, "public", true)
+	setVis(t, e, jig, "public")
 	e.login(t)
 	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET discussions_on=true WHERE id=$1`, jig.ID); err != nil {
 		t.Fatal(err)
@@ -166,8 +168,8 @@ func TestSEOTarjetasEInsignia(t *testing.T) {
 			t.Errorf("%s en un proyecto privado o inexistente: %d", p, w.Code)
 		}
 	}
-	setVis(t, e, jig, "public", true)
-	setVis(t, e, side, "internal", true)
+	setVis(t, e, jig, "public")
+	setVis(t, e, side, "internal")
 	if w := anon.get(t, "/equipo/lado/tarjeta.png"); w.Code != 404 {
 		t.Errorf("la tarjeta de un proyecto interno es un 404: %d", w.Code)
 	}
@@ -225,8 +227,8 @@ func TestSEORobotsYSitemap(t *testing.T) {
 		t.Errorf("robots ya no cierra todo el sitio")
 	}
 
-	setVis(t, e, jig, "public", true)
-	setVis(t, e, side, "public", false)
+	setVis(t, e, jig, "public")
+	setVis(t, e, side, "private")
 	ctx := context.Background()
 	other, err := e.q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: jig.OrgID, Slug: "secreto", Name: "secreto", JigdProject: "secreto", Visibility: "private"})
 	if err != nil {
@@ -239,7 +241,7 @@ func TestSEORobotsYSitemap(t *testing.T) {
 		"<loc>http://localhost:8080/equipo</loc>", "<loc>http://localhost:8080/equipo/jig/</loc>", "<loc>http://localhost:8080/?tema=agentes</loc>", "<loc>http://localhost:8080/ayuda</loc>", "<loc>http://localhost:8080/ayuda/descubrir</loc>", "<lastmod>")
 	for _, no := range []string{"/equipo/lado", "/equipo/secreto", "/ajustes", "<loc>http://localhost:8080/entrar"} {
 		if strings.Contains(b, no) {
-			t.Errorf("el sitemap solo lleva proyectos públicos y listados: aparece %q", no)
+			t.Errorf("el sitemap solo lleva proyectos públicos: aparece %q", no)
 		}
 	}
 	var set struct {

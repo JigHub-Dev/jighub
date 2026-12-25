@@ -223,7 +223,8 @@ func (s *Service) ReleasePublished(ctx context.Context, p store.Project, tag, ex
 	if err != nil || len(users) == 0 {
 		return err
 	}
-	return s.notify(ctx, p, users, notify.KindRelease, "version "+tag, "Versión "+tag+" publicada en ", "", "", "/versiones/"+tag)
+	_, err = s.notify(ctx, p, users, notify.KindRelease, "version "+tag, "Versión "+tag+" publicada en ", "", "", "/versiones/"+tag)
+	return err
 }
 
 // Sweep mira los marcadores vigilados y avisa de lo que cambió. ctx tiene que ver todas las organizaciones.
@@ -251,6 +252,8 @@ type markerChange struct {
 	from, to uint64
 }
 
+// check cuenta lo que cambió y solo después lo apunta: lo que no se pudo avisar lo vuelve a ver la siguiente pasada. Si el
+// apunte falla se avisa otra vez, y dentro de la hora se suma al aviso que ya está.
 func (s *Service) check(ctx context.Context, project uuid.UUID) error {
 	p, err := s.q.GetProjectByID(ctx, project)
 	if err != nil {
@@ -260,64 +263,119 @@ func (s *Service) check(ctx context.Context, project uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	changes, err := s.take(ctx, project, now)
+	watches, err := s.watches(ctx, project)
+	if err != nil {
+		return err
+	}
+	changes, err := pending(watches, now)
 	if err != nil {
 		return err
 	}
 	var failed []error
+	missed := map[delivery]bool{}
 	for c, users := range changes {
-		failed = append(failed, s.tell(ctx, p, c, users))
+		left, err := s.tell(ctx, p, c, users)
+		for _, user := range left {
+			missed[delivery{user, c.name}] = true
+		}
+		failed = append(failed, err)
 	}
+	failed = append(failed, s.record(ctx, project, watches, now, missed))
 	return errors.Join(failed...)
 }
 
-// take apunta dónde está ahora cada marcador vigilado y devuelve a quién contar cada cambio. Leer y apuntar van en la misma
-// transacción: cada movimiento se cuenta una vez. Quien sigue un marcador por su nombre y por un patrón recibe un solo aviso.
-func (s *Service) take(ctx context.Context, project uuid.UUID, now map[string]uint64) (map[markerChange][]uuid.UUID, error) {
-	type watch struct {
-		user   uuid.UUID
-		marker string
-		tx     int64
-		seen   []byte // solo de un patrón; nil: aún no se miró
+// watch es un marcador o patrón que sigue una persona.
+type watch struct {
+	user   uuid.UUID
+	marker string
+	tx     int64
+	seen   []byte // solo de un patrón; nil: aún no se miró
+}
+
+// delivery es el aviso de un marcador a una persona.
+type delivery struct {
+	user uuid.UUID
+	name string
+}
+
+func (s *Service) watches(ctx context.Context, project uuid.UUID) ([]watch, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id, marker, tx, seen FROM release_watches
+		WHERE project_id = $1 AND marker <> '' ORDER BY position('*' in marker), user_id, marker`, project)
+	if err != nil {
+		return nil, err
 	}
-	type once struct {
-		user uuid.UUID
-		name string
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (w watch, err error) {
+		err = row.Scan(&w.user, &w.marker, &w.tx, &w.seen)
+		return w, err
+	})
+}
+
+// moved son los cambios que w todavía no contó y, en un patrón, lo que había visto.
+func (w watch) moved(now map[string]uint64) (changes []markerChange, seen map[string]uint64, err error) {
+	if !IsPattern(w.marker) {
+		if at, alive := now[w.marker]; !alive || at != uint64(w.tx) {
+			changes = []markerChange{{w.marker, uint64(w.tx), at}}
+		}
+		return changes, nil, nil
 	}
+	if w.seen == nil {
+		return nil, nil, nil
+	}
+	if err := json.Unmarshal(w.seen, &seen); err != nil {
+		return nil, nil, err
+	}
+	current := matching(w.marker, now)
+	for _, name := range slices.Sorted(maps.Keys(current)) {
+		if seen[name] != current[name] {
+			changes = append(changes, markerChange{name, seen[name], current[name]})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(seen)) {
+		if _, alive := current[name]; !alive {
+			changes = append(changes, markerChange{name, seen[name], 0})
+		}
+	}
+	return changes, seen, nil
+}
+
+// pending es a quién contar cada cambio. Quien sigue un marcador por su nombre y por un patrón recibe un solo aviso.
+func pending(watches []watch, now map[string]uint64) (map[markerChange][]uuid.UUID, error) {
 	out := map[markerChange][]uuid.UUID{}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT user_id, marker, tx, seen FROM release_watches
-			WHERE project_id = $1 AND marker <> '' ORDER BY position('*' in marker), user_id, marker FOR UPDATE`, project)
+	told := map[delivery]bool{}
+	for _, w := range watches {
+		changes, _, err := w.moved(now)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		watches, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (w watch, err error) {
-			err = row.Scan(&w.user, &w.marker, &w.tx, &w.seen)
-			return w, err
-		})
-		if err != nil {
-			return err
-		}
-		told := map[once]bool{}
-		add := func(user uuid.UUID, c markerChange) {
-			if k := (once{user, c.name}); !told[k] {
+		for _, c := range changes {
+			if k := (delivery{w.user, c.name}); !told[k] {
 				told[k] = true
-				out[c] = append(out[c], user)
+				out[c] = append(out[c], w.user)
 			}
 		}
+	}
+	return out, nil
+}
+
+// record apunta dónde está cada marcador vigilado, salvo lo de missed. Cada fila cambia solo si sigue como se leyó: lo que la
+// persona haya pedido entretanto manda.
+func (s *Service) record(ctx context.Context, project uuid.UUID, watches []watch, now map[string]uint64, missed map[delivery]bool) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, w := range watches {
+			changes, seen, err := w.moved(now)
+			if err != nil {
+				return err
+			}
 			if !IsPattern(w.marker) {
-				at, alive := now[w.marker]
-				if alive && at == uint64(w.tx) {
+				if len(changes) == 0 || missed[delivery{w.user, w.marker}] {
 					continue
 				}
-				add(w.user, markerChange{w.marker, uint64(w.tx), at})
-				if alive {
-					_, err = tx.Exec(ctx, `UPDATE release_watches SET tx = $4 WHERE project_id = $1 AND user_id = $2 AND marker = $3`,
-						project, w.user, w.marker, int64(at))
+				if at, alive := now[w.marker]; alive {
+					_, err = tx.Exec(ctx, `UPDATE release_watches SET tx = $5 WHERE project_id = $1 AND user_id = $2 AND marker = $3 AND tx = $4`,
+						project, w.user, w.marker, w.tx, int64(at))
 				} else {
-					_, err = tx.Exec(ctx, `DELETE FROM release_watches WHERE project_id = $1 AND user_id = $2 AND marker = $3`,
-						project, w.user, w.marker)
+					_, err = tx.Exec(ctx, `DELETE FROM release_watches WHERE project_id = $1 AND user_id = $2 AND marker = $3 AND tx = $4`,
+						project, w.user, w.marker, w.tx)
 				}
 				if err != nil {
 					return err
@@ -325,50 +383,45 @@ func (s *Service) take(ctx context.Context, project uuid.UUID, now map[string]ui
 				continue
 			}
 			current := matching(w.marker, now)
-			if w.seen != nil {
-				seen := map[string]uint64{}
-				if err := json.Unmarshal(w.seen, &seen); err != nil {
-					return err
-				}
-				if maps.Equal(seen, current) {
+			for _, c := range changes {
+				if !missed[delivery{w.user, c.name}] {
 					continue
 				}
-				for _, name := range slices.Sorted(maps.Keys(current)) {
-					if seen[name] != current[name] {
-						add(w.user, markerChange{name, seen[name], current[name]})
-					}
+				if at, had := seen[c.name]; had {
+					current[c.name] = at
+				} else {
+					delete(current, c.name)
 				}
-				for _, name := range slices.Sorted(maps.Keys(seen)) {
-					if _, alive := current[name]; !alive {
-						add(w.user, markerChange{name, seen[name], 0})
-					}
-				}
+			}
+			if w.seen != nil && maps.Equal(seen, current) {
+				continue
 			}
 			b, err := json.Marshal(current)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE release_watches SET seen = $4 WHERE project_id = $1 AND user_id = $2 AND marker = $3`,
-				project, w.user, w.marker, b); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE release_watches SET seen = $5
+				WHERE project_id = $1 AND user_id = $2 AND marker = $3 AND seen IS NOT DISTINCT FROM $4::jsonb`,
+				project, w.user, w.marker, w.seen, b); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	return out, err
 }
 
-// tell escribe el aviso de un cambio. Quien lo hizo no lo recibe.
-func (s *Service) tell(ctx context.Context, p store.Project, c markerChange, users []uuid.UUID) error {
+// tell escribe el aviso de un cambio. Quien lo hizo no lo recibe. missed son quienes se quedaron sin él por un fallo.
+func (s *Service) tell(ctx context.Context, p store.Project, c markerChange, users []uuid.UUID) (missed []uuid.UUID, err error) {
 	who := s.mover(ctx, p, c)
 	if who != "" {
-		var err error
-		if users, err = s.users(ctx, `SELECT id FROM users WHERE id = ANY($1) AND handle <> $2`, users, who); err != nil {
-			return err
+		others, err := s.users(ctx, `SELECT id FROM users WHERE id = ANY($1) AND handle <> $2`, users, who)
+		if err != nil {
+			return users, err
 		}
+		users = others
 	}
 	if len(users) == 0 {
-		return nil
+		return nil, nil
 	}
 	from, to := strconv.FormatUint(c.from, 10), strconv.FormatUint(c.to, 10)
 	var what, href, body string
@@ -438,11 +491,12 @@ func (s *Service) changes(ctx context.Context, p store.Project, c markerChange) 
 	return verb + ": " + strings.Join(list, "; ")
 }
 
-// notify deja el aviso en la bandeja de quien todavía puede leer el proyecto. Varios de lo mismo en una hora son uno.
-func (s *Service) notify(ctx context.Context, p store.Project, users []uuid.UUID, kind notify.Kind, subject, what, tail, body, page string) error {
+// notify deja el aviso en la bandeja de quien todavía puede leer el proyecto. Varios de lo mismo en una hora son uno. missed
+// son quienes se quedaron sin él por un fallo.
+func (s *Service) notify(ctx context.Context, p store.Project, users []uuid.UUID, kind notify.Kind, subject, what, tail, body, page string) (missed []uuid.UUID, err error) {
 	org, err := s.q.GetOrg(ctx, p.OrgID)
 	if err != nil {
-		return err
+		return users, err
 	}
 	title := what + org.Slug + "/" + p.Slug + tail
 	href := "/" + org.Slug + "/" + p.Slug + page
@@ -450,8 +504,11 @@ func (s *Service) notify(ctx context.Context, p store.Project, users []uuid.UUID
 	var failed []error
 	for _, user := range users {
 		ok, err := readers.UserSees(ctx, user, string(kind), p.ID)
-		if err != nil || !ok {
-			failed = append(failed, err)
+		if err != nil {
+			missed, failed = append(missed, user), append(failed, err)
+			continue
+		}
+		if !ok {
 			continue
 		}
 		_, err = s.q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
@@ -462,9 +519,11 @@ func (s *Service) notify(ctx context.Context, p store.Project, users []uuid.UUID
 				UserID: user, ProjectID: &p.ID, Kind: string(kind), Urgency: string(notify.Immediate), Subject: subject, Title: title, Body: body, Href: href, Detail: []byte("{}"),
 			})
 		}
-		failed = append(failed, err)
+		if err != nil {
+			missed, failed = append(missed, user), append(failed, err)
+		}
 	}
-	return errors.Join(failed...)
+	return missed, errors.Join(failed...)
 }
 
 // Export es lo de una persona para «Mis datos». ctx tiene que ver todas las organizaciones. El proyecto va por id: quien arma el

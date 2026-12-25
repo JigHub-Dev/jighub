@@ -28,7 +28,7 @@ func TestAPIActividadDeLoQueSigues(t *testing.T) {
 	if code, obj, _, _ := f.get("/api/v1/user/activity?source=otra", beto); code != http.StatusBadRequest {
 		t.Fatalf("source desconocido: %d %v", code, obj)
 	}
-	exec(`UPDATE projects SET topics = ARRAY['agentes'], listed = true WHERE id = $1`, f.pub.ID)
+	exec(`UPDATE projects SET topics = ARRAY['agentes'] WHERE id = $1`, f.pub.ID)
 	exec(`INSERT INTO topic_follows (user_id, topic) VALUES ($1, 'agentes')`, f.beto.ID)
 	code, obj, rows, _ := f.get("/api/v1/user/activity?source=followed", beto)
 	if code != http.StatusOK || len(rows) != 1 {

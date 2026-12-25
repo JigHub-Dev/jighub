@@ -42,4 +42,4 @@ El cronograma solo usa los issues de proyectos que puedes leer: de los demás no
 
 ## Topes
 
-100 ítems con fecha y 100 sin ella («Mostrar más» llega a 1000), 104 semanas y 60 hitos. Se dibujan como mucho 40 flechas (primero las que no cuadran) y 5 dependencias por ítem. Cuando se corta, la página lo dice; al cortar se quitan primero los cerrados que ya pasaron. No se exporta.
+100 ítems con fecha y 100 sin ella de entrada («Mostrar más» llega a todos), 104 semanas y 60 hitos. Se dibujan como mucho 40 flechas (primero las que no cuadran) y 5 dependencias por ítem. Cuando se corta, la página lo dice; al cortar se quitan primero los cerrados que ya pasaron. No se exporta.

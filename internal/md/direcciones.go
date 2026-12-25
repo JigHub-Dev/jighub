@@ -122,23 +122,35 @@ func (s *resolver) link(v string) string {
 	if strings.HasPrefix(raw, "?") {
 		return raw
 	}
-	// Como en GitHub: «archivo?raw=true» es el contenido, y «archivo?plain=1», la vista del código.
-	query := u.Query()
-	if raw := query.Get("raw"); (raw == "true" || raw == "1") && s.o.RawBase != "" {
+	content, code := asked(u, s.o.RawBase)
+	if content {
 		return s.relative(u, s.o.RawBase)
 	}
 	out := s.relative(u, s.o.FileBase)
-	if out != "" && query.Get("plain") == "1" && u.Fragment == "" {
-		return out + "?fuente=1"
-	}
-	// «archivo#L10-L20» son líneas del código, no un título: el ancla va tal cual y se pide la vista con líneas.
-	if out != "" && reLineFragment.MatchString(u.Fragment) {
-		return out + "?fuente=1#" + u.Fragment
+	if out != "" && code != "" {
+		return out + code
 	}
 	if out != "" && u.Fragment != "" {
 		out += "#" + idPrefix + url.PathEscape(strings.TrimPrefix(u.Fragment, idPrefix))
 	}
 	return out
+}
+
+// asked dice qué piden, como en GitHub, la consulta y el ancla de un enlace a un archivo. raw: su contenido («?raw=true»).
+// code: lo que va tras la ruta para verlo como código («?plain=1», o un ancla de líneas como «#L10-L20»), o "".
+func asked(u *url.URL, rawBase string) (raw bool, code string) {
+	query := u.Query()
+	if v := query.Get("raw"); (v == "true" || v == "1") && rawBase != "" {
+		return true, ""
+	}
+	// Las líneas son del código, no un título: el ancla va tal cual y se pide la vista con líneas.
+	if reLineFragment.MatchString(u.Fragment) {
+		return false, "?fuente=1#" + u.Fragment
+	}
+	if query.Get("plain") == "1" && u.Fragment == "" {
+		return false, "?fuente=1"
+	}
+	return false, ""
 }
 
 // image es el origen de una imagen: la de fuera va por el proxy y la relativa sale del proyecto. "" la descarta. El ancla

@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"jighub/internal/conv"
+	"jighub/internal/dbtest"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
-	"jighub/internal/store"
 )
 
 func (e env) reconcile(t *testing.T, quien jigd.Pruebas) {
@@ -330,11 +330,7 @@ func TestQueueRevertOfRevertTellsTheHolder(t *testing.T) {
 	if list, err := e.svc.Attempts(ctx, e.cp, 1); err != nil || len(list) != 1 {
 		t.Fatalf("solo cuenta el intento de la reversión: %+v %v", list, err)
 	}
-	name := "agente"
-	notes, err := e.q.ListAgentNotices(ctx, store.ListAgentNoticesParams{ProjectID: e.proj.ID, RecipientAgent: &name, Limit: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
+	notes := dbtest.AvisosDeAgente(t, e.pool, e.proj.ID, "agente")
 	for _, n := range notes {
 		if n.Kind == "closed" && !n.ReadAt.Valid && strings.Contains(n.Excerpt, "volvió a quedar puesto") {
 			return

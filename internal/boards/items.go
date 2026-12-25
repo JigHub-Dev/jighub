@@ -3,6 +3,7 @@ package boards
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -130,7 +131,9 @@ func (d Data) View(id uuid.UUID) (View, bool) {
 // Antes de leer aplica las reglas pendientes (un issue que se cerró por un camino que nadie avisó).
 func (s *Service) Load(ctx context.Context, b Board, readable func(projectID uuid.UUID) bool) (*Data, error) {
 	if !b.Closed() {
-		_ = s.Reconcile(ctx, b)
+		if err := s.Reconcile(ctx, b); err != nil {
+			slog.WarnContext(ctx, "tableros: no se pudo poner al día el tablero", "tablero", b.ID, "error", err)
+		}
 	}
 	return s.loadAsIs(ctx, b, readable)
 }
@@ -260,9 +263,28 @@ func deref(s *string) string {
 
 // ---------- añadir, quitar, convertir ----------
 
+// NewValue es el valor de un campo propio para un ítem que se está añadiendo: entra en la misma transacción que el ítem.
+type NewValue struct {
+	Field uuid.UUID
+	Raw   string
+}
+
+func (s *Service) putNew(ctx context.Context, q store.Querier, boardID, itemID uuid.UUID, values []NewValue, by string) error {
+	for _, v := range values {
+		f, err := q.GetBoardField(ctx, store.GetBoardFieldParams{BoardID: boardID, ID: v.Field})
+		if err != nil {
+			return ErrField
+		}
+		if err := s.setValue(ctx, q, boardID, itemID, f, v.Raw, by); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // AddIssue añade un issue del tablero a la organización. Quien llama comprueba antes que puede leer ese proyecto. Aplica la
 // regla «al añadir» y devuelve el id del ítem.
-func (s *Service) AddIssue(ctx context.Context, b Board, projectID uuid.UUID, number int, actor conv.Actor) (uuid.UUID, error) {
+func (s *Service) AddIssue(ctx context.Context, b Board, projectID uuid.UUID, number int, actor conv.Actor, values ...NewValue) (uuid.UUID, error) {
 	if err := s.open(b); err != nil {
 		return uuid.Nil, err
 	}
@@ -280,14 +302,19 @@ func (s *Service) AddIssue(ctx context.Context, b Board, projectID uuid.UUID, nu
 		n := int32(number)
 		row, err := q.InsertBoardIssueItem(ctx, store.InsertBoardIssueItemParams{BoardID: b.ID, ProjectID: &projectID, IssueNumber: &n, Position: max + 1, AddedBy: actor.Name})
 		if errors.Is(err, pgx.ErrNoRows) { // ya está: si estaba archivado, añadirlo lo devuelve
-			id, err = s.restore(ctx, b.ID, projectID, number)
-			return err
+			if id, err = s.restore(ctx, b.ID, projectID, number); err != nil {
+				return err
+			}
+			return s.putNew(ctx, q, b.ID, id, values, actor.Name)
 		}
 		if err != nil {
 			return err
 		}
 		id = row.ID
-		return s.applyRule(ctx, q, b.ID, row.ID, TriggerAdded, actor.Name)
+		if err := s.applyRule(ctx, q, b.ID, row.ID, TriggerAdded, actor.Name); err != nil {
+			return err
+		}
+		return s.putNew(ctx, q, b.ID, row.ID, values, actor.Name)
 	})
 	if err == nil {
 		s.touch(ctx, b)
@@ -296,8 +323,10 @@ func (s *Service) AddIssue(ctx context.Context, b Board, projectID uuid.UUID, nu
 }
 
 // AddDraft añade un ítem borrador: solo un título (y, si se quiere, unas líneas) que se puede convertir en issue.
-func (s *Service) AddDraft(ctx context.Context, b Board, title, body string, actor conv.Actor) (uuid.UUID, error) {
-	return s.addDraft(ctx, b, title, body, actor, nil)
+func (s *Service) AddDraft(ctx context.Context, b Board, title, body string, actor conv.Actor, values ...NewValue) (uuid.UUID, error) {
+	return s.addDraft(ctx, b, title, body, actor, func(ctx context.Context, q store.Querier, id uuid.UUID) error {
+		return s.putNew(ctx, q, b.ID, id, values, actor.Name)
+	})
 }
 
 // addDraft crea el borrador; then corre en la misma transacción, después de la regla «al añadir».

@@ -367,6 +367,16 @@ func (s *Service) ForksBefore(ctx context.Context, p uuid.UUID, viewer uuid.UUID
 	if !at.IsZero() {
 		arg.BeforeAt, arg.BeforeID = pgtype.Timestamptz{Time: at, Valid: true}, &id
 	}
+	return s.listForks(ctx, arg)
+}
+
+// ForksOfMember son los derivados de p donde viewer pertenece a la organización o tiene rol, del más nuevo al más viejo: los
+// públicos de otros no le ocupan la página.
+func (s *Service) ForksOfMember(ctx context.Context, p, viewer uuid.UUID) ([]store.ListForksAcrossOrgsRow, error) {
+	return s.listForks(ctx, store.ListForksAcrossOrgsParams{OriginID: p, Viewer: &viewer, MembersOnly: true})
+}
+
+func (s *Service) listForks(ctx context.Context, arg store.ListForksAcrossOrgsParams) ([]store.ListForksAcrossOrgsRow, error) {
 	ctx = rls.Maintenance(ctx, "derivados: los de otras organizaciones que son públicos o de la cuenta")
 	return s.q.ListForksAcrossOrgs(ctx, arg)
 }

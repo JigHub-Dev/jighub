@@ -44,7 +44,7 @@ func (s *Server) profileAgain(w http.ResponseWriter, r *http.Request, u store.Us
 		vm.Account.ProfileHidden = f.Get("oculto") == "on"
 	}
 	keepPresentation(&vm.Present, r)
-	vm.FlashKind, vm.Flash = "peligro", keptText(messageFor(r.Context(), err, formNotSaved))
+	vm.FlashKind, vm.Flash = "peligro", notSaved(r.Context(), err)
 	s.render(w, r, http.StatusUnprocessableEntity, vcuentas.ProfilePage(vm))
 }
 
@@ -77,24 +77,33 @@ func (s *Server) profileSave(w http.ResponseWriter, r *http.Request, u store.Use
 			return
 		}
 	}
+	saved := false // si algo falla desde aquí, el aviso dice si ya quedó algo guardado
+	again := func(err error) {
+		if saved {
+			err = partSaved{err}
+		}
+		s.profileAgain(w, r, u, err)
+	}
 	if r.PostForm.Has("display_name") {
 		if _, err := s.accounts.UpdateOwnProfile(ctx, c, profileInput(r, "display_name")); err != nil {
-			s.profileAgain(w, r, u, err)
+			again(err)
 			return
 		}
+		saved = true
 	}
 	if apply != nil {
 		if err := apply(ctx); err != nil {
-			s.profileAgain(w, r, u, err)
+			again(err)
 			return
 		}
+		saved = true
 	}
 	var err error
 	if r.PostForm.Has("visibilidad_perfil") {
 		err = s.q.SetUserProfileFlags(ctx, store.SetUserProfileFlagsParams{ID: u.ID, ProfileHidden: r.PostFormValue("oculto") == "on", AgentPublic: u.AgentPublic, DeclaredModel: u.DeclaredModel})
 	}
 	if err != nil {
-		s.profileAgain(w, r, u, err)
+		again(err)
 		return
 	}
 	s.finish(w, r, back, nil, "Perfil guardado.")

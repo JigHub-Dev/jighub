@@ -69,13 +69,9 @@ func (e *env) count(t *testing.T, query string, args ...any) int {
 	return n
 }
 
-func (e *env) auditRows(t *testing.T, org store.Organization) []store.ListAuditForOrgRow {
+func (e *env) auditRows(t *testing.T, org store.Organization) []store.SearchAuditRow {
 	t.Helper()
-	rows, err := e.q.ListAuditForOrg(context.Background(), store.ListAuditForOrgParams{OrgID: &org.ID, ID: 1 << 62, Limit: 300})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rows
+	return dbtest.Auditoria(t, e.q, &org.ID, nil)
 }
 
 func TestScimTokenCicloDeVida(t *testing.T) {

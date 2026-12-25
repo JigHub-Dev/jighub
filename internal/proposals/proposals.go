@@ -764,7 +764,11 @@ func (s *Service) mayStillPropose(ctx context.Context, p store.Project, u store.
 		return fail("Un agente propone a nombre de su responsable: esta cuenta no tiene uno.")
 	}
 	if s.community != nil {
-		if blocked, err := s.community.BlockedInProject(ctx, p.ID, u); err == nil && blocked {
+		blocked, err := s.community.BlockedInProject(ctx, p.ID, u)
+		if err != nil {
+			return err
+		}
+		if blocked {
 			return fail("No puedes proponer en este proyecto.")
 		}
 		// Límites de interacción del proyecto (comunidad/limits.go).
@@ -1285,6 +1289,9 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 			return &ErrVersionChanged{Number: number, Seen: in.expectRev, Current: int(row.Rev), Upload: true}
 		}
 		if t := strings.TrimSpace(in.Title); t != "" && t != row.Title {
+			if seen, ok := ctx.Value(seenTitleKey{}).(string); ok && row.Title != seen {
+				return conv.ErrStale
+			}
 			if len([]rune(t)) > MaxTitle {
 				return badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
 			}
@@ -1736,6 +1743,22 @@ type ListFilter struct {
 
 // List devuelve una página de las propuestas de un proyecto, las más nuevas primero (Limit, hasta 100).
 func (s *Service) List(ctx context.Context, p store.Project, f ListFilter) ([]Proposal, error) {
+	res, err := s.Search(ctx, p, f.query())
+	return res.Items, err
+}
+
+// ListBatch es List sin las cifras de cada estado: una sola consulta, para recorrer la lista tanda a tanda.
+func (s *Service) ListBatch(ctx context.Context, p store.Project, f ListFilter) ([]Proposal, error) {
+	q := f.query()
+	params, empty, err := s.params(ctx, p, q)
+	if err != nil || empty {
+		return nil, err
+	}
+	params.SkipRows = int32((max(q.Page, 1) - 1) * int(params.MaxRows))
+	return s.rows(ctx, params)
+}
+
+func (f ListFilter) query() Query {
 	q := ParseQuery(f.Q)
 	switch f.State {
 	case StateDraft:
@@ -1748,8 +1771,7 @@ func (s *Service) List(ctx context.Context, p store.Project, f ListFilter) ([]Pr
 		q.Author = f.Author
 	}
 	q.Limit, q.Page, q.Me = f.Limit, f.Page, f.Me
-	res, err := s.Search(ctx, p, q)
-	return res.Items, err
+	return q
 }
 
 // Counts cuenta las propuestas por estado.

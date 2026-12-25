@@ -175,7 +175,7 @@ WITH tapadas AS (
 	   AND NOT EXISTS (SELECT 1 FROM tapadas t WHERE t.project_id = c.project_id AND t.kind = c.subject_kind AND t.key = c.subject_key)
 ), who AS (
 	SELECT author_id, min(at) AS first, max(at) AS last FROM writes WHERE author_id IS NOT NULL
-	 GROUP BY author_id ORDER BY 2 DESC LIMIT $6
+	 GROUP BY author_id
 )
 SELECT (u.kind = 'agent'), (w.last >= w.first + interval '24 hours')
   FROM who w JOIN users u ON u.id = w.author_id
@@ -184,7 +184,8 @@ SELECT (u.kind = 'agent'), (w.last >= w.first + interval '24 hours')
    AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.author_id = w.author_id AND i.project_id = ANY($3) AND i.created_at < $4)
    AND NOT EXISTS (SELECT 1 FROM discussions d WHERE d.author_id = w.author_id AND d.project_id = ANY($3) AND d.created_at < $4)
    AND NOT EXISTS (SELECT 1 FROM proposals p WHERE p.author_id = w.author_id AND p.project_id = ANY($3) AND p.created_at < $4)
-   AND NOT EXISTS (SELECT 1 FROM change_authorship a WHERE a.author_id = w.author_id AND a.project_id = ANY($3) AND a.created_at < $4)`
+   AND NOT EXISTS (SELECT 1 FROM change_authorship a WHERE a.author_id = w.author_id AND a.project_id = ANY($3) AND a.created_at < $4)
+ ORDER BY w.first DESC LIMIT $6`
 
 // responseItem es un issue, una discusión o una propuesta, con lo que tardó en contestar cada clase de cuenta.
 type responseItem struct {

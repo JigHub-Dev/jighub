@@ -44,7 +44,7 @@ var securityLogKinds = []SecurityLogKind{
 	}},
 	{Key: "organizaciones", Label: "Organizaciones", actions: []string{
 		audit.OrgCreated, audit.MemberAdded, audit.MemberRole, audit.MemberRemoved, audit.AccessCut, audit.InvitationUsed,
-		audit.InvitationClaimed, audit.InvitationRefused, audit.SSOJIT, audit.TeamJoined, audit.TeamLeft, audit.OrgRemoved, "moderation.org.design.blank", audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkLifted, audit.ScimMarkNotice,
+		audit.InvitationClaimed, audit.InvitationRefused, audit.SSOJIT, audit.TeamJoined, audit.TeamLeft, audit.OrgRemoved, "moderation.org.design.blank", "moderation.org.page.blank", audit.OrgWebhookNotice, audit.OrgWebhookReview, audit.ScimMarkLifted, audit.ScimMarkNotice,
 	}},
 	{Key: "cuenta", Label: "Cambios en la cuenta", actions: []string{
 		audit.UserDisabled, audit.UserEnabled, audit.UserSuspended, audit.UserUnsuspended, audit.InstanceAdminGranted,

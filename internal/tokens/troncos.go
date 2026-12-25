@@ -260,13 +260,16 @@ func ReglaAgente(q AgentTrunksReader) ReglaDeTroncos {
 		if actor.Kind != "agent" {
 			return nil, nil
 		}
-		names, err := AgentTrunks(ctx, q, actor.ID)
+		names, err := unaVez(ctx, troncosDe(actor.ID), func() ([]string, error) { return AgentTrunks(ctx, q, actor.ID) })
 		if err != nil || names == nil {
 			return nil, err
 		}
 		return &Troncos{Solo: names, Motivo: "Este agente solo puede entrar en: " + strings.Join(names, ", ") + ". Lo decide quien responde por él."}, nil
 	}
 }
+
+// troncosDe es la clave de sus troncos en la memoria de una petición.
+type troncosDe uuid.UUID
 
 // ParseAgentTrunks valida lo que escribió una persona: nombres separados por comas, espacios o líneas. Vacío es «todos» (nil).
 func ParseAgentTrunks(text string) ([]string, error) {

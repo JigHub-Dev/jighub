@@ -119,23 +119,23 @@ func TestSearchDiscussionsTitleBodyAndVisibility(t *testing.T) {
 
 func TestSearchTopics(t *testing.T) {
 	e := newEnv(t)
-	mk := func(slug string, listed bool, topics ...string) {
-		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: "public"})
+	mk := func(slug, vis string, topics ...string) {
+		p, err := e.q.EnsureProject(e.ctx, store.EnsureProjectParams{OrgID: e.org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: vis})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d", Topics: topics, Listed: listed, DiscussionsOn: true}); err != nil {
+		if err := e.q.SetProjectPresentation(e.ctx, store.SetProjectPresentationParams{ID: p.ID, Description: "d", Topics: topics, DiscussionsOn: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mk("a", true, "go", "golang")
-	mk("b", true, "go", "rust")
-	mk("c", false, "gopher")
+	mk("a", "public", "go", "golang")
+	mk("b", "public", "go", "rust")
+	mk("c", "private", "gopher")
 	got, err := e.svc.SearchTopics(e.ctx, "GO", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// El tema igual al texto primero; el que no pidió aparecer en Explorar no se cuenta.
+	// El tema igual al texto primero; el privado no se cuenta.
 	want := []community.TopicCount{{Topic: "go", N: 2}, {Topic: "golang", N: 1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("temas = %+v, quiero %+v", got, want)

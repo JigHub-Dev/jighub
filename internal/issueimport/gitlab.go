@@ -343,7 +343,10 @@ func (g *GitLab) neutral(i glIssue) Issue {
 		}
 		out.ClosedBy = glLogin(i.ClosedBy)
 	}
-	for _, l := range i.Labels {
+	labels, moreLabels := capped(i.Labels)
+	assignees, moreAssignees := capped(i.Assignees)
+	out.over = moreLabels || moreAssignees
+	for _, l := range labels {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: glColor(l.Color), Description: l.Description})
 	}
 	if m := i.Milestone; m != nil && m.Title != "" {
@@ -353,7 +356,7 @@ func (g *GitLab) neutral(i glIssue) Issue {
 		}
 		out.Milestone = im
 	}
-	for _, a := range i.Assignees {
+	for _, a := range assignees {
 		out.Assignees = append(out.Assignees, a.Username)
 	}
 	return out

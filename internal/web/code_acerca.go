@@ -55,6 +55,7 @@ const (
 	maxCarpetasCalc  = 5000
 	paralelismoCalc  = 8
 	tiempoCalculo    = 90 * time.Second
+	maxCalculos      = 4 // árboles que se recorren a la vez en todo el servidor
 )
 
 // acercaEstado guarda lo calculado del panel. El valor cero sirve.
@@ -62,6 +63,7 @@ type acercaEstado struct {
 	mu      sync.Mutex
 	carpeta map[string]lenguajes.Desglose // (proyecto, carpeta, último @N que la tocó)
 	calculo map[string]*calculoLenguajes  // (proyecto, @N)
+	enVuelo int                           // cálculos sin terminar (maxCalculos)
 }
 
 type calculoLenguajes struct {
@@ -308,7 +310,8 @@ func lenguajesVM(c *calculoLenguajes, tx uint64) vbase.LenguajesVM {
 	return v
 }
 
-// calcularLenguajes devuelve el cálculo de @tx, arrancándolo en segundo plano si no existe (o si falló hace rato).
+// calcularLenguajes devuelve el cálculo de @tx, arrancándolo en segundo plano si no existe (o si falló hace rato). Con todos los
+// turnos ocupados no arranca ni apunta nada: el que devuelve no termina, y la siguiente petición lo vuelve a intentar.
 func (s *Server) calcularLenguajes(ctx context.Context, p store.Project, tx uint64, root []vcodigo.Entry) *calculoLenguajes {
 	key := fmt.Sprintf("%s\x00%d", s.ambito(ctx, p), tx) // el mismo @N de otro tronco es otro árbol
 	trunk := jigd.TrunkOf(ctx)
@@ -338,7 +341,11 @@ func (s *Server) calcularLenguajes(ctx context.Context, p store.Project, tx uint
 		}
 	}
 	c := &calculoLenguajes{hecho: make(chan struct{})}
+	if st.enVuelo >= maxCalculos {
+		return c
+	}
 	st.calculo[key] = c
+	st.enVuelo++
 	go func() {
 		bg := rls.WithOrg(context.Background(), p.OrgID)
 		if trunk != "" {
@@ -347,6 +354,9 @@ func (s *Server) calcularLenguajes(ctx context.Context, p store.Project, tx uint
 		ctx, cancel := context.WithTimeout(bg, tiempoCalculo)
 		defer cancel()
 		defer func() {
+			st.mu.Lock()
+			st.enVuelo--
+			st.mu.Unlock()
 			c.fin = time.Now()
 			close(c.hecho)
 		}()

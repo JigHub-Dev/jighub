@@ -36,9 +36,9 @@ const (
 const (
 	// SentDoneDays son los días que lo terminado sigue en la lista.
 	SentDoneDays = 30
-	// sentPerKind acota cada clase, y sentProjects, en cuántos proyectos se mira.
-	sentPerKind  = 100
-	sentProjects = 200
+	// sentPerKind acota cada clase, y SentMaxProjects, en cuántos proyectos ajenos se mira.
+	sentPerKind     = 100
+	SentMaxProjects = 200
 )
 
 // SentItem es una cosa enviada y en qué quedó.
@@ -72,7 +72,8 @@ func (s *Service) sentFamily(ctx context.Context, viewer store.User) (sentFamily
 	return f, nil
 }
 
-// SentProjects son los proyectos donde la persona de viewer o sus agentes mandaron algo, lo más reciente primero.
+// SentProjects son los proyectos donde la persona de viewer o sus agentes mandaron algo, lo más reciente primero. Salen
+// todos: el tope (SentMaxProjects) lo aplica quien llama después de quedarse con los ajenos.
 func (s *Service) SentProjects(ctx context.Context, viewer store.User) ([]uuid.UUID, error) {
 	f, err := s.sentFamily(ctx, viewer)
 	if err != nil {
@@ -86,7 +87,7 @@ func (s *Service) SentProjects(ctx context.Context, viewer store.User) ([]uuid.U
 			UNION ALL SELECT project_id, max(created_at) FROM held_contributions WHERE author_id = ANY($1) GROUP BY project_id
 			UNION ALL SELECT project_id, max(created_at) FROM help_offers WHERE root_id = $2 GROUP BY project_id
 			UNION ALL SELECT project_id, max(claimed_at) FROM issue_claims WHERE user_id = ANY($1) GROUP BY project_id
-		) x GROUP BY project_id ORDER BY max(at) DESC, project_id LIMIT $3`, f.ids, f.root, sentProjects)
+		) x GROUP BY project_id ORDER BY max(at) DESC, project_id`, f.ids, f.root)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +155,8 @@ func sentReplied(project, kind, key, after string) string {
 		  AND c.role = 'comment' AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.author_kind <> 'system'
 		  AND (c.author_id IS NULL OR NOT c.author_id = ANY($2))
 		  AND NOT EXISTS (SELECT 1 FROM conv_moderation m WHERE m.comment_id = c.id AND m.kind = 'hidden')
-		  AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $3 AND ub.blocked_id = c.author_id)
+		  AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.blocker_id = $3
+		        AND ub.blocked_id = coalesce((SELECT a.responsible_user_id FROM users a WHERE a.id = c.author_id), c.author_id))
 		  AND NOT EXISTS (SELECT 1 FROM proposal_verdicts a WHERE a.comment_id = c.id AND a.verdict = 'approve')
 		  AND c.created_at > greatest(` + after + `, coalesce((SELECT max(o.created_at) FROM conv_comments o
 		        WHERE o.project_id = ` + project + ` AND o.subject_kind = '` + kind + `' AND o.subject_key = (SELECT ` + key + `::text)

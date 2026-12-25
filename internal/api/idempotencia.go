@@ -103,7 +103,7 @@ func idemFailed(w http.ResponseWriter, r *http.Request, err error, limit int) {
 const (
 	idemReusedText  = "Esa Idempotency-Key ya se usó con otro cuerpo u otra consulta. No se hizo nada."
 	idemRunningText = "Ese envío todavía se está atendiendo. Espera unos segundos y repítelo. Si el servidor se reinició a medias, la clave queda libre en unos minutos: comprueba entonces si se hizo."
-	idemLostText    = "Ese envío ya se hizo, pero su respuesta no se guardó (era demasiado grande o cambió la clave de la instalación): léela con un GET. No se repitió nada."
+	idemLostText    = "Ese envío ya se hizo, pero su respuesta no se guardó (la petición o la respuesta no se pudo conservar entera, o cambió la clave de la instalación): léela con un GET. No se repitió nada."
 )
 
 // ---- cuerpo ----
@@ -217,6 +217,9 @@ func idemRepeat(w http.ResponseWriter, r *http.Request, prior idempotencia.Prior
 		w.Header().Set("Retry-After", "5")
 		fail(w, http.StatusConflict, "request_in_progress", idemRunningText)
 		return
+	case prior.Body == nil: // se hizo sin que el cuerpo llegara entero: no hay con qué comparar
+		fail(w, http.StatusConflict, "idempotency_response_not_saved", idemLostText)
+		return
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(idemReadTime))
@@ -276,9 +279,10 @@ func (a *API) idemFirst(w *bufWriter, r *http.Request, c caller, h handler, id s
 	if w.sent || status < 200 || status > 299 {
 		return
 	}
-	sum, whole := body.sum(w)
-	if !whole {
-		return
+	// Sin el cuerpo entero no hay huella, pero la acción ya se hizo: la clave se queda igual.
+	var digest []byte
+	if sum, whole := body.sum(w); whole {
+		digest = sum[:]
 	}
 	set := http.Header{}
 	for k, v := range w.Header() {
@@ -287,5 +291,5 @@ func (a *API) idemFirst(w *bufWriter, r *http.Request, c caller, h handler, id s
 		}
 	}
 	done = true
-	a.idemKeep(r.Context(), idempotencia.Posts, id, claim, status, set, w.body.Bytes(), sum[:])
+	a.idemKeep(r.Context(), idempotencia.Posts, id, claim, status, set, w.body.Bytes(), digest)
 }

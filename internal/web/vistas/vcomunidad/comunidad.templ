@@ -228,22 +228,6 @@ templ PresentationPage(vm vbase.PresentationVM) {
 					@ui.TextArea(ui.FieldProps{ID: "p-desc", Name: "descripcion", Label: "Descripción corta", Value: vm.Ref.Project.Description, Optional: true, Rows: 2, Hint: "Una o dos frases, hasta 300 caracteres. Sale en la portada, en el inicio y en las búsquedas."})
 					@ui.TextInput(ui.FieldProps{ID: "p-temas", Name: "temas", Label: "Temas", Value: vm.Topics, Optional: true, Hint: "Separados por comas: letras minúsculas sin acentos, números y guiones; hasta 12. Ejemplo: agentes, control-de-versiones."})
 					@ui.TextInput(ui.FieldProps{ID: "p-web", Name: "web", Label: "Sitio web", Value: vm.Ref.Project.Homepage, Optional: true, Type: "url", Hint: "Empieza por https://."})
-					<fieldset class="opciones">
-						<legend>Quién lo encuentra</legend>
-						<label class="opcion">
-							<input type="checkbox" name="listar" checked?={ vm.Ref.Project.Listed && vm.Public } disabled?={ !vm.Public }/>
-							<span>
-								Aparecer en el inicio
-								<small>
-									if vm.Public {
-										Permite salir en el inicio, en Para empezar y en las colecciones. El inicio ordena por la salud del tronco, no por estrellas. Buscar encuentra los proyectos públicos aunque no lo marques.
-									} else {
-										Hace falta que el proyecto sea público (pestaña General de los ajustes).
-									}
-								</small>
-							</span>
-						</label>
-					</fieldset>
 					<div class="form-acciones">
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
 					</div>

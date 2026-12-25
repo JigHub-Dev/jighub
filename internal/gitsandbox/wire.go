@@ -23,13 +23,10 @@ const (
 type request struct {
 	Probe bool // comprobar el aislamiento en vez de correr git
 	Repo  string
-	Clone bool
-	// Analyze: en vez de git, `jighub git-analizar` sobre Repo, con Args.
-	Analyze bool
-	Args    []string
-	Env     []string
-	Stdin   []byte
-	SSH     *sshFiles
+	Args  []string
+	Env   []string
+	Stdin []byte
+	SSH   *sshFiles
 }
 
 // sshFiles son los archivos que ssh necesita. Las rutas son las de jighub: el servicio las cambia por las suyas en el entorno.

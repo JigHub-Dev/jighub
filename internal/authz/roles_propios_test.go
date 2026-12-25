@@ -12,7 +12,7 @@ func TestRolPropioListaCerrada(t *testing.T) {
 			t.Errorf("%s: suma a lector y a nadie desde mantenedor", a)
 		}
 		if a == ProjectSettings || a == ProjectSite {
-			t.Errorf("%s no va en un rol propio (docs/diseno/roles-propios.md)", a)
+			t.Errorf("%s no va en un rol propio", a)
 		}
 	}
 	for a, rule := range projectMin {

@@ -364,8 +364,7 @@ func (s *Server) projectResolve(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	rep, rerr := s.q.GetReport(ctx, id)
-	if err != nil || rerr != nil || rep.ProjectID == nil || *rep.ProjectID != ref.Project.ID || rep.Escalated ||
-		rep.TargetUserID != nil && *rep.TargetUserID == u.ID { // nadie decide un reporte contra sí
+	if err != nil || rerr != nil || rep.ProjectID == nil || *rep.ProjectID != ref.Project.ID || rep.Escalated {
 		s.notFound(w, r)
 		return
 	}
@@ -390,6 +389,10 @@ func (s *Server) instanceResolve(w http.ResponseWriter, r *http.Request, u store
 // resolve ejecuta la resolución elegida: oculta el contenido si hace falta y cierra el reporte con sus consecuencias.
 func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rep store.Report, by store.User, ref *vbase.ProjectRef, to string) {
 	ctx := r.Context()
+	if rep.TargetUserID != nil && *rep.TargetUserID == by.ID { // nadie decide un reporte contra sí, en ninguna de las dos colas
+		s.notFound(w, r)
+		return
+	}
 	if !s.formOrFail(w, r) {
 		return
 	}

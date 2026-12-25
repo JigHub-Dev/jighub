@@ -305,6 +305,14 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	if len(raw) > 2*codesearch.MaxPattern {
 		return fail("La consulta es demasiado larga.", "Acórtala a menos de "+strconv.Itoa(codesearch.MaxPattern)+" caracteres de patrón.")
 	}
+	if asked := troncosPedidos(r, vm.En); vm.Trunk == "" && len(asked) > 0 {
+		if trunkNameRE.MatchString(asked[0]) {
+			if _, _, err := s.trunkInfo(ctx, p, asked[0]); err != nil { // no poder preguntar no es que no exista
+				return vm, err
+			}
+		}
+		return fail("No hay un tronco llamado «"+asked[0]+"».", "Revisa el nombre o quita el tronco de la dirección para buscar en principal.")
+	}
 	// qué @N
 	if vm.Trunk != "" && vm.En != "" {
 		trunk, n, latest, ok := parseTxRef(vm.En, vm.Trunk)

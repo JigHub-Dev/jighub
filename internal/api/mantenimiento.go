@@ -36,8 +36,8 @@ type maintenanceIn struct {
 	Message string `json:"message,omitempty"`
 }
 
-// maintenanceReady pasa a quien administra la instalación; para escribir, además con un token que no sea solo de lectura.
-func (a *API) maintenanceReady(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+// maintenanceReady pasa a quien administra la instalación.
+func (a *API) maintenanceReady(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "maintenance")
 		return false
@@ -51,7 +51,7 @@ func (a *API) maintenanceReady(w http.ResponseWriter, r *http.Request, c caller,
 }
 
 func (a *API) maintenanceGet(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.maintenanceReady(w, r, c, false) {
+	if !a.maintenanceReady(w, r, c) {
 		return
 	}
 	message, on, err := a.maintenance.Read(r.Context())
@@ -66,7 +66,7 @@ func (a *API) maintenanceGet(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (a *API) maintenancePut(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.maintenanceReady(w, r, c, true) {
+	if !a.maintenanceReady(w, r, c) {
 		return
 	}
 	var in maintenanceIn
@@ -84,7 +84,7 @@ func (a *API) maintenancePut(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (a *API) maintenanceDelete(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.maintenanceReady(w, r, c, true) {
+	if !a.maintenanceReady(w, r, c) {
 		return
 	}
 	was, err := a.maintenance.Disable(r.Context())

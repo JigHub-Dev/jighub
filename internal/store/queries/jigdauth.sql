@@ -3,6 +3,9 @@
 -- un token tiene que poder en todos los que lo usen.
 SELECT * FROM projects WHERE jigd_project = $1;
 
+-- name: ListProjectsByJigdNames :many
+SELECT * FROM projects WHERE jigd_project = ANY(sqlc.arg(names)::text[]);
+
 -- name: ProposalTrunkRetired :one
 -- El emisor solo deja a jighub cerrar por su cuenta un tronco que abrió para una propuesta y ya dio por cerrado: tiene que haber
 -- alguna fila con ese nombre en ese proyecto de jigd y ninguna viva.

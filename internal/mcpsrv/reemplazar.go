@@ -28,6 +28,7 @@ type replaceTextInput struct {
 	Motive       string   `json:"motive,omitempty" jsonschema:"por qué, en una línea"`
 	Propose      bool     `json:"propose,omitempty" jsonschema:"dejarlo como propuesta aunque puedas entrar"`
 	AllowSecrets []string `json:"allow_secrets,omitempty" jsonschema:"rutas que parecen guardar secretos y la persona confirmó"`
+	textInput
 }
 
 // replaceShown es cuánto diff se enseña en una vista previa.
@@ -86,42 +87,50 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 	if err := s.get(ctx, base+"/replace?"+q.Encode(), &out); err != nil {
 		return "", err
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "No se escribió nada. En %s @%d cambiarían %d coincidencias en %d archivos.", in.Project, out.BaseTx, out.Matches, len(out.Files))
+	t := newText(ctx, in.textInput)
+	t.line("No se escribió nada. En %s @%d cambiarían %d coincidencias en %d archivos.", in.Project, out.BaseTx, out.Matches, len(out.Files))
 	if out.Incomplete != "" {
-		fmt.Fprintf(&b, "\nINCOMPLETO, así no se puede aplicar: %s", oneLine(out.Incomplete, 400))
+		t.line("INCOMPLETO, así no se puede aplicar: %s", oneLine(out.Incomplete, 400))
 	}
-	for _, f := range out.Files {
-		fmt.Fprintf(&b, "\n%s (%d)", oneLine(f.Path, 300), f.Matches)
-		if f.Secret != "" {
-			fmt.Fprintf(&b, " · parece guardar un secreto (%s): pide allow_secrets", oneLine(f.Secret, 100))
-		}
-	}
-	for _, x := range out.Skipped {
-		fmt.Fprintf(&b, "\nno cambia %s: %s", oneLine(x.Path, 300), oneLine(x.Why, 300))
+	// Las rutas y el diff son contenido del repositorio: texto ajeno.
+	if len(out.Files)+len(out.Skipped) > 0 {
+		t.foreign(func() {
+			for _, f := range out.Files {
+				l := fmt.Sprintf("%s (%d)", t.path(f.Path), f.Matches)
+				if f.Secret != "" {
+					l += " · parece guardar un secreto (" + t.inline(f.Secret, 100) + "): pide allow_secrets"
+				}
+				t.line("%s", l)
+			}
+			for _, x := range out.Skipped {
+				t.line("no cambia %s: %s", t.path(x.Path), t.inline(x.Why, 300))
+			}
+			shown := 0
+			for _, f := range out.Files {
+				if f.Diff == "" {
+					continue
+				}
+				if shown+len(f.Diff) > replaceShown {
+					t.line("\n(Hay más diffs: pide la vista previa con files o paths.)")
+					break
+				}
+				shown += len(f.Diff)
+				t.line("\n--- %s", t.path(f.Path))
+				t.code(f.Diff, replaceShown)
+			}
+		})
 	}
 	if out.MoreSkipped > 0 {
-		fmt.Fprintf(&b, "\ny %d más que tampoco se cambian", out.MoreSkipped)
-	}
-	shown := 0
-	for _, f := range out.Files {
-		if f.Diff == "" {
-			continue
-		}
-		if shown+len(f.Diff) > replaceShown {
-			b.WriteString("\n\n(Hay más diffs: pide la vista previa con files o paths.)")
-			break
-		}
-		shown += len(f.Diff)
-		fmt.Fprintf(&b, "\n\n--- %s\n%s", oneLine(f.Path, 300), f.Diff)
+		t.line("y %d más que tampoco se cambian", out.MoreSkipped)
 	}
 	if len(out.Files) > 0 && out.Incomplete == "" {
-		fmt.Fprintf(&b, "\n\nPara escribirlo: apply=true y base=%d.", out.BaseTx)
+		next := fmt.Sprintf("\nPara escribirlo: apply=true y base=%d.", out.BaseTx)
 		if out.AsProposal {
-			b.WriteString(" Quedará como propuesta.")
+			next += " Quedará como propuesta."
 		}
+		t.line("%s", next)
 	}
-	return b.String(), nil
+	return t.finish(), nil
 }
 
 func (s *session) replaceApply(ctx context.Context, base string, in replaceTextInput) (string, error) {

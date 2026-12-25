@@ -36,7 +36,7 @@ func seedDiscusiones(t *testing.T, e *env) (dora store.User) {
 	}
 	open("jig", "Instalador de Windows")
 	open("otro", "Falla en Windows al compilar")
-	open("sinlistar", "Windows sin listar")
+	open("tercero", "Windows en el tercero")
 	open("oculto", "Windows en un proyecto privado")
 	hid := open("jig", "Hilo oculto de Windows")
 	if _, err := e.pl.Exec(ctx, `UPDATE discussions SET hidden = true WHERE id = $1`, hid.ID); err != nil {
@@ -57,7 +57,7 @@ func TestBuscarDiscusionesYTemas(t *testing.T) {
 	anon := &env{h: e.h, q: e.q}
 
 	// Todo: discusiones y temas junto a lo de antes, con pestañas y recuentos por tipo.
-	b := expect(t, anon.get(t, "/buscar?q=windows"), 200, "Discusiones", "Temas", "Instalador de Windows", "Falla en Windows al compilar", "Windows sin listar",
+	b := expect(t, anon.get(t, "/buscar?q=windows"), 200, "Discusiones", "Temas", "Instalador de Windows", "Falla en Windows al compilar", "Windows en el tercero",
 		`href="/equipo/jig/discusiones/1"`, `href="/equipo/otro/discusiones/1"`, `class="tab-n">3</span>`)
 	for _, banned := range []string{"un proyecto privado", "Hilo oculto"} {
 		if strings.Contains(b, banned) {
@@ -66,7 +66,7 @@ func TestBuscarDiscusionesYTemas(t *testing.T) {
 	}
 	// El texto largo también cuenta, y la discusión sale con un tramo de él.
 	expect(t, anon.get(t, "/buscar?q=instalador&tipo=discusiones"), 200, "Instalador de Windows", "Permisos", "necesita permisos de administrador")
-	// Temas: con su recuento de proyectos y enlace a su página; los privados y no listados no cuentan.
+	// Temas: con su recuento de proyectos y enlace a su página; los privados no cuentan.
 	expect(t, anon.get(t, "/buscar?q=agent&tipo=temas"), 200, `href="/?tema=agentes"`, "2 proyectos")
 	expect(t, anon.get(t, "/buscar?q=rust"), 200, `href="/?tema=rust"`, "1 proyecto")
 	// Una pestaña sin resultados lo dice y lleva a Todo; el texto de la búsqueda va escapado en las pestañas.

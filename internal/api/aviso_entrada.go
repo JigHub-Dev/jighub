@@ -25,8 +25,8 @@ type signInNoticeIn struct {
 	Text *string `json:"text"`
 }
 
-// signInNoticeReady pasa a quien administra la instalación; para escribir, además con un token que no sea solo de lectura.
-func (a *API) signInNoticeReady(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+// signInNoticeReady pasa a quien administra la instalación.
+func (a *API) signInNoticeReady(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "signin-notice")
 		return false
@@ -36,7 +36,7 @@ func (a *API) signInNoticeReady(w http.ResponseWriter, r *http.Request, c caller
 }
 
 func (a *API) signInNoticeGet(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.signInNoticeReady(w, r, c, false) {
+	if !a.signInNoticeReady(w, r, c) {
 		return
 	}
 	text, err := avisoentrada.Read(r.Context(), a.d.Q)
@@ -48,7 +48,7 @@ func (a *API) signInNoticeGet(w http.ResponseWriter, r *http.Request, c caller) 
 }
 
 func (a *API) signInNoticePut(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.signInNoticeReady(w, r, c, true) {
+	if !a.signInNoticeReady(w, r, c) {
 		return
 	}
 	var in signInNoticeIn

@@ -271,26 +271,13 @@ func workHref(base, task string, tx int64) string {
 	return base + "/cambio/" + strconv.FormatInt(tx, 10)
 }
 
-// starPageSize son los destacados por página del perfil; starScanMax, los que se miran de una cuenta.
-const (
-	starPageSize = 30
-	starScanMax  = 1000
-)
+// starPageSize son los destacados por página del perfil.
+const starPageSize = 30
 
 // profileStars pone en el perfil los destacados que quien mira puede ver: StarsCount los cuenta todos y Starred trae la
 // página pedida de los que casan con StarText.
 func (s *Server) profileStars(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, visible []uuid.UUID, page int) {
-	starred, _ := s.q.ListStarredProjectIDs(ctx, store.ListStarredProjectIDsParams{UserID: who.ID, Limit: starScanMax})
-	ok := map[uuid.UUID]bool{}
-	for _, id := range visible {
-		ok[id] = true
-	}
-	var ids []uuid.UUID
-	for _, id := range starred {
-		if ok[id] {
-			ids = append(ids, id)
-		}
-	}
+	ids, _ := s.q.ListStarredAmong(ctx, store.ListStarredAmongParams{UserID: who.ID, Projects: visible})
 	vm.StarsCount = len(ids)
 	found, err := s.com.SearchAmong(ctx, ids, vm.StarText)
 	if err != nil {
@@ -589,10 +576,6 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	vm.Members = s.orgPeople(ctx, org)
 	vm.HasAgents = vbase.HasAgent(vm.Members)
-	listed := false
-	for _, p := range pub {
-		listed = listed || p.Listed
-	}
 	if up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
 		vm.NewProjectHref = "/nuevo?org=" + org.Slug
 	}
@@ -605,7 +588,7 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		default:
 			desc = "Proyectos públicos de " + org.Name + " en jighub: " + strconv.Itoa(len(pub)) + ", con el estado de su tronco."
 		}
-		vm.Meta = s.metaSite(up, org.Name+" en jighub", desc, "/"+org.Slug, !listed)
+		vm.Meta = s.metaSite(up, org.Name+" en jighub", desc, "/"+org.Slug, len(pub) == 0)
 		if vm.Meta != nil {
 			vm.Meta.Image = s.abs("/" + org.Slug + "/tarjeta.png")
 			vm.Meta.ImageAlt = "Tarjeta de " + org.Name + " en jighub"

@@ -1,6 +1,6 @@
 package community
 
-// «Proyectos parecidos»: otros proyectos públicos y listados que comparten temas. Lo privado, lo que no pide aparecer, lo
+// «Proyectos parecidos»: otros proyectos públicos que comparten temas. Lo privado, lo
 // que está en cuarentena y lo que está en duda con jig no salen.
 
 import (
@@ -29,7 +29,7 @@ const similarPool = 100
 // Similar ordena por temas en común, luego mismo lenguaje principal, luego personas distintas con trabajo en verde esta
 // semana y, solo para desempatar, estrellas.
 func (s *Service) Similar(ctx context.Context, projectID uuid.UUID) ([]SimilarProject, error) {
-	rows, err := s.pool.Query(rls.Maintenance(ctx, "proyectos parecidos: solo públicos y listados"), `
+	rows, err := s.pool.Query(rls.Maintenance(ctx, "proyectos parecidos: solo públicos"), `
 		SELECT o.slug, p.slug, p.name, p.description,
 		       (SELECT count(*) FROM unnest(p.topics) t WHERE t = ANY(me.topics))::int,
 		       coalesce(f.languages[1] = mf.languages[1], false), p.id
@@ -38,8 +38,7 @@ func (s *Service) Similar(ctx context.Context, projectID uuid.UUID) ([]SimilarPr
 		JOIN organizations o ON o.id = p.org_id
 		LEFT JOIN project_facets f ON f.project_id = p.id
 		LEFT JOIN project_facets mf ON mf.project_id = me.id
-		WHERE me.id = $1 AND p.visibility = 'public' AND p.listed AND p.archived_at IS NULL
-		  AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL
+		WHERE me.id = $1 AND p.archived_at IS NULL AND `+publicProject+`
 		ORDER BY 5 DESC, 6 DESC,
 		         (SELECT count(*) FROM stars st WHERE st.project_id = p.id) DESC, p.name COLLATE "C", p.id
 		LIMIT $2`, projectID, similarPool)

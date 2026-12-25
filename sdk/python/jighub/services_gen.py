@@ -37,7 +37,7 @@ class AccountService(Service):
     def agent_limits(self, *, options: Optional[RequestOptions] = None) -> T.AgentLimits:
         """Tus topes de agente.
 
-        Los topes que te puso quien responde por ti (cambios por hora y archivos por cambio) y si ahora estás parado y por qué. Solo lectura: se cambian en la web. Con `jig land` directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra. Si el token no es de un agente, todo a cero.
+        Los topes que te puso quien responde por ti (cambios por hora y archivos por cambio) y si ahora estás parado y por qué. Solo lectura: se cambian en la web. Con `jig land` directo, van en el permiso del agente y también los hace cumplir jig; un tope nuevo vale al renovarse, en 5 minutos como mucho. Si el token no es de un agente, todo a cero.
 
         GET /api/v1/user/limits.
         """
@@ -300,7 +300,7 @@ class AccountService(Service):
     def done_all_notification(self, body: T.AllDoneInput, *, options: Optional[RequestOptions] = None) -> T.AllDone:
         """Marcar todo como hecho.
 
-        Cierra los avisos abiertos de quien llama que este token puede leer; con `project`, solo los de ese proyecto, y con `type`, solo los de ese tipo (como en `GET /user/notifications`). Lo guardado, lo pospuesto y los resúmenes se quedan. El cuerpo es `{}` para todos. `done` dice cuántos cerró (hasta 500 avisos y 500 menciones por llamada). Con `dry_run` no cierra ninguno y `done` dice cuántos cerraría.
+        Cierra los avisos abiertos de quien llama que este token puede leer; con `project`, solo los de ese proyecto, y con `type`, solo los de ese tipo (como en `GET /user/notifications`). Lo guardado, lo pospuesto y los resúmenes se quedan. El cuerpo es `{}` para todos. `done` dice cuántos cerró (hasta 500 avisos y 500 menciones por llamada); con `truncated` pueden quedar más: repítela. Con `dry_run` no cierra ninguno y `done` dice cuántos cerraría.
 
         POST /api/v1/user/notifications/done-all. Permiso del token: `user.notifications`.
         """
@@ -2459,7 +2459,7 @@ class ProjectsService(Service):
     def presentation(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.Presentation:
         """Presentación de un proyecto.
 
-        Descripción, temas, dirección web y si sale en la galería.
+        Descripción, temas y dirección web.
 
         GET /api/v1/projects/{org}/{project}/presentation. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
@@ -2703,7 +2703,7 @@ class ProjectsService(Service):
     def update_presentation(self, org: str, project: str, body: T.PresentationInput, *, options: Optional[RequestOptions] = None) -> T.Presentation:
         """Cambiar la presentación de un proyecto.
 
-        Lo que no se diga queda como está. Los temas van en minúsculas sin acentos, de 2 a 30 caracteres, hasta 12. `listed` solo vale en un proyecto público; a un agente, cambiarlo le pide además `project.visibility` marcado (él y quien responde por él).
+        Lo que no se diga queda como está. Los temas van en minúsculas sin acentos, de 2 a 30 caracteres, hasta 12.
 
         PATCH /api/v1/projects/{org}/{project}/presentation. Permiso del token: `project.settings`.
         """
@@ -2812,7 +2812,7 @@ class ChangesService(Service):
 
         Con `project.land` (y sin revisión exigida) entra al tronco: `tx`. Si no, con `project.propose`, queda como propuesta: `proposal`. Si una zona protegida lo retiene, 202 con `pending_approval`. Todo o nada: si algún archivo cambió después de `base_tx`, 409 `conflict` con los archivos en `error.details.conflicts` y no se escribe nada.
 
-        Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml` (se cambia con una propuesta que se une), `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Un archivo que parece guardar secretos da 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`. Un archivo de claves (`.env` y sus variantes salvo `.env.example`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) se rige por `[scan]` de `jig.toml`: en un proyecto anterior a las reglas, o con `block`, no entra tampoco así (422 `invalid_paths` o `refused`, con cómo permitirlo en `error.details.problems`); con `warn` entra y sale en `warnings`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez. Si jig frena un borrado grande, 409 `mass_delete`: repite con `allow_mass_delete: true`. Si quita casi todo lo que había en un archivo que ya existía (más de 50 líneas, y queda menos del 20 %, salvo que el proyecto diga otra cosa), 409 `likely_clobber`: si es a propósito, repite con `replace` y las rutas de `error.details.set`. Para mover sin mandar el contenido, `/move`.
+        Hasta 200 archivos y 8 MiB de contenido (12 MiB de cuerpo); en una propuesta, 1 MiB por archivo. No escribe `jig.toml` (se cambia con una propuesta que se une), `.git` ni `.jig`, ni crea nada dentro de `node_modules`, `target`, `dist` o `.venv` (borrar ahí sí). Con reglas `[scan]` en `jig.toml`, un archivo que parece guardar secretos puede dar 422 `possible_secret` hasta que su ruta vaya en `allow_secrets`; sin ellas no se pide confirmar nada. Un archivo de claves (`.env` y sus variantes salvo `.env.example`, `*.pem`, `*.key`, `id_rsa`, `.npmrc` y parecidos) se rige por `[scan]` de `jig.toml`: con `block` no entra tampoco así (422 `invalid_paths` o `refused`, con cómo permitirlo en `error.details.problems`); con `warn` entra y sale en `warnings`. 30 envíos cada 10 minutos por cuenta (429). La cabecera `Idempotency-Key` identifica el envío: repetido con el mismo cuerpo, contesta lo de la primera vez. Si jig frena un borrado grande, 409 `mass_delete`: repite con `allow_mass_delete: true`. Si quita casi todo lo que había en un archivo que ya existía (más de 50 líneas, y queda menos del 20 %, salvo que el proyecto diga otra cosa), 409 `likely_clobber`: si es a propósito, repite con `replace` y las rutas de `error.details.set`. Para mover sin mandar el contenido, `/move`.
 
         En vez de `files`, `patch`: un diff unificado (el de `git diff`, o el de `…/changes/{tx}/patch`), de hasta 4 MiB y 1 MiB por archivo resultante, sin binarios. Se aplica sobre `base_tx` (sin él, la punta), buscando cada tramo cerca de su sitio; si no encaja, 422 y no se escribe nada. Las claves se piden solo por lo que el parche trae de nuevo. Con `dry_run: true` (solo con `patch`) no escribe: responde 200 con `preview` (`path`, `op`, `added`, `removed`, `diff`), `via` (`land` o `proposal`), `conflicts` y, a los miembros, `zones`.
 
@@ -3529,7 +3529,7 @@ class CodeService(Service):
     def contributing(self, org: str, project: str, *, options: Optional[RequestOptions] = None) -> T.Contributing:
         """Cómo contribuir a un proyecto.
 
-        La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría (las suyas o, si no trae ninguna, las de `perfil`), y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`. Léelo antes de proponer un cambio.
+        La guía, la política de agentes, el código de conducta, la política de seguridad y el soporte que el proyecto tiene en la punta del tronco (o hereda del proyecto `perfil` de su organización), las plantillas de propuesta y las de discusión por categoría (las suyas o, si no trae ninguna, las de `perfil`), y quién puede proponer. `welcome` es el saludo del proyecto a quien llega (`.jighub/bienvenida.md`) y `first_time` dice si quien llama todavía no ha contribuido aquí. En `participation`, los límites de interacción vigentes (del proyecto y de su organización), los topes de abiertos a la vez (`open_caps`), lo que puedes hacer tú ahora y cuántas cosas abiertas cuentan contra esos topes (`you.open`). `route` dice cómo entra un cambio de quien llama: `direct`, `propose` (con `POST …/commits` queda como propuesta; también se propone desde un derivado) o `none`, que también sale cuando entrarías directo pero ahora no se puede (congelación, horario, parada o solo lectura: `GET …/land-status` dice por qué). Léelo antes de proponer un cambio.
 
         GET /api/v1/projects/{org}/{project}/contributing. Permiso del token: `project.read` (en un proyecto público se lee también sin token).
         """
@@ -3863,7 +3863,7 @@ class CodeService(Service):
     def set_secrets_setting(self, org: str, project: str, body: T.SecretSettingsInput, *, options: Optional[RequestOptions] = None) -> T.SecretSettings:
         """Cambiar los ajustes de las claves filtradas.
 
-        `hold` retiene lo que jighub hace entrar (web, sugerencias y propuestas), no lo que entra directo con jig. Solo personas.
+        `hold` retiene lo que jighub hace entrar (web, sugerencias y propuestas), no lo que entra directo con jig. Encender y apagar la revisión (`detect`) lo puede hacer también un agente con `project.settings`; cambiar `hold`, solo una persona, y con él encendido un agente no apaga la revisión.
 
         PUT /api/v1/projects/{org}/{project}/secrets/settings. Permiso del token: `project.settings`.
         """
@@ -7679,7 +7679,7 @@ class CommunityService(Service):
     def create_collection(self, body: T.CollectionNewInput, *, options: Optional[RequestOptions] = None) -> T.Collection:
         """Crear una colección.
 
-        De una organización pública, por un dueño. Los proyectos son `organización/proyecto`, públicos y listados. Las de la instalación se curan en la web (403 `web_only`).
+        De una organización pública, por un dueño. Los proyectos son `organización/proyecto`, públicos. Las de la instalación se curan en la web (403 `web_only`).
 
         POST /api/v1/collections. Permiso del token: `org.collections`.
         """
@@ -8005,7 +8005,7 @@ class CommunityService(Service):
     def explore(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, orden: Optional[str] = None, q: Optional[str] = None, ayuda: Optional[str] = None, actividad: Optional[int] = None, tema: Optional[str] = None, lenguaje: Optional[str] = None, licencia: Optional[str] = None, verde: Optional[str] = None, trabajando: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.ExploreProject]:
         """Buscar proyectos públicos.
 
-        Proyectos públicos que piden aparecer.
+        Proyectos públicos.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
@@ -8290,7 +8290,7 @@ class CommunityService(Service):
     def list_similar(self, org: str, project: str, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Similar]:
         """Proyectos parecidos.
 
-        Hasta cinco proyectos públicos que piden aparecer y comparten temas con este.
+        Hasta cinco proyectos públicos que comparten temas con este.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
@@ -8323,7 +8323,7 @@ class CommunityService(Service):
     def list_starters(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, para: Optional[str] = None, proyecto: Optional[str] = None, lenguaje: Optional[str] = None, organizacion: Optional[str] = None, donde: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Starter]:
         """Issues para empezar.
 
-        Issues abiertas, sin asignar y sin propuesta que las cierre, de proyectos públicos que piden aparecer (o de uno, con `proyecto`), con la etiqueta «buen primer cambio» o «apto para agentes». Para marcar una basta con ponerle la etiqueta.
+        Issues abiertas, sin asignar y sin propuesta que las cierre, de proyectos públicos (o de uno, con `proyecto`), con la etiqueta «buen primer cambio» o «apto para agentes». Para marcar una basta con ponerle la etiqueta.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.
@@ -8362,7 +8362,7 @@ class CommunityService(Service):
     def list_topics(self, *, limit: Optional[int] = None, cursor: Optional[str] = None, options: Optional[RequestOptions] = None) -> Page[T.Topic]:
         """Temas.
 
-        Los temas de los proyectos que aparecen en el inicio: primero los que tienen cambios en verde esta semana en más organizaciones distintas.
+        Los temas de los proyectos públicos: primero los que tienen cambios en verde esta semana en más organizaciones distintas.
 
         `limit`: Cuántos elementos por página: de 1 a 100 (30 por defecto).
         `cursor`: Cursor opaco de la página siguiente, tal como vino en `next_cursor`.

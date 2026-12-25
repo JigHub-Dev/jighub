@@ -100,16 +100,20 @@ func (a *avanceJig) suelta() {
 	a.pendiente = ""
 }
 
-// escribe tapa lo que el filtro de los errores no conoce: los tokens de jig y dónde los guarda.
-func (a *avanceJig) escribe(t string) {
+// taparJig tapa lo que el filtro de los errores no conoce: los tokens de jig y dónde los guarda.
+func taparJig(t string) string {
 	t = reJWT.ReplaceAllString(t, "[oculto]")
 	for _, v := range []string{"JIG_TOKEN_FILE", "JIG_HOME"} {
 		if ruta := os.Getenv(v); len(ruta) >= 8 {
 			t = strings.ReplaceAll(t, ruta, "[oculto]")
 		}
 	}
+	return t
+}
+
+func (a *avanceJig) escribe(t string) {
 	a.visto = time.Now()
-	fmt.Fprintln(a.w, t)
+	fmt.Fprintln(a.w, taparJig(t))
 }
 
 // latir dice cada tanto cuánto se lleva, hasta que se llame a lo que devuelve.

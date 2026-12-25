@@ -42,7 +42,7 @@ func (a *API) orgRoadmap(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return
 	}
-	visible, err := a.d.Authz.VisibleProjects(ctx, c.actor)
+	visible, err := a.visibleInOrg(ctx, c.actor, org.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
 		return

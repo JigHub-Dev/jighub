@@ -51,7 +51,7 @@ func FilterAlerts(ctx context.Context, pool store.DBTX, q store.Querier, hub *no
 			slog.WarnContext(ctx, "filtros: no se pudo revisar un aviso", "filtro", row.FilterID, "error", err)
 			// Se anota la hora para que uno que falla siempre no tape a los demás.
 			if err := q.TouchIssueFilterAlert(ctx, store.TouchIssueFilterAlertParams{FilterID: row.FilterID, UserID: row.UserID, CheckedAt: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil {
-				return sent, err
+				slog.WarnContext(ctx, "filtros: no se pudo anotar la hora de un aviso", "filtro", row.FilterID, "error", err)
 			}
 		}
 		if ok {

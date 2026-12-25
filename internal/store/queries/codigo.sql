@@ -26,13 +26,6 @@ UPDATE trunk_index_state SET touch_tip = $2,
     symbol_epoch = symbol_epoch + CASE WHEN $2 < touch_tip THEN 1 ELSE 0 END
 WHERE project_id = $1;
 
--- name: LastTouchByEntry :many
--- Por cada entrada hija de una carpeta (prefijo "" o "dir/"), el último @N ≤ tx que tocó algo dentro de ella.
-SELECT split_part(substr(path, length(@prefix::text) + 1), '/', 1)::text AS name, max(tx)::bigint AS tx
-FROM path_touch
-WHERE project_id = @project_id AND tx <= @tx AND starts_with(path, @prefix::text)
-GROUP BY 1;
-
 -- name: LatestTouch :one
 SELECT tx, op, size FROM path_touch WHERE project_id = $1 AND path = $2 AND tx <= $3 ORDER BY tx DESC LIMIT 1;
 
@@ -49,6 +42,21 @@ JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
 WHERE t.project_id = $1 AND t.path = $2 AND t.tx <= $3
 ORDER BY t.tx DESC
 LIMIT $4;
+
+-- name: CountFileRange :one
+-- Cuántos cambios de (after_tx, tx] tocaron el archivo: el total de un rango cuando FileHistory no los trae todos.
+SELECT count(*) FROM path_touch t
+JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
+WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.path = sqlc.arg(path)::text
+  AND t.tx > sqlc.arg(after_tx)::bigint AND t.tx <= sqlc.arg(tx)::bigint;
+
+-- name: CountDirRange :one
+-- CountFileRange de una carpeta (prefijo "dir/"): cada cambio cuenta una vez, toque los archivos que toque.
+SELECT count(DISTINCT t.tx) FROM path_touch t
+JOIN trunk_index i ON i.project_id = t.project_id AND i.tx = t.tx
+WHERE t.project_id = sqlc.arg(project_id)::uuid
+  AND t.path ~>=~ sqlc.arg(prefix)::text AND t.path ~<~ (left(sqlc.arg(prefix)::text, -1) || '0')
+  AND t.tx > sqlc.arg(after_tx)::bigint AND t.tx <= sqlc.arg(tx)::bigint;
 
 -- Buscar archivos por nombre sale de path_current (una fila por ruta, la mantiene un disparador de path_touch): los que existen
 -- según lo último indexado. Lo que tiene un toque posterior a @tx (se restauró jig a un @N anterior, o el índice va por delante de

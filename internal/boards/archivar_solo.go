@@ -3,6 +3,8 @@ package boards
 import (
 	"context"
 	"errors"
+
+	"jighub/internal/db"
 )
 
 // Archivar solo: un tablero puede sacar de sus vistas lo que lleva cerrado más de N días (docs/TABLEROS.md, «Archivar
@@ -25,7 +27,7 @@ func (s *Service) SetArchiveAfter(ctx context.Context, b Board, days int) (Board
 	if !ValidArchiveAfter(days) {
 		return b, ErrArchiveDays
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE boards SET archive_after_days = $2, updated_at = now() WHERE id = $1`, b.ID, days); err != nil {
+	if _, err := (db.Joined{Pool: s.pool}).Exec(ctx, `UPDATE boards SET archive_after_days = $2, updated_at = now() WHERE id = $1`, b.ID, days); err != nil {
 		return b, err
 	}
 	b.ArchiveAfterDays = days

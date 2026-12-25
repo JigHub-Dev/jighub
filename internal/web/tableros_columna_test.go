@@ -112,3 +112,28 @@ func TestBoardColumnsWeb(t *testing.T) {
 		t.Fatalf("anónimo creó un issue: %d %v", n, err)
 	}
 }
+
+// Convertir un borrador pide lo mismo que abrir en una columna: aquí, la plantilla obligatoria.
+func TestConvertirBorradorComoEnLaColumna(t *testing.T) {
+	e := newEnv(t)
+	setFakeTemplates(t, map[string]string{
+		"vieja.md":   "---\nname: Vieja\nabout: Plantilla\n---\n## Pasos\n",
+		"config.yml": "blank_issues_enabled: false\n",
+	})
+	e.login(t)
+	e.get(t, "/equipo/jig/tronco")
+	e.cpost(t, "/equipo/tableros", url.Values{"titulo": {"Plan"}, "visibilidad": {"internal"}})
+	e.cpost(t, "/equipo/tableros/1/items", url.Values{"borrador": {"Pendiente"}})
+	var item string
+	if err := e.pl.QueryRow(t.Context(), `SELECT id::text FROM board_items`).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	e.cpost(t, "/equipo/tableros/1/items/"+item+"/convertir", url.Values{"proyecto": {"jig"}})
+	var n int
+	if err := e.pl.QueryRow(t.Context(), `SELECT count(*) FROM issues`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("el proyecto pide plantilla y se abrieron %d issues", n)
+	}
+}

@@ -23,6 +23,7 @@ func sinEntrada(t *testing.T, toy *edToy) {
 
 func TestViaClaveProponerDesdeElEditor(t *testing.T) {
 	e, toy := newEdEnv(t)
+	toy.conReglas()
 	f := edForm("proponer", 2, edHash(edA2), "a.go", "a.go", conClaveDeMentira(), "una clave")
 	expect(t, e.postForm(t, "/equipo/jig/editar", f), http.StatusUnprocessableEntity, "parece una clave", `name="secreto" value="a.go"`)
 	sinEntrada(t, toy)
@@ -33,6 +34,7 @@ func TestViaClaveProponerDesdeElEditor(t *testing.T) {
 
 func TestViaClaveVarios(t *testing.T) {
 	e, toy := newEdEnv(t)
+	toy.conReglas()
 	for _, accion := range []string{"guardar", "proponer"} {
 		form := variosForm(t, accion, map[string]any{"orig": "", "ruta": "nuevo.go", "base": 2, "hash": "", "texto": conClaveDeMentira()})
 		b := expect(t, e.postForm(t, "/equipo/jig/varios", form), http.StatusConflict, "parece que hay claves", "nuevo.go")
@@ -48,6 +50,7 @@ func TestViaClaveVarios(t *testing.T) {
 
 func TestViaClaveRestaurarArchivo(t *testing.T) {
 	e, toy := newEdEnv(t)
+	toy.conReglas()
 	const limpio = "package a\n"
 	toy.poner(map[string]string{"conf.go": conClaveDeMentira()})    // @3
 	toy.externo("luis", "quita la clave", "conf.go", limpio, false) // @4
@@ -58,6 +61,7 @@ func TestViaClaveRestaurarArchivo(t *testing.T) {
 
 func TestViaClaveReemplazar(t *testing.T) {
 	e, toy := newEdEnv(t)
+	toy.conReglas()
 	toy.poner(map[string]string{"docs/uno.md": "MARCA\n"}) // @3
 	form := url.Values{"buscar": {"MARCA"}, "nuevo": {claveDeMentira()}, "visto": {"3"}, "archivo": {"docs/uno.md"}, "motivo": {"cambia la marca"}}
 	expect(t, e.postForm(t, "/equipo/jig/reemplazar", form), http.StatusUnprocessableEntity, `name="secreto" value="docs/uno.md"`)
@@ -66,6 +70,7 @@ func TestViaClaveReemplazar(t *testing.T) {
 
 func TestViaClaveSubirProponiendo(t *testing.T) {
 	e := newSubEnv(t)
+	e.toy.conReglas()
 	b, ctype := subBody(t, subForm("una clave"), []subFile{{"conf.go", conClaveDeMentira()}})
 	if w := e.send(t, "/equipo/jig/subir?accion=proponer", b.Bytes(), ctype, subJSON); w.Code != http.StatusConflict {
 		t.Fatalf("sin confirmar: %d %.600s", w.Code, body(w))
@@ -79,6 +84,7 @@ func TestViaClaveSubirProponiendo(t *testing.T) {
 // La subida lee lo que guardó en disco: también ahí la clave puede estar lejos del principio.
 func TestViaClaveSubirLejosDelPrincipio(t *testing.T) {
 	e := newSubEnv(t)
+	e.toy.conReglas()
 	late := strings.Repeat("// relleno\n", 8000) + "const k = \"" + claveDeMentira() + "\"\n"
 	expect(t, e.upload(t, subForm("una clave lejos"), nil, subFile{"conf.go", late}), http.StatusConflict,
 		"en la línea 8001", `name="secreto" value="conf.go"`)

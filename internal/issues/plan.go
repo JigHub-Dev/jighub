@@ -487,7 +487,7 @@ func (s *Service) Progress(ctx context.Context, p conv.Project, number int, queu
 	if err != nil {
 		return out, err
 	}
-	kids, err := s.q.ListIssueChildren(ctx, i.ID)
+	kids, err := s.q.ListPlanChildren(ctx, store.ListPlanChildrenParams{ParentID: i.ID, MaxRows: MaxTreeNodes + 1})
 	if err != nil || len(kids) == 0 {
 		return out, err
 	}
@@ -519,31 +519,17 @@ func (s *Service) Progress(ctx context.Context, p conv.Project, number int, queu
 			if k.CloseReason != nil && (*k.CloseReason == NotPlanned || *k.CloseReason == Duplicate) {
 				st.State = StepDiscarded
 			}
-			done, err := s.Get(ctx, p, st.Number)
-			if err != nil {
-				return out, err
-			}
 			// Un @N de otro proyecto no vale aquí: es otra numeración.
-			if done.ClosedByProjectID == uuid.Nil || done.ClosedByProjectID == p.ID {
-				st.ClosedByTx = done.ClosedByTx
+			if k.ClosedByTx != nil && (k.ClosedByProjectID == nil || *k.ClosedByProjectID == p.ID) {
+				st.ClosedByTx = uint64(*k.ClosedByTx)
 			}
 			out.add(st)
 			continue
 		}
-		row, err := s.q.GetIssue(ctx, store.GetIssueParams{ProjectID: p.ID, Number: k.Number})
-		if err != nil {
-			return out, err
+		for _, n := range k.BlockedBy {
+			st.BlockedBy = append(st.BlockedBy, int(n))
 		}
-		blockers, err := s.q.ListBlockersOf(ctx, k.ID)
-		if err != nil {
-			return out, err
-		}
-		for _, b := range blockers {
-			if b.State == "open" {
-				st.BlockedBy = append(st.BlockedBy, int(b.Number))
-			}
-		}
-		st.State = stepState(it, len(st.BlockedBy) > 0, row.Status)
+		st.State = stepState(it, len(st.BlockedBy) > 0, k.Status)
 		out.add(st)
 	}
 	return out, nil

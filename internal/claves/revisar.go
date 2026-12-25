@@ -62,11 +62,11 @@ type Service struct {
 	Later func(ctx context.Context, project uuid.UUID) error
 }
 
-// Settings son los ajustes del proyecto: sin fila se detecta y no se retiene.
+// Settings son los ajustes del proyecto: sin fila, todo apagado.
 func (s *Service) Settings(ctx context.Context, project uuid.UUID) (detect, hold bool, err error) {
 	row, err := s.Q.GetSecretSettings(ctx, project)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true, false, nil
+		return false, false, nil
 	} else if err != nil {
 		return false, false, err
 	}

@@ -83,13 +83,9 @@ func (s *Service) knownHostsDir() string {
 	return filepath.Join(s.WorkDir, "ssh")
 }
 
-// openSSH deja la llave de `owner` en una carpeta temporal (0700, archivo 0600) y arma el ssh que usará git para `u`: sin
-// configuración de nadie, solo esa llave, contra la IP ya comprobada y con las claves de host que jighub conoce.
-func (s *Service) openSSH(ctx context.Context, u *url.URL, owner uuid.UUID, sealed []byte) (*sshSession, error) {
-	return s.openSSHWith(ctx, s.Policy, u, owner, sealed)
-}
-
-// openSSHWith es openSSH con las defensas de red de quien llama (el envío saliente usa las de los webhooks).
+// openSSHWith deja la llave de `owner` en una carpeta temporal (0700, archivo 0600) y arma el ssh que usará git para `u`: sin
+// configuración de nadie, solo esa llave, contra la IP ya comprobada y con las claves de host que jighub conoce. Las defensas
+// de red son las de quien llama (el envío saliente usa las de los webhooks).
 func (s *Service) openSSHWith(ctx context.Context, pol Policy, u *url.URL, owner uuid.UUID, sealed []byte) (*sshSession, error) {
 	if !SSHAvailable() {
 		return nil, &Failure{Code: CodeGit, Permanent: true, Msg: "Este servidor no tiene cliente ssh: pide a quien administra jighub que lo instale."}

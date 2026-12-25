@@ -333,6 +333,8 @@ export function montaCeldas(texto, ruta, signal) {
       }
       if (!doc) return
       let foco
+      // El mismo tope que al leer: con una celda de más el cuaderno ya no se podría reabrir por celdas.
+      if ((d.anade || d.deshacer) && doc.celdas.length >= MAX_CELDAS) return di(`Por celdas se editan hasta ${MAX_CELDAS}: quita una para añadir otra.`, !!d.deshacer)
       if (d.anade) {
         const pos = Number(d.pos)
         doc.celdas.splice(pos, 0, nuevaCelda(doc, d.anade))

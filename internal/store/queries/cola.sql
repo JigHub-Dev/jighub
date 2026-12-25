@@ -62,6 +62,10 @@ ON CONFLICT (issue_id) DO NOTHING;
 -- name: QueueProjects :many
 SELECT DISTINCT project_id FROM issue_queue;
 
+-- name: QueueProjectsIn :many
+-- QueueProjects solo entre unos proyectos: lo que puede ver quien mira.
+SELECT DISTINCT project_id FROM issue_queue WHERE project_id = ANY(sqlc.arg(project_ids)::uuid[]);
+
 -- name: QueueSettings :one
 SELECT s.lease_hours, s.per_agent, s.per_owner, s.per_project, s.max_queued, s.max_tries, s.clash_wait, s.paused_at, s.pause_reason,
     COALESCE(u.handle::text, '')::text AS paused_handle

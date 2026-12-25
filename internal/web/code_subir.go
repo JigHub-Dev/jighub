@@ -834,7 +834,7 @@ func (s *Server) uploadRecheck(ctx context.Context, r *http.Request, ref vbase.P
 	if !s.can(ctx, &u, authz.ProjectPropose, ref) {
 		return ref, u, false, uploadError(http.StatusForbidden, "Ya no tienes permiso para proponer cambios aquí. No se guardó nada.")
 	}
-	if blocked, _ := s.com.BlockedInProject(ctx, p.ID, u); blocked || s.com.CheckOrgBlock(ctx, p, u) != nil {
+	if blocked, err := s.com.BlockedInProject(ctx, p.ID, u); err != nil || blocked || s.com.CheckOrgBlock(ctx, p, u) != nil {
 		return ref, u, false, uploadError(http.StatusForbidden, "Quien mantiene este proyecto limitó tu participación. No se guardó nada.")
 	}
 	if direct && !s.canDirect(ctx, &u, ref) {
@@ -1067,7 +1067,7 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref vbase.P
 		out.Msg = "jig no deja entrar estos archivos. No se subió nada: quítalos y vuelve a subir."
 		for _, p := range d.Paths {
 			why := "jig lo bloquea por seguridad. Quítalo de la selección."
-			if jig := reglaclaves.Today(); jig.Blocks(p) { // lo rechazó jig: se explica con su lista
+			if jig := reglaclaves.Full(); jig.Blocks(p) { // lo rechazó jig: se explica con su lista
 				why = jig.Why(p)
 			}
 			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: p, Why: why})

@@ -102,15 +102,6 @@ func imageID(v string) (uuid.UUID, error) {
 	return uuid.Parse(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(v), "-/imagen/"), "-/archivo/"))
 }
 
-// servedImage pide a la API una imagen de las que ella guarda (ya comprobadas y recodificadas al subirlas).
-func (s *session) servedImage(ctx context.Context, route string) (*mcp.ImageContent, error) {
-	data, kind, size, err := s.download(ctx, route, maxImageOut)
-	if err != nil {
-		return nil, err
-	}
-	return servedPicture(data, kind, size, route)
-}
-
 // servedPicture comprueba que lo que contestó la API es una imagen que se puede entregar.
 func servedPicture(data []byte, kind string, size int, route string) (*mcp.ImageContent, error) {
 	if size > maxImageOut {

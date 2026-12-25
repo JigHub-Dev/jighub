@@ -956,6 +956,9 @@ func (a *API) issuePatch(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
+	if in.touchesRelations() && !a.checkRelations(w, ctx, cp, n, in) { // antes de cambiar nada
+		return
+	}
 	lists, good := a.listChanges(ctx, w, cp, in)
 	if !good {
 		return

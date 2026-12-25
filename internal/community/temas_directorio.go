@@ -18,7 +18,7 @@ import (
 // TopicInfo es un tema del directorio.
 type TopicInfo struct {
 	Topic         string
-	Projects      int // públicos que piden aparecer
+	Projects      int // públicos
 	Organizations int // organizaciones distintas detrás de ellos
 	Moving        int // de esos proyectos, los que tienen cambios en verde esta semana
 	movingOrgs    int
@@ -26,9 +26,9 @@ type TopicInfo struct {
 
 // TopicDirectory son los temas: primero los que se mueven en más organizaciones, luego los de más organizaciones.
 func (s *Service) TopicDirectory(ctx context.Context, limit int) ([]TopicInfo, error) {
-	ctx = rls.Maintenance(ctx, "directorio de temas: solo proyectos públicos y listados")
+	ctx = rls.Maintenance(ctx, "directorio de temas: solo proyectos públicos")
 	rows, err := s.pool.Query(ctx, `SELECT p.id, p.org_id, p.topics FROM projects p
-		WHERE `+listedProject+` AND cardinality(p.topics) > 0`)
+		WHERE `+publicProject+` AND cardinality(p.topics) > 0`)
 	if err != nil {
 		return nil, err
 	}

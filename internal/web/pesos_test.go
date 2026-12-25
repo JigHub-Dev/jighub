@@ -24,7 +24,9 @@ func TestEveryHeavyWorkFits(t *testing.T) {
 	defer tope.Heavy.SetTotal(before)
 	totals := []int64{tope.MinTotal} // lo menos que acepta el arranque a mano
 	for _, limit := range []int64{512 << 20, 768 << 20} {
-		totals = append(totals, tope.BudgetFor(limit, pintor.ReservedFor(limit)))
+		for _, goLimit := range []int64{0, 350 << 20} { // sin GOMEMLIMIT y con el de los archivos de despliegue
+			totals = append(totals, tope.BudgetFor(goLimit, limit, pintor.ReservedFor(limit)))
+		}
 	}
 	for _, total := range totals {
 		tope.Heavy.SetTotal(total)

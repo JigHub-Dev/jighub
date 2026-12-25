@@ -8,6 +8,11 @@ ON CONFLICT (key) DO UPDATE SET
     window_start = CASE WHEN auth_throttle.window_start <= now() - make_interval(secs => sqlc.arg(window_seconds)::float8) THEN now() ELSE auth_throttle.window_start END
 RETURNING hits, window_start;
 
+-- name: PeekThrottle :one
+-- Lo que lleva la clave en la ventana en curso, sin sumar nada; sin fila, no lleva nada.
+SELECT hits, window_start FROM auth_throttle
+WHERE key = sqlc.arg(key) AND window_start > now() - make_interval(secs => sqlc.arg(window_seconds)::float8);
+
 -- name: ReturnThrottle :exec
 -- Lo contado no llegó a salir: se devuelve.
 UPDATE auth_throttle SET hits = hits - 1 WHERE key = sqlc.arg(key) AND hits > 0;

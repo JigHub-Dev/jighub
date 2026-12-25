@@ -33,7 +33,7 @@ func TestElVisitanteNoVeLoQueNoPuedeAbrir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', listed=true, discussions_on=true WHERE id=$1`, p.ID); err != nil {
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', discussions_on=true WHERE id=$1`, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, e.get(t, "/equipo/jig/"), http.StatusOK, `href="/proyectos"`, `href="/tableros"`, `href="/orgs"`, `href="/ajustes/perfil"`, "Destacar", "Derivar")

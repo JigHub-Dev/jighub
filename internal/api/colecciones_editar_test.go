@@ -18,7 +18,6 @@ func TestAPICurarColecciones(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE projects SET listed = true`)
 	exec(`UPDATE org_members SET role = 'owner' WHERE org_id = $1 AND user_id = $2`, f.org.ID, f.ana.ID)
 	perms := []authz.Action{authz.ProjectRead, authz.OrgCollections}
 	ana, beto := jhSession(f.ana, perms...), jhSession(f.beto, perms...)

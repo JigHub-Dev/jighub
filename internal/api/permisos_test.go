@@ -217,7 +217,7 @@ var escrituras = map[string]struct{ api, web string }{
 	"PATCH /api/v1/projects/{org}/{project}/issues/{number}":                                 {"project.comment", "título, texto y estado: autor o project.land, sin bloqueo; el resto project.land"},
 	"PATCH /api/v1/projects/{org}/{project}/labels/{label}":                                  {"project.land", "project.land; renombrar pide project.settings; las de la organización además org.settings"},
 	"PATCH /api/v1/projects/{org}/{project}/milestones/{id}":                                 {"project.land", "project.land"},
-	"PATCH /api/v1/projects/{org}/{project}/presentation":                                    {"project.settings", "project.settings; a un agente, cambiar listed le pide además project.visibility; archivado rechaza"},
+	"PATCH /api/v1/projects/{org}/{project}/presentation":                                    {"project.settings", "project.settings; archivado rechaza"},
 	"PATCH /api/v1/projects/{org}/{project}/releases/{tag}":                                  {"project.land", "project.land; archivado rechaza"},
 	"PATCH /api/v1/projects/{org}/{project}/webhooks/{id}":                                   {"project.settings", "project.settings; archivado rechaza"},
 	"PATCH /api/v1/user/saved-replies/{id}":                                                  {"user.saved_replies", "user.saved_replies (una persona)"},

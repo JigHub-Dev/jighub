@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/hojacsv"
 	"jighub/internal/store"
 )
 
@@ -71,12 +72,12 @@ func (s *Service) ExportMembers(ctx context.Context, c Caller, org store.Organiz
 	return out, err
 }
 
-// WriteMembersCSV escribe la lista. Ninguna celda empieza como una fórmula (sheetCell).
+// WriteMembersCSV escribe la lista. Ninguna celda empieza como una fórmula (hojacsv.Celda).
 func WriteMembersCSV(w io.Writer, rows []ExportedMember) error {
 	cw := csv.NewWriter(w)
 	_ = cw.Write(memberCSVHeader)
 	for _, m := range rows {
-		_ = cw.Write([]string{sheetCell(m.Handle), sheetCell(m.Name), m.Kind, m.Role, stamp(&m.Joined), sheetCell(strings.Join(m.Teams, "; "))})
+		_ = cw.Write([]string{hojacsv.Celda(m.Handle), hojacsv.Celda(m.Name), m.Kind, m.Role, stamp(&m.Joined), hojacsv.Celda(strings.Join(m.Teams, "; "))})
 	}
 	cw.Flush()
 	return cw.Error()

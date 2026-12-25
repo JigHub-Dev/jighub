@@ -81,8 +81,8 @@ No se suben `jig.toml` (el archivo que dice qué órdenes prueban el proyecto), 
 
 Si no deja subir, no entra nada y la página nombra cada archivo:
 
-- **Claves y contraseñas** (`.env` y sus variantes, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `.npmrc`, `.netrc`, `.pgpass`, `.aws/credentials`): jig no las deja entrar de ninguna forma. Quítalas; para decir qué variables hacen falta, sube un `.env.example` sin valores.
-- **Parece un secreto** (por el nombre, o porque trae una clave con forma conocida: la página dice en qué línea, nunca el valor): quítalo, o marca que quieres subirlo si de verdad no lo es. Lo que entra en la historia no se borra.
+- **Claves y contraseñas**, solo si el `jig.toml` del proyecto tiene reglas `[scan]` que las frenen (`.env` y sus variantes, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `.npmrc`, `.netrc`, `.pgpass`, `.aws/credentials`): no entran. Quítalas; para decir qué variables hacen falta, sube un `.env.example` sin valores.
+- **Parece un secreto**, también con reglas `[scan]` (por el nombre, o porque trae una clave con forma conocida: la página dice en qué línea, nunca el valor): quítalo, o marca que quieres subirlo si de verdad no lo es. Lo que entra en la historia no se borra.
 - **Pesa demasiado** o **son demasiados**: súbelos en varias veces. Un binario grande va mejor como [adjunto de una versión](/ayuda/versiones).
 - **Ya existe**: marca que quieres reemplazarlo.
 - **Alguien lo cambió** mientras preparabas la subida: la lista se vuelve a revisar; mira qué cambió y sube otra vez.

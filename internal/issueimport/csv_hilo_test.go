@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/store"
@@ -108,8 +109,8 @@ func TestCSVCierreComentariosYAsignados(t *testing.T) {
 	}
 	// Ni siquiera a quien quedó asignado se le avisa.
 	for h, id := range users {
-		if n, err := e.q.CountUnreadNotices(ctx, &id); err != nil || n != 0 {
-			t.Errorf("avisos de %s: %d %v", h, n, err)
+		if n := dbtest.SinLeer(t, e.q, id); n != 0 {
+			t.Errorf("avisos de %s: %d", h, n)
 		}
 	}
 	if again := run(nil); again.Created != 0 || again.Unchanged != 4 || again.Comments != 0 {

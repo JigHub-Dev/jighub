@@ -44,7 +44,7 @@ func TestConsultasPorNumeroNoCruzanProyectosNiOrganizaciones(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exec(`UPDATE projects SET listed = true, discussions_on = true WHERE id = $1`, p.ID)
+		exec(`UPDATE projects SET discussions_on = true WHERE id = $1`, p.ID)
 		exec(`INSERT INTO proposals (project_id, number, title, base_tx, author_kind, author_name, created_at, updated_at)
 			SELECT $1, n, 'Propuesta ' || n, 1, 'user', 'autora', $2::timestamptz, $2::timestamptz FROM generate_series(1, 2) n`, p.ID, base)
 		exec(`INSERT INTO proposal_revisions (proposal_id, rev, base_tx, by_name) SELECT id, rev, 1, 'autora' FROM proposals WHERE project_id = $1`, p.ID)

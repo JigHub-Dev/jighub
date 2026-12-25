@@ -23,7 +23,16 @@ type allDoneIn struct {
 type allDoneJSON struct {
 	Done   int  `json:"done"`
 	DryRun bool `json:"dry_run,omitempty"` // no se cerró ninguno; done son los que cerraría
+	// Truncated: se llegó al tope de una llamada y pueden quedar más; repítela.
+	Truncated bool `json:"truncated,omitempty"`
 }
+
+// doneAllBatch es cuántos avisos (y cuántas menciones) cierra una llamada; doneAllScan, cuántos mira para juntarlos, porque
+// el token o los filtros pueden dejar fuera a muchos.
+const (
+	doneAllBatch = 500
+	doneAllScan  = 5000
+)
 
 func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c caller) {
 	ctx := r.Context()
@@ -42,7 +51,7 @@ func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c cal
 	failed := func() {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron marcar los avisos.")
 	}
-	rows, err := a.d.Q.ListInbox(ctx, store.ListInboxParams{UserID: c.actor.ID, MaxFilas: 500})
+	rows, err := a.d.Q.ListClosableNotifications(ctx, store.ListClosableNotificationsParams{UserID: c.actor.ID, MaxFilas: doneAllScan})
 	if err != nil {
 		failed()
 		return
@@ -53,9 +62,9 @@ func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c cal
 	}
 	readers := notify.NewReader(a.d.Q)
 	var keys []notify.Key
+	truncated := len(rows) == doneAllScan
 	for _, n := range rows {
-		if n.State == "hecha" || !open(n.SavedAt, n.SnoozedUntil) || notify.IsDigest(n.Kind) ||
-			!readers.ShowsToToken(ctx, c.actor, n.Kind, n.ProjectID, n.Detail) {
+		if !readers.ShowsToToken(ctx, c.actor, n.Kind, n.ProjectID, n.Detail) {
 			continue
 		}
 		project := ""
@@ -65,14 +74,20 @@ func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c cal
 		if !filter.match(n.Kind, project) {
 			continue
 		}
+		if len(keys) == doneAllBatch {
+			truncated = true
+			break
+		}
 		keys = append(keys, notify.Key{ID: n.ID})
 	}
 	if a.t.MentionText != nil { // sin menciones en la lista, tampoco se cierran
-		mentions, err := a.d.Q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &c.actor.ID, Limit: 500})
+		mentions, err := a.d.Q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &c.actor.ID, Limit: doneAllScan})
 		if err != nil {
 			failed()
 			return
 		}
+		truncated = truncated || len(mentions) == doneAllScan
+		closing := 0
 		for _, n := range mentions {
 			if n.ReadAt.Valid || !open(n.SavedAt, n.SnoozedUntil) || !readers.ShowsToToken(ctx, c.actor, n.Kind, &n.ProjectID, nil) {
 				continue
@@ -80,6 +95,11 @@ func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c cal
 			if !filter.match(n.Kind, n.OrgSlug+"/"+n.ProjectSlug) {
 				continue
 			}
+			if closing == doneAllBatch {
+				truncated = true
+				break
+			}
+			closing++
 			keys = append(keys, notify.Key{Mention: n.ID})
 		}
 	}
@@ -89,5 +109,5 @@ func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c cal
 			return
 		}
 	}
-	ok(w, allDoneJSON{Done: len(keys), DryRun: in.DryRun})
+	ok(w, allDoneJSON{Done: len(keys), DryRun: in.DryRun, Truncated: truncated})
 }

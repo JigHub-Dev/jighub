@@ -277,18 +277,6 @@ func (s *Service) CreateApp(ctx context.Context, c accounts.Caller, owner Owner,
 	if err != nil {
 		return store.OauthApp{}, "", err
 	}
-	var n int32
-	if owner.OrgID != uuid.Nil {
-		n, err = s.q.CountOAuthAppsOfOrg(ctx, orgPtr(owner))
-	} else {
-		n, err = s.q.CountOAuthAppsOfUser(ctx, &owner.UserID)
-	}
-	if err != nil {
-		return store.OauthApp{}, "", err
-	}
-	if n >= maxAppsOwner {
-		return store.OauthApp{}, "", bad("Ya tienes 20 aplicaciones: borra alguna que no uses antes de crear otra.")
-	}
 	p := store.CreateOAuthAppParams{ClientID: newClientID(), Name: in.Name, Description: in.Description, HomepageUrl: in.HomepageURL,
 		OwnerOrgID: orgPtr(owner), Confidential: in.Confidential, RedirectUris: in.RedirectURIs, Scopes: in.Scopes, CreatedBy: &c.Actor.ID}
 	if owner.OrgID == uuid.Nil {
@@ -301,7 +289,26 @@ func (s *Service) CreateApp(ctx context.Context, c accounts.Caller, owner Owner,
 	}
 	var app store.OauthApp
 	err = s.tx(ctx, func(q *store.Queries) error {
+		payer := owner.UserID
+		if owner.OrgID != uuid.Nil {
+			payer = owner.OrgID
+		}
+		if err := q.LockOAuthQuota(ctx, "apps:"+payer.String()); err != nil {
+			return err
+		}
+		var n int32
 		var err error
+		if owner.OrgID != uuid.Nil {
+			n, err = q.CountOAuthAppsOfOrg(ctx, orgPtr(owner))
+		} else {
+			n, err = q.CountOAuthAppsOfUser(ctx, &owner.UserID)
+		}
+		if err != nil {
+			return err
+		}
+		if n >= maxAppsOwner {
+			return bad("Ya tienes 20 aplicaciones: borra alguna que no uses antes de crear otra.")
+		}
 		if app, err = q.CreateOAuthApp(ctx, p); err != nil {
 			return err
 		}

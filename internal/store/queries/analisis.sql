@@ -85,6 +85,11 @@ LEFT JOIN analysis_dismissal d ON d.project_id = f.project_id AND d.tool = r.too
 WHERE f.project_id = @project_id AND f.report_id = ANY(@report_ids::uuid[])
   AND (cardinality(@paths::text[]) = 0 OR f.path = ANY(@paths::text[]));
 
+-- name: ListAnalysisFindingsWithFingerprint :many
+-- Cuáles de esos resultados tienen esa huella.
+SELECT id FROM analysis_finding
+WHERE project_id = @project_id AND fingerprint = @fingerprint AND id = ANY(@ids::uuid[]);
+
 -- name: GetAnalysisFinding :one
 SELECT f.fingerprint, f.rule_id, f.path, r.tool, r.category, f.rank
 FROM analysis_finding f

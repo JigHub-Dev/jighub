@@ -145,7 +145,7 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref vbase.Project
 	agent := strings.TrimSpace(r.URL.Query().Get("agente"))
 	s.touch(ref)
 	task, path := trunkQuery(r)
-	extra, pathCut, err := s.trunkExtraSet(ctx, ref, task, path, pg.Status.Tip)
+	extra, pathCut, taskCut, err := s.trunkExtraSet(ctx, ref, task, path, to, pg.Status.Tip)
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -154,6 +154,9 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref vbase.Project
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice del tronco", err.Error())
 		return
+	}
+	if taskCut > tp.NextTo { // «Cambios más antiguos» sigue buscando desde donde se paró
+		tp.NextTo, tp.X.Cut = taskCut, taskCut
 	}
 	s.decorateTrunk(ctx, ref, *pg.Status, &tp, task, path)
 	tp.PathCut = pathCut

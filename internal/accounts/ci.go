@@ -301,10 +301,31 @@ func (s *Service) SetCITrustEnabled(ctx context.Context, c Caller, t CITarget, i
 	if err := s.ciGate(ctx, c, t); err != nil {
 		return err
 	}
-	return s.locked(ctx, t.Org.ID, s.ciPermit(c, t), nil, func(ctx context.Context, q *store.Queries) error {
+	var agent store.User
+	var to []uuid.UUID
+	if enabled { // reactivar pide lo mismo que confirmar; pausar, solo los ajustes
+		var err error
+		if _, agent, err = s.ciPolicyAgent(ctx, c, t, id); err != nil {
+			return err
+		}
+		// Las de quien ya no puede quedan caducadas antes de mirar el plazo.
+		if _, err := citrust.ExpireStale(ctx, s.q, s.az, &t.Org.ID); err != nil {
+			return err
+		}
+		to = receivers(agent)
+	}
+	return s.locked(ctx, t.Org.ID, s.ciPermit(c, t), to, func(ctx context.Context, q *store.Queries) error {
 		p, err := s.ciOwn(ctx, q, t, id)
 		if err != nil {
 			return err
+		}
+		if enabled {
+			if err := stillEnabled(ctx, q, agent.ID); err != nil {
+				return err
+			}
+			if p.CreatedBy == nil || !p.ExpiresAt.Time.After(s.now()) {
+				return invalid("Esa política está caducada o sin confirmar: reactivarla no la hace valer. Confírmala primero.")
+			}
 		}
 		if _, err := q.SetTrustPolicyEnabled(ctx, store.SetTrustPolicyEnabledParams{ID: p.ID, OrgID: t.Org.ID, Enabled: enabled}); err != nil {
 			return err
@@ -314,29 +335,36 @@ func (s *Service) SetCITrustEnabled(ctx context.Context, c Caller, t CITarget, i
 	})
 }
 
+// ciPolicyAgent carga una política del destino y valida a su agente como al crearla.
+func (s *Service) ciPolicyAgent(ctx context.Context, c Caller, t CITarget, id uuid.UUID) (store.TrustPolicy, store.User, error) {
+	pol, err := s.ciOwn(ctx, s.q, t, id)
+	if err != nil {
+		return pol, store.User{}, err
+	}
+	agent, err := s.q.GetUser(ctx, pol.AgentID)
+	if err != nil {
+		return pol, agent, err
+	}
+	at := t
+	if pol.ProjectID != nil {
+		p, err := s.q.GetProjectByID(ctx, *pol.ProjectID)
+		if err != nil {
+			return pol, agent, err
+		}
+		at.Project = &p
+	}
+	_, err = s.ciAgent(ctx, c, at, agent.Handle)
+	return pol, agent, err
+}
+
 // ConfirmCITrust deja a quien lo pide respondiendo por la política durante otro plazo: hace falta para una sin creadora
 // conocida, caducada o cortada porque alguien se fue. Pide lo mismo que crearla.
 func (s *Service) ConfirmCITrust(ctx context.Context, c Caller, t CITarget, id uuid.UUID) error {
 	if err := s.ciGate(ctx, c, t); err != nil {
 		return err
 	}
-	pol, err := s.ciOwn(ctx, s.q, t, id)
+	pol, agent, err := s.ciPolicyAgent(ctx, c, t, id)
 	if err != nil {
-		return err
-	}
-	agent, err := s.q.GetUser(ctx, pol.AgentID)
-	if err != nil {
-		return err
-	}
-	at := t
-	if pol.ProjectID != nil {
-		p, err := s.q.GetProjectByID(ctx, *pol.ProjectID)
-		if err != nil {
-			return err
-		}
-		at.Project = &p
-	}
-	if _, err := s.ciAgent(ctx, c, at, agent.Handle); err != nil {
 		return err
 	}
 	err = s.locked(ctx, t.Org.ID, s.ciPermit(c, t), receivers(agent), func(ctx context.Context, q *store.Queries) error {

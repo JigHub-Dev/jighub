@@ -70,7 +70,7 @@ func (s *Server) orgMembersBulk(w http.ResponseWriter, r *http.Request, u store.
 		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige qué hacer con los marcados."}
 	}
 	if err != nil {
-		s.finish(w, r, back, err, "")
+		s.bulkFailed(w, r, back, done, res, err)
 		return
 	}
 	msg, kind := bulkMessage(done, "@", res), "ok"
@@ -81,6 +81,17 @@ func (s *Server) orgMembersBulk(w http.ResponseWriter, r *http.Request, u store.
 		msg += s.tokensInherit(ctx, nil, res.Done...)
 	}
 	s.avisoSet(w, kind, msg)
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// bulkFailed contesta un cambio en bloque que se cortó: si ya había cambiado cuentas, el aviso dice cuántas.
+func (s *Server) bulkFailed(w http.ResponseWriter, r *http.Request, back, done string, res accounts.BulkResult, err error) {
+	if len(res.Done) == 0 {
+		s.finish(w, r, back, err, "")
+		return
+	}
+	why := messageFor(r.Context(), err, "No se pudo completar el resto. Es un fallo nuestro: comprueba la lista antes de repetirlo.")
+	s.avisoSet(w, "peligro", fmt.Sprintf("%s antes del fallo: %d. %s", done, len(res.Done), why))
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 

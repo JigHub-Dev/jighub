@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -38,7 +39,11 @@ func (s *Server) boardBulk(ctx context.Context, c *boardCtx, layout string, item
 	labels, miles, people := map[string]string{}, map[string]string{}, map[string]string{}
 	add := func(m map[string]string, v string) { m[strings.ToLower(v)] = v }
 	read := 0
-	for _, p := range s.readableProjects(ctx, c) {
+	projects, err := s.boardProjects(ctx, c)
+	if err != nil { // sin ellos la barra sale sin las acciones de issues
+		slog.ErrorContext(ctx, "tableros: proyectos para editar en bloque", "error", err)
+	}
+	for _, p := range projects {
 		if !present[p.ID] || p.ArchivedAt.Valid || !s.authz.Can(ctx, c.Actor, authz.ProjectLand, authz.ProjectRes(p)) {
 			continue
 		}

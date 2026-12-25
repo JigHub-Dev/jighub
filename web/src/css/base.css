@@ -21,11 +21,11 @@ button { cursor: pointer }
 button:disabled, [aria-disabled='true'] { cursor: not-allowed }
 a[href], summary, label[for], select { cursor: pointer }
 img, svg { display: block; max-width: 100% }
-code, kbd, samp, .mono { font-family: var(--f-codigo) }
+code, samp, .mono { font-family: var(--f-codigo) }
 code { font-size: .88em; padding: .1em .35em; border-radius: 5px; background: var(--sup-hover) }
 kbd {
-  display: inline-block; font-size: 11.5px; line-height: 1; padding: 3px 5px; border: 1px solid var(--borde-fuerte); border-bottom-width: 2px;
-  border-radius: 5px; color: var(--texto-2); background: var(--sup-panel-2); min-width: 20px; text-align: center;
+  display: inline-block; font: 500 11px/1.5 var(--f-ui); padding: 0 5px; border: 1px solid var(--borde-fuerte); border-bottom-width: 2px;
+  border-radius: 4px; color: var(--texto-2); background: var(--sup-panel-2); min-width: 20px; text-align: center;
 }
 hr { border: 0; border-top: 1px solid var(--borde); margin: var(--e6) 0 }
 

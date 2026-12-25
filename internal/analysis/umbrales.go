@@ -249,7 +249,7 @@ func newAtLevel(r ProposalReport, known map[string]bool, maxRank int16) (n int, 
 		}
 	}
 	// Van ordenados, lo más grave primero: con el último todavía dentro del nivel, lo cortado también podía estarlo.
-	cut = r.Results >= MaxProposalFindings && (len(r.Findings) == 0 || r.Findings[len(r.Findings)-1].Rank <= maxRank)
+	cut = r.cut() && (len(r.Findings) == 0 || r.Findings[len(r.Findings)-1].Rank <= maxRank)
 	return n, cut
 }
 

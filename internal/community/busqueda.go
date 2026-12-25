@@ -86,7 +86,7 @@ func tidySnippet(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// SearchTopics busca temas de los proyectos públicos y listados cuyo nombre contiene el texto, con cuántos proyectos los usan.
+// SearchTopics busca temas de los proyectos públicos cuyo nombre contiene el texto, con cuántos proyectos los usan.
 // Primero el tema igual al texto, luego los que empiezan por él y los de más organizaciones distintas.
 func (s *Service) SearchTopics(ctx context.Context, text string, limit int) ([]TopicCount, error) {
 	text = strings.ToLower(strings.TrimSpace(text))
@@ -95,7 +95,7 @@ func (s *Service) SearchTopics(ctx context.Context, text string, limit int) ([]T
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT t, count(*)::int FROM projects p, unnest(p.topics) AS t
-		WHERE `+listedProject+` AND t ILIKE '%' || $1 || '%'
+		WHERE `+publicProject+` AND t ILIKE '%' || $1 || '%'
 		GROUP BY t ORDER BY (t = $2) DESC, (t ILIKE $1 || '%') DESC, count(DISTINCT p.org_id) DESC, count(*) DESC, t LIMIT $3`, likeEscape(text), text, limit)
 	if err != nil {
 		return nil, err

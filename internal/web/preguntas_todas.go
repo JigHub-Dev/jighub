@@ -74,13 +74,17 @@ func (s *Server) loadAllQuestions(ctx context.Context, u *store.User, vm *vtraba
 	refs := map[uuid.UUID]vbase.ProjectRef{}
 	var member, manages []uuid.UUID
 	managed := map[uuid.UUID]bool{}
+	orgs := map[uuid.UUID]store.Organization{}
 	for _, p := range projects {
 		if !busy[p.ID] || !s.isMember(ctx, p, u) {
 			continue
 		}
-		org, err := s.q.GetOrg(ctx, p.OrgID)
-		if err != nil {
-			return err
+		org, ok := orgs[p.OrgID]
+		if !ok {
+			if org, err = s.q.GetOrg(ctx, p.OrgID); err != nil {
+				return err
+			}
+			orgs[p.OrgID] = org
 		}
 		ref := vbase.ProjectRef{Org: org, Project: p}
 		refs[p.ID] = ref
@@ -224,7 +228,7 @@ func (s *Server) mayAnswerIn(ctx context.Context, ref vbase.ProjectRef, u store.
 		!s.can(ctx, &u, authz.ProjectComment, ref) {
 		return false
 	}
-	if blocked, _ := s.com.BlockedInProject(ctx, p.ID, u); blocked {
+	if blocked, err := s.com.BlockedInProject(ctx, p.ID, u); err != nil || blocked {
 		return false
 	}
 	member, maintainer := s.comAccess(ctx, u, p)

@@ -45,6 +45,10 @@ func blockedWhenArchived(method, pattern string) bool {
 	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/help-credits/{user}") {
 		return false
 	}
+	// Salir del proyecto es de quien llama: quita su propio acceso.
+	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/membership") {
+		return false
+	}
 	// Cancelar un borrado programado: el proyecto está archivado por él.
 	if method == http.MethodDelete && strings.HasSuffix(pattern, "/{project}/deletion") {
 		return false

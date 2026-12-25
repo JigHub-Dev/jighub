@@ -126,6 +126,7 @@ func When(t time.Time) string { return fecha.DiaHora(t.UTC()) + " UTC" }
 type Service struct {
 	pool *pgxpool.Pool
 	az   *authz.Authorizer
+	au   *audit.Recorder // uno para todo el servicio: los rechazos se agrupan por él
 	// TrunkNames lista los troncos abiertos del proyecto en jig, para no aceptar un nombre mal escrito. nil no comprueba.
 	TrunkNames func(ctx context.Context, jigdProject string) ([]string, error)
 	// ByNetwork: jighub habla con jig por red, así que el token sin `land` también frena a `jig`.
@@ -145,12 +146,12 @@ type Service struct {
 
 // New crea el servicio.
 func New(pool *pgxpool.Pool, az *authz.Authorizer) *Service {
-	return &Service{pool: pool, az: az, Now: time.Now}
+	return &Service{pool: pool, az: az, au: audit.New(store.New(db.Joined{Pool: pool})), Now: time.Now}
 }
 
 func (s *Service) db() db.Joined { return db.Joined{Pool: s.pool} }
 
-func (s *Service) audit(ctx context.Context, e audit.Event) { audit.New(store.New(s.db())).Log(ctx, e) }
+func (s *Service) audit(ctx context.Context, e audit.Event) { s.au.Log(ctx, e) }
 
 // ---------- hacerlas cumplir ----------
 

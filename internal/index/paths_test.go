@@ -237,9 +237,6 @@ func TestRefreshPathsFillsPathTouchUnderRLS(t *testing.T) {
 			if h, err := q.DirHistory(ctx, store.DirHistoryParams{ProjectID: p.ID, Column2: "", Tx: 3, Limit: 2}); err != nil || len(h) != 2 || h[0].Tx != 3 || h[1].Tx != 2 {
 				t.Fatalf("historia de la raíz, la página más nueva: %+v err=%v", h, err)
 			}
-			if e, err := q.LastTouchByEntry(ctx, store.LastTouchByEntryParams{ProjectID: p.ID, Tx: 3}); err != nil || len(e) != 2 {
-				t.Fatalf("último cambio por entrada: %d err=%v", len(e), err)
-			}
 			if err := q.PutBlame(ctx, store.PutBlameParams{ProjectID: p.ID, Path: "src/f0000.go", Tx: 2, NLines: 1, Runs: []byte(`[{"s":1,"n":1,"tx":2}]`), RenamedFrom: []string{}}); err != nil {
 				t.Fatalf("guardar autoría: %v", err)
 			}

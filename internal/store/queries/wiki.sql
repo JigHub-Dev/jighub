@@ -71,6 +71,10 @@ WHERE id = sqlc.arg(id);
 -- Al borrarla deja de estar fijada.
 UPDATE wiki_pages SET deleted_at = now(), updated_at = now(), pinned_at = NULL WHERE id = $1;
 
+-- name: LockWikiPins :exec
+-- El tope de fijadas se cuenta dentro: dos a la vez en el mismo proyecto van una detrás de otra.
+SELECT pg_advisory_xact_lock(hashtextextended('wiki-fijadas:' || sqlc.arg(project_id)::uuid::text, 0));
+
 -- name: CountPinnedWikiPages :one
 SELECT count(*) FROM wiki_pages WHERE project_id = $1 AND pinned_at IS NOT NULL AND deleted_at IS NULL;
 

@@ -501,7 +501,7 @@ func (w *waiting) capped() error {
 
 // unmatched son los issues de las colas que nadie puede tomar: los ve quien las ordena, que es quien puede cambiar lo que piden.
 func (w *waiting) unmatched() error {
-	queued, err := w.Q.QueueProjects(w.ctx)
+	queued, err := w.Q.QueueProjectsIn(w.ctx, w.ids)
 	if err != nil {
 		return err
 	}

@@ -80,7 +80,7 @@ func (a *API) replyTemplateList(w http.ResponseWriter, r *http.Request, c caller
 	if !good {
 		return
 	}
-	list, err := replies.New(a.d.Q).Visible(r.Context(), a.d.Authz, c.actor, p)
+	list, err := a.replySvc().Visible(r.Context(), a.d.Authz, c.actor, p)
 	if err != nil {
 		failReplyTemplate(w, err)
 		return
@@ -121,7 +121,7 @@ func (a *API) replyTemplateCreate(w http.ResponseWriter, r *http.Request, c call
 	if !readStrict(w, r, &in) {
 		return
 	}
-	x, err := replies.New(a.d.Q).CreateShared(r.Context(), sc, deref(in.Title), deref(in.Body))
+	x, err := a.replySvc().CreateShared(r.Context(), sc, deref(in.Title), deref(in.Body))
 	if err != nil {
 		failReplyTemplate(w, err)
 		return
@@ -147,7 +147,7 @@ func (a *API) replyTemplatePatch(w http.ResponseWriter, r *http.Request, c calle
 	if !readStrict(w, r, &in) {
 		return
 	}
-	svc := replies.New(a.d.Q)
+	svc := a.replySvc()
 	cur, err := svc.GetShared(r.Context(), sc, id)
 	if err != nil {
 		failReplyTemplate(w, err)
@@ -179,7 +179,7 @@ func (a *API) replyTemplateDelete(w http.ResponseWriter, r *http.Request, c call
 		failReplyTemplate(w, replies.ErrSharedNotFound)
 		return
 	}
-	if err := replies.New(a.d.Q).DeleteShared(r.Context(), a.iss.Conv.Pool(), c.actor, sc, id); err != nil {
+	if err := a.replySvc().DeleteShared(r.Context(), a.iss.Conv.Pool(), c.actor, sc, id); err != nil {
 		failReplyTemplate(w, err)
 		return
 	}
@@ -202,7 +202,7 @@ func (a *API) orgReplyTemplateList(w http.ResponseWriter, r *http.Request, c cal
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return
 	}
-	list, err := replies.New(a.d.Q).ListScope(r.Context(), replies.Scope{Org: org.ID})
+	list, err := a.replySvc().ListScope(r.Context(), replies.Scope{Org: org.ID})
 	if err != nil {
 		failReplyTemplate(w, err)
 		return
@@ -230,7 +230,7 @@ func (a *API) orgReplyTemplateCreate(w http.ResponseWriter, r *http.Request, c c
 	if !readStrict(w, r, &in) {
 		return
 	}
-	x, err := replies.New(a.d.Q).CreateShared(r.Context(), replies.Scope{Org: org.ID}, deref(in.Title), deref(in.Body))
+	x, err := a.replySvc().CreateShared(r.Context(), replies.Scope{Org: org.ID}, deref(in.Title), deref(in.Body))
 	if err != nil {
 		failReplyTemplate(w, err)
 		return
@@ -257,7 +257,7 @@ func (a *API) orgReplyTemplatePatch(w http.ResponseWriter, r *http.Request, c ca
 		return
 	}
 	sc := replies.Scope{Org: org.ID}
-	svc := replies.New(a.d.Q)
+	svc := a.replySvc()
 	cur, err := svc.GetShared(r.Context(), sc, id)
 	if err != nil {
 		failReplyTemplate(w, err)
@@ -289,7 +289,7 @@ func (a *API) orgReplyTemplateDelete(w http.ResponseWriter, r *http.Request, c c
 		failReplyTemplate(w, replies.ErrSharedNotFound)
 		return
 	}
-	if err := replies.New(a.d.Q).DeleteShared(r.Context(), a.iss.Conv.Pool(), c.actor, replies.Scope{Org: org.ID}, id); err != nil {
+	if err := a.replySvc().DeleteShared(r.Context(), a.iss.Conv.Pool(), c.actor, replies.Scope{Org: org.ID}, id); err != nil {
 		failReplyTemplate(w, err)
 		return
 	}

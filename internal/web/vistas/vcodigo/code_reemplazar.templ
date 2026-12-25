@@ -146,6 +146,14 @@ templ replaceResults(vm ReplaceVM) {
 						<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
 						<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
 					</div>
+					if len(vm.Clobber) > 0 {
+						<div class="campo">
+							<p>Quitan casi todo lo que hay ahora. Márcalos solo si quieres reemplazarlos.</p>
+							for _, p := range vm.Clobber {
+								<label><input type="checkbox" name="reemplazar" value={ p } checked?={ slices.Contains(vm.Replace, p) }/> <span class="mono">{ p }</span></label>
+							}
+						</div>
+					}
 					if len(vm.Secrets) > 0 {
 						<div class="campo">
 							<p>Estos archivos parecen guardar secretos. Márcalos solo si de verdad deben entrar al tronco.</p>

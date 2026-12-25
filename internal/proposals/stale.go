@@ -52,20 +52,28 @@ func (s *Service) StaleSettings(ctx context.Context, p store.Project) (StaleSett
 
 // SaveStaleSettings guarda el plazo del proyecto.
 func (s *Service) SaveStaleSettings(ctx context.Context, p store.Project, st StaleSettings) error {
+	return saveStale(ctx, s.q, p, st)
+}
+
+func saveStale(ctx context.Context, q store.Querier, p store.Project, st StaleSettings) error {
 	if st.Days < 7 || st.Days > 365 {
 		return badField(campoerr.Dato{Field: "stale_days", Min: 7, Max: 365}, "El aviso por falta de movimiento va de 7 a 365 días.")
 	}
 	if st.CloseDays < 1 || st.CloseDays > 365 {
 		return badField(campoerr.Dato{Field: "stale_close_days", Min: 1, Max: 365}, "El cierre tras el aviso va de 1 a 365 días.")
 	}
-	return s.q.UpsertProposalSettings(ctx, store.UpsertProposalSettingsParams{ProjectID: p.ID, StaleEnabled: st.Enabled, StaleDays: int32(st.Days), StaleCloseDays: int32(st.CloseDays)})
+	return q.UpsertProposalSettings(ctx, store.UpsertProposalSettingsParams{ProjectID: p.ID, StaleEnabled: st.Enabled, StaleDays: int32(st.Days), StaleCloseDays: int32(st.CloseDays)})
 }
 
 const day = 24 * time.Hour
 
 // CloseStale avisa y cierra las propuestas abiertas del proyecto sin movimiento. Devuelve cuántas avisó y cuántas cerró.
 // Una propuesta con actividad después del aviso (comentario o versión) no se cierra: se vuelve a avisar si vuelve a quedar quieta.
+// Un proyecto archivado es de solo lectura: ni se avisa ni se cierra.
 func (s *Service) CloseStale(ctx context.Context, p store.Project) (warned, closed int, err error) {
+	if p.ArchivedAt.Valid {
+		return 0, 0, nil
+	}
 	st, err := s.StaleSettings(ctx, p)
 	if err != nil || !st.Enabled {
 		return 0, 0, err
@@ -103,7 +111,7 @@ func (s *Service) warnStale(ctx context.Context, p store.Project, row store.Prop
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), int(row.Number)), systemActor, "proposal_stale", map[string]any{"idle_days": idle, "close_in_days": st.CloseDays})
 	if s.hub != nil {
 		if t, ok := recipientOf(row); ok {
-			_, _ = s.hub.Publish(ctx, notify.Event{
+			s.publish(ctx, nil, notify.Event{
 				Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: "jighub", Subject: subjectOf(row.Number),
 				Title: fmt.Sprintf("Sin movimiento hace %d días: #%d %s", idle, row.Number, row.Title),
 				Body:  fmt.Sprintf("Si nadie comenta ni sube una versión en %d días, se cierra sola.", st.CloseDays),
@@ -139,7 +147,7 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 	if s.hub != nil {
 		if t, ok := recipientOf(r); ok && !s.muted(ctx, p, int(r.Number), t) {
 			told = []uuid.UUID{t}
-			_, _ = s.hub.Publish(ctx, notify.Event{
+			s.publish(ctx, nil, notify.Event{
 				Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: "jighub", Subject: subjectOf(r.Number),
 				Title: fmt.Sprintf("Se cerró por falta de movimiento: #%d %s", r.Number, r.Title),
 				Body:  "Puedes reabrirla desde su página con el botón «Reabrir».", Href: s.Href(ctx, p, int(r.Number)),

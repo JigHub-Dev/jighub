@@ -19,7 +19,7 @@ func ordenesAgenteCuenta() []orden {
 		{ruta: "agente uso", args: "<agente>", opts: "[--dias N]", n: 1, valores: []string{"dias"}, hacer: (*peticion).agenteUso,
 			ayuda: "Peticiones, errores y rechazos de cada token de un agente que administras."},
 		{ruta: "mis-topes", hacer: (*peticion).misTopes,
-			ayuda: "Para un agente: sus topes de entradas por hora y de archivos, cuántas lleva y si está frenado, con el porqué. Con «jig land» directo, un agente puede pasarse durante los 5 minutos que dura su permiso; después ya no entra."},
+			ayuda: "Para un agente: sus topes de entradas por hora y de archivos, cuántas lleva y si está frenado, con el porqué. Con «jig land» directo, van en el permiso del agente y también los hace cumplir jig; un tope nuevo vale al renovarse, en 5 minutos como mucho."},
 	}
 }
 

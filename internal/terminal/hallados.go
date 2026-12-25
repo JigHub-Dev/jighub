@@ -32,6 +32,7 @@ func (p *peticion) tokensHallados() error {
 		Exposed []struct {
 			ID, Kind, Name, Account, Where string
 		} `json:"exposed"`
+		Truncated bool `json:"truncated"`
 	}
 	if json.Unmarshal(datos, &res) != nil {
 		return fallo(salidaServidor, "El servidor contestó algo que no se entiende.")
@@ -46,6 +47,9 @@ func (p *peticion) tokensHallados() error {
 			quien = " de @" + x.Account
 		}
 		p.di("%s  %s «%s»%s, en %s", linea(x.ID), linea(x.Kind), linea(x.Name), linea(quien), linea(x.Where))
+	}
+	if res.Truncated {
+		p.di("Hay más: al anular estos salen los demás.")
 	}
 	p.di("Anula cada uno con «" + terminalid.Nombre + " token anular-hallado <id>».")
 	return nil

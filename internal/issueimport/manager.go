@@ -49,6 +49,7 @@ const (
 	maxErrors             = 25
 	maxOmitted            = 25
 	maxUnknownTypes       = 10 // nombres de tipos que aquí no existen que se dicen en el resumen
+	maxNamed              = 10 // issues que se nombran en un aviso que junta varios
 	runTimeout            = 3 * time.Hour
 	queueTimeout          = 12 * time.Hour
 	crowdedAfter          = 30 * time.Minute // con todos los puestos llenos, una más vieja que esto deja sitio
@@ -140,6 +141,28 @@ type run struct {
 	pics         Tally             // copiar.go
 	columns      map[int]boardItem // tablero.go
 	withRefs     []int             // issues de aquí con `#N` neutralizados (referencias.go)
+	cut, over    mentions          // textos recortados e issues con listas de más de maxNested
+}
+
+// mentions cuenta casos y nombra los primeros.
+type mentions struct {
+	n     int
+	first []string
+}
+
+func (m *mentions) add(name string) {
+	m.n++
+	if len(m.first) < maxNamed {
+		m.first = append(m.first, name)
+	}
+}
+
+func (m mentions) String() string {
+	s := strings.Join(m.first, ", ")
+	if m.n > len(m.first) {
+		s += fmt.Sprintf(" y %d más", m.n-len(m.first))
+	}
+	return s
 }
 
 func (x *run) snap() Run {
@@ -556,6 +579,15 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 			// Va aunque la lista esté llena: es lo único que dice que se perdió el tipo.
 			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
 		}
+		// Como el tipo: van aunque la lista esté llena, porque nada más dice que eso no entró entero.
+		if x.cut.n > 0 {
+			msg := fmt.Sprintf("el final de los textos de %s que no cabían en %d KiB con su nota de procedencia, que entraron recortados: %s", o.Name, conv.MaxBody>>10, x.cut)
+			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+		}
+		if x.over.n > 0 {
+			msg := fmt.Sprintf("las etiquetas, asignados o adjuntos de %s a partir del número %d en: %s", o.Name, maxNested, x.over)
+			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+		}
 		x.linkOmissions()
 		x.pictureOmissions()
 		if n := prov.Oversized() - skipped; n > 0 {
@@ -841,7 +873,7 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 	if board.Fields != "" {
 		i.Body = strings.TrimSpace(i.Body + "\n\nEn GitHub Projects: " + board.Fields + ".")
 	}
-	in, err := ToInput(o, i, cs, matched, unmatched, by)
+	in, cuts, err := ToInput(o, i, cs, matched, unmatched, by)
 	if err != nil {
 		return res, false, 0, err
 	}
@@ -861,6 +893,15 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 		return res, false, 0, err
 	}
 	x.keepLinks(links)
+	if cuts.Body {
+		x.cut.add(fmt.Sprintf("#%d (descripción)", i.Number))
+	}
+	if cuts.Comments > 0 {
+		x.cut.add(fmt.Sprintf("#%d (comentarios: %d)", i.Number, cuts.Comments))
+	}
+	if i.over || slices.ContainsFunc(cs, func(c Comment) bool { return c.over }) {
+		x.over.add(fmt.Sprintf("#%d", i.Number))
+	}
 	if res.Created || res.NewComments > 0 || st.Pending {
 		m.bringPictures(ctx, x, prov, p, res.Number, i.Number)
 		if escaped {

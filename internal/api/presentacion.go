@@ -1,7 +1,7 @@
 package api
 
-// La presentación pública de un proyecto (web: Ajustes → Presentación): descripción, temas, dirección web y si sale en la
-// galería. La cambia una persona que mantiene el proyecto; un agente la lee.
+// La presentación pública de un proyecto (web: Ajustes → Presentación): descripción, temas y dirección web. La cambia una
+// persona que mantiene el proyecto; un agente la lee.
 
 import (
 	"net/http"
@@ -19,7 +19,6 @@ type presentationJSON struct {
 	Description string   `json:"description"`
 	Topics      []string `json:"topics"`
 	Homepage    string   `json:"homepage"`
-	Listed      bool     `json:"listed"` // sale en la galería del inicio; solo un proyecto público
 }
 
 // presentationIn: lo que no se diga queda como está.
@@ -27,16 +26,15 @@ type presentationIn struct {
 	Description *string   `json:"description,omitempty"`
 	Topics      *[]string `json:"topics,omitempty"`
 	Homepage    *string   `json:"homepage,omitempty"`
-	Listed      *bool     `json:"listed,omitempty"`
 }
 
 const presentationRoute = "/api/v1/projects/{org}/{project}/presentation"
 
 func init() {
 	docs["GET "+projectGroup+"/presentation"] = opDoc{Tag: tProys, Summary: "Presentación de un proyecto", Public: true, Perm: authz.ProjectRead, Resp: presentationJSON{},
-		Desc: "Descripción, temas, dirección web y si sale en la galería."}
+		Desc: "Descripción, temas y dirección web."}
 	docs["PATCH "+projectGroup+"/presentation"] = opDoc{Tag: tProys, Summary: "Cambiar la presentación de un proyecto", Perm: authz.ProjectSettings, Body: presentationIn{}, Resp: presentationJSON{},
-		Desc: "Lo que no se diga queda como está. Los temas van en minúsculas sin acentos, de 2 a 30 caracteres, hasta 12. `listed` solo vale en un proyecto público; a un agente, cambiarlo le pide además `project.visibility` marcado (él y quien responde por él)."}
+		Desc: "Lo que no se diga queda como está. Los temas van en minúsculas sin acentos, de 2 a 30 caracteres, hasta 12."}
 }
 
 func (a *API) registerPresentation() {
@@ -45,7 +43,7 @@ func (a *API) registerPresentation() {
 }
 
 func presentationView(org store.Organization, p store.Project) presentationJSON {
-	return presentationJSON{Project: org.Slug + "/" + p.Slug, Description: p.Description, Topics: append([]string{}, p.Topics...), Homepage: p.Homepage, Listed: p.Listed}
+	return presentationJSON{Project: org.Slug + "/" + p.Slug, Description: p.Description, Topics: append([]string{}, p.Topics...), Homepage: p.Homepage}
 }
 
 func (a *API) presentationGet(w http.ResponseWriter, r *http.Request, c caller) {
@@ -69,28 +67,12 @@ func (a *API) presentationPatch(w http.ResponseWriter, r *http.Request, c caller
 	if !readStrict(w, r, &in) {
 		return
 	}
-	// Salir en la galería es publicar: a un agente le pide además el permiso de publicar (él y quien responde por él).
-	if !c.actor.IsHuman() && in.Listed != nil && *in.Listed != p.Listed && !a.can(r.Context(), c, authz.ProjectVisibility, p) {
-		a.deny(w, r, c, authz.ProjectVisibility, "project", p.ID.String())
-		return
-	}
-	set := store.SetProjectPresentationParams{ID: p.ID, Description: p.Description, Topics: append([]string{}, p.Topics...), Homepage: p.Homepage, Listed: p.Listed, DiscussionsOn: p.DiscussionsOn}
+	set := store.SetProjectPresentationParams{ID: p.ID, Description: p.Description, Topics: append([]string{}, p.Topics...), Homepage: p.Homepage, DiscussionsOn: p.DiscussionsOn}
 	if in.Description != nil {
 		set.Description = strings.TrimSpace(*in.Description)
 	}
 	if in.Homepage != nil {
 		set.Homepage = strings.TrimSpace(*in.Homepage)
-	}
-	if in.Listed != nil {
-		set.Listed = *in.Listed
-	}
-	if set.Listed && p.Visibility != authz.VisPublic {
-		if in.Listed != nil {
-			failDetails(w, http.StatusUnprocessableEntity, "invalid", "Solo un proyecto público sale en la galería.",
-				campoerr.Dato{Field: "listed", Expected: "true solo en un proyecto público"})
-			return
-		}
-		set.Listed = false
 	}
 	if in.Topics != nil {
 		topics, err := community.NormalizeTopics(strings.Join(*in.Topics, ","))
@@ -123,6 +105,6 @@ func (a *API) presentationPatch(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	a.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: "project.presentation", ResourceKind: "project", ResourceID: p.ID.String(), IP: c.ip}.By(c.actor))
-	p.Description, p.Topics, p.Homepage, p.Listed = set.Description, set.Topics, set.Homepage, set.Listed
+	p.Description, p.Topics, p.Homepage = set.Description, set.Topics, set.Homepage
 	ok(w, presentationView(org, p))
 }

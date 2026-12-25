@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -33,6 +34,21 @@ func (s *Server) inboxWaiting(ctx context.Context, u store.User, proyecto string
 	for _, p := range visible {
 		if org, ok := orgs[p.OrgID]; ok {
 			refs[p.ID] = vbase.ProjectRef{Org: org, Project: p}
+		}
+	}
+	// Con el cupo lleno, las de proyectos que no se enseñan pueden haber dejado fuera a las demás: se piden solo las que sí.
+	if len(list) >= proposals.MaxWaiting {
+		var shown []uuid.UUID
+		for id, ref := range refs {
+			if proyecto == "" || ref.Org.Slug+"/"+ref.Project.Slug == proyecto {
+				shown = append(shown, id)
+			}
+		}
+		if len(shown) == 0 {
+			return nil, nil
+		}
+		if list, err = s.props.WaitingFor(ctx, u.ID, shown...); err != nil {
+			return nil, err
 		}
 	}
 	var out []vrevision.InboxWaiting

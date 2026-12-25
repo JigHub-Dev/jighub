@@ -83,6 +83,12 @@ templ BoardStatusView(vm BoardStatusVM) {
 						</li>
 					}
 				</ul>
+				if vm.More != "" {
+					<p class="mut">
+						Se muestran los más recientes.
+						<a href={ templ.SafeURL(vm.More) }>Mostrar más</a>
+					</p>
+				}
 			}
 		</div>
 	}

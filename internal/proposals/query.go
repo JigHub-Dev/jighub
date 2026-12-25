@@ -370,10 +370,17 @@ func (s *Service) Search(ctx context.Context, p store.Project, q Query) (Result,
 	per := int(params.MaxRows)
 	res.Pages = (res.Total + per - 1) / per
 	params.SkipRows = int32((q.Page - 1) * per)
+	res.Items, err = s.rows(ctx, params)
+	return res, err
+}
+
+// rows es la consulta de la lista con sus filas ya leídas.
+func (s *Service) rows(ctx context.Context, params store.SearchProposalsParams) ([]Proposal, error) {
 	rows, err := s.q.SearchProposals(ctx, params)
 	if err != nil {
-		return res, err
+		return nil, err
 	}
+	var out []Proposal
 	for _, r := range rows {
 		pr := fromRow(store.Proposal{
 			ID: r.ID, ProjectID: r.ProjectID, Number: r.Number, Title: r.Title, State: r.State, Trunk: r.Trunk, Rev: r.Rev, BaseTx: r.BaseTx,
@@ -386,9 +393,9 @@ func (s *Service) Search(ctx context.Context, p store.Project, q Query) (Result,
 		pr.Files, pr.Added, pr.Removed = int(r.Files), int(r.Added), int(r.Removed)
 		pr.Comments = int(r.CommentCount)
 		pr.ActivityAt = r.ActivityAt.Time
-		res.Items = append(res.Items, pr)
+		out = append(out, pr)
 	}
-	return res, nil
+	return out, nil
 }
 
 // OpenOnPath son las propuestas abiertas, borradores incluidos, cuya versión actual toca ese archivo o carpeta, las más nuevas

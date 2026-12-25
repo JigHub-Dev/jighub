@@ -299,11 +299,6 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	if in.Format == FormatTelegram && in.Token == "" {
 		return Hook{}, "", ErrTelegramToken
 	}
-	if n, err := s.countScope(ctx, sc); err != nil {
-		return Hook{}, "", err
-	} else if n >= MaxPerScope {
-		return Hook{}, "", ErrLimit
-	}
 	agent, err := s.mayAim(ctx, sc.OrgID, sc.ProjectID, in.Events)
 	if err != nil {
 		return Hook{}, "", err
@@ -315,6 +310,9 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	}
 	var w store.Webhook
 	err = s.atomic(ctx, func(ctx context.Context) error {
+		if err := s.roomInScope(ctx, sc); err != nil {
+			return err
+		}
 		row, err := s.q.InsertWebhook(ctx, store.InsertWebhookParams{ // sin dirección: cifrada va atada a la fila
 			OrgID: sc.OrgID, ProjectID: sc.ProjectID, Name: in.Name, Format: in.Format, Events: in.Events,
 			SecretSealed: sealed, SecretHint: sec[len(sec)-4:], CreatedBy: by, Labels: in.Labels, Paths: in.Paths, BodyTemplate: in.Template, Trunks: in.Trunks,
@@ -338,6 +336,23 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	}
 	s.noticeOrg(ctx, w, "creó")
 	return hookOf(s.opened(w)), sec, nil
+}
+
+// roomInScope comprueba que cabe otro webhook en el ámbito. Se llama dentro de la transacción del alta, que queda en fila
+// con las demás del mismo ámbito: dos a la vez no cuentan el mismo hueco.
+func (s *Service) roomInScope(ctx context.Context, sc Scope) error {
+	key := sc.OrgID
+	if sc.ProjectID != nil {
+		key = *sc.ProjectID
+	}
+	if err := s.q.LockWebhookScope(ctx, key); err != nil {
+		return err
+	}
+	n, err := s.countScope(ctx, sc)
+	if err == nil && n >= MaxPerScope {
+		err = ErrLimit
+	}
+	return err
 }
 
 func (s *Service) countScope(ctx context.Context, sc Scope) (int, error) {
@@ -969,9 +984,14 @@ func (s *Service) dispatch(ctx context.Context, id uuid.UUID, priority int) {
 	}
 }
 
+// HistoryDays es cuántos días se guarda el historial de entregas en esta instalación.
+func (s *Service) HistoryDays(ctx context.Context) (int, error) {
+	return retencion.Valor(ctx, s.q, retencion.Webhooks, s.now())
+}
+
 // Purge borra las entregas más viejas que su plazo (internal/retencion), por tandas hasta que no queden.
 func (s *Service) Purge(ctx context.Context) (int64, error) {
-	days, err := retencion.Valor(ctx, s.q, retencion.Webhooks, s.now())
+	days, err := s.HistoryDays(ctx)
 	if err != nil {
 		return 0, err
 	}

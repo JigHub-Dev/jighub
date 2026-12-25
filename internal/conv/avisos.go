@@ -103,6 +103,8 @@ func (s *Service) Allowance(ctx context.Context, by, to, project uuid.UUID) (mai
 type outgoing struct {
 	store.InsertNoticeParams
 	request *uuid.UUID // solicitud de revisión
+	// soFar, si no es nil, es cuántos avisos lleva ya este comentario: quien llama ya apartó a los avisados y no se releen.
+	soFar *int
 }
 
 // notice guarda el aviso si le puede llegar a su destinatario y dice si lo guardó.
@@ -153,7 +155,9 @@ func (s *Service) notice(ctx context.Context, q *store.Queries, actor Actor, n o
 		return false, err
 	}
 	soFar := 0
-	if n.CommentID != nil {
+	if n.soFar != nil {
+		soFar = *n.soFar
+	} else if n.CommentID != nil {
 		sent, err := q.CommentNoticeRecipients(ctx, *n.CommentID)
 		if err != nil {
 			return false, err

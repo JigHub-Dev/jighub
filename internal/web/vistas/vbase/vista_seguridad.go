@@ -52,9 +52,12 @@ func securityDepsText(p estadoseg.ProjectSecurity) string {
 }
 
 func securitySecretsText(n estadoseg.SecuritySecrets) string {
+	if !n.Detecting && n.Open == 0 && n.Held == 0 {
+		return "Revisión apagada: no se buscan"
+	}
 	out := strconv.Itoa(n.Open) + " abiertas, " + strconv.Itoa(n.Held) + " retenidas"
 	if !n.Detecting {
-		out += " (búsqueda apagada)"
+		out += " (revisión apagada)"
 	}
 	return out
 }

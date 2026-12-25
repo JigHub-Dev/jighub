@@ -614,8 +614,9 @@ type AgentWork struct {
 
 // AllDone es el esquema `AllDone` de la API.
 type AllDone struct {
-	Done   int64 `json:"done"`
-	DryRun bool  `json:"dry_run,omitempty"`
+	Done      int64 `json:"done"`
+	DryRun    bool  `json:"dry_run,omitempty"`
+	Truncated bool  `json:"truncated,omitempty"`
 }
 
 // AllDoneInput es el esquema `AllDoneInput` de la API.
@@ -3001,6 +3002,7 @@ type Deployment struct {
 	FinishedAt        *time.Time        `json:"finished_at,omitempty"`
 	URL               string            `json:"url"`
 	Events            []DeploymentEvent `json:"events,omitempty"`
+	Incomplete        []string          `json:"incomplete,omitempty"`
 	Automatic         bool              `json:"automatic,omitempty"`
 	NoApprover        string            `json:"no_approver,omitempty"`
 	Retires           *Retires          `json:"retires,omitempty"`
@@ -3263,6 +3265,8 @@ type DiscussionImport struct {
 	Hidden   int64                     `json:"hidden"`
 	Skipped  []DiscussionImportSkipped `json:"skipped"`
 	More     int64                     `json:"more,omitempty"`
+	Cut      []DiscussionImportSkipped `json:"cut,omitempty"`
+	MoreCut  int64                     `json:"more_cut,omitempty"`
 }
 
 // DiscussionImportSkipped es el esquema `DiscussionImportSkipped` de la API.
@@ -3585,7 +3589,8 @@ type Exposed struct {
 
 // ExposedList es el esquema `ExposedList` de la API.
 type ExposedList struct {
-	Exposed []Exposed `json:"exposed"`
+	Exposed   []Exposed `json:"exposed"`
+	Truncated bool      `json:"truncated"`
 }
 
 // ExternalDefinition es el esquema `ExternalDefinition` de la API.
@@ -7988,7 +7993,6 @@ type Presentation struct {
 	Description string   `json:"description"`
 	Topics      []string `json:"topics"`
 	Homepage    string   `json:"homepage"`
-	Listed      bool     `json:"listed"`
 }
 
 // PresentationInput es el esquema `PresentationInput` de la API.
@@ -7996,7 +8000,6 @@ type PresentationInput struct {
 	Description *string  `json:"description,omitempty"`
 	Topics      []string `json:"topics"`
 	Homepage    *string  `json:"homepage,omitempty"`
-	Listed      *bool    `json:"listed,omitempty"`
 }
 
 // PreviousBlocker es el esquema `PreviousBlocker` de la API.

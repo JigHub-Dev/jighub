@@ -64,7 +64,7 @@ Con el permiso **Gestionar los equipos de la organización** (`org.teams`), que 
 
 ## Visibilidad de un proyecto
 
-- **Público**: lo lee cualquiera, también sin cuenta. En la nube aparece en el inicio solo si quien lo mantiene lo pide en Ajustes, Presentación.
+- **Público**: lo lee cualquiera, también sin cuenta. Sin activar nada, sale en el inicio, en Explorar y en el mapa del sitio.
 - **Interno**: lo lee toda la organización.
 - **Privado**: lo lee quien tenga un rol en él, directo o por equipo, y los dueños de la organización.
 

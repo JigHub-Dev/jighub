@@ -15,7 +15,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
-	"jighub/internal/config"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
@@ -39,7 +38,7 @@ func (s *Server) removeProjectFiles(id uuid.UUID) {
 // SetOnboarding conecta el servicio que crea e importa proyectos.
 func (s *Server) SetOnboarding(o *onboarding.Service) {
 	o.Quota, o.Space, o.Daily = s.quota, s.space, s.accounts.Daily
-	o.OpenOwnSpace = s.accounts.OpenOwnSpace
+	o.OpenOwnSpace, o.CloseOwnSpace = s.accounts.OpenOwnSpace, s.accounts.CloseOwnSpace
 	o.Copier = s.copier()
 	if s.jd != nil {
 		o.Secrets = s.claves
@@ -148,9 +147,6 @@ func (s *Server) isOwnSpace(ctx context.Context, u store.User, org uuid.UUID) bo
 
 // ensureSpace da a u su espacio personal si le falta (accounts.EnsurePersonalSpace).
 func (s *Server) ensureSpace(ctx context.Context, u store.User) {
-	if s.cfg.Mode != config.ModeCloud {
-		return
-	}
 	if err := s.accounts.EnsurePersonalSpace(ctx, u, ""); err != nil && !errors.Is(err, accounts.ErrSpaceNameTaken) {
 		slog.ErrorContext(ctx, "no se pudo crear el espacio personal", "usuario", u.Handle, "error", err)
 	}
@@ -305,7 +301,8 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// nameCheck responde el estado de un nombre mientras se escribe: un fragmento, no una página.
+// nameCheck responde el estado de un nombre mientras se escribe: un fragmento, no una página. Solo para las organizaciones donde
+// quien pregunta puede crear; las demás se responden como una que no existe.
 func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	w.Header().Set("Cache-Control", "no-store")
 	name := strings.TrimSpace(r.URL.Query().Get("nombre"))
@@ -314,11 +311,12 @@ func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	org, err := s.q.GetOrgBySlug(r.Context(), r.URL.Query().Get("org"))
-	if err != nil {
+	ctx := rls.WithOrg(r.Context(), org.ID)
+	if err != nil || !s.authz.Can(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
 		s.render(w, r, http.StatusOK, vbase.NameStatus("", ""))
 		return
 	}
-	if err := s.onb.CheckName(r.Context(), org, name); err != nil {
+	if err := s.onb.CheckName(ctx, org, name); err != nil {
 		msg, _ := s.userMessage(err)
 		s.render(w, r, http.StatusOK, vbase.NameStatus("peligro", msg))
 		return
@@ -375,8 +373,11 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			vm.Guide.Git = onboarding.GitNetSteps(s.cfg.BaseURL, remote, ref.Org.Slug, ref.Project.Slug, ref.Project.Visibility)
 		}
 	}
+	var unread error // no se supo si está vacío: el paso de subir puede faltar
 	if err == nil {
-		vm.Repo = s.repoUploadOf(ctx, ref, u, st.Tip)
+		if vm.Repo, unread = s.repoUploadOf(ctx, ref, u, st.Tip); unread != nil {
+			s.logErr(r, unread)
+		}
 	}
 	if st, ok := cloneStep(r); ok && len(vm.Repo.Git) > 0 {
 		vm.Repo.Git = append([]onboarding.Step{st}, vm.Repo.Git...)
@@ -387,6 +388,8 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	vm.Page = s.lite(w, r, ref, u, "", "Primeros pasos", vbase.Crumb{Label: "Primeros pasos"})
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Page.Flash, vm.Page.FlashKind = text, kind
+	} else if unread != nil && vm.Page.Flash == "" {
+		vm.Page.Flash, vm.Page.FlashKind = "No pudimos leer los archivos del proyecto: puede faltar el paso para subir un repositorio. Vuelve a cargar la página.", "aviso"
 	}
 	s.render(w, r, http.StatusOK, vcodigo.FirstStepsPage(vm))
 }
@@ -541,6 +544,9 @@ var archivedWrites = []string{
 	"POST /{org}/{proj}/observar",
 	"POST /{org}/{proj}/dejar",
 	"POST /{org}/{proj}/discusiones-leidas",
+	// Seguir o silenciar un issue o una propuesta.
+	"POST /{org}/{proj}/issues/{n}/suscripcion",
+	"POST /{org}/{proj}/propuestas/{n}/suscripcion",
 	// Retirar lo que una misma ofreció.
 	"POST /{org}/{proj}/ofrecimientos/retirar",
 	// Cortar una ejecución que quedó viva, o borrar lo que dejó escrito, tampoco reabre nada.

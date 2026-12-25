@@ -26,7 +26,7 @@ func TestSeguirTema(t *testing.T) {
 
 func TestFeedDeUnTema(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET topics = '{agentes}', visibility = 'public', listed = true WHERE slug = 'jig'`); err != nil {
+	if _, err := e.pool(t).Exec(context.Background(), `UPDATE projects SET topics = '{agentes}', visibility = 'public' WHERE slug = 'jig'`); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, e.get(t, "/temas.atom?tema=agentes"), 200, "<feed", "equipo/jig")

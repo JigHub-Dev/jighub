@@ -421,7 +421,9 @@ func (s Sources) add(ctx context.Context, actor authz.Actor, r *Report, p store.
 	}
 	g.needs = now.Waiting
 
-	g.verification(now.Verify)
+	if !now.VerifyFailed {
+		g.verification(now.Verify)
+	}
 	if !now.QueueFailed {
 		g.clashes(now.Queue)
 	}

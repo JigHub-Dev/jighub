@@ -37,7 +37,6 @@ var omitted = []string{
 	"propuestas y sus conversaciones",
 	"tableros",
 	"discusiones",
-	"adjuntos",
 	"suscripciones y avisos",
 	"versiones anteriores de los textos",
 	"lo borrado y los borradores sin enviar",

@@ -18,11 +18,10 @@ import (
 
 // openProject es que el proyecto (alias p) no esté cerrado a todos (authz.Resource.Closed). publicProject es lo que cumple para
 // enseñarse a cualquiera: público y sin apartar (authz.Hidden). La cuarentena no toca la visibilidad: filtrar solo por
-// «public» lo enseña. listedProject además pidió aparecer en Explorar. publicFork es publicProject con el alias f.
+// «public» lo enseña. publicFork es publicProject con el alias f.
 const (
 	openProject   = `p.quarantined_at IS NULL AND p.restore_closed_at IS NULL`
 	publicProject = `p.visibility = 'public' AND p.jigd_doubt_ms IS NULL AND ` + openProject
-	listedProject = publicProject + ` AND p.listed`
 	publicFork    = `f.visibility = 'public' AND f.jigd_doubt_ms IS NULL AND f.quarantined_at IS NULL AND f.restore_closed_at IS NULL`
 )
 

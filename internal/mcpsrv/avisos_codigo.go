@@ -4,6 +4,7 @@ package mcpsrv
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -54,6 +55,8 @@ func (s *session) watchCode(ctx context.Context, in codeWatchInput) (string, err
 		if err := s.call(ctx, http.MethodPost, base, body, nil); err != nil {
 			return "", err
 		}
+	case in.Symbol != "" || in.Lines != "" || in.Users:
+		return "", errors.New("para añadir hace falta «path», el archivo: no se añadió nada")
 	}
 	var d struct {
 		Watches []codeWatchItem `json:"watches"`

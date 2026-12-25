@@ -86,7 +86,11 @@ func (s *session) findFiles(ctx context.Context, in findFilesInput) (string, err
 }
 
 func (s *session) findFilesEverywhere(ctx context.Context, query string, in findFilesInput) (string, error) {
-	if ref, _ := refArg(in.Ref); ref != "" || in.Limit != 0 || in.Trunk != "" {
+	ref, err := refArg(in.Ref)
+	if err != nil {
+		return "", err
+	}
+	if ref != "" || in.Limit != 0 || in.Trunk != "" {
 		return "", errors.New("«ref», «trunk» y «limit» solo valen con «project»")
 	}
 	q := url.Values{"q": {query}}

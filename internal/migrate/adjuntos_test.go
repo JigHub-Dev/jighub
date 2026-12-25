@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jighub/internal/migrate"
+	"jighub/internal/releases"
 )
 
 // Los adjuntos de GitHub se piden por su id a la API y se guardan como los de Gitea; repetir la migración no duplica.
@@ -45,6 +46,11 @@ func TestGitHubBringsReleaseFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		assets, err := e.svc.Releases.Assets(e.ctx, rel.ID)
+		if err != nil || len(assets) != len(releases.Formats) {
+			t.Fatalf("los archivos del código quedan pedidos: %+v %v", assets, err)
+		}
+		e.svc.Releases.Wait()
 		if len(files) != 1 || files[0].Name != "app.bin" || files[0].Size != 4 {
 			t.Fatalf("adjuntos: %+v %v", files, e.notes(m.ID))
 		}

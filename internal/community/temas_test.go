@@ -12,7 +12,7 @@ import (
 
 func TestTemasSeguidosEnActividad(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET topics = '{agentes}', visibility = 'public', listed = true WHERE id = $1`, e.proj.ID); err != nil {
+	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET topics = '{agentes}', visibility = 'public' WHERE id = $1`, e.proj.ID); err != nil {
 		t.Fatal(err)
 	}
 	feed := func() []community.FeedItem {

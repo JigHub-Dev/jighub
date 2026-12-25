@@ -179,7 +179,7 @@ func (s *session) listAutomations(ctx context.Context, in automationsIn) (string
 	if err != nil {
 		return "", err
 	}
-	rules, err := allPages[automationSheet](ctx, s, path)
+	rules, _, err := allPages[automationSheet](ctx, s, path)
 	if err != nil {
 		return "", err
 	}

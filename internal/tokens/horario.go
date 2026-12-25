@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/authz"
 	"jighub/internal/horario"
 	"jighub/internal/store"
@@ -16,10 +18,17 @@ func FrenoHorario(q horario.Reader) Freno {
 		if actor.Kind != "agent" {
 			return nil, nil
 		}
-		c, err := horario.Check(ctx, q, actor.ID, ahora)
+		s, err := unaVez(ctx, horarioDe(actor.ID), func() (*horario.Schedule, error) { return horario.Load(ctx, q, actor.ID) })
+		if err != nil || s == nil {
+			return nil, err
+		}
+		c, err := s.At(ahora)
 		if err != nil || c == nil {
 			return nil, err
 		}
 		return &Veto{Motivo: c.Error(), Hasta: c.Until}, nil
 	}
 }
+
+// horarioDe es la clave de su horario en la memoria de una petición.
+type horarioDe uuid.UUID

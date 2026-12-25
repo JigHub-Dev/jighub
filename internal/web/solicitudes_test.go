@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
 
@@ -110,7 +111,7 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 	}
 	// Pedirlo otra vez no duplica nada.
 	e.post(t, base+"/solicitudes", url.Values{"quien": {"@bea"}}, nil)
-	if n, _ := e.q.CountUnreadNotices(ctx, &bea.ID); n != 1 {
+	if n := dbtest.SinLeer(t, e.q, bea.ID); n != 1 {
 		t.Fatalf("avisos sin leer de bea: %d", n)
 	}
 	// Bea ya no aparece en el selector ni en las sugerencias como «Pedir»; robot-x sí.
@@ -146,7 +147,7 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 		t.Fatalf("avisos de bea tras pedir a su agente: %+v", notices)
 	}
 	agent := "robot-x"
-	if an, _ := e.q.ListAgentNotices(ctx, store.ListAgentNoticesParams{ProjectID: proj.ID, RecipientAgent: &agent, Limit: 5}); len(an) != 1 || an[0].Kind != "review_request" {
+	if an := dbtest.AvisosDeAgente(t, e.pool(t), proj.ID, agent); len(an) != 1 || an[0].Kind != "review_request" {
 		t.Fatalf("aviso del agente: %+v", an)
 	}
 
@@ -168,7 +169,7 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 	if strings.Contains(b, "pedida por ana") && strings.Count(b, "pedida por ana") != 1 {
 		t.Fatal("solo bea sigue pendiente")
 	}
-	if n, _ := e.q.CountUnreadNotices(ctx, &bea.ID); n != 1 {
+	if n := dbtest.SinLeer(t, e.q, bea.ID); n != 1 {
 		t.Fatalf("al retirar, el aviso del agente sale de «Para mirar» de bea: %d", n)
 	}
 	if w := e.post(t, base+"/solicitudes/"+robotReq+"/retirar", url.Values{}, nil); w.Code != http.StatusSeeOther {
@@ -192,7 +193,7 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 	if states["bea"] != "done" || states["robot-x"] != "withdrawn" {
 		t.Fatalf("estados: %v", states)
 	}
-	if n, _ := e.q.CountUnreadNotices(ctx, &bea.ID); n != 0 {
+	if n := dbtest.SinLeer(t, e.q, bea.ID); n != 0 {
 		t.Fatalf("avisos sin leer de bea tras revisar: %d", n)
 	}
 	b = body(e.get(t, base))

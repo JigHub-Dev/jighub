@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -603,6 +604,8 @@ type Digest struct {
 	First      uint64   `json:"desde"`
 	Last       uint64   `json:"hasta"`
 	Task       string   `json:"tarea"`
+	// RevertedTx son los lands cuya reversión ya cuenta Revertidos.
+	RevertedTx []uint64 `json:"revertidos_tx,omitempty"`
 	// Antes y AntesRevertidos son lo que el resumen ya contó en un correo (o llevaba al actualizar a la versión que lo envía):
 	// el correo siguiente no lo cuenta.
 	Antes           int `json:"antes,omitempty"`
@@ -628,6 +631,16 @@ func (h *Hub) upsertDigest(ctx context.Context, q store.Querier, d Delivery, ev 
 	if ev.Tx > cur.Last {
 		cur.Last = ev.Tx
 	}
+	// La reversión pudo publicarse antes de que este land llegara a su resumen.
+	if ev.Tx > 0 {
+		reverted, err := q.LandRevertedPublished(ctx, store.LandRevertedPublishedParams{ProjectID: pid, Tx: strconv.FormatUint(ev.Tx, 10)})
+		if err != nil {
+			return err
+		}
+		if reverted {
+			cur.revert(ev.Tx)
+		}
+	}
 	raw, _ := json.Marshal(cur)
 	title := DigestTitle(cur)
 	_, err := q.UpsertDigest(ctx, store.UpsertDigestParams{
@@ -636,35 +649,68 @@ func (h *Hub) upsertDigest(ctx context.Context, q store.Querier, d Delivery, ev 
 	return err
 }
 
-// MarkRevertedInDigests suma una reversión a los resúmenes abiertos de la tarea (el land se contó como verde o pendiente).
-func (h *Hub) MarkRevertedInDigests(ctx context.Context, p store.Project, task, actor string) {
-	members, err := h.dir.Members(ctx, p)
-	if err != nil {
-		return
+// revert suma al resumen la reversión del land tx; false si ya la contaba.
+func (d *Digest) revert(tx uint64) bool {
+	if slices.Contains(d.RevertedTx, tx) {
+		return false
 	}
-	key := GroupKey(p.ID, task, actor)
-	for _, u := range members {
-		_ = h.atomically(ctx, func(ctx context.Context, q store.Querier) error {
+	d.RevertedTx = append(d.RevertedTx, tx)
+	d.Revertidos++
+	return true
+}
+
+// countReverted suma la reversión de un land de principal a los resúmenes abiertos de su tarea, de los mismos que los reciben
+// (miembros y observadores). El reparto del land hace lo propio si le toca después (upsertDigest).
+func (h *Hub) countReverted(ctx context.Context, ev Event) error {
+	var tx uint64
+	switch n := ev.Data["revierte"].(type) {
+	case uint64: // sin cola
+		tx = n
+	case float64: // leído de la fila
+		tx = uint64(n)
+	}
+	// Los resúmenes solo cuentan lands del principal.
+	if _, other := ev.Data["trunk"]; other || tx == 0 {
+		return nil
+	}
+	rec, err := h.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: ev.Project.ID, Tx: int64(tx)})
+	if isNoRows(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	who, err := h.who(ctx, Event{Project: ev.Project, Kind: KindLand})
+	if err != nil {
+		return err
+	}
+	pid, key := ev.Project.ID, GroupKey(ev.Project.ID, rec.Task, rec.Agent)
+	var failed []error
+	for _, u := range who.Members {
+		failed = append(failed, h.atomically(ctx, func(ctx context.Context, q store.Querier) error {
 			if h.pool != nil {
 				if err := q.LockNotices(ctx, u.String()); err != nil {
 					return err
 				}
 			}
 			old, err := q.GetOpenDigest(ctx, store.GetOpenDigestParams{UserID: u, GroupKey: key})
-			if err != nil {
+			if isNoRows(err) {
+				return nil
+			} else if err != nil {
 				return err
 			}
 			var cur Digest
 			_ = json.Unmarshal(old.Detail, &cur)
-			cur.Revertidos++
+			if !cur.revert(tx) {
+				return nil
+			}
 			raw, _ := json.Marshal(cur)
-			pid := p.ID
 			_, err = q.UpsertDigest(ctx, store.UpsertDigestParams{
 				UserID: u, ProjectID: &pid, EventID: old.EventID, GroupKey: key, Title: DigestTitle(cur), Body: old.Body, Href: old.Href, Tx: old.Tx, Detail: raw,
 			})
 			return err
-		})
+		}))
 	}
+	return errors.Join(failed...)
 }
 
 // DigestTitle es la frase del resumen: «12 lands de la tarea X».

@@ -29,12 +29,12 @@ func TestParaEmpezarPorEtiquetaYLenguaje(t *testing.T) {
 			t.Fatalf("abrir issue en %s: %d %.300s", project, w.Code, w.Body.String())
 		}
 	}
-	open("jig", "Corregir una tilde", humans)         // #1
-	open("jig", "Ya tiene responsable", humans)       // #2
-	open("jig", "La propuesta lo cierra", humans)     // #3
-	open("jig", "Renombrar una funcion", agents)      // #4
-	open("otro", "Documentar la bandera", humans)     // otro#1
-	open("sinlistar", "No sale en Explorar", humans)  // proyecto sin listar
+	open("jig", "Corregir una tilde", humans)     // #1
+	open("jig", "Ya tiene responsable", humans)   // #2
+	open("jig", "La propuesta lo cierra", humans) // #3
+	open("jig", "Renombrar una funcion", agents)  // #4
+	open("otro", "Documentar la bandera", humans) // otro#1
+	open("tercero", "Traducir un aviso", humans)
 	open("oculto", "Reservado de un privado", humans) // proyecto privado
 	if _, err := e.pool(t).Exec(ctx, `INSERT INTO issue_assignees (issue_id, name, kind, assigned_by) SELECT id, 'ana', 'person', 'ana' FROM issues WHERE title = 'Ya tiene responsable'`); err != nil {
 		t.Fatal(err)
@@ -44,9 +44,9 @@ func TestParaEmpezarPorEtiquetaYLenguaje(t *testing.T) {
 	}
 
 	anon := &env{h: e.h, q: e.q}
-	b := expect(t, anon.get(t, "/para-empezar"), 200, "Para empezar", "Para agentes", "Corregir una tilde", "Documentar la bandera",
+	b := expect(t, anon.get(t, "/para-empezar"), 200, "Para empezar", "Para agentes", "Corregir una tilde", "Documentar la bandera", "Traducir un aviso",
 		`href="/equipo/jig/issues/1"`, "equipo/jig", `href="/para-empezar?lenguaje=Go"`, `href="/para-empezar?lenguaje=Rust"`)
-	for _, hidden := range []string{"Ya tiene responsable", "La propuesta lo cierra", "Renombrar una funcion", "No sale en Explorar", "Reservado de un privado"} {
+	for _, hidden := range []string{"Ya tiene responsable", "La propuesta lo cierra", "Renombrar una funcion", "Reservado de un privado"} {
 		if strings.Contains(b, hidden) {
 			t.Errorf("no debería salir %q", hidden)
 		}

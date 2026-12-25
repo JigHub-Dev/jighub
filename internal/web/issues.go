@@ -246,7 +246,7 @@ func (s *Server) routesIssues(p *http.ServeMux) {
 	p.HandleFunc("GET "+b+"/csv", s.project(s.issueCSV(newWindowLimiter(vbase.CsvPerMinute, time.Minute)))) // issues_csv.go
 	p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectComment, s.issueCreate)))
 	p.HandleFunc("GET "+b+"/tablero", s.project(s.issueBoard))
-	p.HandleFunc("POST "+b+"/-/vista-previa", s.project(s.writer(authz.ProjectComment, s.issueFormPreview)))
+	p.HandleFunc("POST "+b+"/-/vista-previa", s.project(s.previewer(s.issueFormPreview)))
 	p.HandleFunc("GET /{org}/{proj}/preguntas", s.project(s.questionsPage)) // preguntas.go
 	p.HandleFunc("POST /{org}/{proj}/preguntas/{id}", s.project(s.writer(authz.ProjectComment, s.questionAnswer)))
 	p.HandleFunc("POST /{org}/{proj}/preguntas/{id}/borrar", s.project(s.writer(authz.ProjectSettings, s.questionErase)))
@@ -407,12 +407,12 @@ func (s *Server) wireIssues() {
 			slog.Warn("webhooks: no se pudo guardar el aviso de issue abierto", "proyecto", p.Slug, "issue", i.Number, "error", err)
 		}
 	}
-	s.issues.Notes = func(ctx context.Context, jigdProject string, tx uint64) string {
+	s.issues.Notes = func(ctx context.Context, jigdProject string, tx uint64) (string, error) {
 		show, err := s.jd.Show(ctx, jigdProject, tx) // sin guardar: aquí solo hay el nombre, que se puede volver a usar
 		if err != nil || show.AgentSays.Notes == nil {
-			return ""
+			return "", err
 		}
-		return show.AgentSays.Notes.Text
+		return show.AgentSays.Notes.Text, nil
 	}
 }
 
@@ -594,8 +594,8 @@ type newDraft struct {
 	Errors              map[string]string
 	Redo                bool
 	Labels              map[uuid.UUID]bool
-	Assignee, Milestone string
-	TypeName            string
+	Assignees           []string
+	Milestone, TypeName string
 	From                string             // el comentario del que parte (`?desde=`); Body trae su cita
 	Copy                *issues.CopySource // el issue que se copia (`?copia=`); Title y Body ya traen lo suyo
 	CopyOf              int
@@ -611,7 +611,7 @@ func (s *Server) newIssueVM(ctx context.Context, ref vbase.ProjectRef, u *store.
 	vm := vtrabajo.IssueNewVM{Page: pg, Perms: perms, Templates: cat.Templates, Blank: cat.BlankEnabled, Links: cat.Links, Base: ref.Base() + "/issues",
 		TemplatesFrom: cat.From,
 		Picked:        map[uuid.UUID]bool{}, Title: strings.TrimSpace(d.Title), Body: d.Body, TitleError: d.TitleError, Answers: d.Answers, Errors: d.Errors,
-		Assignee: d.Assignee, Milestone: d.Milestone, TypeName: d.TypeName, From: d.From, CopyOf: d.CopyOf, Contrib: s.contribLinks(ctx, ref, u),
+		Assignees: d.Assignees, Milestone: d.Milestone, TypeName: d.TypeName, From: d.From, CopyOf: d.CopyOf, Contrib: s.contribLinks(ctx, ref, u),
 		Welcome: s.welcomeFor(ctx, ref, u, "", "", false)}
 	if perms.Triage {
 		vm.Warnings = cat.Warnings
@@ -681,8 +681,8 @@ func (s *Server) newIssueVM(ctx context.Context, ref vbase.ProjectRef, u *store.
 		vm.People, _ = s.issues.Candidates(ctx, p)
 		if d.Redo {
 			vm.Picked = d.Labels
-		} else if names := s.issues.CurrentAssignees(ctx, *vm.Chosen).AssigneesAmong(vm.People); len(names) > 0 {
-			vm.Assignee = names[0]
+		} else {
+			vm.Assignees = s.issues.CurrentAssignees(ctx, *vm.Chosen).AssigneesAmong(vm.People)
 		}
 	}
 	// Al copiar, lo del original manda sobre lo de la plantilla.
@@ -696,7 +696,7 @@ func (s *Server) newIssueVM(ctx context.Context, ref vbase.ProjectRef, u *store.
 		if perms.Triage {
 			vm.TypeName = c.TypeName
 			if len(c.Assignees) > 0 {
-				vm.Assignee = c.Assignees[0]
+				vm.Assignees = c.Assignees
 			}
 		}
 	}
@@ -788,7 +788,7 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 	in := issues.CreateInput{Title: r.FormValue("titulo"), Body: r.FormValue("body"), Kind: r.FormValue("tipo")}
 	p := convProject(ref)
 	draft := newDraft{Slug: vbase.FirstNonEmpty(slug, "-"), Title: in.Title, Body: in.Body, Labels: map[uuid.UUID]bool{},
-		Assignee: r.FormValue("asignado"), Milestone: r.FormValue("hito"), TypeName: r.FormValue("tipo_issue")}
+		Assignees: r.Form["asignado"], Milestone: r.FormValue("hito"), TypeName: r.FormValue("tipo_issue")}
 	// Con formulario, la descripción se compone de las respuestas; si algo no vale, vuelve la misma página con lo escrito.
 	if tpl != nil && tpl.Form {
 		draft.Answers = postedAnswers(*tpl, r.Form)
@@ -1292,6 +1292,11 @@ func (s *Server) issueComment(w http.ResponseWriter, r *http.Request, ref vbase.
 	if body == "" && (action == "cerrar" || action == "reabrir") {
 		// Cerrar o reabrir sin comentario es válido.
 	} else {
+		// Si otro ya lo cerró o lo reabrió, el comentario que acompañaba a la acción no se publica suelto.
+		if (perms.Triage || isAuthor(i, &u)) && (action == "cerrar" && !i.Open() || action == "reabrir" && i.Open()) {
+			s.fail(w, r, http.StatusConflict, "No se guardó", flashTexts[issueFlash(issues.ErrState)][1]+" Lo que escribiste no se envió.")
+			return
+		}
 		if action == "cerrar" && (perms.Triage || isAuthor(i, &u)) && closeReason(r) == issues.Duplicate {
 			// Antes de guardar el comentario: el aviso dice que no se envió, y tiene que ser verdad.
 			if err := s.issues.CheckDuplicate(ctx, convProject(ref), i.Number, dupOf(r)); err != nil {
@@ -1328,6 +1333,8 @@ func (s *Server) issueComment(w http.ResponseWriter, r *http.Request, ref vbase.
 		}
 	} else if (perms.Triage || isAuthor(i, &u)) && action == "reabrir" {
 		err = s.reopenIssue(ctx, ref, u, i, body != "")
+	} else if action == "cerrar" || action == "reabrir" {
+		err = issues.ErrNotAuthor // el comentario queda; la acción pedida no se aplicó y se dice
 	}
 	s.issueBack(w, r, ref, i, err, code, "conversacion")
 }
@@ -1987,12 +1994,14 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	} else {
 		openQ := q
 		openQ.State = "open"
-		open, err := s.issues.All(ctx, p, openQ, 300)
+		open, err := s.issues.All(ctx, p, openQ, 301) // uno de más: así se sabe si queda algo sin mostrar
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", err.Error())
 			return
 		}
-		vm.Capped = len(open) == 300
+		if vm.Capped = len(open) > 300; vm.Capped {
+			open = open[:300]
+		}
 		byName := map[string]string{}
 		for _, l := range all {
 			if g, rest, ok := strings.Cut(l.Name, ":"); ok && g == vm.Group {
@@ -2070,7 +2079,7 @@ func (s *Server) issueMove(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		}
 		status, msg := http.StatusUnprocessableEntity, err.Error()
 		if !isMoveRefusal(err) {
-			status, msg = http.StatusInternalServerError, ownFault(ctx, "Es un fallo nuestro. La tarjeta volvió a su sitio; inténtalo otra vez.", err)
+			status, msg = http.StatusInternalServerError, ownFault(ctx, "Es un fallo nuestro. Recarga para ver dónde quedó la tarjeta e inténtalo otra vez.", err)
 		}
 		s.writeJSON(w, status, map[string]string{"error": msg})
 		return
@@ -2087,7 +2096,8 @@ func isMoveRefusal(err error) bool {
 	return errors.Is(err, issues.ErrStatus) || errors.Is(err, labels.ErrNotFound) || issueFlash(err) != issueFlash(errors.New("?"))
 }
 
-// moveLabel pone la etiqueta del grupo elegida y quita las otras del mismo grupo (col vacío: las quita todas).
+// moveLabel pone la etiqueta del grupo elegida y quita las otras del mismo grupo (col vacío: las quita todas). Pone antes de
+// quitar: si algo falla a medias, la tarjeta no se queda sin grupo.
 func (s *Server) moveLabel(ctx context.Context, ref vbase.ProjectRef, i issues.Issue, actor conv.Actor, group, col string) error {
 	p := convProject(ref)
 	cur, err := s.issues.Load(ctx, p, i.Number)
@@ -2101,16 +2111,16 @@ func (s *Server) moveLabel(ctx context.Context, ref vbase.ProjectRef, i issues.I
 			return labels.ErrNotFound
 		}
 	}
+	if col != "" {
+		if _, err := s.labels.Apply(ctx, sub, want, actor); err != nil {
+			return err
+		}
+	}
 	for _, l := range cur.Labels {
 		if g, _, ok := strings.Cut(l.Name, ":"); ok && g == group && l.ID != want {
 			if _, err := s.labels.Remove(ctx, sub, l.ID, actor); err != nil {
 				return err
 			}
-		}
-	}
-	if col != "" {
-		if _, err := s.labels.Apply(ctx, sub, want, actor); err != nil {
-			return err
 		}
 	}
 	return nil

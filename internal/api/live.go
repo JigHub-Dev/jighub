@@ -25,6 +25,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/webhooks"
 )
 
@@ -692,7 +693,7 @@ func (a *API) approvals(w http.ResponseWriter, r *http.Request, c caller) {
 		if state != "" && x.State != state {
 			continue
 		}
-		j := approvalJSON{Trunk: h.Trunk, ID: x.ID, State: x.State, Agent: x.Agent, Task: x.Task, Motive: x.Motive, Zones: append([]string{}, x.Zones()...), Why: append([]string{}, x.Why()...),
+		j := approvalJSON{Trunk: h.Trunk, ID: x.ID, State: x.State, Agent: x.Agent, Task: tapado.Texto(x.Task), Motive: tapado.Texto(x.Motive), Zones: append([]string{}, x.Zones()...), Why: append([]string{}, x.Why()...),
 			BaseTx: x.BaseTx, FilesTotal: x.FilesTotal, Paths: []approvalPathJSON{}, Tx: x.Tx, CreatedAt: time.UnixMilli(x.CreatedMs).UTC()}
 		for _, pa := range x.Paths {
 			j.Paths = append(j.Paths, approvalPathJSON{Path: pa.Path, Op: pa.Op, SecretLike: pa.SecretLike})

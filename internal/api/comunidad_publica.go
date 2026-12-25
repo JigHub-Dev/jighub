@@ -708,7 +708,7 @@ func (a *API) followOrg(follow bool) handler {
 		}
 		var err error
 		if follow {
-			err = com.FollowOrg(ctx, u, org.ID)
+			err = com.FollowOrgAnnouncing(ctx, u, org.ID, notices)
 		} else {
 			err = com.UnfollowOrg(ctx, u.ID, org.ID)
 		}
@@ -718,12 +718,6 @@ func (a *API) followOrg(follow bool) handler {
 		}
 		out := followJSON{Kind: "org", Handle: org.Slug, Following: follow}
 		if follow {
-			if notices != nil {
-				if err := com.SetOrgAnnouncements(ctx, u.ID, org.ID, *notices); err != nil {
-					a.failCommunity(w, err)
-					return
-				}
-			}
 			on, err := com.OrgAnnouncements(ctx, u.ID, org.ID)
 			if err != nil {
 				a.failCommunity(w, err)
@@ -770,7 +764,7 @@ func (a *API) exploreProjects(w http.ResponseWriter, r *http.Request, c caller) 
 	if !good {
 		return
 	}
-	cards, err := com.ListedCards(r.Context(), pg.Data)
+	cards, err := com.PublicCards(r.Context(), pg.Data)
 	if err != nil {
 		a.failCommunity(w, err)
 		return

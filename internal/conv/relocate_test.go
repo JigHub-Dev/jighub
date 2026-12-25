@@ -7,9 +7,9 @@ import (
 )
 
 func TestRelocateSigueLaLineaEntreVersiones(t *testing.T) {
-	lines, ok := conv.ContextFromDiff("@@ -0,0 +1,3 @@\n+uno\n+dos\n+tres\n", "new", 3, 3)
-	if !ok {
-		t.Fatal("sin contexto")
+	lines, err := conv.RangeFromDiff("@@ -0,0 +1,3 @@\n+uno\n+dos\n+tres\n", "new", 0, 3, 3)
+	if err != nil {
+		t.Fatal("sin contexto", err)
 	}
 	a := &conv.CommentAnchor{Side: "new", Line: 3, Ctx: lines}
 	for _, c := range []struct {

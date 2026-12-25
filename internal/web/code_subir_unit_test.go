@@ -43,12 +43,12 @@ func TestSubirRutasInvalidas(t *testing.T) {
 
 func TestSubirSecretos(t *testing.T) {
 	for _, p := range []string{".env", "a/.env.local", "id_rsa", "k/servidor.pem", "c.key", "credentials.json"} {
-		if !reglaclaves.Today().AsksName(p) {
+		if !reglaclaves.Full().AsksName(p) {
 			t.Errorf("%q no se marcó", p)
 		}
 	}
 	for _, p := range []string{"env.go", "README.md", "monkey.go", "keys.ts"} {
-		if reglaclaves.Today().AsksName(p) {
+		if reglaclaves.Full().AsksName(p) {
 			t.Errorf("%q se marcó", p)
 		}
 	}

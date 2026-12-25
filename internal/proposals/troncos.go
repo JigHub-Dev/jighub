@@ -598,19 +598,26 @@ func (s *Service) closeLeftOpen(ctx context.Context, p store.Project) {
 		return
 	}
 	s.short.leftOpen.Store(p.ID, now)
-	rows, err := s.q.ListRetiredProposalTrunks(ctx, p.ID)
-	if err != nil || len(rows) == 0 {
-		return
-	}
 	res, err := s.jig.Trunks(ctx, p.JigdProject)
 	if err != nil {
 		slog.Debug("propuestas: no se pudieron leer los troncos sin cerrar", "proyecto", p.Slug, "error", err)
 		return
 	}
-	for _, r := range rows {
-		if t, ok := res.Find(r.Name); ok && !t.IsClosed() {
-			s.closeByJighub(ctx, p, jigd.TrunkCloseInput{Name: r.Name, Reason: r.CloseReason})
+	var open []string
+	for _, t := range res.Trunks {
+		if !t.IsClosed() && t.Name != jigd.Principal {
+			open = append(open, t.Name)
 		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	rows, err := s.q.ListRetiredProposalTrunks(ctx, store.ListRetiredProposalTrunksParams{ProjectID: p.ID, Names: open})
+	if err != nil {
+		return
+	}
+	for _, r := range rows {
+		s.closeByJighub(ctx, p, jigd.TrunkCloseInput{Name: r.Name, Reason: r.CloseReason})
 	}
 }
 

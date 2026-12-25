@@ -317,7 +317,7 @@ func TestUnirCuandoPaseWebBloqueadaNoLaPide(t *testing.T) {
 	a := newAutoWeb(t)
 	a.propose("pia")
 	diego := mustUser(t, a.env, "diego")
-	if err := a.q.BlockProjectUser(context.Background(), store.BlockProjectUserParams{ProjectID: a.p.ID, UserID: diego.ID, Reason: "spam"}); err != nil {
+	if err := a.q.SanctionBlock(context.Background(), store.SanctionBlockParams{ProjectID: a.p.ID, UserID: diego.ID, Reason: "spam"}); err != nil {
 		t.Fatal(err)
 	}
 	if w := a.ask("diego"); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "bloqueada") || a.asked() {
@@ -403,7 +403,7 @@ func TestUnirCuandoPaseWebPierdeElPermisoAntesDelVerde(t *testing.T) {
 			}
 		},
 		"le bloquean en el proyecto": func(a *autoWeb, u store.User) {
-			if err := a.q.BlockProjectUser(ctx, store.BlockProjectUserParams{ProjectID: a.p.ID, UserID: u.ID, Reason: "spam"}); err != nil {
+			if err := a.q.SanctionBlock(ctx, store.SanctionBlockParams{ProjectID: a.p.ID, UserID: u.ID, Reason: "spam"}); err != nil {
 				a.t.Fatal(err)
 			}
 		},

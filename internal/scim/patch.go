@@ -414,6 +414,9 @@ func setGroupAttr(in *accounts.ScimGroupInput, op, path string, raw json.RawMess
 			in.Add = append(without(in.Add, ids), ids...)
 			in.Remove = without(in.Remove, ids)
 		case "replace":
+			if isNull(raw) { // para vaciar el grupo está [] (o el remove sin filtro): un replace sin value no dice nada
+				return badValue("Un replace de members necesita value: la lista nueva, o [] para dejar el grupo vacío.")
+			}
 			ids, rejected, err := memberIDs(raw)
 			if err != nil {
 				return err

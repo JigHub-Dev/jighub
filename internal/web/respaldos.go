@@ -220,6 +220,14 @@ func (s *Server) adminAskBackup(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	}
+	// El formulario puede ser de antes: se mira otra vez, como en la API.
+	if vm := readBackups(status, request, time.Now()); !vm.Known {
+		s.notFound(w, r)
+		return
+	} else if !vm.CanAsk {
+		s.finish(w, r, "/admin/respaldos", errString("Ya hay un respaldo en marcha."), "")
+		return
+	}
 	err := s.accounts.AdminRequestBackup(r.Context(), c, func() error { return askBackup(request) })
 	if err != nil && accounts.KindOf(err) != accounts.KindForbidden {
 		slog.ErrorContext(r.Context(), "administración: no se pudo pedir el respaldo", "error", err)

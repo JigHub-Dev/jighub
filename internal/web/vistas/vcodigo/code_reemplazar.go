@@ -56,6 +56,8 @@ type ReplaceVM struct {
 	Problems   []escritura.Problem
 	Secrets    []string // parecen guardar secretos: cada uno se confirma
 	Allowed    []string // los ya confirmados
+	Clobber    []string // quitan casi todo lo que había: cada uno se confirma
+	Replace    []string // los ya confirmados
 	Zone       *vbase.ZoneNote
 	ZoneUnsure string
 }

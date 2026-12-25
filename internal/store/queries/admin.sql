@@ -31,9 +31,6 @@ WHERE u.deleted_at IS NULL
 ORDER BY u.handle
 LIMIT @lim::int OFFSET @off::int;
 
--- name: AdminDeleteSessionsOfUser :execrows
-DELETE FROM sessions WHERE user_id = $1;
-
 -- Bloquea a los administradores activos mientras se decide si se puede quitar a uno (evita que dos cambios a la vez dejen la instalación sin ninguno).
 -- name: LockActiveInstanceAdmins :many
 SELECT id FROM users WHERE is_instance_admin AND disabled_at IS NULL ORDER BY id FOR UPDATE;

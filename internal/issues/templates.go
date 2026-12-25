@@ -292,15 +292,6 @@ func fileExt(name string) string {
 	return ""
 }
 
-// buildCatalog arma el catálogo con los archivos ya leídos (ruta -> contenido); `paths` fija el orden.
-func buildCatalog(paths []string, files map[string][]byte) Catalog {
-	build := newCatalogBuilder()
-	for _, path := range paths {
-		build.add(path, files[path])
-	}
-	return build.catalog()
-}
-
 type catalogBuilder struct {
 	cat  Catalog
 	seen map[string]string // nombre de plantilla -> archivo que lo usa
@@ -407,6 +398,19 @@ func ParseTemplate(slug, src string) (out Template) {
 	return parseTemplateHere(slug, src)
 }
 
+// headList lee una lista de la cabecera, separada por comas y con o sin corchetes: «bug, urgente» o «[bug, urgente]».
+func headList(v string) (out []string) {
+	if in, ok := strings.CutPrefix(v, "["); ok {
+		v = strings.TrimSuffix(in, "]")
+	}
+	for _, x := range strings.Split(v, ",") {
+		if x = strings.TrimSpace(strings.Trim(strings.TrimSpace(x), `"'`)); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 func parseTemplateHere(slug, src string) Template {
 	t := Template{Slug: slug, Name: slug, Kind: "issue"}
 	src = strings.ReplaceAll(src, "\r\n", "\n")
@@ -435,11 +439,9 @@ func parseTemplateHere(slug, src string) Template {
 						t.Kind = strings.ToLower(v)
 					}
 				case "labels", "etiquetas":
-					for _, l := range strings.Split(v, ",") {
-						if l = strings.TrimSpace(strings.Trim(strings.TrimSpace(l), `"'`)); l != "" {
-							t.Labels = append(t.Labels, l)
-						}
-					}
+					t.Labels = append(t.Labels, headList(v)...)
+				case "assignees", "asignados", "responsables":
+					t.Assignees = append(t.Assignees, headList(v)...)
 				}
 			}
 			src = body

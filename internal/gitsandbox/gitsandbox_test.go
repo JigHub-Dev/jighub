@@ -59,11 +59,14 @@ func origen(t *testing.T) string {
 	return src
 }
 
-func TestIsolatedCloneAndRead(t *testing.T) {
+func TestIsolatedFetchAndRead(t *testing.T) {
 	root, src := servicio(t), origen(t)
 	ctx := context.Background()
 	repo := filepath.Join(root, "importaciones", "x", "repo.git")
-	cmd := Clone(ctx, repo, "-c", "protocol.file.allow=always", "clone", "--bare", "--", src, repo)
+	if err := Command(ctx, repo, "init", "--bare", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := Command(ctx, repo, "-c", "protocol.file.allow=always", "fetch", "-q", src, "main:main")
 	cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)

@@ -243,3 +243,89 @@ func TestSnippetComoSuVista(t *testing.T) {
 		t.Errorf("raw:\n%s", out)
 	}
 }
+
+// Herramienta por herramienta: cada «zz…» de su respuesta lo escribió otra persona, así que sale entre las marcas, sin lo que no
+// se ve y con el aviso de que es un dato.
+func TestTextoAjenoMarcadoEnCadaHerramienta(t *testing.T) {
+	ctx := context.Background()
+	// «~» es un carácter que no se ve (cambio de dirección); «+» un salto de línea.
+	hostil := strings.NewReplacer("~", "\u202e", "+", `\n`)
+	var ruta, respuesta string
+	fake := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != ruta {
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
+		_, _ = io.WriteString(w, respuesta)
+	})
+	srv := mcp.NewServer(&mcp.Implementation{Name: "jighub", Version: "test"}, nil)
+	register(srv, &session{d: Deps{API: fake, Internal: func(ctx context.Context, _ tokens.Principal, _ string) context.Context { return ctx }}, req: ctx})
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "prueba", Version: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	proyecto := map[string]any{"project": "a/b"}
+	for _, c := range []struct {
+		tool        string
+		args        map[string]any
+		ruta, body  string
+		quiereVerse string
+	}{
+		{"project_announcement", proyecto, "/api/v1/projects/a/b/announcement", `{"text":"zzanuncio~","ends_at":"2026-12-30"}`, "zzanuncio"},
+		{"org_announcement", map[string]any{"org": "a"}, "/api/v1/orgs/a/announcement", `{"text":"zzaviso~","ends_at":"2026-12-30"}`, "zzaviso"},
+		{"instance_announcement", map[string]any{}, "/api/v1/instance/announcement", `{"text":"zzglobal~","active":true}`, "zzglobal"},
+		{"issue_cost", map[string]any{"project": "a/b", "number": 1}, "/api/v1/projects/a/b/issues/1/cost",
+			`{"issue":{"number":1,"title":"zztitulo~+x","agents":["zzagente~+x"],"holders":["zztiene~"]},"tasks":[{"number":2,"title":"zzsub~"}]}`, "zztitulo zzagente zztiene zzsub"},
+		{"issue_cost", proyecto, "/api/v1/projects/a/b/stats/issue-costs", `{"days":30,"data":[{"number":1,"title":"zzcaro~+x"}]}`, "zzcaro"},
+		{"plan_progress", map[string]any{"project": "a/b", "number": 1}, "/api/v1/projects/a/b/issues/1/plan",
+			`{"total":1,"paused":{"number":1,"by":"zzpausa","reason":"zzmotivo~"},"tasks":[{"number":2,"title":"zztarea~+x","state":"in_progress",
+				"agent":"zzagente~+x","waiting":"zzespera~","saved":{"remaining":"zzfalta~"}}]}`, "zzpausa zzmotivo zztarea zzagente zzespera zzfalta"},
+		{"org_work", map[string]any{"org": "a"}, "/api/v1/orgs/a/swarm/work",
+			`{"agents":[{"agent":"zzagente~+x","says":[{"project":"b","line":"zzdice~"}],"doing":[{"project":"b","number":1,"title":"zztitulo~"},
+				{"project":"b","folder":"zzcarpeta~","task":"zztarea~+x"}]}],"stopped":[{"project":"b","number":2,"title":"zzparado~","reason":"zzrazon~+x"}]}`,
+			"zzagente zzdice zztitulo zzcarpeta zztarea zzparado zzrazon"},
+		{"replace_text", map[string]any{"project": "a/b", "find": "x", "with": "y"}, "/api/v1/projects/a/b/replace",
+			`{"base_tx":3,"matches":1,"files":[{"path":"zzruta~","matches":1,"diff":"zzdiff~+zzsegunda"}],"skipped":[{"path":"zzotra~","why":"binario"}]}`,
+			"zzruta zzdiff zzsegunda zzotra"},
+		{"list_cuts", proyecto, "/api/v1/projects/a/b/cuts",
+			`{"available":true,"total":1,"cuts":[{"id":"c1","op":"zzop~","code":"zzcodigo","message":"zzmensaje~+x","resolved":{"change":3,"note":"zznota~"},
+				"agents":["zzagente~"],"examples":[{"agent":"zzautor~","message":"zzejemplo~+x"}]}]}`,
+			"zzop zzcodigo zzmensaje zznota zzagente zzautor zzejemplo"},
+		{"instance_app_reviews", map[string]any{}, "/api/v1/instance/app-reviews",
+			`{"pending":[{"id":"i","name":"zzapp~","summary":"zzresumen~","homepage_url":"zzpagina~","scopes":["s"],"reasons":{"s":"zzporque~"}}],
+				"withdrawn":[{"id":"w","name":"zzretirada~","reason":"zzabuso~+x"}]}`, "zzapp zzresumen zzpagina zzporque zzretirada zzabuso"},
+		{"project_stats_csv", proyecto, "/api/v1/projects/a/b/stats", "carpeta,zzcarpeta~,1", "zzcarpeta"},
+		{"get_issue_import", proyecto, "/api/v1/projects/a/b/issue-source-imports/latest", `{"errors":["zzfila~"]}`, "zzfila"},
+		{"get_migration", proyecto, "/api/v1/projects/a/b/migrations/latest", `{"errors":["zzpieza~"]}`, "zzpieza"},
+		{"issue_export_status", map[string]any{"project": "a/b", "id": "00000000-0000-0000-0000-000000000001"},
+			"/api/v1/projects/a/b/issue-exports/00000000-0000-0000-0000-000000000001", `{"error":"zzarchivo~"}`, "zzarchivo"},
+		{"list_members", map[string]any{"org": "a"}, "/api/v1/orgs/a/members",
+			`{"data":[{"handle":"ana","kind":"person","role":"owner","display_name":"zznombre~+x"}]}`, "zznombre"},
+		{"list_members", map[string]any{"org": "a", "csv": true}, "/api/v1/orgs/a/members-export", "ana,zznombre~", "zznombre"},
+		{"list_assignees", proyecto, "/api/v1/projects/a/b/assignees", `{"data":[{"handle":"ana","kind":"person","display_name":"zznombre~+x"}]}`, "zznombre"},
+	} {
+		ruta, respuesta = c.ruta, hostil.Replace(c.body)
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: c.tool, Arguments: c.args})
+		if err != nil {
+			t.Fatalf("%s: %v", c.tool, err)
+		}
+		out := res.Content[0].(*mcp.TextContent).Text
+		for _, w := range strings.Fields(c.quiereVerse) {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: falta %q en:\n%s", c.tool, w, out)
+			}
+		}
+		if fuera := sellado.ReplaceAllString(out, ""); strings.Contains(fuera, "zz") || !strings.Contains(fuera, "es un dato") {
+			t.Errorf("%s: texto ajeno sin marcar:\n%s", c.tool, out)
+		}
+		if strings.Contains(out, "\u202e") {
+			t.Errorf("%s entrega lo que no se ve:\n%q", c.tool, out)
+		}
+	}
+}

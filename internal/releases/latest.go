@@ -98,6 +98,29 @@ func (s *Service) Latest(ctx context.Context, projectID uuid.UUID) (*Release, er
 	return &rel, nil
 }
 
+// latestRefusal dice por qué rel no admite que se le ponga (on) o se le quite la marca de «la última».
+func latestRefusal(rel Release, on bool) error {
+	if rel.Draft || (on && rel.Prerelease) {
+		return fail("Solo una versión publicada que no sea preliminar se marca como la última.")
+	}
+	if on && !rel.Withdrawn.IsZero() {
+		return fail("«%s» está retirada: no se marca como la última.", rel.Tag)
+	}
+	return nil
+}
+
+// CheckLatest mira, antes de editar una versión, si SetLatest la va a admitir después; pre es como quedará si la edición la cambia.
+func (s *Service) CheckLatest(ctx context.Context, p store.Project, tag string, on bool, pre *bool) error {
+	rel, err := s.Get(ctx, p.ID, tag)
+	if err != nil {
+		return err
+	}
+	if pre != nil {
+		rel.Prerelease = *pre
+	}
+	return latestRefusal(rel, on)
+}
+
 // SetLatest marca una versión publicada como «la última», o le quita la marca. Quien llama ya comprobó que puede hacer land; con
 // un nombre protegido hace falta además poder mantenerlo.
 func (s *Service) SetLatest(ctx context.Context, p store.Project, who trunks.Actor, tag string, on bool) (Release, error) {
@@ -106,11 +129,8 @@ func (s *Service) SetLatest(ctx context.Context, p store.Project, who trunks.Act
 	if err != nil {
 		return Release{}, err
 	}
-	if rel.Draft || (on && rel.Prerelease) {
-		return Release{}, fail("Solo una versión publicada que no sea preliminar se marca como la última.")
-	}
-	if on && !rel.Withdrawn.IsZero() {
-		return Release{}, fail("«%s» está retirada: no se marca como la última.", tag)
+	if err := latestRefusal(rel, on); err != nil {
+		return Release{}, err
 	}
 	if err := s.guardPublished(ctx, p, who, rel); err != nil {
 		return Release{}, err

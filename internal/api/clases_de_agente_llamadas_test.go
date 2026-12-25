@@ -413,7 +413,7 @@ var llamadasDeAgente = map[string]func(m *mundo){
 		m.llama(m.bot, "PUT", proy+"/watch", `{"level":"todo"}`, 403)
 	},
 	"DELETE /api/v1/collections/{slug}": func(m *mundo) {
-		if _, err := m.pool.Exec(context.Background(), `UPDATE projects SET visibility = 'public', listed = true WHERE id = $1`, m.pub.ID); err != nil {
+		if _, err := m.pool.Exec(context.Background(), `UPDATE projects SET visibility = 'public' WHERE id = $1`, m.pub.ID); err != nil {
 			m.t.Fatal(err)
 		}
 		m.llama(m.ana, "POST", "/api/v1/collections", `{"org":"acme","title":"Herramientas","slug":"herramientas","projects":["acme/abierto"]}`, 0)

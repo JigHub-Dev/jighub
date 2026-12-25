@@ -656,25 +656,30 @@ func (s *Service) MoveCategory(ctx context.Context, projectID uuid.UUID, slug st
 // ArchiveCategory archiva o restaura una categoría. Una archivada no admite discusiones nuevas; las que tiene se siguen viendo.
 // Siempre queda al menos una activa.
 func (s *Service) ArchiveCategory(ctx context.Context, projectID uuid.UUID, slug string, archived bool) error {
-	cs, err := s.Categories(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	if _, ok := findCategory(cs, slug); !ok {
-		return ErrNotFound
-	}
-	if archived {
-		active := 0
-		for _, c := range cs {
-			if !c.Archived && c.Slug != slug {
-				active++
+	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		if err := q.LockDiscussionNumbers(ctx, projectID.String()); err != nil { // dos archivados a la vez no se cuentan mal
+			return err
+		}
+		cs, err := (&Service{q: q}).Categories(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if _, ok := findCategory(cs, slug); !ok {
+			return ErrNotFound
+		}
+		if archived {
+			active := 0
+			for _, c := range cs {
+				if !c.Archived && c.Slug != slug {
+					active++
+				}
+			}
+			if active == 0 {
+				return userError("tiene que quedar al menos una categoría activa")
 			}
 		}
-		if active == 0 {
-			return userError("tiene que quedar al menos una categoría activa")
-		}
-	}
-	return s.q.SetDiscussionCategoryArchived(ctx, store.SetDiscussionCategoryArchivedParams{ProjectID: projectID, Slug: slug, Archived: archived})
+		return q.SetDiscussionCategoryArchived(ctx, store.SetDiscussionCategoryArchivedParams{ProjectID: projectID, Slug: slug, Archived: archived})
+	})
 }
 
 // DeleteCategory borra una categoría que no es de origen y no tiene discusiones. Las de origen y las que tienen discusiones se

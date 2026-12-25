@@ -52,6 +52,9 @@ func (p Policy) SwitchedOff() bool {
 	return p.ProposalsWho == WhoClosed && !p.DiscussionsNonMembers && !p.CommentsNonMembers
 }
 
+// OutsideDiscussions dice si quien no es del proyecto puede abrir discusiones: apagar los comentarios también las cierra.
+func (p Policy) OutsideDiscussions() bool { return p.DiscussionsNonMembers && p.CommentsNonMembers }
+
 // OffPolicy es lo que hace el botón de apagar: nada de fuera hasta que quien mantiene lo vuelva a abrir.
 func OffPolicy() Policy {
 	return Policy{ProposalsWho: WhoClosed, RequiresAcceptedIssue: false, DiscussionsNonMembers: false, CommentsNonMembers: false}
@@ -128,7 +131,7 @@ func (s *Service) checkPolicy(ctx context.Context, p store.Project, u store.User
 			return gateErr(CodeParticipationClosed, "Este proyecto solo recibe propuestas de personas por ahora. Una persona puede hacerla en tu lugar.")
 		}
 	case ActDiscussion:
-		if !pol.DiscussionsNonMembers {
+		if !pol.OutsideDiscussions() {
 			return gateErr(CodeParticipationClosed, "Las discusiones de este proyecto están abiertas solo a quien es del proyecto por ahora.")
 		}
 	case ActComment:

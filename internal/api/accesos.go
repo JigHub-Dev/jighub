@@ -77,7 +77,12 @@ func (a *API) instanceAccounts(w http.ResponseWriter, r *http.Request, c caller)
 		fail(w, http.StatusInternalServerError, "internal", "No se pudo leer la lista de accesos.")
 		return
 	}
-	seen, err := a.d.Q.ListClientVersions(r.Context())
+	rows := list[:min(len(list), instanceAccountRows)]
+	handles := make([]string, len(rows))
+	for i, x := range rows {
+		handles[i] = x.Usuario
+	}
+	seen, err := a.d.Q.ListClientVersions(r.Context(), handles)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "internal", "No se pudo leer la lista de accesos.")
 		return
@@ -87,7 +92,7 @@ func (a *API) instanceAccounts(w http.ResponseWriter, r *http.Request, c caller)
 		clients[v.Handle] = append(clients[v.Handle], instanceClientJSON{Client: v.Client, Version: v.Version, SeenAt: v.SeenAt.Time.UTC()})
 	}
 	out := instanceAccountsJSON{Accounts: []instanceAccountJSON{}, Total: len(list), Truncated: len(list) > instanceAccountRows}
-	for _, x := range list[:min(len(list), instanceAccountRows)] {
+	for _, x := range rows {
 		out.Accounts = append(out.Accounts, instanceAccountJSON{Handle: x.Usuario, Kind: x.Tipo, Admin: x.Administra, Disabled: x.Desactivada,
 			TOTP: x.Totp, Passkeys: x.Passkeys, Identities: x.Entradas, Sessions: x.Sesiones, Tokens: x.Keys, LastActive: x.Actividad,
 			Clients: clients[x.Usuario]})

@@ -18,7 +18,3 @@ INSERT INTO labels (org_id, project_id, name, color, description) VALUES ($1, $2
 ON CONFLICT (project_id, lower(name)) WHERE project_id IS NOT NULL
 DO UPDATE SET name = EXCLUDED.name, color = EXCLUDED.color, description = EXCLUDED.description
 RETURNING *;
-
--- name: RecolorProjectLabel :exec
-UPDATE labels SET color = sqlc.arg(color), description = sqlc.arg(description)
-WHERE project_id = sqlc.arg(project_id)::uuid AND lower(name) = lower(sqlc.arg(name)::text);

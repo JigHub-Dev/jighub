@@ -1,7 +1,7 @@
 package community
 
 // Proyectos que piden ayuda (ofrecimientos.go: la marca la pone quien mantiene) juntos en un sitio, para quien busca dónde
-// ofrecerse. De fábrica, los públicos y listados; quien mira puede sumar lo que ya puede leer.
+// ofrecerse. De fábrica, los públicos; quien mira puede sumar lo que ya puede leer.
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 // AskingQuery es lo que pide la lista.
 type AskingQuery struct {
 	Language string // un lenguaje de project_facets; vacío no filtra
-	// Readable: además de los públicos y listados, estos, que quien llama ya comprobó que se pueden leer.
+	// Readable: además de los públicos, estos, que quien llama ya comprobó que se pueden leer.
 	Readable []uuid.UUID
 	Viewer   *uuid.UUID // raíz de quien mira (Root); nil sin cuenta
 	Limit    int
@@ -46,7 +46,7 @@ func (s *Service) AskingForHelp(ctx context.Context, q AskingQuery) ([]AskingPro
 		JOIN projects p ON p.id = h.project_id
 		JOIN organizations o ON o.id = p.org_id
 		LEFT JOIN project_facets f ON f.project_id = p.id
-		WHERE ((`+listedProject+`) OR p.id = ANY($2))
+		WHERE ((`+publicProject+`) OR p.id = ANY($2))
 		  AND p.quarantined_at IS NULL AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM project_blocks b WHERE b.project_id = p.id AND b.user_id = $1 AND (b.expires_at IS NULL OR b.expires_at > now()))
 		  AND NOT EXISTS (SELECT 1 FROM org_blocks ob WHERE ob.org_id = p.org_id AND ob.user_id = $1)

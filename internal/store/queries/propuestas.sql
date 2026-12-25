@@ -283,6 +283,10 @@ FROM proposals p WHERE p.project_id = $1 AND p.state = 'open' ORDER BY p.number;
 -- name: SetProposalStaleNoticed :exec
 UPDATE proposals SET stale_noticed_at = $3 WHERE project_id = $1 AND number = $2 AND state = 'open';
 
+-- name: ResetProposalStaleNotices :exec
+-- Al desarchivar: un aviso de antes no cuenta, el plazo de cierre no corrió mientras era de solo lectura.
+UPDATE proposals SET stale_noticed_at = NULL WHERE project_id = $1 AND state = 'open' AND stale_noticed_at IS NOT NULL;
+
 -- name: ListInstanceAdminHandles :many
 -- A quién pedir lo que solo arregla quien administra la instalación.
 SELECT handle FROM users WHERE is_instance_admin AND disabled_at IS NULL ORDER BY handle LIMIT 5;

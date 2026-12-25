@@ -70,6 +70,8 @@ type Issue struct {
 	Reactions Reactions
 	// Skipped marca lo que no se importa: un pull request de GitHub, un issue confidencial de GitLab.
 	Skipped bool
+	// over dice que alguna de sus listas (etiquetas, asignados, adjuntos) pasaba de maxNested.
+	over bool
 	// rel es lo que el listado dice para pedir sus relaciones (relaciones.go).
 	rel linkHint
 	// csv es la fila de un archivo CSV (csv.go); nil en los demás orígenes.
@@ -84,6 +86,8 @@ type Comment struct {
 	Author    string
 	CreatedAt time.Time
 	Reactions Reactions
+	// over dice que sus adjuntos pasaban de maxNested.
+	over bool
 }
 
 // Provider es un origen del que se importa. Es de una importación: guarda su token y lo último que supo del límite.

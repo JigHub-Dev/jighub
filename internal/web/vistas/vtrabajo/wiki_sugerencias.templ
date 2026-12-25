@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"cmp"
 	"strconv"
 
 	"jighub/internal/web/ui"
@@ -24,10 +25,12 @@ func wikiSuggestionName(v wiki.Suggestion) string {
 	switch {
 	case v.Withheld:
 		return "Sugerencia sobre una página que ya no está a la vista"
+	case v.New && v.Title == "":
+		return "Página nueva (texto borrado)"
 	case v.New:
 		return "Página nueva: " + v.Title
 	}
-	return "Cambio en " + v.Title
+	return "Cambio en " + cmp.Or(v.Title, v.PageTitle, v.BaseTitle)
 }
 
 templ wikiSuggestionPill(state string) {
@@ -173,7 +176,7 @@ templ WikiSuggestionView(vm WikiSuggestionVM) {
 				if vm.S.State == wiki.SuggestionOpen && vm.S.Stale {
 					@ui.Flash("aviso", "La página cambió después de la sugerencia. La diferencia es contra lo que hay ahora: aceptar reemplaza esos cambios.")
 				}
-				if !vm.S.New && vm.S.Title != vm.S.BaseTitle {
+				if !vm.S.New && vm.S.Title != "" && vm.S.Title != vm.S.BaseTitle {
 					<p>Propone el título «{ vm.S.Title }».</p>
 				}
 				<p class="ed-cuenta"><span class="ed-mas">+{ vbase.CifraEs(vm.Added) }</span> <span class="ed-menos">−{ vbase.CifraEs(vm.Removed) }</span></p>

@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -65,8 +66,42 @@ func columnCounts(f boards.Field, items []boards.Item) map[string]int {
 	return out
 }
 
-// columnAdd crea desde una columna un borrador o, con «proyecto», un issue. El issue pasa por lo mismo que al abrirlo a mano:
-// permiso, bloqueos y límites de interacción (mayWrite), proyecto archivado, plantilla obligatoria, topes de texto y avisos.
+// boardTarget resuelve el proyecto en el que un tablero va a abrir un issue y pide lo mismo que abrirlo a mano: permiso,
+// bloqueos y límites de interacción (mayWrite), proyecto archivado o en duda y plantilla obligatoria. Si no se puede, ya
+// respondió.
+func (s *Server) boardTarget(w http.ResponseWriter, r *http.Request, c *boardCtx, slug string) (vbase.ProjectRef, *http.Request, bool) {
+	var ref vbase.ProjectRef
+	ps, err := s.boardProjects(r.Context(), c)
+	if err != nil {
+		s.boardFail(w, r, c, err, http.StatusInternalServerError)
+		return ref, r, false
+	}
+	i := slices.IndexFunc(ps, func(p store.Project) bool { return p.Slug == slug })
+	if i < 0 {
+		s.boardFail(w, r, c, errString("Elige un proyecto donde puedas abrir issues."), http.StatusUnprocessableEntity)
+		return ref, r, false
+	}
+	switch {
+	case ps[i].ArchivedAt.Valid:
+		s.boardFail(w, r, c, errString("Ese proyecto está archivado: es de solo lectura."), http.StatusForbidden)
+		return ref, r, false
+	case ps[i].JigdDoubtMs != nil:
+		s.boardFail(w, r, c, errString("En jig ese proyecto se volvió a crear con el mismo nombre: hay que decidir en la web cuál es."), http.StatusConflict)
+		return ref, r, false
+	}
+	ref = vbase.ProjectRef{Org: c.Org, Project: ps[i]}
+	r, ok := s.mayWrite(w, r, ref, c.User, authz.ProjectComment)
+	if !ok {
+		return ref, r, false
+	}
+	if !s.catalogFor(r.Context(), ref, c.User).BlankEnabled {
+		s.boardFail(w, r, c, errString(ps[i].Slug+" pide usar una plantilla para abrir issues: ábrelo desde el proyecto."), http.StatusUnprocessableEntity)
+		return ref, r, false
+	}
+	return ref, r, true
+}
+
+// columnAdd crea desde una columna un borrador o, con «proyecto», un issue (boardTarget, topes de texto y avisos).
 func (s *Server) columnAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) {
 	_ = r.ParseForm()
 	field, err := uuid.Parse(r.PostFormValue("campo"))
@@ -81,39 +116,15 @@ func (s *Server) columnAdd(w http.ResponseWriter, r *http.Request, c *boardCtx) 
 		s.boardDone(w, r, c, err, "Borrador añadido a la columna.")
 		return
 	}
-	var target *store.Project
-	for _, p := range s.readableProjects(r.Context(), c) {
-		if p.Slug == slug {
-			p := p
-			target = &p
-		}
-	}
-	if target == nil {
-		s.boardFail(w, r, c, errString("Elige un proyecto donde puedas abrir issues."), http.StatusUnprocessableEntity)
-		return
-	}
-	switch {
-	case target.ArchivedAt.Valid:
-		s.boardFail(w, r, c, errString("Ese proyecto está archivado: es de solo lectura."), http.StatusForbidden)
-		return
-	case target.JigdDoubtMs != nil:
-		s.boardFail(w, r, c, errString("En jig ese proyecto se volvió a crear con el mismo nombre: hay que decidir en la web cuál es."), http.StatusConflict)
-		return
-	}
-	ref := vbase.ProjectRef{Org: c.Org, Project: *target}
-	r, ok := s.mayWrite(w, r, ref, c.User, authz.ProjectComment)
+	ref, r, ok := s.boardTarget(w, r, c, slug)
 	if !ok {
-		return
-	}
-	if !s.catalogFor(r.Context(), ref, c.User).BlankEnabled {
-		s.boardFail(w, r, c, errString(target.Slug+" pide usar una plantilla para abrir issues: ábrelo desde el proyecto."), http.StatusUnprocessableEntity)
 		return
 	}
 	iss, err := s.boards.svc.OpenIssueIn(r.Context(), c.Board, col, convProject(ref), title, c.conv())
 	if err == nil {
 		s.pulseWrite(r, ref)
 	}
-	s.boardDone(w, r, c, err, "Abrí "+target.Slug+"#"+strconv.Itoa(iss.Number)+" en la columna.")
+	s.boardDone(w, r, c, err, "Abrí "+ref.Project.Slug+"#"+strconv.Itoa(iss.Number)+" en la columna.")
 }
 
 // columnLimits guarda los límites de las columnas de un campo: limite_<id de opción o iteración>; vacío o 0, sin límite.

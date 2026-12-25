@@ -19,6 +19,9 @@ const (
 	maxMoveTxs   = 12
 	maxMoveDiffs = 60
 	moveTime     = 5 * time.Second
+	// moveKept es lo que se guarda lo que el plazo dejó a medias. Los diffs ya leídos quedan en la base, así que la vez
+	// siguiente llega más lejos.
+	moveKept = 30 * time.Second
 	// moveWork acota las comparaciones de líneas: con muchas líneas iguales, buscar el tramo más largo se dispara.
 	moveWork = 4_000_000
 
@@ -57,6 +60,15 @@ type MoveResult struct {
 	From   []Origin // una por línea
 	// Info trae agente, motivo y hora de los cambios a los que se llegó.
 	Info map[uint64]jigd.BlameRange
+	Cut  bool // se acabó el plazo antes de seguirlo todo
+}
+
+// Lasts es cuánto se puede guardar; 0, sin plazo.
+func (r MoveResult) Lasts() time.Duration {
+	if r.Cut {
+		return moveKept
+	}
+	return 0
 }
 
 // Any dice si alguna línea venía de otro sitio.
@@ -76,7 +88,7 @@ type source struct {
 }
 
 // FollowMoves pasa las líneas que un cambio movió tal cual a quien las escribió donde estaban, también si se movieron varias
-// veces. Lo que no se puede seguir se queda como lo dio jig. Si se acaba el plazo o el tope, devuelve lo seguido hasta ahí. El
+// veces. Lo que no se puede seguir se queda como lo dio jig. Si se acaba el plazo o el tope, devuelve lo seguido hasta ahí; con Cut si fue el plazo. El
 // tronco lo pone ctx.
 func FollowMoves(ctx context.Context, src MoveSource, project string, in MoveInput) (MoveResult, error) {
 	out := MoveResult{LineTx: slices.Clone(in.LineTx), From: make([]Origin, len(in.LineTx)), Info: map[uint64]jigd.BlameRange{}}
@@ -115,6 +127,7 @@ func FollowMoves(ctx context.Context, src MoveSource, project string, in MoveInp
 		}
 		if err != nil {
 			if bounded.Err() != nil && ctx.Err() == nil { // se acabó el plazo: vale lo seguido
+				out.Cut = true
 				break
 			}
 			return MoveResult{}, err

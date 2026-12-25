@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,11 +32,11 @@ func (s *Server) contribInfo(ctx context.Context, ref vbase.ProjectRef, tip uint
 	p := ref.Project
 	ix, _ := s.q.GetIndexState(ctx, p.ID)
 	key := "contrib:" + s.llave(ctx, p) + ":" + strconv.FormatUint(tip, 10) + ":" + strconv.FormatInt(ix.TouchTip, 10)
-	info, _ := memo(s.cache, key, time.Minute, func() (vcomunidad.ContribInfo, error) {
+	info, err := memo(s.cache, key, time.Minute, func() (vcomunidad.ContribInfo, error) {
 		var out vcomunidad.ContribInfo
 		root, err := s.com.RootFiles(ctx, p.ID)
 		if err != nil {
-			return out, nil
+			return out, err // no se guarda: la próxima vez se vuelve a leer
 		}
 		for _, f := range community.FindCommunityFiles(root) {
 			if !f.Present {
@@ -54,6 +55,11 @@ func (s *Server) contribInfo(ctx context.Context, ref vbase.ProjectRef, tip uint
 		}
 		return out, nil
 	})
+	if err != nil {
+		// Sin saber qué trae el proyecto no se pone lo heredado en su lugar.
+		slog.WarnContext(ctx, "contribuir: no se pudieron leer los archivos de comunidad", "proyecto", p.ID, "error", err)
+		return info
+	}
 	// Lo que falta aquí se toma del proyecto `perfil` de la organización, si quien mira lo puede ver (comunidad_estandares.go).
 	if info.Guide == nil || info.Conduct == "" || info.Security == "" || info.Support == "" {
 		for _, f := range cfileVMs(ref, s.communitySetOf(ctx, ref, u)) {

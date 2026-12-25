@@ -68,7 +68,6 @@ type WikiHistoryVM struct {
 	Doc      wiki.Page
 	Versions []wiki.Version
 	Next     int32
-	Before   int32
 	Access   wiki.Access
 	LoggedIn bool
 }

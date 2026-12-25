@@ -505,15 +505,6 @@ func (s *Service) inOrg(ctx context.Context, org uuid.UUID, fn func(q *store.Que
 	return tx.Commit(ctx)
 }
 
-// Precheck es Check en su propia transacción, para fallar antes de un trabajo caro fuera de la base (escribir en jig, clonar).
-// No reserva nada: la comprobación que vale es la de la transacción que da el alta.
-func (s *Service) Precheck(ctx context.Context, org uuid.UUID, r Resource, n int) error {
-	if s == nil || !s.Enforce {
-		return nil
-	}
-	return s.inOrg(ctx, org, func(q *store.Queries) error { return s.Check(ctx, q, org, r, n) })
-}
-
 // AuditSince es la fecha más antigua que el plan deja consultar en la auditoría de la organización; cero si no hay tope. Los
 // eventos no se borran (la auditoría es de solo escritura): el tope es de consulta y de exportación.
 func (s *Service) AuditSince(ctx context.Context, org uuid.UUID, now time.Time) (time.Time, error) {

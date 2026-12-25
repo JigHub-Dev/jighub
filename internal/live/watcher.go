@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"io"
 	"log/slog"
 	"maps"
@@ -117,10 +118,11 @@ type projState struct {
 
 	started    bool
 	lastTip    uint64
-	sig        string // de las pantallas (signature)
-	trunkSig   string // del tronco (trunkSignature)
-	indexed    bool   // el índice del tronco se puso al día al armar este estado
-	pushed     bool   // ya se vio enlazado por `jig push` con la punta en @1
+	newsSince  time.Time // sin ningún land avisado y aún sin mirar desde cuál se avisa; cero: ya se sabe
+	sig        string    // de las pantallas (signature)
+	trunkSig   string    // del tronco (trunkSignature)
+	indexed    bool      // el índice del tronco se puso al día al armar este estado
+	pushed     bool      // ya se vio enlazado por `jig push` con la punta en @1
 	incidentID int64
 	pending    map[string]bool // aprobaciones pendientes vistas
 	approvSet  bool            // ya se cerraron los avisos de aprobaciones que se decidieron antes de este arranque
@@ -130,6 +132,7 @@ type projState struct {
 	covered        map[trunkTx]bool
 	byVerifier     map[trunkTx]bool // reversión -> la hizo el verificador (jigd.Show.ByVerifier); se pregunta una vez
 	removed        map[trunkTx]int  // reversión -> cuántos archivos quitó; se pregunta una vez
+	told           map[trunkTx]bool // reversiones ya publicadas
 	noRepairsUntil time.Time
 	stalled        map[string]bool // carpetas con aviso de agente parado abierto
 	stalledSet     bool            // ya se cerraron los avisos de paradas que terminaron antes de este arranque
@@ -144,18 +147,12 @@ type projState struct {
 	trunkIncident map[string]int64
 	trunksRead    bool
 	trunkClosed   map[string]bool // troncos cerrados de los que ya se avisó a OnTrunkClosed
-	// trunkRuns es la última corrida vista de cada tronco de versión y runsSince desde cuándo se cuentan: lo anterior a este
-	// proceso no se repite.
-	trunkRuns map[string]int64
-	runsSince int64
-	// Lo congelado fuera de principal (congelado_troncos.go): desde cuándo mira este proceso y el último @N visto de cada tronco.
-	otherBorn   time.Time
-	otherSeen   map[string]uint64
-	diary       *int64 // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
-	diarySeeded bool   // ya se miró desde dónde seguir según lo guardado
-	diarySaved  int64  // el cursor que ya está guardado
-	brought     uint64 // último @N de historia subida sin anunciar (historia.go)
-	broughtSeen time.Time
+	trunkSeen     *seenTrunks     // lo último avisado de cada uno (troncos_vistos.go); nil: sin cargar
+	diary         *int64          // cursor propio del diario de jig (sincheck.go); nil: todavía sin leer
+	diarySeeded   bool            // ya se miró desde dónde seguir según lo guardado
+	diarySaved    int64           // el cursor que ya está guardado
+	brought       uint64          // último @N de historia subida sin anunciar (historia.go)
+	broughtSeen   time.Time
 }
 
 // Touch anota que alguien mira el proyecto unos segundos.
@@ -619,18 +616,22 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) error 
 	w.compare(st, f, now)
 	starting := !st.started
 	if !st.started {
-		// Primera vez en este proceso: seguir desde el último land ya registrado; sin historia, desde la punta (no inundar).
-		last, _ := w.Q.LastEventTx(ctx, store.LastEventTxParams{ProjectID: &p.ID, Kind: string(notify.KindLand)})
-		st.lastTip = uint64(last)
-		if st.lastTip == 0 || st.lastTip > f.Tip {
-			st.lastTip = f.Tip
+		// Primera vez en este proceso: seguir desde el último land ya avisado. Sin saber cuál es no se arranca: se daría por
+		// avisado lo que falta.
+		last, err := w.Q.LastEventTx(ctx, store.LastEventTxParams{ProjectID: &p.ID, Kind: string(notify.KindLand)})
+		if err != nil {
+			return fmt.Errorf("último land avisado: %w", err)
+		}
+		st.lastTip = min(uint64(last), f.Tip)
+		if st.lastTip == 0 {
+			st.newsSince = newsSince(p, now)
 		}
 		st.started = true
 		changed = true
 	}
 	var failed error // lo que falle se devuelve al final: el bucle espera con retroceso y lo registra
-	// Sin lands avisados se sigue desde la punta y landEvents no corre: el índice (del que salen los `fixes`) se pone al día
-	// aquí, sin esperar a la pasada de refresco.
+	// Al día en lands, landEvents no corre: el índice (del que salen los `fixes`) se pone al día aquí, sin esperar a la pasada
+	// de refresco.
 	// `jig push` sustituye el @1 de un proyecto recién creado sin mover la punta: al verlo enlazado se vuelve a mirar el índice.
 	// Solo se pregunta cuando entró algo.
 	if f.Tip == 1 && !st.pushed && st.owe&readVerify != 0 && w.JD.ReceiveOnlyNow(ctx, p.JigdProject) {
@@ -643,8 +644,20 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) error 
 			st.indexed = true
 		}
 	}
-	if f.Tip > st.lastTip {
-		failed = w.landEvents(ctx, p, st, f.Tip)
+	// Sin ningún land avisado (un proyecto nuevo) se avisa desde el primero reciente; sin ninguno, se sigue desde la punta.
+	if !st.newsSince.IsZero() && st.indexed {
+		first, err := w.Q.FirstLandSince(ctx, store.FirstLandSinceParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: st.newsSince, Valid: true}})
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("primer land sin avisar: %w", err))
+		} else {
+			st.lastTip, st.newsSince = f.Tip, time.Time{}
+			if first > 0 {
+				st.lastTip = min(uint64(first)-1, f.Tip)
+			}
+		}
+	}
+	if st.newsSince.IsZero() && f.Tip > st.lastTip {
+		failed = errors.Join(failed, w.landEvents(ctx, p, st, f.Tip))
 	}
 	// Una subida que entró mientras nadie miraba (un proyecto recién creado, un reinicio) se ve en la punta.
 	if starting && st.brought == 0 && st.indexed {
@@ -695,6 +708,19 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) error 
 		w.Bus.Send(Signal{Project: p.ID, Kind: "estado", Tx: f.Tip})
 	}
 	return failed
+}
+
+// newsSince es desde cuándo es novedad lo entrado en un proyecto sin ningún land avisado: desde que está en jighub y, como
+// mucho, desde hace un día. Lo anterior es historia.
+func newsSince(p store.Project, now time.Time) time.Time {
+	since := now.Add(-24 * time.Hour)
+	if p.CreatedAt.Time.After(since) {
+		since = p.CreatedAt.Time
+	}
+	if p.JigdCreatedMs != nil && time.UnixMilli(*p.JigdCreatedMs).After(since) {
+		since = time.UnixMilli(*p.JigdCreatedMs)
+	}
+	return since
 }
 
 // outdated dice si jigd es anterior a lo que se le pidió.
@@ -763,7 +789,9 @@ func (w *Watcher) trunkReads(ctx context.Context, p store.Project, st *projState
 	if err != nil {
 		return err
 	}
-	return errors.Join(w.otherTrunkLands(ctx, p, st, res.Trunks), w.trunkEvents(ctx, p, st, res.Trunks))
+	read := time.Now()
+	err = errors.Join(w.otherTrunkLands(ctx, p, st, res.Trunks), w.trunkEvents(ctx, p, st, res.Trunks))
+	return errors.Join(err, w.saveSeenTrunks(ctx, p, st, read, err == nil))
 }
 
 // relay es el paso del suplente: los avisos los escribe el líder, así que repite en su Bus los que aparezcan en la base para
@@ -863,45 +891,28 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
-	// Corrida nueva: se guarda para la historia de corridas. Si ya estaba guardada (la vio este proceso antes de reiniciar, o el
-	// que atendía antes) no se vuelve a anunciar.
-	if v.LastRun != nil && v.LastRun.TimeMs != 0 && v.LastRun.TimeMs != st.lastRunMs {
-		st.lastRunMs = v.LastRun.TimeMs
-		saved, err := w.Q.ListVerifyRuns(ctx, store.ListVerifyRunsParams{ProjectID: p.ID, Limit: 5})
-		if err != nil {
-			return err
-		}
-		known := slices.ContainsFunc(saved, func(r store.VerifyRun) bool { return r.RunMs == v.LastRun.TimeMs })
-		// Si no se puede guardar (la fila ya no existe) no sale a ningún webhook.
-		if err := w.Q.RecordVerifyRun(ctx, store.RecordVerifyRunParams{ProjectID: p.ID, RunMs: v.LastRun.TimeMs, Ok: v.LastRun.OK, Scope: v.LastRun.Scope, Tip: int64(v.LastRun.Tip), DurationMs: v.LastRun.DurationMs}); err != nil {
-			return fmt.Errorf("corrida del verificador: %w", err)
-		}
-		// Una corrida vieja vista por primera vez es historia, no una novedad.
-		if w.OnRun != nil && !known && time.Since(time.UnixMilli(v.LastRun.TimeMs)) < 15*time.Minute {
-			w.OnRun(ctx, p, v.LastRun.OK, v.LastRun.Scope, v.LastRun.Tip, v.LastRun.DurationMs)
-		}
-	}
+	failed = w.recordRun(ctx, p, st, v.LastRun)
 	st.nowIncident, st.nowHeld = v.Incident, len(v.Held)
 	if w.OnVerify != nil {
 		defer func() { failed = errors.Join(failed, w.OnVerify(ctx, p, v)) }()
 	}
 	if !st.incSet && st.trunksRead { // sin saber qué hay en los demás troncos no se cierra nada
 		// Primera lectura: un incidente que se cerró mientras nadie miraba ya no vuelve a salir por ningún sitio.
-		st.incSet = true
 		keep := st.trunkSubjects()
 		if v.Incident != nil {
 			keep = append(keep, "incidente "+strconv.FormatInt(v.Incident.ID, 10))
 		}
 		w.Hub.ResolveExcept(ctx, p, notify.KindIncident, keep)
+		if err := w.closeLostIncidents(ctx, p, keep); err != nil {
+			failed = errors.Join(failed, err)
+		} else {
+			st.incSet = true
+		}
 	}
 	// El cierre se olvida solo cuando quedó guardado: si falla, sus avisos seguirían abiertos, así que se reintenta.
 	if id := st.incidentID; id != 0 && (v.Incident == nil || v.Incident.ID != id) {
-		subject := "incidente " + strconv.FormatInt(id, 10)
-		if _, err := w.Hub.Publish(ctx, notify.Event{
-			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncidentClosed, Subject: subject, Resolves: notify.KindIncident,
-			Title: "Incidente cerrado en " + w.fullName(p), Href: w.base(p) + "/verificacion", Key: fmt.Sprintf("incidente-cerrado:%s:%d", p.ID, id),
-		}); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("incidente %d cerrado sin publicar: %w", id, err))
+		if err := w.closeIncident(ctx, p, "", id); err != nil {
+			failed = errors.Join(failed, err)
 		} else {
 			st.incidentID = 0
 		}
@@ -926,6 +937,29 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 		failed = errors.Join(failed, err)
 	}
 	return errors.Join(failed, w.revertNotices(ctx, p, st, "", v.Reverts), w.heldNotices(ctx, p, st, v.Held))
+}
+
+// recordRun guarda una corrida nueva para la historia de corridas y la anuncia. Si ya estaba guardada (la vio este proceso
+// antes de reiniciar, o el que atendía antes) no se vuelve a anunciar; solo se da por vista cuando quedó guardada.
+func (w *Watcher) recordRun(ctx context.Context, p store.Project, st *projState, run *jigd.LastRun) error {
+	if run == nil || run.TimeMs == 0 || run.TimeMs == st.lastRunMs {
+		return nil
+	}
+	saved, err := w.Q.ListVerifyRuns(ctx, store.ListVerifyRunsParams{ProjectID: p.ID, Limit: 5})
+	if err != nil {
+		return fmt.Errorf("corridas del verificador: %w", err)
+	}
+	known := slices.ContainsFunc(saved, func(r store.VerifyRun) bool { return r.RunMs == run.TimeMs })
+	// Si no se puede guardar (la fila ya no existe) no sale a ningún webhook.
+	if err := w.Q.RecordVerifyRun(ctx, store.RecordVerifyRunParams{ProjectID: p.ID, RunMs: run.TimeMs, Ok: run.OK, Scope: run.Scope, Tip: int64(run.Tip), DurationMs: run.DurationMs}); err != nil {
+		return fmt.Errorf("corrida del verificador: %w", err)
+	}
+	st.lastRunMs = run.TimeMs
+	// Una corrida vieja vista por primera vez es historia, no una novedad.
+	if w.OnRun != nil && !known && time.Since(time.UnixMilli(run.TimeMs)) < 15*time.Minute {
+		w.OnRun(ctx, p, run.OK, run.Scope, run.Tip, run.DurationMs)
+	}
+	return nil
 }
 
 func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projState, f jigd.Folders) (failed error) {
@@ -1022,13 +1056,16 @@ func (w *Watcher) approvalEvents(ctx context.Context, p store.Project, st *projS
 	if !st.approvSet && oerr == nil {
 		// Primera lectura de este proceso: una aprobación que se decidió mientras jighub estaba apagado ya no espera a nadie. No se avisa de
 		// su decisión (puede ser de hace semanas), pero su aviso de pendiente se cierra.
-		st.approvSet = true
 		keep := make([]string, 0, len(cur))
 		for id := range cur {
 			keep = append(keep, id)
 		}
 		w.Hub.ResolveExcept(ctx, p, notify.KindApproval, keep)
-		failed = errors.Join(failed, w.recentDecisions(ctx, p, held, cur))
+		if err := w.recentDecisions(ctx, p, held, cur); err != nil {
+			failed = errors.Join(failed, err)
+		} else {
+			st.approvSet = true
+		}
 	}
 	for id, wasPending := range st.pending {
 		if cur[id] || oerr != nil && strings.Contains(id, ":") {

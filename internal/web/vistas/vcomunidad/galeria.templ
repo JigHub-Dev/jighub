@@ -56,7 +56,7 @@ templ GalleryPage(vm GalleryVM) {
 					} else if len(vm.Cards) == 0 && vm.Topic != "" {
 						@ui.EmptyState("Ningún proyecto con el tema "+vm.Topic, "Prueba con otro tema.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos", Href: vm.All}))
 					} else if len(vm.Cards) == 0 {
-						@ui.EmptyState("Todavía no hay proyectos aquí", "Un proyecto aparece cuando quien lo mantiene lo pide en la pestaña Presentación de sus ajustes.", nil)
+						@ui.EmptyState("Todavía no hay proyectos aquí", "Los proyectos públicos salen aquí sin activar nada.", nil)
 					} else {
 						<ul class="gal-rejilla" role="list">
 							for i, c := range vm.Cards {

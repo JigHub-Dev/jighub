@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -114,5 +115,29 @@ func TestTraerDiscusionesRechaza(t *testing.T) {
 	var we *wiki.Error
 	if _, err := migrate.ImportDiscussionsZip(e.ctx, e.pool, proj, "admin", z, z.Size()); !errors.As(err, &we) {
 		t.Errorf("apagadas: %v", err)
+	}
+}
+
+// Lo que pasa del tope de comentarios se dice, y la descripción entra aunque venga después.
+func TestTraerDiscusionesDiceLoQueNoCupo(t *testing.T) {
+	e := newEnv(t)
+	proj, err := e.q.GetProjectByID(e.ctx, e.proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines strings.Builder
+	for i := range 1001 {
+		fmt.Fprintf(&lines, `{"id":"c%d","papel":"comment","autor":"ana","texto":"sí","creado":"2025-03-04T11:00:00Z"}`+"\n", i)
+	}
+	lines.WriteString(`{"id":"d","papel":"description","autor":"ana","texto":"La pregunta entera","creado":"2025-03-04T10:00:00Z"}`)
+	z := discZip(t, [2]string{"discusiones/1/discusion.json", `{"numero":1,"titulo":"Muy larga","categoria":"general","creada":"2025-03-04T10:00:00Z"}`},
+		[2]string{"discusiones/1/comentarios.jsonl", lines.String()})
+	res, err := migrate.ImportDiscussionsZip(e.ctx, e.pool, proj, "admin", z, z.Size())
+	if err != nil || res.Comments != 1000 || len(res.Cut) != 1 || !strings.Contains(res.Cut[0].Why, "primeros 1000") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	body, err := e.q.GetDescriptionBody(e.ctx, store.GetDescriptionBodyParams{ProjectID: proj.ID, SubjectKind: "discussion", SubjectKey: "1"})
+	if err != nil || !strings.Contains(body, "La pregunta entera") {
+		t.Errorf("descripción: %q %v", body, err)
 	}
 }
